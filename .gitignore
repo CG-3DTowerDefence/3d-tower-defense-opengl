@@ -1,0 +1,9 @@
+/build/
+/out/
+/vcpkg_installed/
+/.tools/
+/.cache/
+/.vs/
+/.idea/
+*.user
+*.suo

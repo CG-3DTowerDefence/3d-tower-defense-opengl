@@ -1,0 +1,12 @@
+{
+  "name": "3d-tower-defense",
+  "version-string": "0.1.0",
+  "builtin-baseline": "ae1647e301508ab20eb38c757f3e407b32306e4c",
+  "dependencies": [
+    {
+      "name": "glad",
+      "features": ["gl-api-45"]
+    },
+    "glfw3"
+  ]
+}
