@@ -27,7 +27,7 @@ std::optional<glm::vec3> PickScreenCenter(const Camera& camera, int width,
                                           int height) {
     const Ray ray = BuildRayFromScreen(
         camera, static_cast<float>(width) * 0.5F,
-        static_cast<float>(height) * 0.5F, width, height, width, height);
+        static_cast<float>(height) * 0.5F, width, height);
     return IntersectGroundPlane(ray, 0.0F);
 }
 
@@ -76,6 +76,14 @@ int main() {
     if (centerHit) {
         Expect(NearlyEqual(*centerHit, grid.CellCenter(target)),
                "聚焦后屏幕中心对准目标格");
+    }
+
+    camera.MoveFocusTarget(glm::vec3(1.0F, 0.0F, 0.0F));
+    centerHit = PickScreenCenter(camera, 1280, 720);
+    if (centerHit) {
+        Expect(NearlyEqual(*centerHit,
+                           grid.CellCenter(target) + glm::vec3(1.0F, 0.0F, 0.0F)),
+               "聚焦目标可以平移");
     }
 
     camera.ReturnToOverview();

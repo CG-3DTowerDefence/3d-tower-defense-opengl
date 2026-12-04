@@ -84,13 +84,15 @@ Mesh CreateGridMesh(int cellsX, int cellsZ, float tileSize) {
     return Mesh(std::move(vertices), std::move(indices), GL_LINES);
 }
 
-Mesh CreateCubeMesh(float halfExtent) {
-    const float h = halfExtent;
+Mesh CreateUnitCubeMesh() {
+    constexpr float h = 0.5F;
 
-    const glm::vec3 topColor{0.85F, 0.56F, 0.28F};
-    const glm::vec3 bottomColor{0.28F, 0.24F, 0.20F};
-    const glm::vec3 sideXColor{0.42F, 0.50F, 0.62F};
-    const glm::vec3 sideZColor{0.36F, 0.44F, 0.56F};
+    const glm::vec3 topColor{1.00F, 1.00F, 1.00F};
+    const glm::vec3 bottomColor{0.35F, 0.35F, 0.35F};
+    const glm::vec3 sideXPlus{0.80F, 0.80F, 0.80F};
+    const glm::vec3 sideXMinus{0.65F, 0.65F, 0.65F};
+    const glm::vec3 sideZPlus{0.90F, 0.90F, 0.90F};
+    const glm::vec3 sideZMinus{0.70F, 0.70F, 0.70F};
 
     std::vector<Vertex> vertices;
     std::vector<std::uint32_t> indices;
@@ -100,12 +102,12 @@ Mesh CreateCubeMesh(float halfExtent) {
     AddQuad(vertices, indices,
             {glm::vec3(h, -h, -h), glm::vec3(h, -h, h),
              glm::vec3(h, h, h), glm::vec3(h, h, -h)},
-            sideXColor); // +X
+            sideXPlus); // +X
 
     AddQuad(vertices, indices,
             {glm::vec3(-h, -h, h), glm::vec3(-h, -h, -h),
              glm::vec3(-h, h, -h), glm::vec3(-h, h, h)},
-            sideXColor); // -X
+            sideXMinus); // -X
 
     AddQuad(vertices, indices,
             {glm::vec3(-h, h, -h), glm::vec3(-h, h, h),
@@ -120,19 +122,19 @@ Mesh CreateCubeMesh(float halfExtent) {
     AddQuad(vertices, indices,
             {glm::vec3(-h, -h, h), glm::vec3(h, -h, h),
              glm::vec3(h, h, h), glm::vec3(-h, h, h)},
-            sideZColor); // +Z
+            sideZPlus); // +Z
 
     AddQuad(vertices, indices,
             {glm::vec3(h, -h, -h), glm::vec3(-h, -h, -h),
              glm::vec3(-h, h, -h), glm::vec3(h, h, -h)},
-            sideZColor); // -Z
+            sideZMinus); // -Z
 
     return Mesh(std::move(vertices), std::move(indices), GL_TRIANGLES);
 }
 
 Mesh CreateCellHighlightMesh(float tileSize) {
     const float h = tileSize * 0.5F;
-    const glm::vec3 color{0.98F, 0.82F, 0.32F};
+    const glm::vec3 color{1.0F, 1.0F, 1.0F};
 
     std::vector<Vertex> vertices;
     std::vector<std::uint32_t> indices;

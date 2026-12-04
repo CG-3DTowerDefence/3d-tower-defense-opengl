@@ -14,6 +14,7 @@ find_package(OpenGL REQUIRED)
 find_package(glfw3 CONFIG REQUIRED)
 find_package(glad CONFIG REQUIRED)
 find_package(glm CONFIG REQUIRED)
+find_package(imgui CONFIG REQUIRED)
 
 function(td_set_warnings target)
     if(MSVC)
@@ -33,9 +34,12 @@ set(TD_CORE_SOURCES
 add_executable(tower_defense
     src/main.cpp
     ${TD_CORE_SOURCES}
+    src/GameUi.cpp
     src/Mesh.cpp
     src/Primitives.cpp
     src/Shader.cpp
+    src/TowerRenderer.cpp
+    src/TowerSystem.cpp
 )
 
 target_include_directories(tower_defense PRIVATE src)
@@ -47,6 +51,7 @@ target_link_libraries(tower_defense PRIVATE
     glfw
     glad::glad
     glm::glm
+    imgui::imgui
     OpenGL::GL
 )
 td_set_warnings(tower_defense)
@@ -61,3 +66,13 @@ target_include_directories(camera_picking_test PRIVATE src)
 target_link_libraries(camera_picking_test PRIVATE glm::glm)
 td_set_warnings(camera_picking_test)
 add_test(NAME camera_picking_test COMMAND camera_picking_test)
+
+add_executable(tower_system_test
+    tests/tower_system_test.cpp
+    src/MapGrid.cpp
+    src/TowerSystem.cpp
+)
+target_include_directories(tower_system_test PRIVATE src)
+target_link_libraries(tower_system_test PRIVATE glm::glm)
+td_set_warnings(tower_system_test)
+add_test(NAME tower_system_test COMMAND tower_system_test)

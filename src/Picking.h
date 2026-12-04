@@ -12,10 +12,11 @@ struct Ray {
 };
 
 // 把鼠标位置转换成世界空间射线。
-// mouseX/mouseY 使用窗口逻辑坐标（GLFW 的坐标系），内部会换算到帧缓冲像素。
+// mouseX/mouseY 是相对于场景视口左上角的逻辑像素坐标；
+// viewportWidth/viewportHeight 是场景视口的逻辑尺寸（不含底部 UI）。
+// 宽高比的缩放会在 NDC 换算中抵消，因此不需要再乘帧缓冲缩放。
 Ray BuildRayFromScreen(const Camera& camera, float mouseX, float mouseY,
-                       int windowWidth, int windowHeight,
-                       int framebufferWidth, int framebufferHeight);
+                       int viewportWidth, int viewportHeight);
 
 // 射线与水平面求交。地形接入后，这个函数会被替换成与高度图求交。
 std::optional<glm::vec3> IntersectGroundPlane(const Ray& ray,

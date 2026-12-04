@@ -26,6 +26,10 @@ public:
     // 从当前姿态平滑退回全景。已经在全景或正在退回时不做任何事。
     void ReturnToOverview();
 
+    // 聚焦状态下平移观察目标（用于拖动放置时把视角移到地图边缘）。
+    // 只在 Focusing / Focused 状态生效，目标会被限制在地图包围盒内。
+    void MoveFocusTarget(const glm::vec3& delta);
+
     // 输入：本帧时长（秒）。推进过渡动画。
     void Update(float deltaSeconds);
 

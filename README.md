@@ -5,25 +5,29 @@
 
 ## 当前垂直切片
 
-程序现在会创建 OpenGL 窗口，画出 16 列 × 8 行的网格和一个立方体。相机默认固定在能看到全图的全景姿态，鼠标悬停时高亮格子；左键点击格子会平滑推近，再点一次或按右键 / `Esc` 退回。它确认了窗口、着色器、网格上传、MVP 变换、固定相机、屏幕射线拾取和相机过渡这条链路。
+程序现在会创建 OpenGL 窗口，画出 16 列 × 8 行的网格；底部是一行中文防御塔卡栏，DP 随时间恢复。按住塔卡拖到地图格子上松开即可放置，整个放置过程相机保持全景不动。它确认了窗口、着色器、网格上传、MVP 变换、固定相机、屏幕射线拾取和拖动放置这条链路。
 
 | 模块 | 输入 | 输出 | 坐标约定 | 当前验收 |
 |---|---|---|---|---|
-| 窗口与渲染循环 | 窗口尺寸、窗口事件 | OpenGL 4.5 Core context、逐帧画面 | Y 向上 | 窗口打开，背景色可见，终端打印 OpenGL 与显卡信息 |
-| 固定全景相机 | 地图 AABB、帧缓冲尺寸 | View/Projection 矩阵、占屏 90% 的距离 | 右手系，目标在包围盒中心 | 16:9、4:3、窄窗口下网格四角都在画面内 |
-| 网格与立方体 | 16×8 格、1 单位/格 | 网格线、2×2×2 立方体 | 地图中心在原点，地面 y = 0 | 地图占窗口受限方向约 90%，近大远小、深度遮挡正确 |
-| 格子拾取与聚焦 | 鼠标位置、当前相机矩阵 | 高亮格子、`FocusOn` / `ReturnToOverview` | 与 y = 0 平面求交，格子中心 | 悬停高亮、点击推近、取消返回、过渡可打断 |
-| 着色器与网格上传 | `mesh.vert/.frag`、顶点和索引 | 每帧画面 | 顶点在模型/世界空间 | 着色器写错时终端打印编译日志 |
+| 窗口与渲染循环 | 窗口尺寸、窗口事件 | OpenGL 4.5 Core context、逐帧画面 | Y 向上 | 窗口打开，终端打印 OpenGL 与显卡信息 |
+| 固定全景相机 | 地图 AABB、场景视口尺寸 | View/Projection 矩阵、占屏 90% 的距离 | 右手系，目标在包围盒中心 | 16:9、4:3、窄窗口下网格四角都在画面内 |
+| 网格与拾取 | 16×8 格、1 单位/格、鼠标位置 | 网格线、悬停格 | 地图中心在原点，地面 y = 0 | 场景视口内拾取正确，底部 UI 不误触 |
+| 部署费用 | 时间 `dt` | 整数 DP、回复进度 | 初始 10，上限 40 | 每 1.5 秒 +1，满费停止 |
+| 防御塔放置 | 塔卡拖动、悬停格 | 塔实例、扣费 | 一塔一格，塔底 y = 0 | 放置全程相机不动，绿/红高亮、取消不扣费 |
+| 底部 UI | DP、三张塔卡、中文字体 | ImGui 卡栏、按下卡片 | 屏幕空间，高 120 逻辑像素 | 中文显示正常，场景视口不被遮挡 |
+| 着色器与网格上传 | `mesh.vert/.frag`、顶点和索引 | 每帧画面 | 顶点在模型/世界空间 | `uTint` / `uAlpha` 正确，着色器错误有日志 |
 
-相机方向已确定：常态固定全景视角（全图可见）；进入塔的放置、升级或出售操作时平滑推近目标格，操作结束后返回全景；不做自由环绕。全景、聚焦过渡和打断逻辑已实现，下一步接入塔的放置规则。
+相机方向已确定：常态固定全景，放置塔时相机也不移动；`Camera` 里的聚焦能力暂时保留，供以后查看塔详情时使用。下一步补升级/出售，再接入路径、敌人和波次。
 
 地图、地形和玩法模块的接口与坐标约定会在对应模块开始时定义；当前切片暂用 16×8 格，最终地图尺寸和高度图采样方式仍待决定。
 
 ## 操作
 
-- 鼠标移动：高亮指向的格子；
-- 左键（全景）：推近到该格；
-- 左键（聚焦后）/ 右键 / `Esc`：退回全景。
+- 按住底部塔卡，拖到地图格子上松开左键：放置；
+- 拖动时绿色表示可放置，红色表示不可放置；
+- 放置全程相机保持全景不动；
+- 右键 / `Esc`：取消拖动；
+- 费用不足的塔卡置灰，不能拖动。
 
 ## 学习文档
 
@@ -31,13 +35,16 @@
 - [第 2 步：着色器与三角形](docs/step-02-shader-and-triangle.md)
 - [第 3 步：固定全景相机与网格](docs/step-03-camera-and-grid.md)
 - [第 4 步：格子拾取与聚焦相机](docs/step-04-focus-and-picking.md)
+- [第 5 步：防御塔拖动放置与部署费用](docs/step-05-tower-placement.md)
+- [防御塔系统设计草案](docs/design-tower-system.md)
 
 ## 测试
 
-构建后运行无窗口的相机/拾取测试：
+构建后运行两个无窗口测试：
 
 ```powershell
 .\build\windows-ninja-debug\camera_picking_test.exe
+.\build\windows-ninja-debug\tower_system_test.exe
 ```
 
 或者用 CTest：
@@ -79,7 +86,9 @@ cmake --build --preset windows-ninja-debug
 >
 > 如果项目路径包含中文，vcpkg 必须放在纯英文路径（例如 `%USERPROFILE%\vcpkg`）；否则 vcpkg 构建端口时会失败。可以用环境变量 `TD_VCPKG_DIR` 指向它。
 
-当前切片需要 GLFW、GLAD 4.5 和 GLM，所以 [vcpkg.json](vcpkg.json) 声明这三个依赖。开始模型导入、贴图或 ImGui 调试界面时，再加入 Assimp、stb 和 ImGui。首次配置时，vcpkg 会根据 manifest 安装当前需要的依赖；安装需要网络，耗时取决于缓存和机器。如果 vcpkg 下载 GitHub 归档失败，可以手动下载对应版本的 tar 包放进 vcpkg 的 `downloads` 目录，文件名和哈希必须与对应 portfile 一致。
+当前切片需要 GLFW、GLAD 4.5、GLM 和 Dear ImGui，所以 [vcpkg.json](vcpkg.json) 声明这四个依赖。开始模型导入或贴图时，再加入 Assimp 和 stb。首次配置时，vcpkg 会根据 manifest 安装当前需要的依赖；安装需要网络，耗时取决于缓存和机器。如果 vcpkg 下载 GitHub 归档失败，可以手动下载对应版本的 tar 包放进 vcpkg 的 `downloads` 目录，文件名和哈希必须与对应 portfile 一致。
+
+> UI 中文字体在运行时读取 Windows 自带的微软雅黑/黑体/宋体，不提交字体文件。如果系统缺少这些字体，界面中文可能显示为问号，终端会打印警告。
 
 ## 双击运行（Windows）
 
@@ -113,14 +122,18 @@ cmake --build --preset windows-ninja-debug
 │       ├── triangle.vert # 第 2 步的教学用着色器
 │       └── triangle.frag
 ├── docs/
+│   ├── design-tower-system.md   # 防御塔系统设计草案
 │   ├── step-01-window.md
 │   ├── step-02-shader-and-triangle.md
 │   ├── step-03-camera-and-grid.md
-│   └── step-04-focus-and-picking.md
+│   ├── step-04-focus-and-picking.md
+│   └── step-05-tower-placement.md
 ├── src/
 │   ├── Camera.cpp       # 全景/聚焦相机与过渡
 │   ├── Camera.h
-│   ├── main.cpp         # 程序入口、输入、拾取和绘制
+│   ├── GameUi.cpp       # ImGui 底部栏与中文字体
+│   ├── GameUi.h
+│   ├── main.cpp         # 程序入口、拖动状态、输入和绘制
 │   ├── MapGrid.cpp      # 地图尺寸与格子坐标换算
 │   ├── MapGrid.h
 │   ├── Mesh.cpp         # VAO/VBO/EBO 的封装
@@ -130,9 +143,14 @@ cmake --build --preset windows-ninja-debug
 │   ├── Primitives.cpp   # 网格线、立方体、高亮面的顶点数据
 │   ├── Primitives.h
 │   ├── Shader.cpp       # 着色器编译、链接和 uniform 设置
-│   └── Shader.h
+│   ├── Shader.h
+│   ├── TowerRenderer.cpp # 方块塔与幽灵塔
+│   ├── TowerRenderer.h
+│   ├── TowerSystem.cpp  # DP、占格、放置、升级、出售
+│   └── TowerSystem.h
 ├── tests/
-│   └── camera_picking_test.cpp  # 相机状态机与拾取的自动化测试
+│   ├── camera_picking_test.cpp  # 相机状态机与拾取
+│   └── tower_system_test.cpp    # DP 与塔逻辑
 └── AGENTS.md            # 项目协作约定与待决定事项
 ```
 

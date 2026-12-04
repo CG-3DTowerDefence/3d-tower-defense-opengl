@@ -67,6 +67,23 @@ void Camera::ReturnToOverview() {
     m_mode = Mode::Returning;
 }
 
+void Camera::MoveFocusTarget(const glm::vec3& delta) {
+    if (m_mode == Mode::Focused) {
+        m_pose.target += delta;
+        m_pose.target.x =
+            std::clamp(m_pose.target.x, m_boundsMin.x, m_boundsMax.x);
+        m_pose.target.z =
+            std::clamp(m_pose.target.z, m_boundsMin.z, m_boundsMax.z);
+        m_endPose.target = m_pose.target;
+    } else if (m_mode == Mode::Focusing) {
+        m_endPose.target += delta;
+        m_endPose.target.x =
+            std::clamp(m_endPose.target.x, m_boundsMin.x, m_boundsMax.x);
+        m_endPose.target.z =
+            std::clamp(m_endPose.target.z, m_boundsMin.z, m_boundsMax.z);
+    }
+}
+
 void Camera::Update(float deltaSeconds) {
     if (m_mode != Mode::Focusing && m_mode != Mode::Returning) {
         return;

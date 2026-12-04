@@ -3,20 +3,16 @@
 #include <cmath>
 
 Ray BuildRayFromScreen(const Camera& camera, float mouseX, float mouseY,
-                       int windowWidth, int windowHeight,
-                       int framebufferWidth, int framebufferHeight) {
-    if (windowWidth <= 0 || windowHeight <= 0 ||
-        framebufferWidth <= 0 || framebufferHeight <= 0) {
+                       int viewportWidth, int viewportHeight) {
+    if (viewportWidth <= 0 || viewportHeight <= 0) {
         return Ray{};
     }
 
-    // 窗口逻辑坐标 → 帧缓冲像素（高 DPI 时两者不同）→ NDC。
-    const float pixelX = mouseX * static_cast<float>(framebufferWidth) /
-                         static_cast<float>(windowWidth);
-    const float pixelY = mouseY * static_cast<float>(framebufferHeight) /
-                         static_cast<float>(windowHeight);
-    const float ndcX = 2.0F * pixelX / static_cast<float>(framebufferWidth) - 1.0F;
-    const float ndcY = 1.0F - 2.0F * pixelY / static_cast<float>(framebufferHeight);
+    // 场景视口内的逻辑坐标 → NDC。
+    const float ndcX =
+        2.0F * mouseX / static_cast<float>(viewportWidth) - 1.0F;
+    const float ndcY =
+        1.0F - 2.0F * mouseY / static_cast<float>(viewportHeight);
 
     const glm::mat4 inverseViewProjection =
         glm::inverse(camera.Projection() * camera.View());
