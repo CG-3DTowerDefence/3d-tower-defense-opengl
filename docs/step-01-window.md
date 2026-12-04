@@ -71,17 +71,20 @@
 | 57 | `}` | 回到循环开头，开始下一帧。 |
 | 59–61 | `glfwDestroyWindow`、`glfwTerminate`、`return 0` | 退出循环后释放窗口和 GLFW，最后报告正常退出。 |
 
-其余空行只用于分组，不执行操作。CMake 部分由 [`CMakeLists.txt`](../CMakeLists.txt) 创建 `tower_defense` 程序目标，并链接 GLFW、GLAD、OpenGL；[`CMakePresets.json`](../CMakePresets.json) 选择 Windows x64 的 MSVC 与 vcpkg 配置；[`vcpkg.json`](../vcpkg.json) 声明第三方库。
+其余空行只用于分组，不执行操作。CMake 部分由 [`CMakeLists.txt`](../CMakeLists.txt) 创建 `tower_defense` 程序目标，并链接 GLFW、GLAD、OpenGL；[`CMakePresets.json`](../CMakePresets.json) 提供 Ninja + MSVC + vcpkg 的 Debug/Release 配置；[`vcpkg.json`](../vcpkg.json) 声明第三方库。
 
 ## 运行
 
-先按 [README 的工具链说明](../README.md) 安装完整 vcpkg、设置 `VCPKG_ROOT`，再在 PowerShell 7 运行：
+先按 [README 的工具链说明](../README.md) 安装完整 vcpkg，再打开 **x64 Developer PowerShell for Visual Studio**，进入项目根目录并运行：
 
 ```powershell
-cmake --preset windows-msvc-vcpkg-debug
-cmake --build --preset windows-msvc-vcpkg-debug
-.\build\windows-msvc-vcpkg-debug-full-vcpkg\Debug\tower_defense.exe
+$env:VCPKG_ROOT = "$env:USERPROFILE\vcpkg"
+cmake --preset windows-ninja-debug
+cmake --build --preset windows-ninja-debug
+.\build\windows-ninja-debug\tower_defense.exe
 ```
+
+`VCPKG_ROOT` 要换成自己的 vcpkg 目录。必须在 Developer PowerShell 中构建，因为 Ninja 需要 `cl.exe` 已在环境变量中。首次配置时 vcpkg 会联网安装 GLFW 和 GLAD，耗时取决于网络和缓存。
 
 验收时应看到深蓝灰背景，并在终端看到 OpenGL 版本和显卡名称。依赖尚未成功安装，因此目前还不能展示运行画面。
 

@@ -39,6 +39,12 @@
 7. 不要把密钥、个人绝对路径或无许可素材提交到 Git。
 8. 用户偏好中文解释，并希望按步骤学习代码；涉及代码时讲清目标、概念、代码结构、可调整参数和自检问题。
 
+## 构建约定
+
+- 生成器统一使用 Ninja，不绑定 Visual Studio 版本；组员用 VS 2022 或 VS 2026 的 x64 Developer PowerShell 构建。
+- 统一使用 vcpkg 的 `x64-windows` triplet。
+- 个人本地差异（生成器、路径等）写入被 Git 忽略的 `CMakeUserPresets.json`；修改团队共用的 `CMakePresets.json` 前先在组内讨论。
+
 ## 当前待决定事项
 
 - 32×32 指地图格数还是高度图采样点数。

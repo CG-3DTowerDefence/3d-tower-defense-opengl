@@ -2,22 +2,40 @@
   "version": 6,
   "configurePresets": [
     {
-      "name": "windows-msvc-vcpkg-debug",
-      "displayName": "Windows Debug (MSVC + vcpkg)",
-      "generator": "Visual Studio 17 2022",
-      "architecture": "x64",
+      "name": "windows-ninja-base",
+      "hidden": true,
+      "generator": "Ninja",
       "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
-      "binaryDir": "${sourceDir}/build/${presetName}-full-vcpkg",
+      "binaryDir": "${sourceDir}/build/${presetName}",
       "cacheVariables": {
         "VCPKG_TARGET_TRIPLET": "x64-windows"
+      }
+    },
+    {
+      "name": "windows-ninja-debug",
+      "inherits": "windows-ninja-base",
+      "displayName": "Windows x64 Debug (Ninja + MSVC + vcpkg)",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "windows-ninja-release",
+      "inherits": "windows-ninja-base",
+      "displayName": "Windows x64 Release (Ninja + MSVC + vcpkg)",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
       }
     }
   ],
   "buildPresets": [
     {
-      "name": "windows-msvc-vcpkg-debug",
-      "configurePreset": "windows-msvc-vcpkg-debug",
-      "configuration": "Debug"
+      "name": "windows-ninja-debug",
+      "configurePreset": "windows-ninja-debug"
+    },
+    {
+      "name": "windows-ninja-release",
+      "configurePreset": "windows-ninja-release"
     }
   ]
 }
