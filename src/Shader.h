@@ -1,0 +1,33 @@
+#pragma once
+
+#include <glad/glad.h>
+#include <glm/glm.hpp>
+
+#include <filesystem>
+
+// 管理一对顶点/片元着色器的编译、链接和 uniform 设置。
+// 构造失败会抛出 std::runtime_error，并把驱动的编译日志带在异常信息里。
+class Shader {
+public:
+    Shader(const std::filesystem::path& vertexPath,
+           const std::filesystem::path& fragmentPath);
+    ~Shader();
+
+    Shader(const Shader&) = delete;
+    Shader& operator=(const Shader&) = delete;
+    Shader(Shader&& other) noexcept;
+    Shader& operator=(Shader&& other) noexcept;
+
+    // 设置 uniform 前必须先调用 Use()。
+    void Use() const;
+
+    void SetInt(const char* name, int value) const;
+    void SetFloat(const char* name, float value) const;
+    void SetVec3(const char* name, const glm::vec3& value) const;
+    void SetMat4(const char* name, const glm::mat4& value) const;
+
+    GLuint Id() const { return m_program; }
+
+private:
+    GLuint m_program = 0;
+};

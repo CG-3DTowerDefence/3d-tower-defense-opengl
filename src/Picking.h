@@ -1,0 +1,22 @@
+#pragma once
+
+#include "Camera.h"
+
+#include <glm/glm.hpp>
+
+#include <optional>
+
+struct Ray {
+    glm::vec3 origin{0.0F};
+    glm::vec3 direction{0.0F, 0.0F, -1.0F};
+};
+
+// 把鼠标位置转换成世界空间射线。
+// mouseX/mouseY 使用窗口逻辑坐标（GLFW 的坐标系），内部会换算到帧缓冲像素。
+Ray BuildRayFromScreen(const Camera& camera, float mouseX, float mouseY,
+                       int windowWidth, int windowHeight,
+                       int framebufferWidth, int framebufferHeight);
+
+// 射线与水平面求交。地形接入后，这个函数会被替换成与高度图求交。
+std::optional<glm::vec3> IntersectGroundPlane(const Ray& ray,
+                                              float groundY = 0.0F);
