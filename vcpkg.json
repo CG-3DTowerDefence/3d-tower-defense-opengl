@@ -7,6 +7,7 @@
       "name": "glad",
       "features": ["gl-api-45"]
     },
-    "glfw3"
+    "glfw3",
+    "glm"
   ]
 }
