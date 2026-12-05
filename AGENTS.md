@@ -46,6 +46,7 @@
 - 生成器统一使用 Ninja，不绑定 Visual Studio 版本；组员用 VS 2022 或 VS 2026 的 x64 Developer PowerShell 构建。
 - 统一使用 vcpkg 的 `x64-windows` triplet。
 - 个人本地差异（生成器、路径等）写入被 Git 忽略的 `CMakeUserPresets.json`；修改团队共用的 `CMakePresets.json` 前先在组内讨论。
+- 提交遵循 [README 的「提交与分支规则」](README.md#提交与分支规则)：从最新 `main` 开英文短分支，PR 合入 `main`，合并后删除分支，不对共享分支强推。
 
 ## 当前待决定事项
 
