@@ -71,6 +71,21 @@ target_link_libraries(tower_defense PRIVATE
 )
 td_set_warnings(tower_defense)
 
+set(TD_ASSETS "${CMAKE_CURRENT_SOURCE_DIR}/assets")
+set(TD_RUNTIME_ASSETS "$<TARGET_FILE_DIR:tower_defense>/assets")
+add_custom_target(tower_defense_assets
+    COMMAND ${CMAKE_COMMAND} -E make_directory
+        "${TD_RUNTIME_ASSETS}/shaders" "${TD_RUNTIME_ASSETS}/models" "${TD_RUNTIME_ASSETS}/audio"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${TD_ASSETS}/shaders" "${TD_RUNTIME_ASSETS}/shaders"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${TD_ASSETS}/models/monster.glb" "${TD_RUNTIME_ASSETS}/models/monster.glb"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${TD_ASSETS}/audio/party-dj.mp3" "${TD_ASSETS}/audio/party-beat.txt" "${TD_ASSETS}/audio/README.md"
+        "${TD_RUNTIME_ASSETS}/audio"
+    VERBATIM
+)
+add_dependencies(tower_defense tower_defense_assets)
+
 enable_testing()
 
 add_executable(camera_picking_test
