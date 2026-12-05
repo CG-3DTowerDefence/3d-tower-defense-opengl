@@ -91,7 +91,7 @@ void TestRetreatAndLighting() {
 
 void TestEnvironmentalRetreat() {
     Game capped(98);
-    capped.PlaceTower({kFirst, kLine, Facing::South});
+    capped.PlaceTower({kFirst, kLine, Facing::North});
     capped.ForceEnvironment(EnvironmentState::OriginiumStorm);
     capped.StartWave();
     capped.Update(7.0F);

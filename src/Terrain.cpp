@@ -40,7 +40,7 @@ int Game::TowerAttack(const Tower& tower) const {
 }
 
 bool Game::CanTowerAct(const Tower& tower) const {
-    return !tower.IsFrozen() && (tower.onPad || !IsFlooded(tower.placement.cell));
+    return !tower.IsFrozen() && !tower.IsStunned() && (tower.onPad || !IsFlooded(tower.placement.cell));
 }
 
 void Game::AdvanceEnemyFloor(Enemy& enemy, TileEffect effect, float seconds) {
@@ -143,15 +143,20 @@ Game::Placement Game::CheckPadPlacement(TileCoord cell) const {
     if (HasPad(cell) || HasRock(cell) || HasBox(cell) || FindTower(cell) || FindPillar(cell)) {
         return Placement::Occupied;
     }
-    if (EnemyOverlaps(cell, kPadHalfWidth)) {
-        return Placement::EnemyOccupied;
-    }
     const auto kind = m_grid.At(cell).kind;
-    if (kind != TileKind::Build && kind != TileKind::Ground && kind != TileKind::Pit) {
+    const bool road = kind == TileKind::Path;
+    if (kind != TileKind::Build && kind != TileKind::Ground && kind != TileKind::Pit && !road) {
         return Placement::PadSiteRequired;
     }
     if (!PadStillAfloat(cell)) {
         return Placement::WaterRequired;
+    }
+    if (road) {
+        // The pad floats above this route and leaves it open to walking enemies.
+        return Placement::Allowed;
+    }
+    if (EnemyOverlaps(cell, kPadHalfWidth)) {
+        return Placement::EnemyOccupied;
     }
     return RoutesAreSafe(m_routes, cell) ? Placement::Allowed : Placement::RouteBlocked;
 }
@@ -182,7 +187,8 @@ void Game::ResolvePads() {
         auto tower = std::find_if(m_towers.begin(), m_towers.end(),
             [cell](const Tower& candidate) { return candidate.placement.cell == cell; });
         if (tower != m_towers.end()) {
-            if (m_grid.At(cell).kind == TileKind::Build) {
+            const auto kind = m_grid.At(cell).kind;
+            if (kind == TileKind::Build || kind == TileKind::Path) {
                 tower->onPad = false;
                 tower->landedFromPad = true;
                 SetTerrainNotice("Tower landed safely from the float pad");
@@ -238,6 +244,7 @@ void Game::HitPillar(TileCoord cell, const Projectile& shot) {
     if (pillar == m_pillars.end() || pillar->fallStep) {
         return;
     }
+    pillar->hitFlashRemaining = kHitFlashSeconds;
     if (pillar->health > 0) {
         pillar->health = std::max(0, pillar->health - shot.damage);
         if (pillar->health == 0) {

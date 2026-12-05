@@ -11,6 +11,7 @@ public:
     void SetBounds(const glm::vec3& min, const glm::vec3& max);
     void FocusOn(const glm::vec3& target);
     void ReturnToOverview();
+    void HoldView() { if (m_mode != Mode::Overview) m_mode = Mode::Manual; }
     void Update(float deltaSeconds);
 
     // Pan takes local right/forward axes and elapsed seconds. Orbit takes pixels.

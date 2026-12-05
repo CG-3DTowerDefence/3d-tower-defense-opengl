@@ -31,6 +31,7 @@ constexpr glm::vec4 kIce{0.49F, 0.87F, 1.0F, 1.0F};
 constexpr glm::vec4 kDanger{1.0F, 0.59F, 0.45F, 1.0F};
 constexpr glm::vec4 kBoxAccent{0.47F, 0.94F, 0.75F, 1.0F};
 constexpr glm::vec4 kPadAccent{0.49F, 0.84F, 1.0F, 1.0F};
+constexpr glm::vec4 kResonanceAccent{0.68F, 0.63F, 1.0F, 1.0F};
 
 glm::vec4 Accent(TowerPreset preset) {
     switch (preset) {
@@ -203,13 +204,18 @@ void HudRenderer::DrawCards(const Game& game, const Deployment& deployment, cons
     const HudRect track{cost.x + 12.0F * s, cost.y + 27.0F * s, cost.width - 24.0F * s, 4.0F * s};
     Quad(track, kTrack);
     Quad({track.x, track.y, track.width * game.Cost() / Game::kMaxCost, track.height}, kGold);
-    const char* time = game.Speed() == 1 ? "1x   [Space] Pause   [T] Speed"
-                                        : "2x   [Space] Pause   [T] Speed";
+    std::string time = game.Speed() == 1 ? "1x   [Space] Pause   [T] Speed"
+                                         : "2x   [Space] Pause   [T] Speed";
     if (game.GetPhase() == Game::Phase::Build) {
         time = "[Space / Enter] Start wave   [T] Speed";
+    } else if (game.GetPhase() == Game::Phase::Victory) {
+        time = "VICTORY";
+    } else if (game.GetPhase() == Game::Phase::Defeat) {
+        time = "DEFEAT";
     } else if (game.IsPaused()) {
         time = "PAUSED   [Space] Resume";
     }
+    time += "   [R] Restart";
     Text({cost.x + (cost.width - TextWidth(time, 12.0F * s)) * 0.5F, cost.y - 17.0F * s},
          time, 12.0F * s, kText);
 
@@ -282,6 +288,12 @@ void HudRenderer::DrawCards(const Game& game, const Deployment& deployment, cons
 
 void HudRenderer::DrawDetails(const Game& game, const Deployment& deployment, const HudLayout& layout,
                               glm::vec2 cursor) {
+    if (const auto enemy = deployment.InspectedEnemy()) {
+        if (const auto* target = game.FindEnemy(*enemy)) {
+            DrawEnemyDetails(game, *target, layout);
+        }
+        return;
+    }
     if (deployment.Stage() == DeploymentStage::BoxHover ||
         deployment.Stage() == DeploymentStage::InspectingBox) {
         DrawBoxDetails(game, deployment, layout, cursor);
@@ -290,6 +302,7 @@ void HudRenderer::DrawDetails(const Game& game, const Deployment& deployment, co
     if (deployment.Stage() == DeploymentStage::PadHover ||
         deployment.Stage() == DeploymentStage::InspectingPad ||
         deployment.Stage() == DeploymentStage::InspectingPillar ||
+        deployment.Stage() == DeploymentStage::InspectingFloor ||
         deployment.Stage() == DeploymentStage::InspectingRock) {
         DrawTerrainDetails(game, deployment, layout, cursor);
         return;
@@ -316,6 +329,12 @@ void HudRenderer::DrawDetails(const Game& game, const Deployment& deployment, co
     Quad({left, panel.y + 90.0F * s, panel.width - 28.0F * s, s}, kTrack);
     line(98, "Attack  " + std::to_string(tower ? game.TowerAttack(*tower) : stats.damage) + " per hit",
          16, kText);
+    const std::string block = tower
+        ? "Block  " + std::to_string(game.BlockedCount(tower->placement.cell)) + " / " +
+            std::to_string(tower->IsStunned() ? 0 : stats.blockCount)
+        : "Block  " + std::to_string(stats.blockCount);
+    Text({panel.x + panel.width - 14.0F * s - TextWidth(block, 15.0F * s), panel.y + 98.0F * s},
+         block, 15.0F * s, accent);
     line(120, stats.range, 15, kMuted);
 
     if (!tower) {
@@ -357,15 +376,31 @@ void HudRenderer::DrawDetails(const Game& game, const Deployment& deployment, co
         (game.GetPhase() == Game::Phase::Build || game.GetPhase() == Game::Phase::Wave)) {
         status += status.empty() ? "Storm erosion" : " / Storm erosion";
     }
+    const bool onResonance = game.HasResonance(tower->placement.cell);
     if (status.empty()) {
-        status = tower->onPad ? "Afloat" : (tower->landedFromPad ? "Landed from float pad" : "Normal");
+        if (onResonance) {
+            status = "On resonance floor";
+        } else {
+            status = tower->onPad ? "Afloat" : (tower->landedFromPad ? "Landed from float pad" : "Normal");
+        }
     }
     line(197, status, 13, tower->IsFrozen() ? kIce : kMuted);
-    switch (game.TowerFloor(*tower)) {
-        case TileEffect::Originium: line(214, "Originium  -1 HP/s  |  +1 attack", 12, kGold); break;
-        case TileEffect::Heal: line(214, "Healing floor  +1 HP/s", 12, kBoxAccent); break;
-        case TileEffect::Haste: line(214, "Haste floor  -35% shot interval", 12, kPadAccent); break;
-        case TileEffect::None: break;
+    if (onResonance) {
+        const float meter = tower->ResonanceMeter();
+        const glm::vec4 color = tower->IsStunned() ? kGold : kResonanceAccent;
+        const auto percent = std::to_string(static_cast<int>(std::lround(meter * 100.0F)));
+        line(211, std::string(tower->IsStunned() ? "STUNNED  " : "Corruption  ") +
+                  percent + "%  |  Spread suppressed", 13, color);
+        const HudRect track{left, panel.y + 228.0F * s, panel.width - 28.0F * s, 4.0F * s};
+        Quad(track, kTrack);
+        Quad({track.x, track.y, track.width * meter, track.height}, color);
+    } else {
+        switch (game.TowerFloor(*tower)) {
+            case TileEffect::Originium: line(214, "Originium  -1 HP/s  |  +1 attack", 12, kGold); break;
+            case TileEffect::Heal: line(214, "Healing floor  +1 HP/s", 12, kBoxAccent); break;
+            case TileEffect::Haste: line(214, "Haste floor  -35% shot interval", 12, kPadAccent); break;
+            case TileEffect::None: break;
+        }
     }
 
     const HudRect button = layout.retreat;
@@ -376,6 +411,48 @@ void HudRenderer::DrawDetails(const Game& game, const Deployment& deployment, co
     const std::string refund = "+" + std::to_string(RetreatRefund(preset)) + " COST";
     Text({button.x + button.width - 10.0F * s - TextWidth(refund, 14.0F * s), button.y + 7.0F * s},
          refund, 14.0F * s, active ? kGold : kMuted);
+}
+
+void HudRenderer::DrawEnemyDetails(const Game& game, const Game::Enemy& enemy, const HudLayout& layout) {
+    const float s = layout.scale;
+    const auto panel = layout.panel;
+    const float left = panel.x + 14.0F * s;
+    const auto line = [&](float y, std::string_view text, float size, glm::vec4 color) {
+        Text({left, panel.y + y * s}, text, size * s, color);
+    };
+    const int weight = game.EffectiveWeight(enemy);
+    const auto type = enemy.baseWeight == 3 ? "Heavy enemy" :
+        (enemy.baseWeight == 2 ? "Medium enemy" : "Light enemy");
+    Quad(panel, kPanel);
+    Quad({panel.x, panel.y, panel.width, 3.0F * s}, kGold);
+    line(10, "ENEMY RECON", 12, kGold);
+    line(27, type, 26, kText);
+    line(64, "HP  " + std::to_string(enemy.health) + " / " + std::to_string(Game::kEnemyHealth), 18, kText);
+    const HudRect health{left, panel.y + 92.0F * s, panel.width - 28.0F * s, 5.0F * s};
+    Quad(health, kTrack);
+    Quad({health.x, health.y, health.width * enemy.health / Game::kEnemyHealth, health.height}, kDanger);
+    line(107, "Weight  " + std::to_string(enemy.baseWeight) + " base / " + std::to_string(weight) + " effective", 15, kText);
+    line(130, weight == 1 ? "Lv. 1 push / pull: yes" : "Lv. 1 push / pull: blocked", 15, kMuted);
+    line(151, weight < enemy.baseWeight ? "Lightened" : "Normal weight", 14, kPadAccent);
+    if (enemy.pitImmune) {
+        Text({panel.x + 163.0F * s, panel.y + 151.0F * s}, "Pit immune", 14.0F * s, kGold);
+    }
+    line(177, enemy.blockedBy ? "Blocked / melee" : (enemy.forced ? "Displaced" : "Moving"), 15, kText);
+    const auto cell = game.Grid().WorldToCell(enemy.position);
+    std::string environment;
+    if (game.IsEmpowered(enemy)) {
+        environment = "Dark boost";
+    } else if (cell && game.IsFlooded(*cell)) {
+        environment = "Flooded";
+    } else if (game.GetEnvironment().State() == EnvironmentState::Freeze) {
+        environment = "Cold slow";
+    }
+    line(201, environment, 14, kPadAccent);
+    switch (game.EnemyFloor(enemy)) {
+        case TileEffect::Originium: line(223, "Originium  |  HP drain, attack +1", 14, kGold); break;
+        case TileEffect::Haste: line(223, "Haste  |  +40% movement speed", 14, kPadAccent); break;
+        default: break;
+    }
 }
 
 void HudRenderer::DrawTerrainDetails(const Game& game, const Deployment& deployment,
@@ -390,7 +467,42 @@ void HudRenderer::DrawTerrainDetails(const Game& game, const Deployment& deploym
     Quad(panel, kPanel);
     Quad({panel.x, panel.y, panel.width, 3.0F * s}, kPadAccent);
     line(10, stage == DeploymentStage::PadHover ? "DEPLOYMENT CARD" : "TERRAIN OBJECT", 12, kPadAccent);
-    if (stage == DeploymentStage::InspectingPillar) {
+    if (stage == DeploymentStage::InspectingFloor) {
+        const auto cell = *deployment.InspectedCell();
+        const auto& tile = game.Grid().At(cell);
+        line(69, "Column " + std::to_string(cell.x + 1) + " / Row " + std::to_string(cell.z + 1), 15, kMuted);
+        if (game.HasResonance(cell)) {
+            line(27, "Resonance Floor", 26, kText);
+            const bool suppressed = game.IsResonanceSuppressed(cell);
+            const float progress = game.ResonanceSpreadProgress(cell);
+            line(105, suppressed ? "Spread suppressed" : "Active spread", 17, kResonanceAccent);
+            line(133, "Spread progress  " + std::to_string(static_cast<int>(progress * 100.0F)) + "%", 15, kText);
+            const HudRect track{left, panel.y + 156.0F * s, panel.width - 28.0F * s, 5.0F * s};
+            Quad(track, kTrack);
+            Quad({track.x, track.y, track.width * progress, track.height}, kResonanceAccent);
+            line(175, "A deployed tower stops the spread.", 15, kMuted);
+            line(224, "Tide washes away covered resonance.", 15, kPadAccent);
+        } else if (tile.kind == TileKind::Pit) {
+            line(27, "Pit", 26, kText);
+            line(108, "Lethal to enemies pushed or pulled in.", 16, kDanger);
+            line(137, "Pit-immune enemies stop at the rim.", 15, kMuted);
+            line(166, "Towers aboard a pad fall at low tide.", 15, kMuted);
+        } else if (tile.effect == TileEffect::Originium) {
+            line(27, "Originium Floor", 26, kText);
+            line(108, "Tower: +1 attack, -1 HP per second.", 15, kGold);
+            line(137, "Enemy: +1 attack and periodic HP loss.", 15, kMuted);
+            line(166, "First enemy tick after 0.30 seconds.", 15, kMuted);
+        } else if (tile.effect == TileEffect::Heal) {
+            line(27, "Healing Floor", 26, kText);
+            line(108, "Tower: +1 HP per second, up to max HP.", 15, kBoxAccent);
+            line(137, "Works during darkness and storms.", 15, kMuted);
+        } else if (tile.effect == TileEffect::Haste) {
+            line(27, "Haste Floor", 26, kText);
+            line(108, "Tower: 35% shorter shot interval.", 15, kPadAccent);
+            line(137, "Enemy: +40% movement speed.", 15, kMuted);
+        }
+        line(203, game.IsFlooded(cell) ? "Flooded" : "Exposed", 15, kPadAccent);
+    } else if (stage == DeploymentStage::InspectingPillar) {
         const auto* pillar = game.FindPillar(*deployment.InspectedCell());
         if (!pillar) {
             return;
@@ -413,6 +525,9 @@ void HudRenderer::DrawTerrainDetails(const Game& game, const Deployment& deploym
         Text({button.x + 10.0F * s, button.y + 5.0F * s}, "Remove Rock  [X]", 17.0F * s, kText);
     } else {
         line(27, "Float Pad", 26, kText);
+        if (stage == DeploymentStage::InspectingPad) {
+            line(55, "Afloat", 14, kPadAccent);
+        }
         line(77, "Supports either tower type above water.", 16, kText);
         line(110, "Place only on flooded ground or a pit.", 15, kMuted);
         line(151, "Ebb: towers survive on buildable ground.", 15, kPadAccent);

@@ -37,6 +37,7 @@ private:
                         glm::vec2 cursor);
     void DrawTerrainDetails(const Game& game, const Deployment& deployment, const HudLayout& layout,
                             glm::vec2 cursor);
+    void DrawEnemyDetails(const Game& game, const Game::Enemy& enemy, const HudLayout& layout);
 
     Shader m_shader;
     GLuint m_font = 0;

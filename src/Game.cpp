@@ -26,7 +26,9 @@ Game::Game(int initialCost)
     : m_grid(CreateLevelMap()), m_environment(m_grid, kEntryCell),
       m_pillars{{kPillarCell}},
       m_routes(m_grid, kGoalCell, m_boxes),
-      m_initialCost(std::clamp(initialCost, 0, kMaxCost)), m_cost(m_initialCost) {}
+      m_initialCost(std::clamp(initialCost, 0, kMaxCost)), m_cost(m_initialCost) {
+    ResetResonance();
+}
 
 const Game::Tower* Game::FindTower(TileCoord cell) const {
     const auto found = std::find_if(m_towers.begin(), m_towers.end(),
@@ -61,18 +63,13 @@ Game::Placement Game::CheckPlacement(TileCoord cell, TowerPreset preset) const {
     if (HasPad(cell)) {
         return CardAvailability(preset);
     }
-    if (tile.kind != TileKind::Build) {
+    const bool road = tile.kind == TileKind::Path;
+    if (tile.kind != TileKind::Build && !road) {
         return Placement::Blocked;
     }
     const bool raised = tile.height > 0.0F;
-    if (raised != (preset == TowerPreset::Fan)) {
+    if (preset == TowerPreset::Fan ? (road || !raised) : raised) {
         return Placement::WrongHeight;
-    }
-    if (EnemyOverlaps(cell, 0.35F)) {
-        return Placement::EnemyOccupied;
-    }
-    if (!RoutesAreSafe(m_routes, cell)) {
-        return Placement::RouteBlocked;
     }
     return m_environment.IsDark(cell) ? Placement::Dark : CardAvailability(preset);
 }
@@ -81,12 +78,20 @@ Game::Placement Game::PlaceTower(const TowerPlacement& placement) {
     const Placement result = CheckPlacement(placement.cell, placement.preset);
     if (result == Placement::Allowed) {
         m_towers.push_back({placement});
-        m_towers.back().onPad = HasPad(placement.cell);
+        auto& tower = m_towers.back();
+        tower.onPad = HasPad(placement.cell);
         m_cost -= StatsOf(placement.preset).cost;
         if (m_environment.State() == EnvironmentState::Freeze) {
-            m_towers.back().effects.frozenRemaining = kDeploymentFreezeSeconds;
+            tower.effects.frozenRemaining = kDeploymentFreezeSeconds;
         }
         m_environment.AddTowerLight(placement);
+        if (m_phase == Phase::Wave) {
+            for (auto& enemy : m_enemies) {
+                if (m_grid.WorldToCell(enemy.position) == placement.cell) {
+                    TryAssignBlock(enemy, tower);
+                }
+            }
+        }
     }
     return result;
 }
@@ -115,7 +120,9 @@ bool Game::RemoveTowerAt(TileCoord cell) {
     if (tower == m_towers.end()) {
         return false;
     }
+    ReleaseBlocks(cell);
     m_towers.erase(tower);
+    RestartResonance(cell);
     m_projectiles.erase(std::remove_if(m_projectiles.begin(), m_projectiles.end(),
         [cell](const Projectile& shot) { return shot.source.cell == cell; }), m_projectiles.end());
     m_environment.ResetLights();
@@ -144,7 +151,7 @@ Game::Placement Game::EvaluateBoxPlacement(TileCoord cell, std::optional<RouteFi
     if (!m_grid.Contains(cell)) {
         return Placement::OutsideMap;
     }
-    if (FindTower(cell) || HasBox(cell) || HasRock(cell)) {
+    if (FindTower(cell) || HasBox(cell) || HasRock(cell) || HasPad(cell)) {
         return Placement::Occupied;
     }
     const auto& tile = m_grid.At(cell);
@@ -207,6 +214,7 @@ void Game::StartWave() {
 void Game::ForceEnvironment(EnvironmentState state, TideDirection tide) {
     m_environment.Force(state, tide);
     ResolvePads();
+    RefreshBlocks();
     if (state != EnvironmentState::OriginiumStorm) {
         for (Tower& tower : m_towers) {
             tower.effects.stormTickProgress = 0.0;
@@ -217,6 +225,7 @@ void Game::ForceEnvironment(EnvironmentState state, TideDirection tide) {
 void Game::ResumeEnvironmentSchedule() {
     m_environment.ResumeAutomatic();
     ResolvePads();
+    RefreshBlocks();
     for (Tower& tower : m_towers) {
         tower.effects.stormTickProgress = 0.0;
     }
@@ -243,9 +252,19 @@ void Game::Update(float deltaSeconds) {
 
 void Game::Advance(float deltaSeconds) {
     m_terrainNoticeTime = std::max(0.0F, m_terrainNoticeTime - deltaSeconds);
+    const auto decayFlash = [deltaSeconds](auto& entities) {
+        for (auto& entity : entities) {
+            entity.hitFlashRemaining = std::max(0.0F, entity.hitFlashRemaining - deltaSeconds);
+        }
+    };
+    decayFlash(m_enemies);
+    decayFlash(m_towers);
+    decayFlash(m_pillars);
     m_environment.Update(deltaSeconds, m_phase == Phase::Wave);
     ResolvePads();
+    UpdateResonance(deltaSeconds);
     UpdateTowerEffects(deltaSeconds);
+    RefreshBlocks();
     UpdateEconomy(deltaSeconds);
     for (auto& falling : m_fallingEnemies) {
         falling.elapsed += deltaSeconds;
@@ -345,7 +364,11 @@ void Game::MoveEnemies(float deltaSeconds) {
             }
             const glm::vec3 direction = offset / distance;
             // Sample just ahead so crossing a boundary changes effects in either direction.
-            const auto cell = m_grid.WorldToCell(enemy.position + direction * epsilon).value_or(target);
+            const auto cell = enemy.blockedBy.value_or(
+                m_grid.WorldToCell(enemy.position + direction * epsilon).value_or(target));
+            if (AdvanceBlocking(enemy, cell, remaining)) {
+                break;
+            }
             const auto effect = m_grid.At(cell).effect;
             float speed = kEnemySpeed;
             if (m_environment.State() == EnvironmentState::Freeze) {
@@ -400,8 +423,9 @@ void Game::MoveProjectiles(float deltaSeconds) {
             const auto id = shot->targetId;
             enemy = std::find_if(m_enemies.begin(), m_enemies.end(),
                 [id](const Enemy& target) { return target.id == id; });
-            if (enemy != m_enemies.end() && enemy->health > 0 && CoversEnemy(shot->source, *enemy)) {
-                aim = enemy->position + glm::vec3{0.0F, kEnemyCenterHeight, 0.0F};
+            if (enemy != m_enemies.end() && enemy->health > 0 &&
+                (enemy->blockedBy == shot->source.cell || CoversEnemy(shot->source, *enemy))) {
+                aim = EnemyDisplayPosition(*enemy) + glm::vec3{0.0F, kEnemyCenterHeight, 0.0F};
             }
         }
         if (!aim) {
@@ -416,6 +440,7 @@ void Game::MoveProjectiles(float deltaSeconds) {
                 HitPillar(*shot->pillar, *shot);
             } else {
                 enemy->health = std::max(0, enemy->health - shot->damage);
+                enemy->hitFlashRemaining = kHitFlashSeconds;
             }
             shot = m_projectiles.erase(shot);
         } else {
@@ -460,7 +485,8 @@ void Game::FireTowers(float deltaSeconds) {
         const Enemy* target = nullptr;
         float closest = std::numeric_limits<float>::infinity();
         for (const Enemy& enemy : m_enemies) {
-            if (enemy.forced || !CoversEnemy(tower.placement, enemy)) {
+            if (enemy.forced || (enemy.blockedBy != tower.placement.cell &&
+                                 !CoversEnemy(tower.placement, enemy))) {
                 continue;
             }
             const glm::vec2 offset{enemy.position.x - center.x, enemy.position.z - center.z};
@@ -505,5 +531,6 @@ void Game::Reset() {
     m_terrainNotice = nullptr;
     m_terrainNoticeTime = 0.0F;
     m_environment.Reset();
+    ResetResonance();
     m_routes = RouteField(m_grid, kGoalCell, m_boxes);
 }

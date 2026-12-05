@@ -25,6 +25,7 @@ endfunction()
 
 # 与 OpenGL 无关的纯数学/数据模块，测试目标也复用它们。
 set(TD_CORE_SOURCES
+    src/Blocking.cpp
     src/Camera.cpp
     src/Deployment.cpp
     src/Displacement.cpp
@@ -34,6 +35,7 @@ set(TD_CORE_SOURCES
     src/LevelMap.cpp
     src/MapGrid.cpp
     src/Picking.cpp
+    src/Resonance.cpp
     src/RouteField.cpp
     src/Terrain.cpp
 )
@@ -45,6 +47,7 @@ add_executable(tower_defense
     src/HudRenderer.cpp
     src/Primitives.cpp
     src/SceneRenderer.cpp
+    src/SelectionCorners.cpp
     src/Shader.cpp
     src/WeatherParticles.cpp
 )
@@ -115,3 +118,9 @@ target_include_directories(displacement_test PRIVATE src)
 target_link_libraries(displacement_test PRIVATE glm::glm)
 td_set_warnings(displacement_test)
 add_test(NAME displacement_test COMMAND displacement_test)
+
+add_executable(blocking_test tests/blocking_test.cpp ${TD_CORE_SOURCES})
+target_include_directories(blocking_test PRIVATE src)
+target_link_libraries(blocking_test PRIVATE glm::glm)
+td_set_warnings(blocking_test)
+add_test(NAME blocking_test COMMAND blocking_test)

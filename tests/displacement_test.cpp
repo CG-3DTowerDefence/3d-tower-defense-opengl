@@ -90,11 +90,15 @@ void TestRecoveryAndBlockers() {
     constexpr TileCoord ground{1, 4};
     Expect(WaitFor(game, 1, {1, 5}), "first enemy reaches the side lane");
     Expect(game.TryDisplaceEnemy(1, {0, -1}) == Result::Moved, "open same-height terrain accepts displacement");
-    Expect(game.CheckPlacement(ground, TowerPreset::Line) == Game::Placement::EnemyOccupied,
-           "a pending displacement reserves the target against placement");
+    Expect(game.PlaceTower({ground, TowerPreset::Line, Facing::North}) == Game::Placement::Allowed,
+           "a pending displacement does not reserve the target against tower placement");
     game.Update(0.19F);
     Expect(Find(game, 1) && game.Grid().WorldToCell(Find(game, 1)->position) == ground,
            "enemy enters the off-road haste tile");
+    game.Update(0.08F);
+    Expect(Find(game, 1) && !Find(game, 1)->forced && Find(game, 1)->blockedBy == ground,
+           "the tower blocks the enemy after its existing shove finishes");
+    Expect(game.RetreatTower(ground), "off-road tower can be retreated");
     Expect(WaitFor(game, 1, {2, 5}), "off-road enemy rejoins the route and keeps moving");
 
     Game boxes;

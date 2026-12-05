@@ -8,6 +8,9 @@ uniform vec4 uTint;
 uniform int uLit;
 uniform int uDarkness;
 uniform float uEmission;
+uniform float uHitFlash;
+uniform float uLighten;
+uniform vec4 uResonance; // Opacity, suppression, animation time and spread progress.
 uniform int uFrostSurface;
 uniform int uStormAtmosphere;
 uniform vec3 uEye;
@@ -17,6 +20,22 @@ layout(binding = 0) uniform sampler2D uTerrain;
 out vec4 FragColor;
 
 void main() {
+    if (uResonance.x > 0.0) {
+        vec2 grid = (vWorldPosition.xz - uGrid.xy) * uGrid.z;
+        vec2 edge = abs(fract(grid) - 0.5);
+        float time = uResonance.z;
+        float waves = sin(dot(grid, vec2(21.0, -17.0)) + sin(grid.y * 21.0 + time) * 2.4);
+        float threads = smoothstep(0.45, 0.96, waves * cos(dot(grid, vec2(15.0, 20.0)) - 0.7 * time));
+        float rim = smoothstep(0.30, 0.46, max(edge.x, edge.y));
+        float pulse = (0.68 + 0.18 * sin(time * 3.0 + dot(grid, vec2(3.0, 4.0)))) *
+                      (0.65 + 0.35 * uResonance.w);
+        float glow = mix(pulse, 0.13, uResonance.y);
+        vec3 color = mix(vec3(0.10, 0.053, 0.24), vec3(0.26, 0.33, 0.71), threads * glow);
+        color += vec3(0.18, 0.41, 0.77) * rim * glow;
+        float opacity = smoothstep(0.0, 1.0, uResonance.x);
+        FragColor = vec4(color, opacity * (0.76 + 0.17 * rim));
+        return;
+    }
     vec3 lightDirection = normalize(vec3(-0.5, 1.0, 0.7));
     vec3 normal = normalize(vNormal);
     float diffuse = max(dot(normal, lightDirection), 0.0);
@@ -43,5 +62,8 @@ void main() {
         vec3 lamp = vec3(1.04, 1.03, 0.87);
         color *= mix(night, lamp, vision);
     }
-    FragColor = vec4(mix(color, uTint.rgb, uEmission), uTint.a);
+    color = mix(color, uTint.rgb, uEmission);
+    color = mix(color, vec3(0.22, 0.93, 1.0), uLighten * (0.64 + 0.19 * diffuse));
+    color = mix(color, vec3(1.0, 0.99, 0.94), uHitFlash);
+    FragColor = vec4(color, uTint.a);
 }

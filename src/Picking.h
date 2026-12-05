@@ -25,3 +25,10 @@ std::optional<glm::vec3> IntersectGroundPlane(const Ray& ray,
 // Returns the nearest visible tile, including the sides of raised tiles.
 std::optional<TileCoord> PickTile(const Ray& ray, const MapGrid& grid);
 std::optional<TileCoord> PickStructure(const Ray& ray, const Game& game);
+
+struct InspectionHit {
+    std::optional<TileCoord> cell;
+    std::optional<std::uint32_t> enemy;
+};
+
+InspectionHit PickInspection(const Ray& ray, const Game& game);
