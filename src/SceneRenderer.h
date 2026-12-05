@@ -51,7 +51,7 @@ private:
     void DrawHealthBars(const Game& game, const glm::mat4& view, const BeatFrame& beat) const;
     void DrawStatusBar(const glm::mat3& cameraAxes, glm::vec3 anchor, float fraction,
                        const glm::vec4& color) const;
-    void DrawEnemyModel(const Game& game, const Game::Enemy& enemy);
+    void DrawEnemyModel(const Game& game, const Game::Enemy& enemy, const BeatFrame& beat);
 
     Shader m_shader;
     Shader m_skinnedShader;
