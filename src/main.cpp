@@ -1,6 +1,7 @@
 #include "Camera.h"
 #include "Deployment.h"
 #include "Game.h"
+#include "PartyMode.h"
 #include "Picking.h"
 #include "SceneRenderer.h"
 
@@ -43,6 +44,7 @@ struct Input {
     bool speedDown = false;
     bool lighteningDown = false;
     bool retreatDown = false;
+    bool partyDown = false;
     std::array<bool, 7> environmentDown{};
 };
 
@@ -207,7 +209,7 @@ const char* EnvironmentMessage(const Environment& environment) {
 }
 
 void UpdateTitle(GLFWwindow* window, const Game& game, const Deployment& deployment, const char* notice,
-                 bool showFields, std::string& previous) {
+                 bool showFields, const char* partyStatus, std::string& previous) {
     std::string title = "3D Tower Defense | ";
     title += PhaseMessage(game.GetPhase());
     title += game.GetEnvironment().IsAutomatic() ? " | AUTO " : " | MANUAL ";
@@ -244,6 +246,10 @@ void UpdateTitle(GLFWwindow* window, const Game& game, const Deployment& deploym
         title += " | ";
         title += terrain;
     }
+    if (partyStatus) {
+        title += " | ";
+        title += partyStatus;
+    }
     if (title != previous) {
         glfwSetWindowTitle(window, title.c_str());
         previous = title;
@@ -260,6 +266,7 @@ void Run(GLFWwindow* window) {
     camera.SetBounds(boundsMin, grid.Max() + glm::vec3{0.0F, 0.8F, 0.0F});
 
     const auto shaderDir = std::filesystem::u8path(TD_SHADER_DIR);
+    PartyMode party(shaderDir.parent_path() / "audio");
     SceneRenderer renderer(shaderDir, grid);
     glEnable(GL_DEPTH_TEST);
     glClearColor(0.065F, 0.09F, 0.13F, 1.0F);
@@ -291,7 +298,7 @@ void Run(GLFWwindow* window) {
 
     std::cout << "WASD move | Q/E or wheel zoom | RMB/MMB drag rotate | F overview\n"
                  "LMB card, tile, then direction | RMB click backs up | Esc cancels or exits\n"
-                 "Space start/pause/resume | Enter start | T speed | R restart | L lighten weight 2\n"
+                 "Space start/pause/resume | Enter start | T speed | R restart | L lighten weight 2 | F8 party mode\n"
                  "Click a placed tower or box to inspect it | X/Delete retreat\n"
                  "0 automatic | 1 normal | 2 rise | 3 ebb | 4 darkness | 5 freeze | 6 storm | V routes/wind\n";
     std::string title;
@@ -320,10 +327,12 @@ void Run(GLFWwindow* window) {
         }
 
         const double now = glfwGetTime();
-        const float deltaSeconds = std::min(static_cast<float>(now - previousTime), 0.05F);
+        const double realDeltaSeconds = now - previousTime;
+        const float deltaSeconds = std::min(static_cast<float>(realDeltaSeconds), 0.05F);
         previousTime = now;
         glfwGetFramebufferSize(window, &framebufferWidth, &framebufferHeight);
         if (framebufferWidth <= 0 || framebufferHeight <= 0) {
+            party.Update(realDeltaSeconds, game.IsPaused());
             input.scroll = 0.0;
             input.orbitDelta = glm::vec2{0.0F};
             input.leftClick.reset();
@@ -343,6 +352,7 @@ void Run(GLFWwindow* window) {
         noticeTime -= deltaSeconds;
         if (JustPressed(KeyDown(window, GLFW_KEY_R), input.resetDown)) {
             game.Reset();
+            party.Reset();
             showFields = false;
             deployment.Cancel();
             input.leftClick.reset();
@@ -357,6 +367,10 @@ void Run(GLFWwindow* window) {
         } else if (spacePressed && game.GetPhase() == Game::Phase::Wave) {
             game.TogglePause();
         }
+        if (JustPressed(KeyDown(window, GLFW_KEY_F8), input.partyDown)) {
+            party.Toggle(game.IsPaused());
+        }
+        party.Update(realDeltaSeconds, game.IsPaused());
         UpdateEnvironmentKeys(window, input, game);
         if (JustPressed(KeyDown(window, GLFW_KEY_V) || KeyDown(window, GLFW_KEY_TAB), input.fieldOverlayDown)) {
             showFields = !showFields;
@@ -511,12 +525,14 @@ void Run(GLFWwindow* window) {
         }
         cameraSelection = selected;
 
-        UpdateTitle(window, game, deployment, noticeTime > 0.0F ? notice : nullptr, showFields, title);
+        UpdateTitle(window, game, deployment, noticeTime > 0.0F ? notice : nullptr, showFields,
+                    party.Frame().Status(), title);
         renderer.Draw(game, camera, deployment, hovered, hud, input.cursor, windowWidth, windowHeight,
-                      framebufferHeight, showFields);
+                      framebufferHeight, showFields, party.Frame());
         glfwSwapBuffers(window);
     }
 
+    party.Reset();
     // Complete submitted frames before deleting the renderer's GL objects.
     glFinish();
     glUseProgram(0);

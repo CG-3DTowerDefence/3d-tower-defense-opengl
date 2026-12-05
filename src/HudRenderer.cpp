@@ -173,10 +173,20 @@ float HudRenderer::TextWidth(std::string_view text, float size) const {
 }
 
 void HudRenderer::Draw(const Game& game, const Deployment& deployment, const HudLayout& layout,
-                       glm::vec2 cursor, int width, int height) {
+                       glm::vec2 cursor, int width, int height, const char* partyStatus) {
     m_vertices.clear();
     DrawCards(game, deployment, layout, cursor);
     DrawDetails(game, deployment, layout, cursor);
+    if (partyStatus) {
+        const float s = layout.scale;
+        const float fontSize = 15.0F * s;
+        const float badgeWidth = TextWidth(partyStatus, fontSize) + 24.0F * s;
+        const HudRect badge{static_cast<float>(width) - badgeWidth - 18.0F * s, 24.0F * s,
+                            badgeWidth, 33.0F * s};
+        Quad(badge, kPanel);
+        Quad({badge.x, badge.y, badge.width, 2.0F * s}, kGold);
+        Text({badge.x + 12.0F * s, badge.y + 7.0F * s}, partyStatus, fontSize, kText);
+    }
     glNamedBufferData(m_buffer, m_vertices.size() * sizeof(Vertex), m_vertices.data(), GL_STREAM_DRAW);
     m_shader.Use();
     m_shader.SetMat4("uProjection", glm::ortho(0.0F, static_cast<float>(width),

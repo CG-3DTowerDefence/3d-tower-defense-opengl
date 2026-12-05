@@ -31,6 +31,16 @@ glm::mat4 TowerTransform(glm::vec3 base, Facing facing) {
     return glm::rotate(glm::translate(glm::mat4{1.0F}, base), yaw, {0.0F, 1.0F, 0.0F});
 }
 
+glm::mat4 PlacedTowerFrame(const Game& game, const TowerPlacement& tower, const BeatFrame& beat) {
+    const float offset = static_cast<float>((tower.cell.x * 3 + tower.cell.z * 5) % 7) * 0.014F;
+    return TowerTransform(game.TowerBase(tower.cell), tower.facing) * BeatDeformation(beat, offset);
+}
+
+glm::mat4 EnemyFrame(const Game& game, const Game::Enemy& enemy, const BeatFrame& beat) {
+    const float offset = 0.5F + static_cast<float>(enemy.id % 7) * 0.019F;
+    return glm::translate(glm::mat4{1.0F}, game.EnemyDisplayPosition(enemy)) * BeatDeformation(beat, offset);
+}
+
 glm::mat4 RockTransform(glm::vec3 base) {
     return glm::rotate(glm::translate(glm::mat4{1.0F}, base + glm::vec3{0.0F, kRockSize.y * 0.5F, 0.0F}),
                        0.32F, {0.0F, 1.0F, 0.0F});
@@ -115,10 +125,9 @@ void SceneRenderer::DrawCrate(glm::vec3 base, float alpha) const {
     }
 }
 
-void SceneRenderer::DrawTower(glm::vec3 center, const TowerPlacement& tower, float alpha,
+void SceneRenderer::DrawTower(const glm::mat4& model, TowerPreset preset, float alpha,
                               float brightness) const {
-    const glm::vec3 tint = PresetColor(tower.preset) * brightness;
-    const auto model = TowerTransform(center, tower.facing);
+    const glm::vec3 tint = PresetColor(preset) * brightness;
     const std::array colors{tint * 0.64F, tint, glm::mix(tint, glm::vec3{brightness}, 0.56F), tint};
     for (std::size_t i = 0; i < kTowerParts.size(); ++i) {
         const auto& part = kTowerParts[i];
@@ -128,7 +137,8 @@ void SceneRenderer::DrawTower(glm::vec3 center, const TowerPlacement& tower, flo
 
 void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deployment& deployment,
                          std::optional<TileCoord> hoveredCell, const HudLayout& hud, glm::vec2 cursor,
-                         int windowWidth, int windowHeight, int framebufferHeight, bool showFields) {
+                         int windowWidth, int windowHeight, int framebufferHeight, bool showFields,
+                         const BeatFrame& beat) {
     const Environment& environment = game.GetEnvironment();
     const bool dark = environment.State() == EnvironmentState::Darkness;
     const bool frost = environment.State() == EnvironmentState::Freeze;
@@ -172,8 +182,7 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
         const bool flooded = !tower.onPad && game.IsFlooded(tower.placement.cell);
         m_shader.SetFloat("uHitFlash", HitFlash(tower.hitFlashRemaining));
         const float brightness = flooded ? 0.42F : ((tower.IsFrozen() || tower.IsStunned()) ? 0.68F : 1.0F);
-        DrawTower(game.TowerBase(tower.placement.cell), tower.placement, 1.0F,
-                  brightness);
+        DrawTower(PlacedTowerFrame(game, tower.placement, beat), tower.placement.preset, 1.0F, brightness);
     }
     m_shader.SetFloat("uHitFlash", 0.0F);
     for (const auto cell : game.Boxes()) {
@@ -188,11 +197,11 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
         m_shader.SetFloat("uLighten", lift > 0.0F ? 1.0F : 0.0F);
         m_shader.SetFloat("uLightenLift", lift);
         const bool originium = game.EnemyAttack(enemy) > 1;
-        DrawBox(game.EnemyDisplayPosition(enemy) + glm::vec3{0.0F, Game::kEnemyCenterHeight, 0.0F},
-                kEnemySize,
-                empowered ? glm::vec4{0.86F, 0.35F, 1.0F, 1.0F}
-                          : (originium ? glm::vec4{0.99F, 0.57F, 0.38F, 1.0F}
-                                       : glm::vec4{0.91F, 0.27F, 0.22F, 1.0F}));
+        const auto model = glm::scale(glm::translate(EnemyFrame(game, enemy, beat),
+                                            {0.0F, Game::kEnemyCenterHeight, 0.0F}), kEnemySize);
+        DrawMesh(m_cube, model, empowered ? glm::vec4{0.86F, 0.35F, 1.0F, 1.0F}
+                                          : (originium ? glm::vec4{0.99F, 0.57F, 0.38F, 1.0F}
+                                                       : glm::vec4{0.91F, 0.27F, 0.22F, 1.0F}));
     }
     m_shader.SetFloat("uHitFlash", 0.0F);
     m_shader.SetFloat("uLighten", 0.0F);
@@ -241,12 +250,13 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
         }
         DrawRoutes(game);
     }
-    DrawIceShells(game);
+    DrawIceShells(game, beat);
     m_particles.Draw(environment, game.Grid(), viewProjection, framebufferHeight);
     m_shader.Use();
     for (const Game::Tower& tower : game.Towers()) {
         if (tower.IsStunned()) {
-            const auto center = game.TowerBase(tower.placement.cell) + glm::vec3{0.0F, 1.43F, 0.0F};
+            const auto center = glm::vec3(PlacedTowerFrame(game, tower.placement, beat) *
+                                         glm::vec4{0.0F, 1.43F, 0.0F, 1.0F});
             for (int i = 0; i < 3; ++i) {
                 const float angle = environment.AnimationTime() * 4.5F + i * 2.094395F;
                 const glm::vec3 orbit{std::cos(angle) * 0.26F, 0.04F * std::sin(angle * 2.0F),
@@ -255,12 +265,12 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
             }
         }
         if (!tower.onPad && game.IsFlooded(tower.placement.cell)) {
-            const auto marker = game.Grid().CellCenter(tower.placement.cell) +
-                                glm::vec3{0.0F, 0.84F, 0.0F};
+            const auto marker = glm::vec3(PlacedTowerFrame(game, tower.placement, beat) *
+                                         glm::vec4{0.0F, 0.84F, 0.0F, 1.0F});
             DrawBox(marker, {0.34F, 0.08F, 0.11F}, {0.99F, 0.75F, 0.27F, 1.0F});
         }
     }
-    DrawHealthBars(game, view);
+    DrawHealthBars(game, view, beat);
 
     if (deployment.Stage() == DeploymentStage::BoxHover || deployment.Stage() == DeploymentStage::PadHover) {
         DrawObjectPreview(game, deployment, hoveredCell);
@@ -269,8 +279,8 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     } else if (deployment.Preset()) {
         DrawDeployment(game, deployment, hoveredCell);
     }
-    DrawSelection(game, deployment, viewProjection);
-    m_hud.Draw(game, deployment, hud, cursor, windowWidth, windowHeight);
+    DrawSelection(game, deployment, viewProjection, beat);
+    m_hud.Draw(game, deployment, hud, cursor, windowWidth, windowHeight, beat.Status());
 }
 
 void SceneRenderer::DrawResonance(const Game& game) const {
@@ -392,15 +402,14 @@ void SceneRenderer::DrawObjectPreview(const Game& game, const Deployment& deploy
     glDisable(GL_BLEND);
 }
 
-void SceneRenderer::DrawIceShells(const Game& game) const {
+void SceneRenderer::DrawIceShells(const Game& game, const BeatFrame& beat) const {
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glEnable(GL_CULL_FACE);
     glDepthMask(GL_FALSE);
     for (const Game::Tower& tower : game.Towers()) {
         if (tower.IsFrozen()) {
-        const auto center = game.TowerBase(tower.placement.cell);
-            DrawMesh(m_iceShell, glm::translate(glm::mat4{1.0F}, center),
+            DrawMesh(m_iceShell, PlacedTowerFrame(game, tower.placement, beat),
                      {0.53F, 0.89F, 1.0F, 0.55F});
         }
     }
@@ -496,7 +505,7 @@ void SceneRenderer::DrawDeployment(const Game& game, const Deployment& deploymen
         }
         m_shader.SetInt("uLit", 1);
         glEnable(GL_CULL_FACE);
-        DrawTower(tileTop, preview, 0.50F);
+        DrawTower(TowerTransform(tileTop, preview.facing), preview.preset, 0.50F);
         glDisable(GL_CULL_FACE);
         m_shader.SetInt("uLit", 0);
     }
@@ -534,7 +543,7 @@ void SceneRenderer::DrawInspection(const Game& game, TileCoord selected) const {
 }
 
 void SceneRenderer::DrawSelection(const Game& game, const Deployment& deployment,
-                                  const glm::mat4& viewProjection) const {
+                                  const glm::mat4& viewProjection, const BeatFrame& beat) const {
     const auto draw = [&](const glm::mat4& frame, glm::vec3 center, glm::vec3 size, bool flat = false) {
         if (!flat) {
             size += glm::vec3{0.09F};
@@ -544,8 +553,9 @@ void SceneRenderer::DrawSelection(const Game& game, const Deployment& deployment
     constexpr glm::mat4 identity{1.0F};
     if (const auto id = deployment.InspectedEnemy()) {
         if (const auto* enemy = game.FindEnemy(*id)) {
-            const float y = Game::kEnemyCenterHeight + LightenLift(game, *enemy);
-            draw(identity, game.EnemyDisplayPosition(*enemy) + glm::vec3{0.0F, y, 0.0F}, kEnemySize);
+            auto frame = EnemyFrame(game, *enemy, beat);
+            frame[3].y += LightenLift(game, *enemy);
+            draw(frame, {0.0F, Game::kEnemyCenterHeight, 0.0F}, kEnemySize);
         }
         return;
     }
@@ -562,7 +572,7 @@ void SceneRenderer::DrawSelection(const Game& game, const Deployment& deployment
                     low = glm::min(low, part.center - part.size * 0.5F);
                     high = glm::max(high, part.center + part.size * 0.5F);
                 }
-                draw(TowerTransform(game.TowerBase(*cell), tower->placement.facing),
+                draw(PlacedTowerFrame(game, tower->placement, beat),
                      (low + high) * 0.5F, high - low);
             }
             break;
@@ -598,7 +608,7 @@ void SceneRenderer::DrawSelection(const Game& game, const Deployment& deployment
     }
 }
 
-void SceneRenderer::DrawHealthBars(const Game& game, const glm::mat4& view) const {
+void SceneRenderer::DrawHealthBars(const Game& game, const glm::mat4& view, const BeatFrame& beat) const {
     const glm::mat3 cameraAxes = glm::transpose(glm::mat3{view});
     for (const auto& pillar : game.Pillars()) {
         if (!pillar.collapsed && !pillar.fallStep) {
@@ -612,7 +622,8 @@ void SceneRenderer::DrawHealthBars(const Game& game, const glm::mat4& view) cons
         }
     }
     for (const Game::Enemy& enemy : game.Enemies()) {
-        const auto anchor = game.EnemyDisplayPosition(enemy) + glm::vec3{0.0F, 0.83F + LightenLift(game, enemy), 0.0F};
+        auto anchor = glm::vec3(EnemyFrame(game, enemy, beat) * glm::vec4{0.0F, 0.83F, 0.0F, 1.0F});
+        anchor.y += LightenLift(game, enemy);
         DrawStatusBar(cameraAxes, anchor, static_cast<float>(enemy.health) / Game::kEnemyHealth,
                       game.IsEmpowered(enemy) ? glm::vec4{0.89F, 0.53F, 1.0F, 1.0F}
                                               : glm::vec4{0.33F, 0.91F, 0.45F, 1.0F});
@@ -637,7 +648,8 @@ void SceneRenderer::DrawHealthBars(const Game& game, const glm::mat4& view) cons
     }
     const bool storm = game.GetEnvironment().State() == EnvironmentState::OriginiumStorm;
     for (const Game::Tower& tower : game.Towers()) {
-        auto anchor = game.TowerBase(tower.placement.cell) + glm::vec3{0.0F, 1.16F, 0.0F};
+        auto anchor = glm::vec3(PlacedTowerFrame(game, tower.placement, beat) *
+                                glm::vec4{0.0F, 1.16F, 0.0F, 1.0F});
         if (tower.IsFrozen()) {
             DrawStatusBar(cameraAxes, anchor,
                           tower.effects.frozenRemaining / Game::kDeploymentFreezeSeconds,

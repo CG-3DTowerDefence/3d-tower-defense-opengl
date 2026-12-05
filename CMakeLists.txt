@@ -45,6 +45,7 @@ add_executable(tower_defense
     ${TD_CORE_SOURCES}
     src/Mesh.cpp
     src/HudRenderer.cpp
+    src/PartyMode.cpp
     src/Primitives.cpp
     src/SceneRenderer.cpp
     src/SelectionCorners.cpp
@@ -63,6 +64,7 @@ target_link_libraries(tower_defense PRIVATE
     glm::glm
     OpenGL::GL
     gdi32
+    winmm
 )
 td_set_warnings(tower_defense)
 

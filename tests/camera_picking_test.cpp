@@ -1,3 +1,4 @@
+#include "BeatAnimation.h"
 #include "Camera.h"
 #include "MapGrid.h"
 #include "Picking.h"
@@ -159,6 +160,25 @@ int main() {
            "raised tile side occludes the ground behind it");
     Expect(!PickTile({{0.5F, 2.0F, 0.0F}, {0.0F, -1.0F, 0.0F}}, raisedGrid),
            "ray through a gap selects no tile");
+
+    BeatFrame beat;
+    beat.strength = 1.0F;
+    beat.offsetSeconds = 0.25;
+    beat.songSeconds = beat.offsetSeconds;
+    const auto compressed = BeatDeformation(beat, 0.0F);
+    const auto stretched = BeatDeformation(beat, 0.5F);
+    const auto swaying = BeatDeformation(beat, 0.25F);
+    Expect(compressed[1][1] < 0.85F && stretched[1][1] > 1.1F && swaying[1][0] > 0.05F,
+           "beat timing, phase offset and lean apply to the local pose");
+    for (const auto& pose : {compressed, stretched, swaying}) {
+        Expect(std::abs(glm::determinant(pose) - 1.0F) < 0.0001F,
+               "each beat pose preserves volume");
+        Expect((pose * glm::vec4{0.35F, 0.0F, -0.35F, 1.0F}).y == 0.0F &&
+               pose * glm::vec4{0.0F, 0.0F, 0.0F, 1.0F} == glm::vec4{0.0F, 0.0F, 0.0F, 1.0F},
+               "the base center and edge stay at the surface");
+    }
+    beat.strength = 0.0F;
+    Expect(BeatDeformation(beat, 0.37F) == glm::mat4{1.0F}, "zero blend restores the exact original model");
 
     if (g_failures == 0) {
         std::cout << "camera_picking_test: OK\n";
