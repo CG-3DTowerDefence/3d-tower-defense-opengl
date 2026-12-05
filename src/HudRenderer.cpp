@@ -1,0 +1,454 @@
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+
+#include "HudRenderer.h"
+
+#include <glm/gtc/matrix_transform.hpp>
+
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+
+namespace {
+
+constexpr int kFirst = 32;
+constexpr int kColumns = 16;
+constexpr int kGlyphWidth = 40;
+constexpr int kGlyphHeight = 44;
+constexpr int kAtlasWidth = kColumns * kGlyphWidth;
+constexpr int kAtlasHeight = 6 * kGlyphHeight;
+constexpr float kFontPixels = 32.0F;
+
+constexpr glm::vec4 kPanel{0.037F, 0.064F, 0.102F, 0.94F};
+constexpr glm::vec4 kTrack{0.14F, 0.20F, 0.29F, 1.0F};
+constexpr glm::vec4 kText{0.92F, 0.95F, 1.0F, 1.0F};
+constexpr glm::vec4 kMuted{0.65F, 0.74F, 0.84F, 1.0F};
+constexpr glm::vec4 kGold{1.0F, 0.78F, 0.36F, 1.0F};
+constexpr glm::vec4 kIce{0.49F, 0.87F, 1.0F, 1.0F};
+constexpr glm::vec4 kDanger{1.0F, 0.59F, 0.45F, 1.0F};
+constexpr glm::vec4 kBoxAccent{0.47F, 0.94F, 0.75F, 1.0F};
+constexpr glm::vec4 kPadAccent{0.49F, 0.84F, 1.0F, 1.0F};
+
+glm::vec4 Accent(TowerPreset preset) {
+    switch (preset) {
+        case TowerPreset::Fan: return {1.0F, 0.69F, 0.36F, 1.0F};
+        case TowerPreset::Push: return {1.0F, 0.50F, 0.45F, 1.0F};
+        case TowerPreset::Pull: return {0.75F, 0.61F, 1.0F, 1.0F};
+        case TowerPreset::Line: return {0.38F, 0.77F, 1.0F, 1.0F};
+    }
+    return kText;
+}
+
+const char* FacingName(Facing facing) {
+    switch (facing) {
+        case Facing::North: return "North";
+        case Facing::East: return "East";
+        case Facing::South: return "South";
+        case Facing::West: return "West";
+    }
+    return "";
+}
+
+std::size_t GlyphIndex(unsigned char ch) {
+    return ch >= kFirst && ch < kFirst + 95 ? ch - kFirst : '?' - kFirst;
+}
+
+// Only glyph coverage is uploaded. The game owns the layout, colors, blending and hitboxes.
+std::vector<std::uint8_t> RasterizeFont(std::array<float, 95>& advances) {
+    std::vector<std::uint8_t> coverage(kAtlasWidth * kAtlasHeight);
+    const HDC dc = CreateCompatibleDC(nullptr);
+    if (!dc) {
+        throw std::runtime_error("Cannot create the HUD font rasterizer.");
+    }
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = kAtlasWidth;
+    info.bmiHeader.biHeight = -kAtlasHeight;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    void* buffer = nullptr;
+    const HBITMAP bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &buffer, nullptr, 0);
+    const HFONT font = CreateFontW(-static_cast<int>(kFontPixels), 0, 0, 0, FW_SEMIBOLD,
+        FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+    if (bitmap && font) {
+        const auto oldBitmap = SelectObject(dc, bitmap);
+        const auto oldFont = SelectObject(dc, font);
+        PatBlt(dc, 0, 0, kAtlasWidth, kAtlasHeight, BLACKNESS);
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, RGB(255, 255, 255));
+        for (int i = 0; i < static_cast<int>(advances.size()); ++i) {
+            const auto ch = static_cast<wchar_t>(kFirst + i);
+            SIZE size{};
+            GetTextExtentPoint32W(dc, &ch, 1, &size);
+            advances[i] = static_cast<float>(size.cx);
+            TextOutW(dc, i % kColumns * kGlyphWidth, i / kColumns * kGlyphHeight, &ch, 1);
+        }
+        GdiFlush();
+        const auto* pixels = static_cast<const std::uint32_t*>(buffer);
+        for (std::size_t i = 0; i < coverage.size(); ++i) {
+            coverage[i] = static_cast<std::uint8_t>(pixels[i] & 0xff);
+        }
+        SelectObject(dc, oldFont);
+        SelectObject(dc, oldBitmap);
+    }
+    if (font) {
+        DeleteObject(font);
+    }
+    if (bitmap) {
+        DeleteObject(bitmap);
+    }
+    DeleteDC(dc);
+    if (!bitmap || !font) {
+        throw std::runtime_error("Cannot create the HUD font atlas.");
+    }
+    return coverage;
+}
+
+} // namespace
+
+HudRenderer::HudRenderer(const std::filesystem::path& shaderDir)
+    : m_shader(shaderDir / "hud.vert", shaderDir / "hud.frag") {
+    const auto coverage = RasterizeFont(m_advances);
+    m_vertices.reserve(2048);
+    glCreateTextures(GL_TEXTURE_2D, 1, &m_font);
+    glTextureStorage2D(m_font, 1, GL_R8, kAtlasWidth, kAtlasHeight);
+    glTextureSubImage2D(m_font, 0, 0, 0, kAtlasWidth, kAtlasHeight, GL_RED, GL_UNSIGNED_BYTE,
+                        coverage.data());
+    glTextureParameteri(m_font, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTextureParameteri(m_font, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glCreateVertexArrays(1, &m_vao);
+    glCreateBuffers(1, &m_buffer);
+    glVertexArrayVertexBuffer(m_vao, 0, m_buffer, 0, sizeof(Vertex));
+    glVertexArrayAttribFormat(m_vao, 0, 2, GL_FLOAT, GL_FALSE, offsetof(Vertex, position));
+    glVertexArrayAttribFormat(m_vao, 1, 2, GL_FLOAT, GL_FALSE, offsetof(Vertex, uv));
+    glVertexArrayAttribFormat(m_vao, 2, 4, GL_FLOAT, GL_FALSE, offsetof(Vertex, color));
+    for (GLuint attribute = 0; attribute < 3; ++attribute) {
+        glEnableVertexArrayAttrib(m_vao, attribute);
+        glVertexArrayAttribBinding(m_vao, attribute, 0);
+    }
+}
+
+HudRenderer::~HudRenderer() {
+    glDeleteBuffers(1, &m_buffer);
+    glDeleteVertexArrays(1, &m_vao);
+    glDeleteTextures(1, &m_font);
+}
+
+void HudRenderer::Quad(HudRect rect, glm::vec4 color, glm::vec4 uv) {
+    const Vertex tl{{rect.x, rect.y}, {uv.x, uv.y}, color};
+    const Vertex tr{{rect.x + rect.width, rect.y}, {uv.z, uv.y}, color};
+    const Vertex br{{rect.x + rect.width, rect.y + rect.height}, {uv.z, uv.w}, color};
+    const Vertex bl{{rect.x, rect.y + rect.height}, {uv.x, uv.w}, color};
+    m_vertices.insert(m_vertices.end(), {tl, tr, br, tl, br, bl});
+}
+
+void HudRenderer::Text(glm::vec2 position, std::string_view text, float size, glm::vec4 color) {
+    const float ratio = size / kFontPixels;
+    for (const unsigned char ch : text) {
+        const std::size_t index = GlyphIndex(ch);
+        const float x = static_cast<float>(index % kColumns * kGlyphWidth);
+        const float y = static_cast<float>(index / kColumns * kGlyphHeight);
+        const float width = m_advances[index];
+        if (ch != ' ') {
+            Quad({position.x, position.y, width * ratio, kGlyphHeight * ratio}, color,
+                 {x / kAtlasWidth, y / kAtlasHeight,
+                  (x + width) / kAtlasWidth, (y + kGlyphHeight - 0.5F) / kAtlasHeight});
+        }
+        position.x += width * ratio;
+    }
+}
+
+float HudRenderer::TextWidth(std::string_view text, float size) const {
+    float width = 0.0F;
+    for (const unsigned char ch : text) {
+        width += m_advances[GlyphIndex(ch)];
+    }
+    return width * size / kFontPixels;
+}
+
+void HudRenderer::Draw(const Game& game, const Deployment& deployment, const HudLayout& layout,
+                       glm::vec2 cursor, int width, int height) {
+    m_vertices.clear();
+    DrawCards(game, deployment, layout, cursor);
+    DrawDetails(game, deployment, layout, cursor);
+    glNamedBufferData(m_buffer, m_vertices.size() * sizeof(Vertex), m_vertices.data(), GL_STREAM_DRAW);
+    m_shader.Use();
+    m_shader.SetMat4("uProjection", glm::ortho(0.0F, static_cast<float>(width),
+                                               static_cast<float>(height), 0.0F));
+    glBindTextureUnit(1, m_font);
+    glDisable(GL_DEPTH_TEST);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glBindVertexArray(m_vao);
+    glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(m_vertices.size()));
+    glBindVertexArray(0);
+    glDisable(GL_BLEND);
+    glEnable(GL_DEPTH_TEST);
+}
+
+void HudRenderer::DrawCards(const Game& game, const Deployment& deployment, const HudLayout& layout,
+                            glm::vec2 cursor) {
+    const float s = layout.scale;
+    const HudRect cost = layout.cost;
+    Quad(cost, kPanel);
+    Text({cost.x + 12.0F * s, cost.y + 5.0F * s}, "COST", 14.0F * s, kGold);
+    const std::string total = std::to_string(game.Cost()) + " / " + std::to_string(Game::kMaxCost);
+    Text({cost.x + cost.width - 12.0F * s - TextWidth(total, 15.0F * s), cost.y + 4.0F * s},
+         total, 15.0F * s, kText);
+    const HudRect track{cost.x + 12.0F * s, cost.y + 27.0F * s, cost.width - 24.0F * s, 4.0F * s};
+    Quad(track, kTrack);
+    Quad({track.x, track.y, track.width * game.Cost() / Game::kMaxCost, track.height}, kGold);
+    const char* time = game.Speed() == 1 ? "1x   [Space] Pause   [T] Speed"
+                                        : "2x   [Space] Pause   [T] Speed";
+    if (game.GetPhase() == Game::Phase::Build) {
+        time = "[Space / Enter] Start wave   [T] Speed";
+    } else if (game.IsPaused()) {
+        time = "PAUSED   [Space] Resume";
+    }
+    Text({cost.x + (cost.width - TextWidth(time, 12.0F * s)) * 0.5F, cost.y - 17.0F * s},
+         time, 12.0F * s, kText);
+
+    for (const auto preset : kTowerPresets) {
+        const HudRect card = layout.cards[PresetIndex(preset)];
+        const auto stats = StatsOf(preset);
+        const bool available = game.CardAvailability(preset) == Game::Placement::Allowed;
+        const bool selected = deployment.Preset() == preset;
+        const glm::vec4 tint = available ? Accent(preset) : glm::vec4{0.52F, 0.56F, 0.61F, 1.0F};
+        Quad(card, selected ? tint : kTrack);
+        const float edge = (selected ? 2.0F : 1.0F) * s;
+        Quad({card.x + edge, card.y + edge, card.width - 2.0F * edge, card.height - 2.0F * edge},
+             available && card.Contains(cursor) ? glm::vec4{0.12F, 0.19F, 0.27F, 0.97F} : kPanel);
+        Text({card.x + 8.0F * s, card.y + 4.0F * s}, stats.name, 14.0F * s, tint);
+        const std::string price = std::to_string(stats.cost);
+        Text({card.x + card.width - 8.0F * s - TextWidth(price, 18.0F * s), card.y + 25.0F * s},
+             price, 18.0F * s, available ? kGold : tint);
+
+        const TowerPlacement icon{{0, 0}, preset, Facing::North};
+        for (int z = -4; z <= 0; ++z) {
+            for (int x = -1; x <= 1; ++x) {
+                const bool center = x == 0 && z == 0;
+                if (center || CoversCell(icon, {x, z})) {
+                    Quad({card.x + (29.0F + x * 8.0F) * s, card.y + (67.0F + z * 8.0F) * s,
+                          6.0F * s, 6.0F * s}, center ? kText : tint);
+                }
+            }
+        }
+        const float cooldown = game.RedeployRemaining(preset);
+        const std::string footer = cooldown > 0.0F ? "READY IN " +
+            std::to_string(static_cast<int>(std::ceil(cooldown))) + "s" : (available ? "DEPLOY" :
+                (game.Cost() < stats.cost ? "LOW COST" : "UNAVAILABLE"));
+        Text({card.x + 8.0F * s, card.y + 77.0F * s}, footer, 11.0F * s,
+             available ? kMuted : tint);
+    }
+    const auto box = layout.box;
+    const bool selected = deployment.Stage() == DeploymentStage::BoxHover;
+    const bool available = game.BoxAvailability() == Game::Placement::Allowed;
+    const auto tint = available ? kBoxAccent : glm::vec4{0.52F, 0.56F, 0.61F, 1.0F};
+    const float edge = (selected ? 2.0F : 1.0F) * s;
+    Quad(box, selected ? tint : kTrack);
+    Quad({box.x + edge, box.y + edge, box.width - 2.0F * edge, box.height - 2.0F * edge},
+         available && box.Contains(cursor) ? glm::vec4{0.12F, 0.19F, 0.27F, 0.97F} : kPanel);
+    Text({box.x + 8.0F * s, box.y + 4.0F * s}, "Route Box", 14.0F * s, tint);
+    const std::string count = std::to_string(game.AvailableBoxes()) + " / " + std::to_string(Game::kMaxBoxes);
+    Text({box.x + box.width - 8.0F * s - TextWidth(count, 17.0F * s), box.y + 25.0F * s},
+         count, 17.0F * s, tint);
+    Quad({box.x + 12.0F * s, box.y + 36.0F * s, 29.0F * s, 27.0F * s}, tint);
+    Quad({box.x + 17.0F * s, box.y + 36.0F * s, 4.0F * s, 27.0F * s}, kPanel);
+    Quad({box.x + 32.0F * s, box.y + 36.0F * s, 4.0F * s, 27.0F * s}, kPanel);
+    Text({box.x + 8.0F * s, box.y + 77.0F * s},
+         game.AvailableBoxes() == 0 ? "AT BOX LIMIT" : (available ? "PLACE" : "UNAVAILABLE"),
+         11.0F * s, tint);
+
+    const auto pad = layout.pad;
+    const bool padSelected = deployment.Stage() == DeploymentStage::PadHover;
+    const bool canUsePad = game.PadAvailability() == Game::Placement::Allowed;
+    const auto padTint = canUsePad ? kPadAccent : glm::vec4{0.52F, 0.56F, 0.61F, 1.0F};
+    const float padEdge = (padSelected ? 2.0F : 1.0F) * s;
+    Quad(pad, padSelected ? padTint : kTrack);
+    Quad({pad.x + padEdge, pad.y + padEdge, pad.width - 2.0F * padEdge, pad.height - 2.0F * padEdge},
+         canUsePad && pad.Contains(cursor) ? glm::vec4{0.12F, 0.19F, 0.27F, 0.97F} : kPanel);
+    Text({pad.x + 8.0F * s, pad.y + 4.0F * s}, "Float Pad", 14.0F * s, padTint);
+    for (int i = 0; i < 3; ++i) {
+        Quad({pad.x + 14.0F * s, pad.y + (36.0F + i * 8.0F) * s, 30.0F * s, 4.0F * s}, padTint);
+    }
+    Text({pad.x + 8.0F * s, pad.y + 77.0F * s}, canUsePad ? "PLACE" : "HIGH TIDE ONLY",
+         11.0F * s, padTint);
+}
+
+void HudRenderer::DrawDetails(const Game& game, const Deployment& deployment, const HudLayout& layout,
+                              glm::vec2 cursor) {
+    if (deployment.Stage() == DeploymentStage::BoxHover ||
+        deployment.Stage() == DeploymentStage::InspectingBox) {
+        DrawBoxDetails(game, deployment, layout, cursor);
+        return;
+    }
+    if (deployment.Stage() == DeploymentStage::PadHover ||
+        deployment.Stage() == DeploymentStage::InspectingPad ||
+        deployment.Stage() == DeploymentStage::InspectingPillar ||
+        deployment.Stage() == DeploymentStage::InspectingRock) {
+        DrawTerrainDetails(game, deployment, layout, cursor);
+        return;
+    }
+    const auto inspected = deployment.InspectedCell();
+    const Game::Tower* tower = inspected ? game.FindTower(*inspected) : nullptr;
+    if (!tower && !deployment.Preset()) {
+        return;
+    }
+    const auto preset = tower ? tower->placement.preset : *deployment.Preset();
+    const auto stats = StatsOf(preset);
+    const float s = layout.scale;
+    const HudRect panel = layout.panel;
+    const glm::vec4 accent = Accent(preset);
+    const float left = panel.x + 14.0F * s;
+    const auto line = [&](float y, std::string_view text, float size, glm::vec4 color) {
+        Text({left, panel.y + y * s}, text, size * s, color);
+    };
+    Quad(panel, kPanel);
+    Quad({panel.x, panel.y, panel.width, 3.0F * s}, accent);
+    line(10, tower ? "DEPLOYED TOWER" : "DEPLOYMENT CARD", 12, accent);
+    line(27, stats.name, 26, kText);
+    line(63, stats.type, 15, kMuted);
+    Quad({left, panel.y + 90.0F * s, panel.width - 28.0F * s, s}, kTrack);
+    line(98, "Attack  " + std::to_string(tower ? game.TowerAttack(*tower) : stats.damage) + " per hit",
+         16, kText);
+    line(120, stats.range, 15, kMuted);
+
+    if (!tower) {
+        line(145, "Deploy cost  " + std::to_string(stats.cost), 18, kGold);
+        if (stats.displacementSign != 0) {
+            line(174, stats.displacementSign > 0 ? "Pushes 1 tile along facing."
+                                                 : "Pulls 1 tile toward the tower.", 15, accent);
+            line(194, "Effective weight 1 only  |  L: lighten W2", 13, kMuted);
+        } else {
+            line(177, "Provides directional light in darkness.", 15, kMuted);
+        }
+        line(215, deployment.Locked() ? "Aim and click to deploy." : "Pick a highlighted build tile.",
+             16, kText);
+        line(242, "Right-click to go back.", 14, kMuted);
+        return;
+    }
+    line(141, std::string("Facing  ") + FacingName(tower->placement.facing), 15, kText);
+    if (stats.displacementSign != 0) {
+        const int tenths = static_cast<int>(std::ceil(tower->skillCooldown * 10.0F));
+        const std::string skill = tenths > 0 ? "Skill " + std::to_string(tenths / 10) + "." +
+            std::to_string(tenths % 10) + "s" : "Skill ready";
+        Text({panel.x + panel.width - 14.0F * s - TextWidth(skill, 14.0F * s), panel.y + 141.0F * s},
+             skill, 14.0F * s, accent);
+    }
+    line(162, "HP  " + std::to_string(tower->health) + " / " + std::to_string(Game::kTowerHealth),
+         16, kText);
+    const HudRect health{left, panel.y + 187.0F * s, panel.width - 28.0F * s, 5.0F * s};
+    Quad(health, kTrack);
+    Quad({health.x, health.y, health.width * tower->health / Game::kTowerHealth, health.height},
+         tower->health <= 3 ? kDanger : glm::vec4{0.42F, 0.86F, 0.66F, 1.0F});
+    std::string status;
+    if (tower->IsFrozen()) {
+        status = "Frozen " + std::to_string(static_cast<int>(std::ceil(tower->effects.frozenRemaining))) + "s";
+    }
+    if (!tower->onPad && game.IsFlooded(tower->placement.cell)) {
+        status += status.empty() ? "Flooded" : " / Flooded";
+    }
+    if (game.GetEnvironment().State() == EnvironmentState::OriginiumStorm &&
+        (game.GetPhase() == Game::Phase::Build || game.GetPhase() == Game::Phase::Wave)) {
+        status += status.empty() ? "Storm erosion" : " / Storm erosion";
+    }
+    if (status.empty()) {
+        status = tower->onPad ? "Afloat" : (tower->landedFromPad ? "Landed from float pad" : "Normal");
+    }
+    line(197, status, 13, tower->IsFrozen() ? kIce : kMuted);
+    switch (game.TowerFloor(*tower)) {
+        case TileEffect::Originium: line(214, "Originium  -1 HP/s  |  +1 attack", 12, kGold); break;
+        case TileEffect::Heal: line(214, "Healing floor  +1 HP/s", 12, kBoxAccent); break;
+        case TileEffect::Haste: line(214, "Haste floor  -35% shot interval", 12, kPadAccent); break;
+        case TileEffect::None: break;
+    }
+
+    const HudRect button = layout.retreat;
+    const bool active = game.GetPhase() == Game::Phase::Build || game.GetPhase() == Game::Phase::Wave;
+    Quad(button, !active ? kTrack : (button.Contains(cursor) ? glm::vec4{0.72F, 0.26F, 0.21F, 1.0F}
+                                                           : glm::vec4{0.53F, 0.18F, 0.17F, 1.0F}));
+    Text({button.x + 10.0F * s, button.y + 5.0F * s}, "Retreat  [X]", 17.0F * s, kText);
+    const std::string refund = "+" + std::to_string(RetreatRefund(preset)) + " COST";
+    Text({button.x + button.width - 10.0F * s - TextWidth(refund, 14.0F * s), button.y + 7.0F * s},
+         refund, 14.0F * s, active ? kGold : kMuted);
+}
+
+void HudRenderer::DrawTerrainDetails(const Game& game, const Deployment& deployment,
+                                     const HudLayout& layout, glm::vec2 cursor) {
+    const float s = layout.scale;
+    const auto panel = layout.panel;
+    const auto stage = deployment.Stage();
+    const float left = panel.x + 14.0F * s;
+    const auto line = [&](float y, std::string_view text, float size, glm::vec4 color) {
+        Text({left, panel.y + y * s}, text, size * s, color);
+    };
+    Quad(panel, kPanel);
+    Quad({panel.x, panel.y, panel.width, 3.0F * s}, kPadAccent);
+    line(10, stage == DeploymentStage::PadHover ? "DEPLOYMENT CARD" : "TERRAIN OBJECT", 12, kPadAccent);
+    if (stage == DeploymentStage::InspectingPillar) {
+        const auto* pillar = game.FindPillar(*deployment.InspectedCell());
+        if (!pillar) {
+            return;
+        }
+        line(27, "Stone Pillar", 26, kText);
+        line(78, "HP  " + std::to_string(pillar->health) + " / " +
+             std::to_string(Game::kPillarHealth), 19, kText);
+        line(119, pillar->fallStep ? "Falling" : (pillar->health == 0 ? "Unstable: next hit topples it"
+             : "Target with a tower facing this tile."), 15, kGold);
+        line(151, "Falls away from the attacking tower.", 15, kMuted);
+        line(176, "Impact crushes enemies across two tiles.", 15, kMuted);
+    } else if (stage == DeploymentStage::InspectingRock) {
+        line(27, "Fallen Rock", 26, kText);
+        line(83, "Blocks its tile until removed.", 18, kText);
+        line(118, "Removing it recalculates routes.", 15, kMuted);
+        const auto button = layout.retreat;
+        const bool active = game.GetPhase() == Game::Phase::Build || game.GetPhase() == Game::Phase::Wave;
+        Quad(button, !active ? kTrack : (button.Contains(cursor) ? glm::vec4{0.72F, 0.26F, 0.21F, 1.0F}
+                                                               : glm::vec4{0.53F, 0.18F, 0.17F, 1.0F}));
+        Text({button.x + 10.0F * s, button.y + 5.0F * s}, "Remove Rock  [X]", 17.0F * s, kText);
+    } else {
+        line(27, "Float Pad", 26, kText);
+        line(77, "Supports either tower type above water.", 16, kText);
+        line(110, "Place only on flooded ground or a pit.", 15, kMuted);
+        line(151, "Ebb: towers survive on buildable ground.", 15, kPadAccent);
+        line(174, "Pits and unbuildable ground are lethal.", 15, kDanger);
+    }
+}
+
+void HudRenderer::DrawBoxDetails(const Game& game, const Deployment& deployment,
+                                 const HudLayout& layout, glm::vec2 cursor) {
+    const float s = layout.scale;
+    const HudRect panel = layout.panel;
+    const bool placed = deployment.Stage() == DeploymentStage::InspectingBox;
+    const float left = panel.x + 14.0F * s;
+    const auto line = [&](float y, std::string_view text, float size, glm::vec4 color) {
+        Text({left, panel.y + y * s}, text, size * s, color);
+    };
+    Quad(panel, kPanel);
+    Quad({panel.x, panel.y, panel.width, 3.0F * s}, kBoxAccent);
+    line(10, placed ? "PLACED OBSTACLE" : "DEPLOYMENT CARD", 12, kBoxAccent);
+    line(27, "Route Box", 26, kText);
+    line(64, "Blocks a road tile and redirects enemies.", 15, kMuted);
+    Quad({left, panel.y + 90.0F * s, panel.width - 28.0F * s, s}, kTrack);
+    line(101, "Available  " + std::to_string(game.AvailableBoxes()) + " / " +
+         std::to_string(Game::kMaxBoxes), 19, kBoxAccent);
+    line(140, placed ? "Retreat frees this tile and one slot." : "Place on a road tile with two gold marks.",
+         15, kText);
+    line(163, placed ? "Paths update immediately." : "Keep a route open for every enemy.", 15, kMuted);
+    line(193, "V / Tab  Toggle enemy routes", 15, kMuted);
+    if (placed) {
+        const auto button = layout.retreat;
+        const bool active = game.GetPhase() == Game::Phase::Build || game.GetPhase() == Game::Phase::Wave;
+        Quad(button, !active ? kTrack : (button.Contains(cursor) ? glm::vec4{0.72F, 0.26F, 0.21F, 1.0F}
+                                                               : glm::vec4{0.53F, 0.18F, 0.17F, 1.0F}));
+        Text({button.x + 10.0F * s, button.y + 5.0F * s}, "Retreat  [X]", 17.0F * s, kText);
+        const std::string refund = "+1 BOX";
+        Text({button.x + button.width - 10.0F * s - TextWidth(refund, 14.0F * s), button.y + 7.0F * s},
+             refund, 14.0F * s, active ? kBoxAccent : kMuted);
+    }
+}

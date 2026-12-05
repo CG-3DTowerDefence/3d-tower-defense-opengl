@@ -9,6 +9,7 @@
 struct Vertex {
     float position[3];
     float color[3];
+    float normal[3];
 };
 
 // 拥有 VAO/VBO/EBO 的索引网格。

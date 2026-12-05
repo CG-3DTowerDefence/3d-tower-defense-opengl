@@ -1,0 +1,46 @@
+#pragma once
+
+#include "Game.h"
+
+#include <array>
+#include <optional>
+
+enum class DeploymentStage { Idle, HoverGhost, ChoosingDirection, InspectingTower,
+                             BoxHover, InspectingBox, PadHover, InspectingPad,
+                             InspectingPillar, InspectingRock };
+
+class Deployment {
+public:
+    DeploymentStage Stage() const;
+    std::optional<TowerPreset> Preset() const { return m_preset; }
+    std::optional<TowerPlacement> Locked() const { return m_locked; }
+
+    std::optional<TileCoord> InspectedCell() const { return m_inspected; }
+
+    Game::Placement Select(const Game& game, TowerPreset preset);
+    Game::Placement SelectBox(const Game& game);
+    Game::Placement ConfirmBox(Game& game, TileCoord cell);
+    Game::Placement SelectPad(const Game& game);
+    Game::Placement ConfirmPad(Game& game, TileCoord cell);
+    void Inspect(const Game& game, std::optional<TileCoord> cell);
+    void ValidateInspection(const Game& game);
+    bool Retreat(Game& game);
+    Game::Placement Lock(const Game& game, TileCoord cell);
+    void Aim(Facing facing);
+    Game::Placement Confirm(Game& game);
+    void Back();
+    void Cancel();
+
+private:
+    std::optional<TowerPreset> m_preset;
+    std::optional<TowerPlacement> m_locked;
+    std::optional<TileCoord> m_inspected;
+    bool m_boxSelected = false;
+    bool m_padSelected = false;
+    DeploymentStage m_inspectedStage = DeploymentStage::Idle;
+};
+
+// A projected center must be visible. Near the center, retain the current facing.
+std::optional<Facing> FacingAtCursor(const glm::mat4& viewProjection,
+    const glm::vec3& center, float tileSize, glm::vec2 cursor,
+    int width, int height, Facing current);

@@ -1,36 +1,76 @@
 #include "MapGrid.h"
 
+#include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 MapGrid::MapGrid(int cellsX, int cellsZ, float tileSize)
-    : m_cellsX(cellsX), m_cellsZ(cellsZ), m_tileSize(tileSize) {}
+    : m_cellsX(cellsX), m_cellsZ(cellsZ), m_tileSize(tileSize) {
+    if (cellsX <= 0 || cellsZ <= 0 || !(tileSize > 0.0F) || !std::isfinite(tileSize)) {
+        throw std::invalid_argument("Invalid grid dimensions");
+    }
+    m_tiles.resize(static_cast<std::size_t>(cellsX) * static_cast<std::size_t>(cellsZ));
+}
 
 glm::vec3 MapGrid::Min() const {
-    return glm::vec3(-static_cast<float>(m_cellsX) * m_tileSize * 0.5F, 0.0F,
-                     -static_cast<float>(m_cellsZ) * m_tileSize * 0.5F);
+    return {-static_cast<float>(m_cellsX) * m_tileSize * 0.5F, 0.0F,
+            -static_cast<float>(m_cellsZ) * m_tileSize * 0.5F};
 }
 
 glm::vec3 MapGrid::Max() const {
-    return glm::vec3(static_cast<float>(m_cellsX) * m_tileSize * 0.5F, 0.0F,
-                     static_cast<float>(m_cellsZ) * m_tileSize * 0.5F);
+    const auto highest = std::max_element(m_tiles.begin(), m_tiles.end(),
+        [](const Tile& a, const Tile& b) { return a.height < b.height; });
+    return {static_cast<float>(m_cellsX) * m_tileSize * 0.5F, highest->height,
+            static_cast<float>(m_cellsZ) * m_tileSize * 0.5F};
+}
+
+bool MapGrid::Contains(TileCoord cell) const {
+    return cell.x >= 0 && cell.x < m_cellsX && cell.z >= 0 && cell.z < m_cellsZ;
+}
+
+std::size_t MapGrid::Index(TileCoord cell) const {
+    if (!Contains(cell)) {
+        throw std::out_of_range("Tile outside grid");
+    }
+    return static_cast<std::size_t>(cell.z) * static_cast<std::size_t>(m_cellsX) +
+           static_cast<std::size_t>(cell.x);
+}
+
+const Tile& MapGrid::At(TileCoord cell) const {
+    return m_tiles[Index(cell)];
+}
+
+void MapGrid::SetTile(TileCoord cell, Tile tile) {
+    const float minimum = tile.kind == TileKind::Pit ? kPitDepth : 0.0F;
+    if (!std::isfinite(tile.height) || tile.height < minimum) {
+        throw std::invalid_argument("Invalid tile height");
+    }
+    m_tiles[Index(cell)] = tile;
 }
 
 glm::vec3 MapGrid::CellCenter(const TileCoord& cell) const {
     const glm::vec3 min = Min();
-    return glm::vec3(min.x + (static_cast<float>(cell.x) + 0.5F) * m_tileSize,
-                     0.0F,
-                     min.z + (static_cast<float>(cell.z) + 0.5F) * m_tileSize);
+    return {min.x + (static_cast<float>(cell.x) + 0.5F) * m_tileSize,
+            At(cell).height,
+            min.z + (static_cast<float>(cell.z) + 0.5F) * m_tileSize};
+}
+
+TileBounds MapGrid::BoundsOf(TileCoord cell) const {
+    const glm::vec3 top = CellCenter(cell);
+    const float halfWidth = TileHalfWidth();
+    return {{top.x - halfWidth, std::min(kBaseHeight, top.y - 0.10F), top.z - halfWidth},
+            {top.x + halfWidth, top.y, top.z + halfWidth}};
 }
 
 std::optional<TileCoord> MapGrid::WorldToCell(const glm::vec3& point) const {
     const glm::vec3 min = Min();
-    const glm::vec3 max = Max();
-    if (point.x < min.x || point.x >= max.x ||
-        point.z < min.z || point.z >= max.z) {
+    if (!(point.x >= min.x && point.x < -min.x &&
+          point.z >= min.z && point.z < -min.z)) {
         return std::nullopt;
     }
 
     const int x = static_cast<int>(std::floor((point.x - min.x) / m_tileSize));
     const int z = static_cast<int>(std::floor((point.z - min.z) / m_tileSize));
-    return TileCoord{x, z};
+    const TileCoord cell{x, z};
+    return Contains(cell) ? std::optional<TileCoord>{cell} : std::nullopt;
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Camera.h"
+#include "Game.h"
 
 #include <glm/glm.hpp>
 
@@ -20,3 +21,7 @@ Ray BuildRayFromScreen(const Camera& camera, float mouseX, float mouseY,
 // 射线与水平面求交。地形接入后，这个函数会被替换成与高度图求交。
 std::optional<glm::vec3> IntersectGroundPlane(const Ray& ray,
                                               float groundY = 0.0F);
+
+// Returns the nearest visible tile, including the sides of raised tiles.
+std::optional<TileCoord> PickTile(const Ray& ray, const MapGrid& grid);
+std::optional<TileCoord> PickStructure(const Ray& ray, const Game& game);

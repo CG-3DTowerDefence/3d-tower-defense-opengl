@@ -2,32 +2,21 @@
 
 #include <glm/glm.hpp>
 
-// 固定朝向的俯视相机。
-// 俯仰角、偏航角和 FOV 在实现里写死；姿态只由 target 和 distance 决定。
-// 支持两种稳定姿态（全景、聚焦某个格子）和它们之间的平滑过渡。
+// Orbit camera with a bounded manual view and an automatic overview.
 class Camera {
 public:
-    enum class Mode {
-        Overview,   // 全景，整张地图可见
-        Focusing,   // 正在推近
-        Focused,    // 已聚焦到某个格子
-        Returning,  // 正在退回全景
-    };
+    enum class Mode { Overview, Focusing, Focused, Returning, Manual };
 
-    // 输入：帧缓冲像素尺寸。宽高比会用于投影矩阵和全景距离计算。
     void SetViewport(int width, int height);
-
-    // 输入：需要完整显示的世界空间 AABB。
     void SetBounds(const glm::vec3& min, const glm::vec3& max);
-
-    // 从当前姿态平滑推近到 target；推近距离由实现里的 kFocusDistance 决定。
     void FocusOn(const glm::vec3& target);
-
-    // 从当前姿态平滑退回全景。已经在全景或正在退回时不做任何事。
     void ReturnToOverview();
-
-    // 输入：本帧时长（秒）。推进过渡动画。
     void Update(float deltaSeconds);
+
+    // Pan takes local right/forward axes and elapsed seconds. Orbit takes pixels.
+    void Pan(float right, float forward, float deltaSeconds);
+    void Zoom(float amount);
+    void Orbit(float deltaX, float deltaY);
 
     Mode GetMode() const { return m_mode; }
     bool IsAnimating() const {
@@ -42,9 +31,11 @@ private:
     struct Pose {
         glm::vec3 target{0.0F};
         float distance = 40.0F;
+        float yaw = 0.0F;
+        float pitch = 60.0F;
     };
 
-    glm::vec3 BackDirection() const;
+    static glm::vec3 BackDirection(const Pose& pose);
     float FitDistance() const;
     Pose OverviewPose() const;
 

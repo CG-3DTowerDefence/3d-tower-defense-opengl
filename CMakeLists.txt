@@ -26,16 +26,27 @@ endfunction()
 # 与 OpenGL 无关的纯数学/数据模块，测试目标也复用它们。
 set(TD_CORE_SOURCES
     src/Camera.cpp
+    src/Deployment.cpp
+    src/Displacement.cpp
+    src/Environment.cpp
+    src/Game.cpp
+    src/HudLayout.cpp
+    src/LevelMap.cpp
     src/MapGrid.cpp
     src/Picking.cpp
+    src/RouteField.cpp
+    src/Terrain.cpp
 )
 
 add_executable(tower_defense
     src/main.cpp
     ${TD_CORE_SOURCES}
     src/Mesh.cpp
+    src/HudRenderer.cpp
     src/Primitives.cpp
+    src/SceneRenderer.cpp
     src/Shader.cpp
+    src/WeatherParticles.cpp
 )
 
 target_include_directories(tower_defense PRIVATE src)
@@ -48,6 +59,7 @@ target_link_libraries(tower_defense PRIVATE
     glad::glad
     glm::glm
     OpenGL::GL
+    gdi32
 )
 td_set_warnings(tower_defense)
 
@@ -61,3 +73,45 @@ target_include_directories(camera_picking_test PRIVATE src)
 target_link_libraries(camera_picking_test PRIVATE glm::glm)
 td_set_warnings(camera_picking_test)
 add_test(NAME camera_picking_test COMMAND camera_picking_test)
+
+add_executable(game_test tests/game_test.cpp ${TD_CORE_SOURCES})
+target_include_directories(game_test PRIVATE src)
+target_link_libraries(game_test PRIVATE glm::glm)
+td_set_warnings(game_test)
+add_test(NAME game_test COMMAND game_test)
+
+add_executable(deployment_test tests/deployment_test.cpp ${TD_CORE_SOURCES})
+target_include_directories(deployment_test PRIVATE src)
+target_link_libraries(deployment_test PRIVATE glm::glm)
+td_set_warnings(deployment_test)
+add_test(NAME deployment_test COMMAND deployment_test)
+
+add_executable(environment_test tests/environment_test.cpp ${TD_CORE_SOURCES})
+target_include_directories(environment_test PRIVATE src)
+target_link_libraries(environment_test PRIVATE glm::glm)
+td_set_warnings(environment_test)
+add_test(NAME environment_test COMMAND environment_test)
+
+add_executable(economy_test tests/economy_test.cpp ${TD_CORE_SOURCES})
+target_include_directories(economy_test PRIVATE src)
+target_link_libraries(economy_test PRIVATE glm::glm)
+td_set_warnings(economy_test)
+add_test(NAME economy_test COMMAND economy_test)
+
+add_executable(route_test tests/route_test.cpp ${TD_CORE_SOURCES})
+target_include_directories(route_test PRIVATE src)
+target_link_libraries(route_test PRIVATE glm::glm)
+td_set_warnings(route_test)
+add_test(NAME route_test COMMAND route_test)
+
+add_executable(terrain_test tests/terrain_test.cpp ${TD_CORE_SOURCES})
+target_include_directories(terrain_test PRIVATE src)
+target_link_libraries(terrain_test PRIVATE glm::glm)
+td_set_warnings(terrain_test)
+add_test(NAME terrain_test COMMAND terrain_test)
+
+add_executable(displacement_test tests/displacement_test.cpp ${TD_CORE_SOURCES})
+target_include_directories(displacement_test PRIVATE src)
+target_link_libraries(displacement_test PRIVATE glm::glm)
+td_set_warnings(displacement_test)
+add_test(NAME displacement_test COMMAND displacement_test)
