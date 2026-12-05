@@ -3,24 +3,12 @@
 四人小组的计算机图形学期末项目：使用 C++17 和 OpenGL 4.5 Core 制作 3D 塔防游戏。
 项目协作约定和待决定事项见 [AGENTS.md](AGENTS.md)。
 
-## 怪物模型与蒙皮动画
+## Phase 10 节拍动作彩蛋
 
-敌人现在使用带骨骼动画的低模怪物，不再是一个方块：
-
-- 资源：[`assets/models/monster.glb`](assets/models/monster.glb)，1 个蒙皮网格、4 个材质、8 根骨骼，包含 `Idle` / `Walk` / `Attack` 三个动作；
-- Blender 源文件：[`assets/models/monster.blend`](assets/models/monster.blend)；
-- 生成脚本：[`tools/blender/make_monster.py`](tools/blender/make_monster.py)，用 Blender 4.5 LTS 无界面重建模型；
-- 运行时：cgltf 加载 glTF → `SkinnedModel` 采样骨骼动画 → `SkinnedMesh` + [`skinned.vert`](assets/shaders/skinned.vert) 蒙皮绘制；
-- 动画状态：移动时 `Walk`，被阻挡/近战时 `Attack`，其他情况 `Idle`；受击闪白、减重浮动、强化/源石染色继续复用现有 shader；
-- 模型加载失败时自动回退到原来的方块敌人，不影响游戏启动。
-
-重新生成模型：
-
-```powershell
-blender --background --factory-startup --python tools/blender/make_monster.py -- assets/models/monster.glb
-```
-
-模型约定：1 格 = 1 世界单位，原点在脚底中心，+Y 向上，+Z 朝前，动画全部原地播放。渲染缩放由 `SceneRenderer.cpp` 的 `kMonsterScale` 控制。
+- 按 **F8** 开关。开启时，已部署的塔和存活敌人随节拍压低、拉长并轻微摇摆。选中角标和血条跟随模型，鼠标命中继续按原来的包围盒判定。关闭时音乐立即停止，模型在约 0.15 秒内恢复。
+- 把本地音频放到 `assets/audio/pengyoudejiu.mp3` 或 `assets/audio/pengyoudejiu.wav`。程序优先查看运行目录下的 `assets/audio`，再查看源码目录的同名路径。找不到可播放音频时，右上角显示静音预览并使用内部节拍。音频文件可在运行中放入，下次开启时重新读取。
+- `assets/audio/party-beat.txt` 首行依次为 BPM 和重拍偏移秒数。后续可选行依次为曲内时间（秒）和该段的新偏移（秒）。当前配置为本地 DJ 版校准，换曲时可改首行并移除原曲的分段偏移。播放器每次循环都从头对拍。
+- 空格暂停时会冻结音乐和律动，继续时从暂停点恢复。游戏倍速键 T 控制战斗速度，音乐维持原速。按 R 重置时关闭彩蛋。
 
 ## Phase 9 共鸣地板
 
@@ -187,10 +175,7 @@ Enter 开波后，自动时间轴在第 5 秒涨潮、第 11 秒落潮、第 16 
 .\build\windows-ninja-debug\terrain_test.exe
 .\build\windows-ninja-debug\displacement_test.exe
 .\build\windows-ninja-debug\blocking_test.exe
-.\build\windows-ninja-debug\model_test.exe
 ```
-
-`model_test` 会加载 `assets/models/monster.glb`，检查网格、8 根骨骼、三个动画 clip 和关节矩阵是否有效。
 
 或者用 CTest：
 
@@ -262,21 +247,16 @@ cmake --build --preset windows-ninja-debug
 ├── vcpkg.json           # 第三方依赖清单
 ├── run.bat              # 双击构建并启动（自动准备环境）
 ├── assets/
-│   ├── models/
-│   │   ├── monster.glb  # 蒙皮怪物资源
-│   │   └── monster.blend
 │   └── shaders/
 │       ├── mesh.vert    # 3D 网格顶点着色器（MVP 变换）
 │       ├── mesh.frag
-│       ├── skinned.vert # 骨骼蒙皮顶点着色器
 │       ├── triangle.vert # 第 2 步的教学用着色器
 │       └── triangle.frag
 ├── docs/
 │   ├── step-01-window.md
 │   ├── step-02-shader-and-triangle.md
 │   ├── step-03-camera-and-grid.md
-│   ├── step-04-focus-and-picking.md
-│   └── step-06-skinned-monster.md
+│   └── step-04-focus-and-picking.md
 ├── src/
 │   ├── Camera.cpp       # 全景、手动操作与聚焦过渡
 │   ├── Camera.h
@@ -287,8 +267,6 @@ cmake --build --preset windows-ninja-debug
 │   ├── Mesh.h
 │   ├── Picking.cpp      # 屏幕射线与立体格子求交
 │   ├── Picking.h
-│   ├── SkinnedMesh.cpp/.h  # 蒙皮顶点缓冲与绘制
-│   ├── SkinnedModel.cpp/.h # glTF 加载、骨骼和动画采样
 │   ├── Primitives.cpp   # 格体、立方体、四边形与法线
 │   ├── Primitives.h
 │   ├── Shader.cpp       # 着色器编译、链接和 uniform 设置
@@ -300,11 +278,7 @@ cmake --build --preset windows-ninja-debug
 ├── tests/
 │   ├── camera_picking_test.cpp  # 相机与拾取测试
 │   ├── game_test.cpp             # 放塔和战斗胜负测试
-│   ├── deployment_test.cpp       # 卡面、部署状态和屏幕朝向
-│   └── model_test.cpp            # 蒙皮模型与动画采样
-├── tools/
-│   ├── blender/make_monster.py   # Blender 无界面生成脚本
-│   └── inspect_glb.py            # GLB 内容检查
+│   └── deployment_test.cpp       # 卡面、部署状态和屏幕朝向
 └── AGENTS.md            # 项目协作约定与待决定事项
 ```
 
