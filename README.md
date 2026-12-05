@@ -3,12 +3,135 @@
 四人小组的计算机图形学期末项目：使用 C++17 和 OpenGL 4.5 Core 制作 3D 塔防游戏。
 项目协作约定和待决定事项见 [AGENTS.md](AGENTS.md)。
 
+## 提交与分支规则
+
+所有改动都走 **功能分支 → Pull Request → `main`**，不直接往 `main` 提交，也不对共享分支强推。
+
+### 最快流程
+
+```powershell
+# 1. 从最新 main 开分支
+git switch main
+git pull --ff-only
+git switch -c feature/enemy-animation
+
+# 2. 改代码、编译、测试
+cmake --build --preset windows-ninja-debug
+ctest --test-dir build/windows-ninja-debug --output-on-failure
+
+# 3. 提交并推送
+git status
+git add <明确的文件>
+git commit -m "敌人：接入蒙皮动画"
+git push -u origin feature/enemy-animation
+
+# 4. 在 GitHub 开 PR，合并后收尾
+git switch main
+git pull --ff-only
+git branch -d feature/enemy-animation
+```
+
+### 分支命名
+
+- 只用英文小写字母、数字、`-`、`/`；
+- 不用中文、空格、问号、表情；
+- 一个分支只做一个功能；
+- 合并后的分支不要继续用来做新功能，从最新 `main` 重新开。
+
+示例：
+
+```text
+feature/enemy-animation
+feature/phase10-ui
+fix/camera-picking
+docs/readme
+```
+
+### 提交前检查
+
+- 代码能编译；
+- 相关测试通过：
+
+  ```powershell
+  ctest --test-dir build/windows-ninja-debug --output-on-failure
+  ```
+
+- `git status` 里没有 `build/`、`.tools/`、`CMakeUserPresets.json`、`imgui.ini`、`*.blend1`；
+- 没有密钥、个人绝对路径、无许可素材；
+- `git diff` 看过实际改动，`git add` 只加需要的文件；
+- commit message 说明“改了什么、为什么”。
+
+### 推送与合并
+
+- 推送自己的功能分支：
+
+  ```powershell
+  git push -u origin feature/enemy-animation
+  ```
+
+- 在 GitHub 开 PR，目标分支选 `main`；
+- 至少一名组员 review；
+- **不要对共享分支执行 `git push --force`**；
+- PR 合并后删除远端分支（GitHub 的 **Delete branch** 按钮，或 `git push origin --delete <branch>`）；
+- 本地切回 `main` 并快进，再删本地分支。
+
+### main 有新提交时
+
+如果你正在功能分支上开发，组员的 PR 已经合进 `main`：
+
+```powershell
+git fetch origin
+git merge origin/main
+```
+
+解决冲突 → 重新编译 → 跑测试 → 提交 → 推送。不要直接对 `main` 强推。
+
+### 不要提交的文件
+
+- `build/`、`out/`、`vcpkg_installed/`
+- `.tools/`（包括本机的 Blender、vcpkg 等工具）
+- `CMakeUserPresets.json`
+- `imgui.ini`、`*.blend1` / `*.blend2`
+- 密钥、token、个人绝对路径
+- 没有许可证的模型、贴图、音频
+
+模型、贴图、音频等素材需要记录来源和许可证；能由脚本生成的资源（例如 `assets/models/monster.glb`）优先提交脚本 + 生成物，避免手改后无法复现。
+
+### 常见错误
+
+| 报错 | 含义 | 处理 |
+|---|---|---|
+| `couldn't find remote ref feature/xxx` | 远端没有这个分支，通常已合并删除 | 不要拉旧分支；`git switch main && git pull --ff-only` |
+| `rejected ... non-fast-forward` | 远端有你本地没有的提交 | 先 `git fetch origin` + `git merge origin/main`，解决冲突后再 push |
+| `Your branch is behind origin/main` | 本地 `main` 落后 | `git pull --ff-only` |
+| `Your branch and origin/main have diverged` | 两边都有新提交 | merge 或 rebase，解决冲突后再 push |
+| 分支名显示成 `？？？` | 终端编码把中文变成了问号 | 改用英文分支名；已合并的内容不受影响 |
+
 ## Phase 10 节拍动作彩蛋
 
 - 按 **F8** 开关。开启时，已部署的塔和存活敌人随节拍压低、拉长并轻微摇摆。选中角标和血条跟随模型，鼠标命中继续按原来的包围盒判定。关闭时音乐立即停止，模型在约 0.15 秒内恢复。
 - 把本地音频放到 `assets/audio/pengyoudejiu.mp3` 或 `assets/audio/pengyoudejiu.wav`。程序优先查看运行目录下的 `assets/audio`，再查看源码目录的同名路径。找不到可播放音频时，右上角显示静音预览并使用内部节拍。音频文件可在运行中放入，下次开启时重新读取。
 - `assets/audio/party-beat.txt` 首行依次为 BPM 和重拍偏移秒数。后续可选行依次为曲内时间（秒）和该段的新偏移（秒）。当前配置为本地 DJ 版校准，换曲时可改首行并移除原曲的分段偏移。播放器每次循环都从头对拍。
 - 空格暂停时会冻结音乐和律动，继续时从暂停点恢复。游戏倍速键 T 控制战斗速度，音乐维持原速。按 R 重置时关闭彩蛋。
+
+## 怪物模型与蒙皮动画
+
+敌人使用带骨骼动画的低模怪物，不再是一个方块：
+
+- 资源：[`assets/models/monster.glb`](assets/models/monster.glb)，1 个蒙皮网格、4 个材质、8 根骨骼，包含 `Idle` / `Walk` / `Attack` 三个动作；
+- Blender 源文件：[`assets/models/monster.blend`](assets/models/monster.blend)；
+- 生成脚本：[`tools/blender/make_monster.py`](tools/blender/make_monster.py)，用 Blender 4.5 LTS 无界面重建模型；
+- 运行时：cgltf 加载 glTF → `SkinnedModel` 采样骨骼动画 → `SkinnedMesh` + [`skinned.vert`](assets/shaders/skinned.vert) 蒙皮绘制；
+- 动画状态：移动时 `Walk`，被阻挡/近战时 `Attack`，其他情况 `Idle`；受击闪白、减重浮动、强化/源石染色继续复用现有 shader；
+- 模型加载失败时自动回退到原来的方块敌人，不影响游戏启动。
+
+重新生成模型：
+
+```powershell
+blender --background --factory-startup --python tools/blender/make_monster.py -- assets/models/monster.glb
+```
+
+模型约定：1 格 = 1 世界单位，原点在脚底中心，+Y 向上，+Z 朝前，动画全部原地播放。渲染缩放由 `SceneRenderer.cpp` 的 `kMonsterScale` 控制。
 
 ## Phase 9 共鸣地板
 
@@ -160,6 +283,7 @@ Enter 开波后，自动时间轴在第 5 秒涨潮、第 11 秒落潮、第 16 
 - [第 2 步：着色器与三角形](docs/step-02-shader-and-triangle.md)
 - [第 3 步：固定全景相机与网格](docs/step-03-camera-and-grid.md)
 - [第 4 步：格子拾取与聚焦相机](docs/step-04-focus-and-picking.md)
+- [第 6 步：Blender 怪物与骨骼动画](docs/step-06-skinned-monster.md)
 
 ## 测试
 
@@ -175,7 +299,10 @@ Enter 开波后，自动时间轴在第 5 秒涨潮、第 11 秒落潮、第 16 
 .\build\windows-ninja-debug\terrain_test.exe
 .\build\windows-ninja-debug\displacement_test.exe
 .\build\windows-ninja-debug\blocking_test.exe
+.\build\windows-ninja-debug\model_test.exe
 ```
+
+`model_test` 会加载 `assets/models/monster.glb`，检查网格、8 根骨骼、三个动画 clip 和关节矩阵是否有效。
 
 或者用 CTest：
 
@@ -247,16 +374,21 @@ cmake --build --preset windows-ninja-debug
 ├── vcpkg.json           # 第三方依赖清单
 ├── run.bat              # 双击构建并启动（自动准备环境）
 ├── assets/
+│   ├── models/
+│   │   ├── monster.glb  # 蒙皮怪物资源
+│   │   └── monster.blend
 │   └── shaders/
 │       ├── mesh.vert    # 3D 网格顶点着色器（MVP 变换）
 │       ├── mesh.frag
+│       ├── skinned.vert # 骨骼蒙皮顶点着色器
 │       ├── triangle.vert # 第 2 步的教学用着色器
 │       └── triangle.frag
 ├── docs/
 │   ├── step-01-window.md
 │   ├── step-02-shader-and-triangle.md
 │   ├── step-03-camera-and-grid.md
-│   └── step-04-focus-and-picking.md
+│   ├── step-04-focus-and-picking.md
+│   └── step-06-skinned-monster.md
 ├── src/
 │   ├── Camera.cpp       # 全景、手动操作与聚焦过渡
 │   ├── Camera.h
@@ -267,6 +399,8 @@ cmake --build --preset windows-ninja-debug
 │   ├── Mesh.h
 │   ├── Picking.cpp      # 屏幕射线与立体格子求交
 │   ├── Picking.h
+│   ├── SkinnedMesh.cpp/.h  # 蒙皮顶点缓冲与绘制
+│   ├── SkinnedModel.cpp/.h # glTF 加载、骨骼和动画采样
 │   ├── Primitives.cpp   # 格体、立方体、四边形与法线
 │   ├── Primitives.h
 │   ├── Shader.cpp       # 着色器编译、链接和 uniform 设置
@@ -278,7 +412,11 @@ cmake --build --preset windows-ninja-debug
 ├── tests/
 │   ├── camera_picking_test.cpp  # 相机与拾取测试
 │   ├── game_test.cpp             # 放塔和战斗胜负测试
-│   └── deployment_test.cpp       # 卡面、部署状态和屏幕朝向
+│   ├── deployment_test.cpp       # 卡面、部署状态和屏幕朝向
+│   └── model_test.cpp            # 蒙皮模型与动画采样
+├── tools/
+│   ├── blender/make_monster.py   # Blender 无界面生成脚本
+│   └── inspect_glb.py            # GLB 内容检查
 └── AGENTS.md            # 项目协作约定与待决定事项
 ```
 
