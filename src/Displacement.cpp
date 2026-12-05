@@ -1,0 +1,201 @@
+#include "Game.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
+
+namespace {
+
+constexpr std::array<TileCoord, 4> kSteps{{{1, 0}, {0, -1}, {0, 1}, {-1, 0}}};
+
+TileCoord Offset(TileCoord cell, TileCoord step) {
+    return {cell.x + step.x, cell.z + step.z};
+}
+
+} // namespace
+
+int Game::EffectiveWeight(const Enemy& enemy) const {
+    if (enemy.baseWeight >= 3) {
+        return enemy.baseWeight;
+    }
+    const int demoReduction = m_demoLightening && enemy.baseWeight == 2 ? 1 : 0;
+    return std::max(1, enemy.baseWeight - std::max(demoReduction, enemy.weightReduction));
+}
+
+bool Game::SetEnemyWeightReduction(std::uint32_t id, int reduction) {
+    const auto found = std::find_if(m_enemies.begin(), m_enemies.end(),
+        [id](const Enemy& enemy) { return enemy.id == id; });
+    if (found == m_enemies.end()) {
+        return false;
+    }
+    found->weightReduction = std::clamp(reduction, 0, found->baseWeight - 1);
+    return true;
+}
+
+bool Game::WalkableForDisplacement(TileCoord cell, std::optional<TileCoord> blocked) const {
+    if (!m_grid.Contains(cell) || blocked == cell || HasBox(cell) || HasRock(cell) ||
+        HasPad(cell) || FindTower(cell) || FindPillar(cell)) {
+        return false;
+    }
+    const auto kind = m_grid.At(cell).kind;
+    return IsRouteTile(kind) || kind == TileKind::Build || kind == TileKind::Ground;
+}
+
+std::optional<TileCoord> Game::NextEnemyCell(TileCoord cell, const RouteField& routes,
+                                            std::optional<TileCoord> blocked) const {
+    if (!WalkableForDisplacement(cell, blocked)) {
+        return std::nullopt;
+    }
+    if (IsRouteTile(m_grid.At(cell).kind)) {
+        return routes.Next(cell);
+    }
+
+    // Only displaced enemies may look for a return through open, same-height terrain.
+    struct Step {
+        TileCoord cell;
+        TileCoord first;
+    };
+    const int width = m_grid.CellsX();
+    const auto index = [width](TileCoord c) { return static_cast<std::size_t>(c.z) * width + c.x; };
+    std::vector<bool> visited(static_cast<std::size_t>(width) * m_grid.CellsZ());
+    std::vector<Step> queue{{cell, cell}};
+    visited[index(cell)] = true;
+    const float height = m_grid.At(cell).height;
+    for (std::size_t i = 0; i < queue.size(); ++i) {
+        const auto node = queue[i];
+        for (const auto direction : kSteps) {
+            const auto next = Offset(node.cell, direction);
+            if (!WalkableForDisplacement(next, blocked) || visited[index(next)] ||
+                m_grid.At(next).height != height) {
+                continue;
+            }
+            const auto first = node.cell == cell ? next : node.first;
+            if (routes.ReachesGoal(next)) {
+                return first;
+            }
+            if (!IsRouteTile(m_grid.At(next).kind)) {
+                visited[index(next)] = true;
+                queue.push_back({next, first});
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+bool Game::CanRejoinRoute(TileCoord cell, const RouteField& routes, std::optional<TileCoord> blocked) const {
+    return blocked != cell && (routes.ReachesGoal(cell) || NextEnemyCell(cell, routes, blocked).has_value());
+}
+
+bool Game::EnemyOverlaps(TileCoord cell, float halfWidth) const {
+    const glm::vec3 center = m_grid.CellCenter(cell);
+    const float clearance = halfWidth + kEnemyHalfWidth;
+    return std::any_of(m_enemies.begin(), m_enemies.end(), [&](const Enemy& enemy) {
+        const glm::vec3 offset = glm::abs(enemy.position - center);
+        return m_grid.WorldToCell(enemy.position) == cell ||
+               (offset.x < clearance && offset.z < clearance) ||
+               (enemy.forced && (enemy.forced->source == cell || enemy.forced->destination == cell));
+    });
+}
+
+Game::Displacement Game::TryDisplaceEnemy(std::uint32_t id, TileCoord direction) {
+    if (m_phase != Phase::Wave ||
+        std::find(kSteps.begin(), kSteps.end(), direction) == kSteps.end()) {
+        return Displacement::Unavailable;
+    }
+    const auto found = std::find_if(m_enemies.begin(), m_enemies.end(),
+        [id](const Enemy& enemy) { return enemy.id == id; });
+    if (found == m_enemies.end() || found->forced || found->health <= 0) {
+        return Displacement::Unavailable;
+    }
+    auto& enemy = *found;
+    const auto deny = [&](Displacement reason) {
+        enemy.blockedFeedback = 0.32F;
+        return reason;
+    };
+    if (EffectiveWeight(enemy) != 1) {
+        return deny(Displacement::TooHeavy);
+    }
+    const auto source = m_grid.WorldToCell(enemy.position);
+    if (!source) {
+        return Displacement::Unavailable;
+    }
+    const TileCoord destination = Offset(*source, direction);
+    if (!m_grid.Contains(destination)) {
+        return deny(Displacement::Blocked);
+    }
+    const bool pit = m_grid.At(destination).kind == TileKind::Pit;
+    if (pit && enemy.pitImmune) {
+        return deny(Displacement::PitImmune);
+    }
+    if ((pit && HasPad(destination)) ||
+        (!pit && (!WalkableForDisplacement(destination, std::nullopt) ||
+                  m_grid.At(destination).height != m_grid.At(*source).height ||
+                  !CanRejoinRoute(destination, m_routes)))) {
+        return deny(Displacement::Blocked);
+    }
+
+    const glm::vec3 unit{static_cast<float>(direction.x), 0.0F, static_cast<float>(direction.z)};
+    const float size = m_grid.TileSize();
+    const float portion = 0.5F - glm::dot(enemy.position - m_grid.CellCenter(*source), unit) / size;
+    const float entry = std::clamp(portion, 0.0F, 1.0F) * kDisplacementSeconds;
+    enemy.forced = ForcedMotion{*source, destination, enemy.position, enemy.position + unit * size,
+                                entry, 0.0F, pit};
+    enemy.blockedFeedback = 0.0F;
+    return Displacement::Moved;
+}
+
+float Game::AdvanceForcedMotion(Enemy& enemy, float remaining) {
+    auto& motion = *enemy.forced;
+    const float endTime = motion.intoPit ? motion.entryTime : kDisplacementSeconds;
+    const float toEnd = endTime - motion.elapsed;
+    const bool finished = remaining >= toEnd;
+    const float used = finished ? toEnd : remaining;
+    const float beforeBoundary = std::clamp(motion.entryTime - motion.elapsed, 0.0F, used);
+    if (beforeBoundary > 0.0F) {
+        AdvanceEnemyFloor(enemy, m_grid.At(motion.source).effect, beforeBoundary);
+    }
+    if (used > beforeBoundary && enemy.health > 0 && !motion.intoPit) {
+        AdvanceEnemyFloor(enemy, m_grid.At(motion.destination).effect, used - beforeBoundary);
+    }
+    motion.elapsed = finished ? endTime : motion.elapsed + used;
+    enemy.position = glm::mix(motion.start, motion.end, motion.elapsed / kDisplacementSeconds);
+    if (finished) {
+        if (motion.intoPit && enemy.health > 0) {
+            m_fallingEnemies.push_back({enemy.position, m_grid.CellCenter(motion.destination)});
+            enemy.health = 0;
+        }
+        enemy.movementTarget = motion.destination;
+        enemy.forced.reset();
+    }
+    return remaining - used;
+}
+
+void Game::TryTowerDisplacement(Tower& tower, float deltaSeconds) {
+    const int sign = StatsOf(tower.placement.preset).displacementSign;
+    if (sign == 0) {
+        return;
+    }
+    tower.skillCooldown = std::max(0.0F, tower.skillCooldown - deltaSeconds);
+    if (tower.skillCooldown > 0.0F) {
+        return;
+    }
+    const glm::vec3 base = TowerBase(tower.placement.cell);
+    const Enemy* target = nullptr;
+    float best = std::numeric_limits<float>::infinity();
+    for (const auto& enemy : m_enemies) {
+        if (!enemy.forced && CoversEnemy(tower.placement, enemy)) {
+            const glm::vec3 delta = enemy.position - base;
+            const float distance = glm::dot(delta, delta);
+            if (distance < best) {
+                target = &enemy;
+                best = distance;
+            }
+        }
+    }
+    if (target) {
+        const auto step = ForwardStep(tower.placement.facing);
+        TryDisplaceEnemy(target->id, {sign * step.x, sign * step.z});
+        tower.skillCooldown = kDisplacementCooldown;
+    }
+}

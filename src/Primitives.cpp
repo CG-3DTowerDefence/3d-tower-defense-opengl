@@ -1,150 +1,232 @@
 #include "Primitives.h"
 
-#include <glm/vec3.hpp>
-
 #include <array>
-#include <cstdint>
 #include <utility>
 #include <vector>
 
 namespace {
 
-Vertex MakeVertex(const glm::vec3& position, const glm::vec3& color) {
-    return {{position.x, position.y, position.z},
-            {color.x, color.y, color.z}};
-}
-
-void AddLine(std::vector<Vertex>& vertices, std::vector<std::uint32_t>& indices,
-             const glm::vec3& start, const glm::vec3& end,
-             const glm::vec3& color) {
-    const auto base = static_cast<std::uint32_t>(vertices.size());
-    vertices.push_back(MakeVertex(start, color));
-    vertices.push_back(MakeVertex(end, color));
-    indices.push_back(base);
-    indices.push_back(base + 1);
-}
-
 void AddQuad(std::vector<Vertex>& vertices, std::vector<std::uint32_t>& indices,
              const std::array<glm::vec3, 4>& corners, const glm::vec3& color) {
+    const glm::vec3 normal = glm::normalize(glm::cross(corners[1] - corners[0],
+                                                       corners[2] - corners[0]));
     const auto base = static_cast<std::uint32_t>(vertices.size());
     for (const glm::vec3& corner : corners) {
-        vertices.push_back(MakeVertex(corner, color));
+        vertices.push_back({{corner.x, corner.y, corner.z},
+                            {color.x, color.y, color.z},
+                            {normal.x, normal.y, normal.z}});
     }
-    indices.insert(indices.end(),
-                   {base, base + 1, base + 2, base, base + 2, base + 3});
+    indices.insert(indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
+}
+
+void AddTriangle(std::vector<Vertex>& vertices, std::vector<std::uint32_t>& indices,
+                 const glm::vec3& a, const glm::vec3& b, const glm::vec3& c,
+                 const glm::vec3& color) {
+    const glm::vec3 normal = glm::normalize(glm::cross(b - a, c - a));
+    for (const glm::vec3& p : {a, b, c}) {
+        indices.push_back(static_cast<std::uint32_t>(vertices.size()));
+        vertices.push_back({{p.x, p.y, p.z}, {color.r, color.g, color.b},
+                            {normal.x, normal.y, normal.z}});
+    }
+}
+
+void AddBox(std::vector<Vertex>& vertices, std::vector<std::uint32_t>& indices,
+            const glm::vec3& min, const glm::vec3& max, const glm::vec3& color) {
+    const glm::vec3 a{min.x, min.y, min.z};
+    const glm::vec3 b{max.x, min.y, min.z};
+    const glm::vec3 c{max.x, min.y, max.z};
+    const glm::vec3 d{min.x, min.y, max.z};
+    const glm::vec3 e{min.x, max.y, min.z};
+    const glm::vec3 f{max.x, max.y, min.z};
+    const glm::vec3 g{max.x, max.y, max.z};
+    const glm::vec3 h{min.x, max.y, max.z};
+
+    AddQuad(vertices, indices, {e, h, g, f}, color);
+    AddQuad(vertices, indices, {a, b, c, d}, color);
+    AddQuad(vertices, indices, {b, a, e, f}, color);
+    AddQuad(vertices, indices, {d, c, g, h}, color);
+    AddQuad(vertices, indices, {a, d, h, e}, color);
+    AddQuad(vertices, indices, {c, b, f, g}, color);
+}
+
+glm::vec3 TileColor(const Tile& tile) {
+    switch (tile.effect) {
+        case TileEffect::Originium:
+            return tile.kind == TileKind::Goal ? glm::vec3{0.44F, 0.59F, 0.33F}
+                                               : glm::vec3{0.52F, 0.25F, 0.49F};
+        case TileEffect::Heal: return {0.27F, 0.63F, 0.40F};
+        case TileEffect::Haste: return {0.24F, 0.53F, 0.73F};
+        case TileEffect::None: break;
+    }
+    switch (tile.kind) {
+        case TileKind::Ground: return {0.19F, 0.24F, 0.30F};
+        case TileKind::Build: return tile.height > 0.0F
+            ? glm::vec3{0.29F, 0.43F, 0.64F} : glm::vec3{0.22F, 0.39F, 0.42F};
+        case TileKind::Path: return tile.boxAllowed ? glm::vec3{0.57F, 0.46F, 0.29F}
+                                                   : glm::vec3{0.53F, 0.40F, 0.27F};
+        case TileKind::Start: return {0.76F, 0.28F, 0.19F};
+        case TileKind::Goal: return {0.28F, 0.66F, 0.44F};
+        case TileKind::Obstacle: return {0.37F, 0.33F, 0.40F};
+        case TileKind::Pit: return {0.10F, 0.13F, 0.24F};
+    }
+    return glm::vec3{1.0F};
 }
 
 } // namespace
 
-Mesh CreateGridMesh(int cellsX, int cellsZ, float tileSize) {
-    const float halfX = static_cast<float>(cellsX) * tileSize * 0.5F;
-    const float halfZ = static_cast<float>(cellsZ) * tileSize * 0.5F;
-
-    const glm::vec3 axisColor{0.55F, 0.62F, 0.72F};
-    const glm::vec3 majorColor{0.30F, 0.39F, 0.48F};
-    const glm::vec3 minorColor{0.20F, 0.27F, 0.34F};
-
+Mesh CreateTileMapMesh(const MapGrid& grid) {
     std::vector<Vertex> vertices;
     std::vector<std::uint32_t> indices;
-    const auto lineCount =
-        static_cast<std::size_t>(cellsX + 1) + static_cast<std::size_t>(cellsZ + 1);
-    vertices.reserve(lineCount * 2);
-    indices.reserve(lineCount * 2);
+    const auto tileCount = static_cast<std::size_t>(grid.CellsX()) *
+                           static_cast<std::size_t>(grid.CellsZ());
+    vertices.reserve(tileCount * 24);
+    indices.reserve(tileCount * 36);
 
-    // 沿 Z 方向的线，x 从 -halfX 到 +halfX。
-    for (int i = 0; i <= cellsX; ++i) {
-        const float x = -halfX + static_cast<float>(i) * tileSize;
-
-        glm::vec3 color = minorColor;
-        if (i * 2 == cellsX) {
-            color = axisColor;
-        } else if (i % 4 == 0) {
-            color = majorColor;
+    for (int z = 0; z < grid.CellsZ(); ++z) {
+        for (int x = 0; x < grid.CellsX(); ++x) {
+            const TileCoord cell{x, z};
+            const TileBounds bounds = grid.BoundsOf(cell);
+            const Tile& tile = grid.At(cell);
+            AddBox(vertices, indices, bounds.min, bounds.max, TileColor(tile));
+            if (tile.boxAllowed) {
+                const auto center = grid.CellCenter(cell);
+                const float size = grid.TileSize();
+                for (const float side : {-1.0F, 1.0F}) {
+                    const auto stripe = center + glm::vec3{0.0F, 0.004F, 0.36F * size * side};
+                    const glm::vec3 dx{0.24F * size, 0.0F, 0.0F};
+                    const glm::vec3 dz{0.0F, 0.0F, 0.035F * size};
+                    AddQuad(vertices, indices, {stripe - dx - dz, stripe - dx + dz,
+                                                stripe + dx + dz, stripe + dx - dz},
+                            {0.85F, 0.77F, 0.46F});
+                }
+            }
         }
-
-        AddLine(vertices, indices, glm::vec3(x, 0.0F, -halfZ),
-                glm::vec3(x, 0.0F, halfZ), color);
     }
-
-    // 沿 X 方向的线，z 从 -halfZ 到 +halfZ。
-    for (int j = 0; j <= cellsZ; ++j) {
-        const float z = -halfZ + static_cast<float>(j) * tileSize;
-
-        glm::vec3 color = minorColor;
-        if (j * 2 == cellsZ) {
-            color = axisColor;
-        } else if (j % 4 == 0) {
-            color = majorColor;
-        }
-
-        AddLine(vertices, indices, glm::vec3(-halfX, 0.0F, z),
-                glm::vec3(halfX, 0.0F, z), color);
-    }
-
-    return Mesh(std::move(vertices), std::move(indices), GL_LINES);
-}
-
-Mesh CreateCubeMesh(float halfExtent) {
-    const float h = halfExtent;
-
-    const glm::vec3 topColor{0.85F, 0.56F, 0.28F};
-    const glm::vec3 bottomColor{0.28F, 0.24F, 0.20F};
-    const glm::vec3 sideXColor{0.42F, 0.50F, 0.62F};
-    const glm::vec3 sideZColor{0.36F, 0.44F, 0.56F};
-
-    std::vector<Vertex> vertices;
-    std::vector<std::uint32_t> indices;
-    vertices.reserve(24);
-    indices.reserve(36);
-
-    AddQuad(vertices, indices,
-            {glm::vec3(h, -h, -h), glm::vec3(h, -h, h),
-             glm::vec3(h, h, h), glm::vec3(h, h, -h)},
-            sideXColor); // +X
-
-    AddQuad(vertices, indices,
-            {glm::vec3(-h, -h, h), glm::vec3(-h, -h, -h),
-             glm::vec3(-h, h, -h), glm::vec3(-h, h, h)},
-            sideXColor); // -X
-
-    AddQuad(vertices, indices,
-            {glm::vec3(-h, h, -h), glm::vec3(-h, h, h),
-             glm::vec3(h, h, h), glm::vec3(h, h, -h)},
-            topColor); // +Y
-
-    AddQuad(vertices, indices,
-            {glm::vec3(-h, -h, h), glm::vec3(-h, -h, -h),
-             glm::vec3(h, -h, -h), glm::vec3(h, -h, h)},
-            bottomColor); // -Y
-
-    AddQuad(vertices, indices,
-            {glm::vec3(-h, -h, h), glm::vec3(h, -h, h),
-             glm::vec3(h, h, h), glm::vec3(-h, h, h)},
-            sideZColor); // +Z
-
-    AddQuad(vertices, indices,
-            {glm::vec3(h, -h, -h), glm::vec3(-h, -h, -h),
-             glm::vec3(-h, h, -h), glm::vec3(h, h, -h)},
-            sideZColor); // -Z
 
     return Mesh(std::move(vertices), std::move(indices), GL_TRIANGLES);
 }
 
-Mesh CreateCellHighlightMesh(float tileSize) {
-    const float h = tileSize * 0.5F;
-    const glm::vec3 color{0.98F, 0.82F, 0.32F};
-
+Mesh CreateFloorMarkersMesh(const MapGrid& grid) {
     std::vector<Vertex> vertices;
     std::vector<std::uint32_t> indices;
-    vertices.reserve(4);
-    indices.reserve(6);
+    const float size = grid.TileSize();
+    for (int z = 0; z < grid.CellsZ(); ++z) {
+        for (int x = 0; x < grid.CellsX(); ++x) {
+            const TileCoord cell{x, z};
+            const auto effect = grid.At(cell).effect;
+            if (effect == TileEffect::None) {
+                continue;
+            }
+            const auto center = grid.CellCenter(cell) + glm::vec3{0.0F, 0.006F, 0.0F};
+            const auto mark = [&](glm::vec3 at, float halfX, float halfZ, glm::vec3 color) {
+                const glm::vec3 dx{halfX * size, 0.0F, 0.0F};
+                const glm::vec3 dz{0.0F, 0.0F, halfZ * size};
+                AddQuad(vertices, indices, {at - dx - dz, at - dx + dz, at + dx + dz, at + dx - dz}, color);
+            };
+            glm::vec3 color{0.57F, 0.91F, 1.0F};
+            switch (effect) {
+                case TileEffect::Heal:
+                    color = {0.61F, 0.96F, 0.72F};
+                    mark(center, 0.17F, 0.05F, color);
+                    mark(center, 0.05F, 0.17F, color);
+                    break;
+                case TileEffect::Originium:
+                    color = {0.92F, 0.59F, 0.86F};
+                    mark(center, 0.12F, 0.12F, color);
+                    break;
+                case TileEffect::Haste: mark(center, 0.20F, 0.06F, color); break;
+                case TileEffect::None: break;
+            }
+            for (const float side : {-1.0F, 1.0F}) {
+                mark(center + glm::vec3{0.0F, 0.0F, side * 0.41F * size},
+                     0.31F, 0.018F, color * 0.78F);
+            }
+        }
+    }
+    return Mesh(std::move(vertices), std::move(indices), GL_TRIANGLES);
+}
 
-    vertices.push_back(MakeVertex(glm::vec3(-h, 0.0F, -h), color));
-    vertices.push_back(MakeVertex(glm::vec3(h, 0.0F, -h), color));
-    vertices.push_back(MakeVertex(glm::vec3(h, 0.0F, h), color));
-    vertices.push_back(MakeVertex(glm::vec3(-h, 0.0F, h), color));
+Mesh CreateCubeMesh(float halfExtent) {
+    std::vector<Vertex> vertices;
+    std::vector<std::uint32_t> indices;
+    AddBox(vertices, indices, glm::vec3{-halfExtent}, glm::vec3{halfExtent}, glm::vec3{1.0F});
+    return Mesh(std::move(vertices), std::move(indices), GL_TRIANGLES);
+}
 
-    indices.insert(indices.end(), {0, 1, 2, 0, 2, 3});
+Mesh CreateCellHighlightMesh(float tileSize) {
+    std::vector<Vertex> vertices;
+    std::vector<std::uint32_t> indices;
+    const float h = tileSize * 0.5F;
+    AddQuad(vertices, indices,
+            {glm::vec3{-h, 0.0F, -h}, glm::vec3{-h, 0.0F, h},
+             glm::vec3{h, 0.0F, h}, glm::vec3{h, 0.0F, -h}},
+            glm::vec3{1.0F});
+    return Mesh(std::move(vertices), std::move(indices), GL_TRIANGLES);
+}
 
+Mesh CreateWaterMesh(const MapGrid& grid) {
+    constexpr int subdivisions = 8;
+    const int columns = grid.CellsX() * subdivisions;
+    const int rows = grid.CellsZ() * subdivisions;
+    const float spacing = grid.TileSize() / subdivisions;
+    const glm::vec3 origin = grid.Min();
+    std::vector<Vertex> vertices;
+    std::vector<std::uint32_t> indices;
+    for (int z = 0; z <= rows; ++z) {
+        for (int x = 0; x <= columns; ++x) {
+            vertices.push_back({{origin.x + x * spacing, 0.0F, origin.z + z * spacing},
+                                {1.0F, 1.0F, 1.0F}, {0.0F, 1.0F, 0.0F}});
+        }
+    }
+    const auto stride = static_cast<std::uint32_t>(columns + 1);
+    for (int z = 0; z < rows; ++z) {
+        for (int x = 0; x < columns; ++x) {
+            const auto a = z * stride + static_cast<std::uint32_t>(x);
+            indices.insert(indices.end(), {a, a + stride, a + 1,
+                                           a + 1, a + stride, a + stride + 1});
+        }
+    }
+    return Mesh(std::move(vertices), std::move(indices), GL_TRIANGLES);
+}
+
+Mesh CreateIceShellMesh() {
+    const std::array<glm::vec2, 8> outline{{
+        {-0.32F, -0.48F}, {0.32F, -0.48F}, {0.48F, -0.32F}, {0.48F, 0.32F},
+        {0.32F, 0.48F}, {-0.32F, 0.48F}, {-0.48F, 0.32F}, {-0.48F, -0.32F},
+    }};
+    std::vector<Vertex> vertices;
+    std::vector<std::uint32_t> indices;
+    const auto point = [](glm::vec2 xz, float y, float scale) {
+        return glm::vec3{xz.x * scale, y, xz.y * scale};
+    };
+    for (std::size_t i = 0; i < outline.size(); ++i) {
+        const auto a = outline[i];
+        const auto b = outline[(i + 1) % outline.size()];
+        const auto shoulderA = point(a, 0.62F, 1.0F);
+        const auto shoulderB = point(b, 0.62F, 1.0F);
+        const auto capA = point(a, 0.96F, 0.50F);
+        const auto capB = point(b, 0.96F, 0.50F);
+        const float facet = i % 2 == 0 ? 0.72F : 0.96F;
+        AddQuad(vertices, indices, {point(a, 0.02F, 0.90F), shoulderA, shoulderB,
+                                    point(b, 0.02F, 0.90F)}, {facet, 0.93F, 1.0F});
+        AddQuad(vertices, indices, {shoulderA, capA, capB, shoulderB}, {0.92F, facet, 1.0F});
+        AddTriangle(vertices, indices, {0.0F, 1.03F, 0.0F}, capB, capA, {1.0F, 1.0F, 1.0F});
+    }
+    return Mesh(std::move(vertices), std::move(indices), GL_TRIANGLES);
+}
+
+Mesh CreateWindArrowMesh() {
+    std::vector<Vertex> vertices;
+    std::vector<std::uint32_t> indices;
+    AddBox(vertices, indices, {-0.06F, 0.0F, -0.46F}, {0.06F, 0.045F, 0.12F},
+           glm::vec3{0.80F});
+    const glm::vec3 left{-0.18F, 0.045F, 0.12F};
+    const glm::vec3 right{0.18F, 0.045F, 0.12F};
+    const glm::vec3 tip{0.0F, 0.045F, 0.50F};
+    const glm::vec3 down{0.0F, 0.045F, 0.0F};
+    AddTriangle(vertices, indices, left, tip, right, glm::vec3{1.0F});
+    AddQuad(vertices, indices, {left, left - down, tip - down, tip}, glm::vec3{0.75F});
+    AddQuad(vertices, indices, {tip, tip - down, right - down, right}, glm::vec3{0.75F});
+    AddQuad(vertices, indices, {right, right - down, left - down, left}, glm::vec3{0.75F});
     return Mesh(std::move(vertices), std::move(indices), GL_TRIANGLES);
 }

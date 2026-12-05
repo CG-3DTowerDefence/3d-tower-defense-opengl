@@ -1,23 +1,22 @@
 #include "Camera.h"
-#include "MapGrid.h"
-#include "Mesh.h"
+#include "Deployment.h"
+#include "Game.h"
 #include "Picking.h"
-#include "Primitives.h"
-#include "Shader.h"
+#include "SceneRenderer.h"
 
-#include <glad/glad.h>
 #include <GLFW/glfw3.h>
 
-#include <glm/gtc/matrix_transform.hpp>
-
 #include <algorithm>
+#include <array>
 #include <exception>
 #include <filesystem>
 #include <iostream>
 #include <optional>
+#include <string>
+#include <utility>
 
 #ifndef TD_SHADER_DIR
-#error "TD_SHADER_DIR 未定义；请通过 CMake 配置构建项目。"
+#error "TD_SHADER_DIR is required; configure the project with CMake."
 #endif
 
 namespace {
@@ -25,173 +24,541 @@ namespace {
 constexpr int kWindowWidth = 1280;
 constexpr int kWindowHeight = 720;
 
-// 切片约定：地图以原点为中心，1 格 = 1 世界单位。
-// 当前地图是 16 列 × 8 行（横向 16、纵深 8）；接入关卡数据后这些常量会被替换。
-constexpr int kMapCellsX = 16;
-constexpr int kMapCellsZ = 8;
-constexpr float kTileSize = 1.0F;
+struct Input {
+    double scroll = 0.0;
+    glm::vec2 cursor{0.0F};
+    glm::vec2 orbitDelta{0.0F};
+    glm::vec2 rightStart{0.0F};
+    std::optional<glm::vec2> leftClick;
+    bool rightDown = false;
+    bool rightDragged = false;
+    bool middleDown = false;
+    bool rightClick = false;
+    bool startDown = false;
+    bool resetDown = false;
+    bool overviewDown = false;
+    bool escapeDown = false;
+    bool fieldOverlayDown = false;
+    bool pauseDown = false;
+    bool speedDown = false;
+    bool lighteningDown = false;
+    bool retreatDown = false;
+    std::array<bool, 7> environmentDown{};
+};
 
-void onFramebufferResized(GLFWwindow*, int width, int height) {
-    glViewport(0, 0, width, height);
+bool KeyDown(GLFWwindow* window, int key) {
+    return glfwGetKey(window, key) == GLFW_PRESS;
+}
+
+bool JustPressed(bool pressed, bool& previous) {
+    const bool rising = pressed && !previous;
+    previous = pressed;
+    return rising;
+}
+
+void OnScroll(GLFWwindow* window, double, double offset) {
+    auto& input = *static_cast<Input*>(glfwGetWindowUserPointer(window));
+    input.scroll += offset;
+}
+
+void OnCursor(GLFWwindow* window, double x, double y) {
+    auto& input = *static_cast<Input*>(glfwGetWindowUserPointer(window));
+    const glm::vec2 next{static_cast<float>(x), static_cast<float>(y)};
+    const glm::vec2 fromPress = next - input.rightStart;
+    const bool startsRightDrag = input.rightDown && !input.rightDragged &&
+                                 glm::dot(fromPress, fromPress) >= 25.0F;
+    if (input.middleDown || (input.rightDown && input.rightDragged)) {
+        input.orbitDelta += next - input.cursor;
+    } else if (startsRightDrag) {
+        input.orbitDelta += fromPress;
+    }
+    input.rightDragged |= startsRightDrag;
+    input.cursor = next;
+}
+
+void OnMouseButton(GLFWwindow* window, int button, int action, int) {
+    auto& input = *static_cast<Input*>(glfwGetWindowUserPointer(window));
+    double x = 0.0;
+    double y = 0.0;
+    glfwGetCursorPos(window, &x, &y);
+    OnCursor(window, x, y);
+    if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS) {
+        if (!input.rightDown && !input.middleDown) {
+            input.leftClick = input.cursor;
+        }
+    } else if (button == GLFW_MOUSE_BUTTON_RIGHT) {
+        if (action == GLFW_PRESS) {
+            input.rightStart = input.cursor;
+            input.rightDown = true;
+            input.rightDragged = input.middleDown;
+        } else {
+            input.rightClick |= input.rightDown && !input.rightDragged;
+            input.rightDown = false;
+            input.rightDragged = false;
+        }
+    } else if (button == GLFW_MOUSE_BUTTON_MIDDLE) {
+        input.middleDown = action == GLFW_PRESS;
+        if (input.middleDown && input.rightDown) {
+            input.rightDragged = true;
+        }
+    }
+}
+
+void UpdateCamera(GLFWwindow* window, Input& input, Camera& camera, float deltaSeconds) {
+    camera.Orbit(input.orbitDelta.x, input.orbitDelta.y);
+    input.orbitDelta = glm::vec2{0.0F};
+
+    const float right = static_cast<float>(KeyDown(window, GLFW_KEY_D)) -
+                        static_cast<float>(KeyDown(window, GLFW_KEY_A));
+    const float forward = static_cast<float>(KeyDown(window, GLFW_KEY_W)) -
+                          static_cast<float>(KeyDown(window, GLFW_KEY_S));
+    camera.Pan(right, forward, deltaSeconds);
+
+    const float zoomKeys = static_cast<float>(KeyDown(window, GLFW_KEY_E)) -
+                           static_cast<float>(KeyDown(window, GLFW_KEY_Q));
+    camera.Zoom(zoomKeys * deltaSeconds + static_cast<float>(input.scroll) * 0.15F);
+    input.scroll = 0.0;
+
+    camera.Update(deltaSeconds);
+}
+
+const char* PlacementMessage(Game::Placement placement) {
+    switch (placement) {
+        case Game::Placement::Allowed: return "Tower placed";
+        case Game::Placement::OutsideMap: return "Select a highlighted build tile";
+        case Game::Placement::Blocked: return "This tile cannot be built on";
+        case Game::Placement::Occupied: return "A tower already occupies this tile";
+        case Game::Placement::WrongHeight: return "Blue needs ground | Orange needs high ground";
+        case Game::Placement::Dark: return "Deploy in light | Start near the beacon";
+        case Game::Placement::GameOver: return "Match ended. Press R to restart";
+        case Game::Placement::NoSelection: return "Select a tower card";
+        case Game::Placement::InsufficientCost: return "Insufficient deployment cost";
+        case Game::Placement::Redeploying: return "Tower card is on cooldown";
+        case Game::Placement::BoxSiteRequired: return "Boxes require a road tile with gold marks";
+        case Game::Placement::NoBoxes: return "Box limit reached | Retreat a box to free a slot";
+        case Game::Placement::EnemyOccupied: return "An enemy is on this box site";
+        case Game::Placement::RouteBlocked: return "Box blocked: an enemy would lose its route to the base";
+        case Game::Placement::WaterRequired: return "Float pads need rising water above a low tile";
+        case Game::Placement::PadSiteRequired: return "Float pads need flooded ground or a pit";
+    }
+    return "";
+}
+
+const char* PhaseMessage(Game::Phase phase) {
+    switch (phase) {
+        case Game::Phase::Build: return "BUILD | Space / Enter start";
+        case Game::Phase::Wave: return "WAVE";
+        case Game::Phase::Victory: return "VICTORY | R restart";
+        case Game::Phase::Defeat: return "DEFEAT | R restart";
+    }
+    return "";
+}
+
+const char* DeploymentMessage(const Deployment& deployment) {
+    switch (deployment.Stage()) {
+        case DeploymentStage::Idle: return "Choose a tower or box card";
+        case DeploymentStage::HoverGhost:
+            return deployment.Preset() == TowerPreset::Fan ? "Pick a high tile or float pad"
+                                                            : "Pick a ground tile or float pad";
+        case DeploymentStage::ChoosingDirection: return "Aim around the tile | LMB confirm | RMB back";
+        case DeploymentStage::InspectingTower: return "Inspecting tower | X retreat | Esc close";
+        case DeploymentStage::BoxHover: return "Box | Pick a marked road tile";
+        case DeploymentStage::InspectingBox: return "Inspecting box | X retreat | Esc close";
+        case DeploymentStage::PadHover: return "Float pad | Pick flooded ground or a pit";
+        case DeploymentStage::InspectingPad: return "Inspecting float pad | Deploy either tower on it";
+        case DeploymentStage::InspectingPillar: return "Inspecting pillar | Towers can target its cell";
+        case DeploymentStage::InspectingRock: return "Inspecting rock | X clear road | Esc close";
+    }
+    return "";
+}
+
+bool MatchEnded(const Game& game) {
+    return game.GetPhase() == Game::Phase::Victory || game.GetPhase() == Game::Phase::Defeat;
+}
+
+void UpdateEnvironmentKeys(GLFWwindow* window, Input& input, Game& game) {
+    if (JustPressed(KeyDown(window, GLFW_KEY_0), input.environmentDown[0])) {
+        game.ResumeEnvironmentSchedule();
+    }
+    constexpr std::array states{EnvironmentState::Normal, EnvironmentState::Tide,
+                                EnvironmentState::Tide, EnvironmentState::Darkness,
+                                EnvironmentState::Freeze, EnvironmentState::OriginiumStorm};
+    for (std::size_t i = 0; i < states.size(); ++i) {
+        const int key = GLFW_KEY_1 + static_cast<int>(i);
+        if (JustPressed(KeyDown(window, key), input.environmentDown[i + 1])) {
+            game.ForceEnvironment(states[i], key == GLFW_KEY_3 ? TideDirection::Ebbing
+                                                              : TideDirection::Rising);
+        }
+    }
+}
+
+const char* EnvironmentMessage(const Environment& environment) {
+    switch (environment.State()) {
+        case EnvironmentState::Normal: return "NORMAL";
+        case EnvironmentState::Tide:
+            return environment.Tide() == TideDirection::Rising ? "HIGH TIDE" : "LOW TIDE";
+        case EnvironmentState::Darkness: return "DARKNESS";
+        case EnvironmentState::Freeze: return "FREEZE";
+        case EnvironmentState::OriginiumStorm: return "ORIGINIUM STORM";
+    }
+    return "";
+}
+
+void UpdateTitle(GLFWwindow* window, const Game& game, const Deployment& deployment, const char* notice,
+                 bool showFields, std::string& previous) {
+    std::string title = "3D Tower Defense | ";
+    title += PhaseMessage(game.GetPhase());
+    title += game.GetEnvironment().IsAutomatic() ? " | AUTO " : " | MANUAL ";
+    title += EnvironmentMessage(game.GetEnvironment());
+    if (game.GetEnvironment().State() == EnvironmentState::OriginiumStorm) {
+        title += showFields ? " | V wind on" : " | V wind off";
+        if (!game.Towers().empty()) {
+            const auto weakest = std::min_element(game.Towers().begin(), game.Towers().end(),
+                [](const Game::Tower& a, const Game::Tower& b) { return a.health < b.health; });
+            title += " | Min tower HP " + std::to_string(weakest->health);
+        }
+    }
+    if (showFields) {
+        title += " | Routes on";
+    }
+    if (game.DemoLightening()) {
+        title += " | L: weight 2 lightened";
+    }
+    title += " | Base " + std::to_string(game.BaseHealth()) +
+             " | Kills " + std::to_string(game.Kills()) + " | Cost " + std::to_string(game.Cost()) +
+             " | Boxes " + std::to_string(game.AvailableBoxes()) + "/" + std::to_string(Game::kMaxBoxes);
+    title += game.IsPaused() ? " | PAUSED" : (game.Speed() == 1 ? " | 1x" : " | 2x");
+    if (game.GetPhase() == Game::Phase::Wave) {
+        title += " | Remaining " + std::to_string(game.Remaining());
+    }
+    if (notice != nullptr) {
+        title += " | ";
+        title += notice;
+    } else if (!MatchEnded(game)) {
+        title += " | ";
+        title += DeploymentMessage(deployment);
+    }
+    if (const char* terrain = game.TerrainNotice()) {
+        title += " | ";
+        title += terrain;
+    }
+    if (title != previous) {
+        glfwSetWindowTitle(window, title.c_str());
+        previous = title;
+    }
+}
+
+void Run(GLFWwindow* window) {
+    Game game;
+    Deployment deployment;
+    const MapGrid& grid = game.Grid();
+    Camera camera;
+    glm::vec3 boundsMin = grid.Min();
+    boundsMin.y = MapGrid::kBaseHeight;
+    camera.SetBounds(boundsMin, grid.Max() + glm::vec3{0.0F, 0.8F, 0.0F});
+
+    const auto shaderDir = std::filesystem::u8path(TD_SHADER_DIR);
+    SceneRenderer renderer(shaderDir, grid);
+    glEnable(GL_DEPTH_TEST);
+    glClearColor(0.065F, 0.09F, 0.13F, 1.0F);
+
+    Input input;
+    glfwSetWindowUserPointer(window, &input);
+    glfwSetScrollCallback(window, OnScroll);
+    glfwSetCursorPosCallback(window, OnCursor);
+    glfwSetMouseButtonCallback(window, OnMouseButton);
+    glfwSetWindowFocusCallback(window, [](GLFWwindow* target, int focused) {
+        if (!focused) {
+            auto& state = *static_cast<Input*>(glfwGetWindowUserPointer(target));
+            state.rightDown = state.rightDragged = state.middleDown = state.rightClick = false;
+            state.leftClick.reset();
+            state.orbitDelta = glm::vec2{0.0F};
+        }
+    });
+    double initialX = 0.0;
+    double initialY = 0.0;
+    glfwGetCursorPos(window, &initialX, &initialY);
+    OnCursor(window, initialX, initialY);
+    glfwSetFramebufferSizeCallback(window, [](GLFWwindow*, int width, int height) {
+        glViewport(0, 0, width, height);
+    });
+    int framebufferWidth = 0;
+    int framebufferHeight = 0;
+    glfwGetFramebufferSize(window, &framebufferWidth, &framebufferHeight);
+    glViewport(0, 0, framebufferWidth, framebufferHeight);
+
+    std::cout << "WASD move | Q/E or wheel zoom | RMB/MMB drag rotate | F overview\n"
+                 "LMB card, tile, then direction | RMB click backs up | Esc cancels or exits\n"
+                 "Space start/pause/resume | Enter start | T speed | R restart | L lighten weight 2\n"
+                 "Click a placed tower or box to inspect it | X/Delete retreat\n"
+                 "0 automatic | 1 normal | 2 rise | 3 ebb | 4 darkness | 5 freeze | 6 storm | V routes/wind\n";
+    std::string title;
+    const char* notice = nullptr;
+    float noticeTime = 0.0F;
+    std::optional<TileCoord> cameraSelection;
+    bool showFields = false;
+    double previousTime = glfwGetTime();
+
+    while (glfwWindowShouldClose(window) == GLFW_FALSE) {
+        glfwPollEvents();
+        if (JustPressed(KeyDown(window, GLFW_KEY_ESCAPE), input.escapeDown)) {
+            if (deployment.Stage() == DeploymentStage::Idle) {
+                glfwSetWindowShouldClose(window, GLFW_TRUE);
+                break;
+            }
+            deployment.Cancel();
+            input.leftClick.reset();
+            noticeTime = 0.0F;
+        }
+        if (std::exchange(input.rightClick, false)) {
+            deployment.Back();
+            input.leftClick.reset();
+            noticeTime = 0.0F;
+        }
+
+        const double now = glfwGetTime();
+        const float deltaSeconds = std::min(static_cast<float>(now - previousTime), 0.05F);
+        previousTime = now;
+        glfwGetFramebufferSize(window, &framebufferWidth, &framebufferHeight);
+        if (framebufferWidth <= 0 || framebufferHeight <= 0) {
+            input.scroll = 0.0;
+            input.orbitDelta = glm::vec2{0.0F};
+            input.leftClick.reset();
+            glfwWaitEventsTimeout(0.1);
+            continue;
+        }
+
+        camera.SetViewport(framebufferWidth, framebufferHeight);
+        UpdateCamera(window, input, camera, deltaSeconds);
+        if (JustPressed(KeyDown(window, GLFW_KEY_F), input.overviewDown)) {
+            if (deployment.Stage() == DeploymentStage::InspectingTower) {
+                deployment.Cancel();
+            }
+            camera.ReturnToOverview();
+        }
+
+        noticeTime -= deltaSeconds;
+        if (JustPressed(KeyDown(window, GLFW_KEY_R), input.resetDown)) {
+            game.Reset();
+            showFields = false;
+            deployment.Cancel();
+            input.leftClick.reset();
+            camera.ReturnToOverview();
+            noticeTime = 0.0F;
+        }
+        const bool enterPressed = JustPressed(KeyDown(window, GLFW_KEY_ENTER) ||
+                                               KeyDown(window, GLFW_KEY_KP_ENTER), input.startDown);
+        const bool spacePressed = JustPressed(KeyDown(window, GLFW_KEY_SPACE), input.pauseDown);
+        if (game.GetPhase() == Game::Phase::Build && (enterPressed || spacePressed)) {
+            game.StartWave();
+        } else if (spacePressed && game.GetPhase() == Game::Phase::Wave) {
+            game.TogglePause();
+        }
+        UpdateEnvironmentKeys(window, input, game);
+        if (JustPressed(KeyDown(window, GLFW_KEY_V) || KeyDown(window, GLFW_KEY_TAB), input.fieldOverlayDown)) {
+            showFields = !showFields;
+        }
+        if (JustPressed(KeyDown(window, GLFW_KEY_T), input.speedDown)) {
+            game.ToggleSpeed();
+        }
+        if (JustPressed(KeyDown(window, GLFW_KEY_L), input.lighteningDown)) {
+            game.ToggleDemoLightening();
+        }
+        game.Update(deltaSeconds);
+        deployment.ValidateInspection(game);
+        if (MatchEnded(game) && (deployment.Preset() || deployment.Stage() == DeploymentStage::BoxHover ||
+                                 deployment.Stage() == DeploymentStage::PadHover)) {
+            deployment.Cancel();
+        }
+
+        int windowWidth = 0;
+        int windowHeight = 0;
+        glfwGetWindowSize(window, &windowWidth, &windowHeight);
+        if (windowWidth <= 0 || windowHeight <= 0) {
+            input.leftClick.reset();
+            continue;
+        }
+        const auto inside = [windowWidth, windowHeight](glm::vec2 point) {
+            return point.x >= 0.0F && point.x < windowWidth &&
+                   point.y >= 0.0F && point.y < windowHeight;
+        };
+        const auto rayAt = [&](glm::vec2 point) {
+            return BuildRayFromScreen(camera, point.x, point.y, windowWidth, windowHeight,
+                                      framebufferWidth, framebufferHeight);
+        };
+        const auto facingAt = [&](const TowerPlacement& locked, glm::vec2 point) {
+            return FacingAtCursor(camera.Projection() * camera.View(), game.TowerBase(locked.cell),
+                                  grid.TileSize(), point, windowWidth, windowHeight, locked.facing);
+        };
+        const auto towerTileAt = [&](glm::vec2 point) {
+            const auto ray = rayAt(point);
+            if (!game.Pads().empty()) {
+                const auto prop = PickStructure(ray, game);
+                if (prop && game.HasPad(*prop)) {
+                    return prop;
+                }
+            }
+            return PickTile(ray, grid);
+        };
+
+        const auto retreat = [&] {
+            const auto stage = deployment.Stage();
+            if (deployment.Retreat(game)) {
+                notice = stage == DeploymentStage::InspectingRock ? "Rock removed | Routes updated" :
+                    (stage == DeploymentStage::InspectingBox ? "Box retreated" : "Tower retreated");
+                noticeTime = 2.4F;
+            }
+        };
+        if (JustPressed(KeyDown(window, GLFW_KEY_X) || KeyDown(window, GLFW_KEY_DELETE),
+                        input.retreatDown)) {
+            retreat();
+            input.leftClick.reset();
+        }
+
+        const HudLayout hud = MakeHudLayout(windowWidth, windowHeight);
+        const auto onPanel = [&](glm::vec2 point) {
+            return deployment.Stage() != DeploymentStage::Idle && hud.panel.Contains(point);
+        };
+        const bool cameraDrag = input.rightDown || input.middleDown;
+        std::optional<TileCoord> hovered;
+        if (!cameraDrag && inside(input.cursor) && !hud.HitCard(input.cursor) &&
+            !hud.box.Contains(input.cursor) && !hud.pad.Contains(input.cursor) &&
+            !hud.cost.Contains(input.cursor) && !onPanel(input.cursor)) {
+            if (const auto locked = deployment.Locked()) {
+                if (const auto facing = facingAt(*locked, input.cursor)) {
+                    deployment.Aim(*facing);
+                }
+            } else if (deployment.Preset() || deployment.Stage() == DeploymentStage::BoxHover ||
+                       deployment.Stage() == DeploymentStage::PadHover) {
+                hovered = deployment.Preset() ? towerTileAt(input.cursor) : PickTile(rayAt(input.cursor), grid);
+            }
+        }
+
+        const auto click = std::exchange(input.leftClick, std::nullopt);
+        if (click && !cameraDrag && inside(*click)) {
+            if (const auto card = hud.HitCard(*click)) {
+                const auto result = deployment.Select(game, *card);
+                notice = PlacementMessage(result);
+                noticeTime = result == Game::Placement::Allowed ? 0.0F : 2.4F;
+            } else if (hud.box.Contains(*click)) {
+                const auto result = deployment.SelectBox(game);
+                notice = PlacementMessage(result);
+                noticeTime = result == Game::Placement::Allowed ? 0.0F : 2.4F;
+            } else if (hud.pad.Contains(*click)) {
+                const auto result = deployment.SelectPad(game);
+                notice = PlacementMessage(result);
+                noticeTime = result == Game::Placement::Allowed ? 0.0F : 2.4F;
+            } else if (onPanel(*click) || hud.cost.Contains(*click)) {
+                if (deployment.InspectedCell() && hud.retreat.Contains(*click)) {
+                    retreat();
+                }
+            } else if (const auto locked = deployment.Locked()) {
+                if (const auto facing = facingAt(*locked, *click)) {
+                    deployment.Aim(*facing);
+                    const auto result = deployment.Confirm(game);
+                    notice = PlacementMessage(result);
+                    noticeTime = 2.4F;
+                } else {
+                    notice = "Bring the selected tile into view | F for overview";
+                    noticeTime = 2.4F;
+                }
+            } else if (deployment.Preset()) {
+                const auto clickedTile = towerTileAt(*click);
+                const auto result = clickedTile ? deployment.Lock(game, *clickedTile)
+                                                : Game::Placement::OutsideMap;
+                notice = PlacementMessage(result);
+                noticeTime = result == Game::Placement::Allowed ? 0.0F : 2.4F;
+            } else if (deployment.Stage() == DeploymentStage::BoxHover) {
+                const auto tile = PickTile(rayAt(*click), grid);
+                const auto result = tile ? deployment.ConfirmBox(game, *tile) : Game::Placement::OutsideMap;
+                notice = result == Game::Placement::Allowed ? "Box placed | Routes updated"
+                                                            : PlacementMessage(result);
+                noticeTime = 2.4F;
+            } else if (deployment.Stage() == DeploymentStage::PadHover) {
+                const auto tile = PickTile(rayAt(*click), grid);
+                const auto result = tile ? deployment.ConfirmPad(game, *tile) : Game::Placement::OutsideMap;
+                notice = result == Game::Placement::Allowed ? "Float pad placed | Deploy either tower"
+                                                            : PlacementMessage(result);
+                noticeTime = 2.4F;
+            } else {
+                deployment.Inspect(game, PickStructure(rayAt(*click), game));
+                if (deployment.Stage() == DeploymentStage::InspectingTower &&
+                    camera.GetMode() == Camera::Mode::Manual) {
+                    cameraSelection.reset();
+                }
+                noticeTime = 0.0F;
+            }
+        }
+
+        const auto selected = deployment.Stage() == DeploymentStage::InspectingTower
+            ? deployment.InspectedCell() : std::nullopt;
+        if (selected != cameraSelection) {
+            if (selected) {
+                camera.FocusOn(game.TowerBase(*selected) + glm::vec3{0.0F, 0.42F, 0.0F});
+            } else {
+                camera.ReturnToOverview();
+            }
+            cameraSelection = selected;
+        }
+
+        UpdateTitle(window, game, deployment, noticeTime > 0.0F ? notice : nullptr, showFields, title);
+        renderer.Draw(game, camera, deployment, hovered, hud, input.cursor, windowWidth, windowHeight,
+                      framebufferHeight, showFields);
+        glfwSwapBuffers(window);
+    }
+
+    // Complete submitted frames before deleting the renderer's GL objects.
+    glFinish();
+    glUseProgram(0);
+    glBindTextureUnit(0, 0);
+    glBindTextureUnit(1, 0);
+
+    glfwSetScrollCallback(window, nullptr);
+    glfwSetWindowFocusCallback(window, nullptr);
+    glfwSetMouseButtonCallback(window, nullptr);
+    glfwSetCursorPosCallback(window, nullptr);
+    glfwSetWindowUserPointer(window, nullptr);
 }
 
 } // namespace
 
 int main() {
     if (glfwInit() != GLFW_TRUE) {
-        std::cerr << "GLFW 初始化失败。\n";
+        std::cerr << "GLFW initialization failed.\n";
         return 1;
     }
 
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 5);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-
-    GLFWwindow* window =
-        glfwCreateWindow(kWindowWidth, kWindowHeight, "3D Tower Defense", nullptr, nullptr);
+    GLFWwindow* window = glfwCreateWindow(kWindowWidth, kWindowHeight, "3D Tower Defense",
+                                          nullptr, nullptr);
     if (window == nullptr) {
-        std::cerr << "创建 OpenGL 4.5 Core 窗口失败。\n";
+        std::cerr << "Could not create an OpenGL 4.5 Core window.\n";
         glfwTerminate();
         return 1;
     }
 
     glfwMakeContextCurrent(window);
+    glfwSetWindowSizeLimits(window, 640, 360, GLFW_DONT_CARE, GLFW_DONT_CARE);
     glfwSwapInterval(1);
+    int result = 0;
 
     if (gladLoadGLLoader(reinterpret_cast<GLADloadproc>(glfwGetProcAddress)) == 0) {
-        std::cerr << "GLAD 加载 OpenGL 函数失败。\n";
-        glfwDestroyWindow(window);
-        glfwTerminate();
-        return 1;
-    }
-
-    glfwSetFramebufferSizeCallback(window, onFramebufferResized);
-    int framebufferWidth = 0;
-    int framebufferHeight = 0;
-    glfwGetFramebufferSize(window, &framebufferWidth, &framebufferHeight);
-    onFramebufferResized(window, framebufferWidth, framebufferHeight);
-
-    std::cout << "OpenGL: " << glGetString(GL_VERSION) << '\n';
-    std::cout << "显卡: " << glGetString(GL_RENDERER) << '\n';
-
-    const std::filesystem::path shaderDir = std::filesystem::u8path(TD_SHADER_DIR);
-
-    try {
-        const MapGrid mapGrid(kMapCellsX, kMapCellsZ, kTileSize);
-
-        Camera camera;
-        camera.SetBounds(mapGrid.Min(), mapGrid.Max());
-
-        Shader shader(shaderDir / "mesh.vert", shaderDir / "mesh.frag");
-        Mesh gridMesh =
-            CreateGridMesh(mapGrid.CellsX(), mapGrid.CellsZ(), mapGrid.TileSize());
-        Mesh cubeMesh = CreateCubeMesh(1.0F);
-        Mesh highlightMesh = CreateCellHighlightMesh(mapGrid.TileSize());
-
-        glEnable(GL_DEPTH_TEST);
-        glClearColor(0.12F, 0.18F, 0.24F, 1.0F);
-
-        double previousTime = glfwGetTime();
-        bool previousLeftDown = false;
-        bool previousRightDown = false;
-        bool previousEscapeDown = false;
-
-        while (glfwWindowShouldClose(window) == GLFW_FALSE) {
-            glfwPollEvents();
-
-            const double now = glfwGetTime();
-            const float deltaSeconds =
-                std::min(static_cast<float>(now - previousTime), 0.1F);
-            previousTime = now;
-
-            int windowWidth = 0;
-            int windowHeight = 0;
-            glfwGetWindowSize(window, &windowWidth, &windowHeight);
-            glfwGetFramebufferSize(window, &framebufferWidth, &framebufferHeight);
-
-            camera.SetViewport(framebufferWidth, framebufferHeight);
-            camera.Update(deltaSeconds);
-
-            // 拾取始终使用当前帧的相机矩阵，因此推近过程中高亮不会滞后。
-            double cursorX = 0.0;
-            double cursorY = 0.0;
-            glfwGetCursorPos(window, &cursorX, &cursorY);
-            const Ray ray = BuildRayFromScreen(
-                camera, static_cast<float>(cursorX), static_cast<float>(cursorY),
-                windowWidth, windowHeight, framebufferWidth, framebufferHeight);
-            const std::optional<glm::vec3> groundHit =
-                IntersectGroundPlane(ray, 0.0F);
-
-            std::optional<TileCoord> hoveredCell;
-            if (groundHit) {
-                hoveredCell = mapGrid.WorldToCell(*groundHit);
-            }
-
-            const bool leftDown =
-                glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
-            const bool rightDown =
-                glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
-            const bool escapeDown =
-                glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS;
-
-            if (leftDown && !previousLeftDown) {
-                if (camera.GetMode() == Camera::Mode::Overview && hoveredCell) {
-                    // 方案 A：一次操作聚焦一个格子，完成后自动退回全景。
-                    camera.FocusOn(mapGrid.CellCenter(*hoveredCell));
-                } else if (camera.GetMode() == Camera::Mode::Focused) {
-                    camera.ReturnToOverview();
-                }
-            }
-            if ((rightDown && !previousRightDown) ||
-                (escapeDown && !previousEscapeDown)) {
-                camera.ReturnToOverview();
-            }
-
-            previousLeftDown = leftDown;
-            previousRightDown = rightDown;
-            previousEscapeDown = escapeDown;
-
-            const glm::mat4 viewProjection = camera.Projection() * camera.View();
-
-            glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
-            shader.Use();
-            shader.SetMat4("uViewProjection", viewProjection);
-            shader.SetFloat("uAlpha", 1.0F);
-
-            shader.SetMat4("uModel", glm::mat4(1.0F));
-            gridMesh.Draw();
-
-            // 立方体半边长 1，向上平移 1 后正好坐在地面上。
-            shader.SetMat4(
-                "uModel",
-                glm::translate(glm::mat4(1.0F), glm::vec3(0.0F, 1.0F, 0.0F)));
-            cubeMesh.Draw();
-
-            if (hoveredCell) {
-                glEnable(GL_BLEND);
-                glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-                shader.SetFloat("uAlpha", 0.35F);
-                const glm::vec3 highlightPosition =
-                    mapGrid.CellCenter(*hoveredCell) +
-                    glm::vec3(0.0F, 0.02F, 0.0F);
-                shader.SetMat4(
-                    "uModel",
-                    glm::translate(glm::mat4(1.0F), highlightPosition));
-                highlightMesh.Draw();
-                glDisable(GL_BLEND);
-            }
-
-            glfwSwapBuffers(window);
+        std::cerr << "GLAD could not load OpenGL functions.\n";
+        result = 1;
+    } else {
+        std::cout << "OpenGL: " << glGetString(GL_VERSION) << '\n'
+                  << "Renderer: " << glGetString(GL_RENDERER) << '\n';
+        try {
+            Run(window);
+        } catch (const std::exception& error) {
+            std::cerr << error.what() << '\n';
+            result = 1;
         }
-    } catch (const std::exception& error) {
-        std::cerr << error.what() << '\n';
-        glfwDestroyWindow(window);
-        glfwTerminate();
-        return 1;
     }
 
     glfwDestroyWindow(window);
     glfwTerminate();
-    return 0;
+    return result;
 }

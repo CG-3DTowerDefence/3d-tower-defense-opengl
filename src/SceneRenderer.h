@@ -1,0 +1,59 @@
+#pragma once
+
+#include "Camera.h"
+#include "Deployment.h"
+#include "HudRenderer.h"
+#include "Mesh.h"
+#include "Shader.h"
+#include "WeatherParticles.h"
+
+#include <filesystem>
+#include <optional>
+
+// Draws a read-only snapshot of the simulation with an active GL context.
+class SceneRenderer {
+public:
+    SceneRenderer(const std::filesystem::path& shaderDir, const MapGrid& grid);
+    ~SceneRenderer();
+    void Draw(const Game& game, const Camera& camera, const Deployment& deployment,
+              std::optional<TileCoord> hoveredCell, const HudLayout& hud, glm::vec2 cursor,
+              int windowWidth, int windowHeight, int framebufferHeight, bool showFields);
+
+private:
+    void DrawMesh(const Mesh& mesh, const glm::mat4& model, const glm::vec4& tint) const;
+    void DrawBox(const glm::vec3& center, const glm::vec3& size, const glm::vec4& color) const;
+    void DrawCrate(glm::vec3 base, float alpha) const;
+    void DrawTower(glm::vec3 base, const TowerPlacement& tower, float alpha,
+                   float brightness = 1.0F) const;
+    void DrawTerrain(const Game& game) const;
+    void DrawPad(glm::vec3 top, float alpha) const;
+    void DrawWater(const Environment& environment, const Camera& camera,
+                   const glm::mat4& viewProjection) const;
+    void DrawIceShells(const Game& game) const;
+    void DrawWindField(const Environment& environment, const MapGrid& grid) const;
+    void DrawRoutes(const Game& game) const;
+    void DrawBoxSelection(const Game& game, const Deployment& deployment,
+                          std::optional<TileCoord> hovered) const;
+    void DrawTileOverlay(const glm::vec3& top, float width, const glm::vec4& color) const;
+    void DrawDeployment(const Game& game, const Deployment& deployment,
+                        std::optional<TileCoord> hoveredCell) const;
+    void DrawInspection(const Game& game, TileCoord cell) const;
+    void DrawHealthBars(const Game& game, const glm::mat4& view) const;
+    void DrawStatusBar(const glm::mat3& cameraAxes, glm::vec3 anchor, float fraction,
+                       const glm::vec4& color) const;
+
+    Shader m_shader;
+    Shader m_waterShader;
+    Mesh m_map;
+    Mesh m_floorMarkers;
+    Mesh m_cube;
+    Mesh m_quad;
+    Mesh m_water;
+    Mesh m_iceShell;
+    Mesh m_windArrow;
+    WeatherParticles m_particles;
+    HudRenderer m_hud;
+    GLuint m_terrainTexture = 0;
+    glm::vec3 m_gridTransform{};
+    std::vector<glm::vec2> m_terrainData;
+};

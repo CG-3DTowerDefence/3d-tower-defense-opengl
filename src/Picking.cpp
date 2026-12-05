@@ -1,6 +1,54 @@
 #include "Picking.h"
 
+#include <algorithm>
 #include <cmath>
+#include <limits>
+
+namespace {
+
+std::optional<float> IntersectBox(const Ray& ray, const glm::vec3& min,
+                                 const glm::vec3& max) {
+    float entry = 0.0F;
+    float exit = std::numeric_limits<float>::infinity();
+    for (int axis = 0; axis < 3; ++axis) {
+        if (std::abs(ray.direction[axis]) < 1.0e-6F) {
+            if (ray.origin[axis] < min[axis] || ray.origin[axis] > max[axis]) {
+                return std::nullopt;
+            }
+            continue;
+        }
+        const float a = (min[axis] - ray.origin[axis]) / ray.direction[axis];
+        const float b = (max[axis] - ray.origin[axis]) / ray.direction[axis];
+        entry = std::max(entry, std::min(a, b));
+        exit = std::min(exit, std::max(a, b));
+        if (entry > exit) {
+            return std::nullopt;
+        }
+    }
+    return entry;
+}
+
+struct TerrainHit {
+    float distance = std::numeric_limits<float>::infinity();
+    std::optional<TileCoord> cell;
+};
+
+TerrainHit PickTerrain(const Ray& ray, const MapGrid& grid) {
+    TerrainHit hit;
+    for (int z = 0; z < grid.CellsZ(); ++z) {
+        for (int x = 0; x < grid.CellsX(); ++x) {
+            const TileCoord cell{x, z};
+            const TileBounds bounds = grid.BoundsOf(cell);
+            const auto distance = IntersectBox(ray, bounds.min, bounds.max);
+            if (distance && *distance < hit.distance) {
+                hit = {*distance, cell};
+            }
+        }
+    }
+    return hit;
+}
+
+} // namespace
 
 Ray BuildRayFromScreen(const Camera& camera, float mouseX, float mouseY,
                        int windowWidth, int windowHeight,
@@ -55,4 +103,58 @@ std::optional<glm::vec3> IntersectGroundPlane(const Ray& ray, float groundY) {
     }
 
     return ray.origin + ray.direction * distance;
+}
+
+std::optional<TileCoord> PickTile(const Ray& ray, const MapGrid& grid) {
+    return PickTerrain(ray, grid).cell;
+}
+
+std::optional<TileCoord> PickStructure(const Ray& ray, const Game& game) {
+    float closest = PickTerrain(ray, game.Grid()).distance;
+    std::optional<TileCoord> hit;
+    for (const auto& tower : game.Towers()) {
+        const auto& placement = tower.placement;
+        const auto step = ForwardStep(placement.facing);
+        const glm::vec3 forward{step.x, 0.0F, step.z};
+        const glm::vec3 right{step.z, 0.0F, -step.x};
+        const auto toLocal = [&](glm::vec3 world) {
+            return glm::vec3{glm::dot(world, right), world.y, glm::dot(world, forward)};
+        };
+        const Ray local{toLocal(ray.origin - game.TowerBase(placement.cell)),
+                        toLocal(ray.direction)};
+        for (const TowerPart& part : kTowerParts) {
+            const glm::vec3 half = part.size * 0.5F;
+            const auto distance = IntersectBox(local, part.center - half, part.center + half);
+            if (distance && *distance < closest) {
+                closest = *distance;
+                hit = placement.cell;
+            }
+        }
+    }
+    const auto tryGeometry = [&](TileCoord cell, glm::vec3 origin, float radius, float height) {
+        const glm::vec3 min = origin + glm::vec3{-radius, 0.0F, -radius};
+        const glm::vec3 max = origin + glm::vec3{radius, height, radius};
+        const auto distance = IntersectBox(ray, min, max);
+        if (distance && *distance < closest) {
+            closest = *distance;
+            hit = cell;
+        }
+    };
+    for (const auto cell : game.Boxes()) {
+        tryGeometry(cell, game.Grid().CellCenter(cell), Game::kBoxHalfWidth, Game::kBoxHeight);
+    }
+    for (const auto cell : game.Pads()) {
+        tryGeometry(cell, game.TowerBase(cell) - glm::vec3{0.0F, 0.12F, 0.0F},
+                    Game::kPadHalfWidth, 0.12F);
+    }
+    for (const auto cell : game.Rocks()) {
+        tryGeometry(cell, game.Grid().CellCenter(cell), Game::kRockHalfWidth, Game::kRockHeight);
+    }
+    for (const auto& pillar : game.Pillars()) {
+        if (!pillar.collapsed && !pillar.fallStep) {
+            tryGeometry(pillar.cell, game.Grid().CellCenter(pillar.cell),
+                        Game::kPillarRadius, Game::kPillarHeight);
+        }
+    }
+    return hit;
 }
