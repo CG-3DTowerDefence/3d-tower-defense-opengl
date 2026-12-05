@@ -17,7 +17,7 @@ public:
     HudRenderer& operator=(const HudRenderer&) = delete;
 
     void Draw(const Game& game, const Deployment& deployment, const HudLayout& layout,
-              glm::vec2 cursor, int width, int height);
+              glm::vec2 cursor, int width, int height, const char* partyStatus);
 
 private:
     struct Vertex {
