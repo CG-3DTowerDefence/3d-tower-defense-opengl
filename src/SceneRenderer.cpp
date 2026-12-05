@@ -39,9 +39,27 @@ glm::mat4 PlacedTowerFrame(const Game& game, const TowerPlacement& tower, const 
     return TowerTransform(game.TowerBase(tower.cell), tower.facing) * BeatDeformation(beat, offset);
 }
 
-glm::mat4 EnemyFrame(const Game& game, const Game::Enemy& enemy, const BeatFrame& beat) {
+float SkinnedEnemyYaw(const Game& game, const Game::Enemy& enemy, glm::vec3 base) {
+    glm::vec3 direction{0.0F, 0.0F, 1.0F};
+    if (enemy.blockedBy) {
+        direction = game.Grid().CellCenter(*enemy.blockedBy) - base;
+    } else if (enemy.forced) {
+        direction = enemy.forced->end - enemy.forced->start;
+    } else if (enemy.movementTarget) {
+        direction = game.Grid().CellCenter(*enemy.movementTarget) - base;
+    }
+    const glm::vec2 flat{direction.x, direction.z};
+    return glm::dot(flat, flat) > 1.0e-6F ? std::atan2(direction.x, direction.z) : 0.0F;
+}
+
+glm::mat4 EnemyFrame(const Game& game, const Game::Enemy& enemy, const BeatFrame& beat, bool skinned) {
+    const auto base = game.EnemyDisplayPosition(enemy);
+    auto frame = glm::translate(glm::mat4{1.0F}, base);
+    if (skinned) {
+        frame = glm::rotate(frame, SkinnedEnemyYaw(game, enemy, base), {0.0F, 1.0F, 0.0F});
+    }
     const float offset = 0.5F + static_cast<float>(enemy.id % 7) * 0.019F;
-    return glm::translate(glm::mat4{1.0F}, game.EnemyDisplayPosition(enemy)) * BeatDeformation(beat, offset);
+    return frame * BeatDeformation(beat, offset);
 }
 
 glm::mat4 RockTransform(glm::vec3 base) {
@@ -152,7 +170,7 @@ void SceneRenderer::DrawTower(const glm::mat4& model, TowerPreset preset, float 
     }
 }
 
-void SceneRenderer::DrawEnemyModel(const Game& game, const Game::Enemy& enemy) {
+void SceneRenderer::DrawEnemyModel(const Game& game, const Game::Enemy& enemy, const BeatFrame& beat) {
     const Environment& environment = game.GetEnvironment();
     const bool blocked = enemy.blockedBy.has_value();
     const bool moving = enemy.forced.has_value() || enemy.movementTarget.has_value();
@@ -181,23 +199,7 @@ void SceneRenderer::DrawEnemyModel(const Game& game, const Game::Enemy& enemy) {
     }
     m_monsterModel->ComputeJointMatrices(clip, time, m_monsterJoints);
 
-    const glm::vec3 display = game.EnemyDisplayPosition(enemy);
-    glm::vec3 direction{0.0F, 0.0F, 1.0F};
-    if (blocked) {
-        direction = game.Grid().CellCenter(*enemy.blockedBy) - display;
-    } else if (enemy.forced.has_value()) {
-        direction = enemy.forced->end - enemy.forced->start;
-    } else if (enemy.movementTarget.has_value()) {
-        direction = game.Grid().CellCenter(*enemy.movementTarget) - display;
-    }
-    const glm::vec2 flat{direction.x, direction.z};
-    const float yaw = glm::dot(flat, flat) > 1.0e-6F
-                          ? std::atan2(direction.x, direction.z)
-                          : 0.0F;
-
-    glm::mat4 model = glm::translate(glm::mat4{1.0F}, display);
-    model = glm::rotate(model, yaw, glm::vec3{0.0F, 1.0F, 0.0F});
-    model = glm::scale(model, glm::vec3{kMonsterScale});
+    const auto model = glm::scale(EnemyFrame(game, enemy, beat, true), glm::vec3{kMonsterScale});
 
     const bool empowered = game.IsEmpowered(enemy);
     const bool originium = game.EnemyAttack(enemy) > 1;
@@ -217,7 +219,7 @@ void SceneRenderer::DrawEnemyModel(const Game& game, const Game::Enemy& enemy) {
     m_skinnedShader.SetVec4("uTint", tint);
     m_skinnedShader.SetFloat("uEmission", empowered ? 0.32F : 0.0F);
     m_skinnedShader.SetFloat("uHitFlash", HitFlash(enemy.hitFlashRemaining));
-    m_skinnedShader.SetInt("uLighten", lift > 0.0F ? 1 : 0);
+    m_skinnedShader.SetFloat("uLighten", lift > 0.0F ? 1.0F : 0.0F);
     m_skinnedShader.SetFloat("uLightenLift", lift);
     m_monsterMesh->Draw();
 }
@@ -290,7 +292,7 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     }
     for (const Game::Enemy& enemy : game.Enemies()) {
         if (useMonster) {
-            DrawEnemyModel(game, enemy);
+            DrawEnemyModel(game, enemy, beat);
             continue;
         }
 
@@ -301,7 +303,7 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
         m_shader.SetFloat("uLighten", lift > 0.0F ? 1.0F : 0.0F);
         m_shader.SetFloat("uLightenLift", lift);
         const bool originium = game.EnemyAttack(enemy) > 1;
-        const auto model = glm::scale(glm::translate(EnemyFrame(game, enemy, beat),
+        const auto model = glm::scale(glm::translate(EnemyFrame(game, enemy, beat, false),
                                             {0.0F, Game::kEnemyCenterHeight, 0.0F}), kEnemySize);
         DrawMesh(m_cube, model, empowered ? glm::vec4{0.86F, 0.35F, 1.0F, 1.0F}
                                           : (originium ? glm::vec4{0.99F, 0.57F, 0.38F, 1.0F}
@@ -660,7 +662,7 @@ void SceneRenderer::DrawSelection(const Game& game, const Deployment& deployment
     constexpr glm::mat4 identity{1.0F};
     if (const auto id = deployment.InspectedEnemy()) {
         if (const auto* enemy = game.FindEnemy(*id)) {
-            auto frame = EnemyFrame(game, *enemy, beat);
+            auto frame = EnemyFrame(game, *enemy, beat, m_monsterMesh != nullptr);
             frame[3].y += LightenLift(game, *enemy);
             draw(frame, {0.0F, Game::kEnemyCenterHeight, 0.0F}, kEnemySize);
         }
@@ -729,7 +731,8 @@ void SceneRenderer::DrawHealthBars(const Game& game, const glm::mat4& view, cons
         }
     }
     for (const Game::Enemy& enemy : game.Enemies()) {
-        auto anchor = glm::vec3(EnemyFrame(game, enemy, beat) * glm::vec4{0.0F, 0.83F, 0.0F, 1.0F});
+        const auto model = EnemyFrame(game, enemy, beat, m_monsterMesh != nullptr);
+        auto anchor = glm::vec3(model * glm::vec4{0.0F, 0.83F, 0.0F, 1.0F});
         anchor.y += LightenLift(game, enemy);
         DrawStatusBar(cameraAxes, anchor, static_cast<float>(enemy.health) / Game::kEnemyHealth,
                       game.IsEmpowered(enemy) ? glm::vec4{0.89F, 0.53F, 1.0F, 1.0F}
