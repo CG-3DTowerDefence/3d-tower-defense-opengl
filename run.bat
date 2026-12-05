@@ -5,6 +5,7 @@ pushd "%~dp0"
 
 set "CONFIG=debug"
 set "BUILD_ONLY="
+set "TD_ORIGINAL_CODE_PAGE="
 
 :parse_args
 if "%~1"=="" goto args_done
@@ -83,6 +84,9 @@ if errorlevel 1 (
 )
 
 rem ----- Configure and build -----
+rem Match CMake's localized /showIncludes prefix to the bytes Ninja reads.
+for /f "tokens=2 delims=:" %%a in ('chcp') do for /f %%b in ("%%a") do set "TD_ORIGINAL_CODE_PAGE=%%b"
+chcp 65001 >nul
 set "PRESET=windows-ninja-%CONFIG%"
 echo.
 echo [build] Configuring "%PRESET%" ...
@@ -93,6 +97,7 @@ echo.
 echo [build] Building "%PRESET%" ...
 cmake --build --preset "%PRESET%"
 if errorlevel 1 goto :fail
+call :restore_code_page
 
 set "EXE=%~dp0build\%PRESET%\tower_defense.exe"
 if not exist "%EXE%" (
@@ -124,8 +129,14 @@ if not defined TD_NO_PAUSE pause
 exit /b 0
 
 :fail
+call :restore_code_page
 echo.
 echo [failed] See the messages above.
 popd
 if not defined TD_NO_PAUSE pause
 exit /b 1
+
+:restore_code_page
+if defined TD_ORIGINAL_CODE_PAGE chcp %TD_ORIGINAL_CODE_PAGE% >nul
+set "TD_ORIGINAL_CODE_PAGE="
+exit /b 0
