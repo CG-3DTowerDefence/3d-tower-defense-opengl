@@ -8,3 +8,5 @@ CMakeUserPresets.json
 /.idea/
 *.user
 *.suo
+*.blend1
+*.blend2

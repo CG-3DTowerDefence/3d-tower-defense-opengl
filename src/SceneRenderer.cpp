@@ -5,10 +5,13 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <cmath>
+#include <iostream>
+#include <string>
 
 namespace {
 
 constexpr glm::vec3 kEnemySize{Game::kEnemyHalfWidth * 2.0F, 0.60F, Game::kEnemyHalfWidth * 2.0F};
+constexpr float kMonsterScale = 0.90F;
 constexpr glm::vec3 kRockSize{0.62F, 0.44F, 0.54F};
 constexpr float kPadThickness = 0.13F;
 constexpr float kPillarWidth = Game::kPillarRadius * 2.0F;
@@ -61,6 +64,7 @@ glm::vec3 PresetColor(TowerPreset preset) {
 
 SceneRenderer::SceneRenderer(const std::filesystem::path& shaderDir, const MapGrid& grid)
     : m_shader(shaderDir / "mesh.vert", shaderDir / "mesh.frag"),
+      m_skinnedShader(shaderDir / "skinned.vert", shaderDir / "mesh.frag"),
       m_waterShader(shaderDir / "water.vert", shaderDir / "water.frag"),
       m_map(CreateTileMapMesh(grid)),
       m_floorMarkers(CreateFloorMarkersMesh(grid)),
@@ -84,6 +88,19 @@ SceneRenderer::SceneRenderer(const std::filesystem::path& shaderDir, const MapGr
     glTextureParameteri(m_terrainTexture, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTextureSubImage2D(m_terrainTexture, 0, 0, 0, grid.CellsX(), grid.CellsZ(),
                         GL_RG, GL_FLOAT, m_terrainData.data());
+
+    auto model = std::make_unique<SkinnedModel>();
+    std::string error;
+    const auto modelPath = shaderDir.parent_path() / "models" / "monster.glb";
+    if (model->Load(modelPath, error)) {
+        m_idleClip = model->FindClip("Idle");
+        m_walkClip = model->FindClip("Walk");
+        m_attackClip = model->FindClip("Attack");
+        m_monsterModel = std::move(model);
+        m_monsterMesh = std::make_unique<SkinnedMesh>(*m_monsterModel);
+    } else {
+        std::cerr << "Monster model disabled: " << error << '\n';
+    }
 }
 
 SceneRenderer::~SceneRenderer() {
@@ -124,6 +141,76 @@ void SceneRenderer::DrawTower(glm::vec3 center, const TowerPlacement& tower, flo
         const auto& part = kTowerParts[i];
         DrawMesh(m_cube, glm::scale(glm::translate(model, part.center), part.size), {colors[i], alpha});
     }
+}
+
+void SceneRenderer::DrawEnemyModel(const Game& game, const Game::Enemy& enemy) {
+    const Environment& environment = game.GetEnvironment();
+    const bool blocked = enemy.blockedBy.has_value();
+    const bool moving = enemy.forced.has_value() || enemy.movementTarget.has_value();
+
+    int clip = m_idleClip;
+    if (blocked && m_attackClip >= 0) {
+        clip = m_attackClip;
+    } else if (moving && m_walkClip >= 0) {
+        clip = m_walkClip;
+    }
+    if (clip < 0) {
+        clip = 0;
+    }
+
+    float time = static_cast<float>(environment.AnimationTime()) +
+                 static_cast<float>(enemy.id) * 0.17F;
+    if (blocked) {
+        time = static_cast<float>(enemy.meleeProgress);
+    }
+    if (static_cast<std::size_t>(clip) < m_monsterModel->Clips().size()) {
+        const float duration =
+            m_monsterModel->Clips()[static_cast<std::size_t>(clip)].duration;
+        if (duration > 0.0F) {
+            time = blocked ? std::min(time, duration) : std::fmod(time, duration);
+        }
+    }
+    m_monsterModel->ComputeJointMatrices(clip, time, m_monsterJoints);
+
+    const glm::vec3 display = game.EnemyDisplayPosition(enemy);
+    glm::vec3 direction{0.0F, 0.0F, 1.0F};
+    if (blocked) {
+        direction = game.Grid().CellCenter(*enemy.blockedBy) - display;
+    } else if (enemy.forced.has_value()) {
+        direction = enemy.forced->end - enemy.forced->start;
+    } else if (enemy.movementTarget.has_value()) {
+        direction = game.Grid().CellCenter(*enemy.movementTarget) - display;
+    }
+    const glm::vec2 flat{direction.x, direction.z};
+    const float yaw = glm::dot(flat, flat) > 1.0e-6F
+                          ? std::atan2(direction.x, direction.z)
+                          : 0.0F;
+
+    glm::mat4 model = glm::translate(glm::mat4{1.0F}, display);
+    model = glm::rotate(model, yaw, glm::vec3{0.0F, 1.0F, 0.0F});
+    model = glm::scale(model, glm::vec3{kMonsterScale});
+
+    const bool empowered = game.IsEmpowered(enemy);
+    const bool originium = game.EnemyAttack(enemy) > 1;
+    glm::vec4 tint{1.0F};
+    if (empowered) {
+        tint = {0.86F, 0.35F, 1.0F, 1.0F};
+    } else if (originium) {
+        tint = {1.0F, 0.65F, 0.45F, 1.0F};
+    }
+    const float lift = LightenLift(game, enemy);
+
+    m_skinnedShader.SetMat4("uModel", model);
+    m_skinnedShader.SetMat4Array(
+        "uJoints", m_monsterJoints.data(),
+        static_cast<int>(std::min<std::size_t>(m_monsterJoints.size(),
+                                               SkinnedModel::kMaxBones)));
+    m_skinnedShader.SetVec4("uTint", tint);
+    m_skinnedShader.SetFloat("uEmission", empowered ? 0.32F : 0.0F);
+    m_skinnedShader.SetFloat("uHitFlash", HitFlash(enemy.hitFlashRemaining));
+    m_skinnedShader.SetInt("uLighten", lift > 0.0F ? 1 : 0);
+    m_skinnedShader.SetFloat("uLightenLift", lift);
+    m_monsterMesh->Draw();
 }
 
 void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deployment& deployment,
@@ -180,7 +267,24 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
         DrawCrate(game.Grid().CellCenter(cell), 1.0F);
     }
     DrawTerrain(game);
+    const bool useMonster = m_monsterMesh != nullptr && m_monsterModel != nullptr;
+    if (useMonster) {
+        m_skinnedShader.Use();
+        m_skinnedShader.SetMat4("uViewProjection", viewProjection);
+        m_skinnedShader.SetVec3("uGrid", m_gridTransform);
+        m_skinnedShader.SetInt("uDarkness", dark);
+        m_skinnedShader.SetInt("uStormAtmosphere", storm);
+        m_skinnedShader.SetInt("uFrostSurface", 0);
+        m_skinnedShader.SetVec3("uEye", camera.Position());
+        m_skinnedShader.SetInt("uLit", 1);
+        m_skinnedShader.SetVec4("uResonance", glm::vec4{0.0F});
+    }
     for (const Game::Enemy& enemy : game.Enemies()) {
+        if (useMonster) {
+            DrawEnemyModel(game, enemy);
+            continue;
+        }
+
         const bool empowered = game.IsEmpowered(enemy);
         m_shader.SetFloat("uEmission", empowered ? 0.32F : 0.0F);
         m_shader.SetFloat("uHitFlash", HitFlash(enemy.hitFlashRemaining));
@@ -193,6 +297,9 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
                 empowered ? glm::vec4{0.86F, 0.35F, 1.0F, 1.0F}
                           : (originium ? glm::vec4{0.99F, 0.57F, 0.38F, 1.0F}
                                        : glm::vec4{0.91F, 0.27F, 0.22F, 1.0F}));
+    }
+    if (useMonster) {
+        m_shader.Use();
     }
     m_shader.SetFloat("uHitFlash", 0.0F);
     m_shader.SetFloat("uLighten", 0.0F);
