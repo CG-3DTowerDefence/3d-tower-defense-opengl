@@ -1,3 +1,7 @@
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+
 #include "Camera.h"
 #include "Deployment.h"
 #include "Game.h"
@@ -24,6 +28,20 @@ namespace {
 
 constexpr int kWindowWidth = 1280;
 constexpr int kWindowHeight = 720;
+
+std::filesystem::path ShaderDirectory() {
+    std::wstring executable(32768, L'\0');
+    const auto length = GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
+    if (length > 0 && length < executable.size()) {
+        executable.resize(length);
+        const auto candidate = std::filesystem::path(executable).parent_path() / "assets" / "shaders";
+        std::error_code error;
+        if (std::filesystem::is_regular_file(candidate / "mesh.vert", error)) {
+            return candidate;
+        }
+    }
+    return std::filesystem::u8path(TD_SHADER_DIR);
+}
 
 struct Input {
     double scroll = 0.0;
@@ -265,7 +283,7 @@ void Run(GLFWwindow* window) {
     boundsMin.y = MapGrid::kBaseHeight;
     camera.SetBounds(boundsMin, grid.Max() + glm::vec3{0.0F, 0.8F, 0.0F});
 
-    const auto shaderDir = std::filesystem::u8path(TD_SHADER_DIR);
+    const auto shaderDir = ShaderDirectory();
     PartyMode party(shaderDir.parent_path() / "audio");
     SceneRenderer renderer(shaderDir, grid);
     glEnable(GL_DEPTH_TEST);

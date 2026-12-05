@@ -58,30 +58,38 @@ void PartyMode::Toggle(bool paused) {
     const auto current = std::filesystem::current_path(error);
     const auto localAudio = error ? m_projectAudio : current / "assets" / "audio";
     const std::array directories{localAudio.lexically_normal(), m_projectAudio.lexically_normal()};
+    const auto startTrack = [&](const std::filesystem::path& directory, const char* name) {
+        const auto track = directory / name;
+        if (!std::filesystem::is_regular_file(track, error) || !OpenTrack(track)) {
+            return false;
+        }
+        if (!paused && !PlayFromStart()) {
+            CloseTrack();
+            return false;
+        }
+        m_frame.hasAudio = true;
+        m_audioStarted = !paused;
+        ReadTiming(directory);
+        std::cout << "[Party] Loaded " << name << ".\n" << std::flush;
+        return true;
+    };
     for (std::size_t i = 0; i < directories.size(); ++i) {
         const auto& directory = directories[i];
         if (i != 0 && directory == directories.front()) {
             continue;
         }
         for (const auto* name : {"pengyoudejiu.mp3", "pengyoudejiu.wav"}) {
-            const auto track = directory / name;
-            if (std::filesystem::is_regular_file(track, error) && OpenTrack(track)) {
-                if (!paused && !PlayFromStart()) {
-                    CloseTrack();
-                    continue;
-                }
-                m_frame.hasAudio = true;
-                m_audioStarted = !paused;
-                ReadTiming(directory);
-                std::cout << "[Party] Loaded " << name << ".\n" << std::flush;
+            if (startTrack(directory, name)) {
                 return;
             }
         }
     }
+    if (startTrack(m_projectAudio, "party-dj.mp3")) {
+        return;
+    }
     const auto localSettings = localAudio / "party-beat.txt";
     ReadTiming(std::filesystem::is_regular_file(localSettings, error) ? localAudio : m_projectAudio);
-    std::cerr << "[Party] No playable pengyoudejiu.mp3 or pengyoudejiu.wav in assets/audio. "
-                 "Using the silent beat preview.\n";
+    std::cerr << "[Party] No playable party track in assets/audio. Using the silent beat preview.\n";
 }
 
 void PartyMode::ReadTiming(const std::filesystem::path& directory) {
