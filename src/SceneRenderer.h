@@ -7,10 +7,14 @@
 #include "Mesh.h"
 #include "SelectionCorners.h"
 #include "Shader.h"
+#include "SkinnedMesh.h"
+#include "SkinnedModel.h"
 #include "WeatherParticles.h"
 
 #include <filesystem>
+#include <memory>
 #include <optional>
+#include <vector>
 
 // Draws a read-only snapshot of the simulation with an active GL context.
 class SceneRenderer {
@@ -47,9 +51,17 @@ private:
     void DrawHealthBars(const Game& game, const glm::mat4& view, const BeatFrame& beat) const;
     void DrawStatusBar(const glm::mat3& cameraAxes, glm::vec3 anchor, float fraction,
                        const glm::vec4& color) const;
+    void DrawEnemyModel(const Game& game, const Game::Enemy& enemy);
 
     Shader m_shader;
+    Shader m_skinnedShader;
     Shader m_waterShader;
+    std::unique_ptr<SkinnedModel> m_monsterModel;
+    std::unique_ptr<SkinnedMesh> m_monsterMesh;
+    std::vector<glm::mat4> m_monsterJoints;
+    int m_idleClip = -1;
+    int m_walkClip = -1;
+    int m_attackClip = -1;
     Mesh m_map;
     Mesh m_floorMarkers;
     Mesh m_cube;

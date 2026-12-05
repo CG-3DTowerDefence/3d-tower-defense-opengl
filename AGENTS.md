@@ -19,6 +19,7 @@
 - GLFW、GLAD、GLM、Assimp、stb_image、Dear ImGui。
 - 计划实现高度图地形、splat 多纹理混合、法线贴图、方向光阴影与 PCF、PBR、实例化渲染、GPU 粒子和 HDR 后处理。
 - 图形效果要分阶段实现，先保证玩法闭环和稳定运行，再做高级渲染。
+- 敌人模型使用 glTF 2.0 骨骼蒙皮动画：运行时用 cgltf 加载，Blender 4.5 LTS 生成 `assets/models/monster.glb`；生成脚本在 `tools/blender/`。
 
 ## 四人分工草案
 
@@ -52,5 +53,5 @@
 - CSM 先做单级、两级还是更多级。
 - 3 种塔、3 种敌人、10 波哪些属于 Beta 必做。
 - 卖塔返还 70% 是否包含升级费用。
-- 模型格式与依赖版本；构建系统已选择 CMake + vcpkg。
+- 塔、石柱、箱子等其他模型是否统一使用 glTF + cgltf，还是引入 Assimp；构建系统已选择 CMake + vcpkg。
 - 最终原创世界观、画面风格和核心创新机制。

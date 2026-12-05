@@ -26,6 +26,7 @@ public:
     void SetVec3(const char* name, const glm::vec3& value) const;
     void SetVec4(const char* name, const glm::vec4& value) const;
     void SetMat4(const char* name, const glm::mat4& value) const;
+    void SetMat4Array(const char* name, const glm::mat4* values, int count) const;
 
     GLuint Id() const { return m_program; }
 

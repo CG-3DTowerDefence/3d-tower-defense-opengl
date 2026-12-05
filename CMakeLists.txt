@@ -14,6 +14,7 @@ find_package(OpenGL REQUIRED)
 find_package(glfw3 CONFIG REQUIRED)
 find_package(glad CONFIG REQUIRED)
 find_package(glm CONFIG REQUIRED)
+find_path(CGLTF_INCLUDE_DIR cgltf.h REQUIRED)
 
 function(td_set_warnings target)
     if(MSVC)
@@ -50,10 +51,12 @@ add_executable(tower_defense
     src/SceneRenderer.cpp
     src/SelectionCorners.cpp
     src/Shader.cpp
+    src/SkinnedMesh.cpp
+    src/SkinnedModel.cpp
     src/WeatherParticles.cpp
 )
 
-target_include_directories(tower_defense PRIVATE src)
+target_include_directories(tower_defense PRIVATE src ${CGLTF_INCLUDE_DIR})
 target_compile_definitions(tower_defense PRIVATE
     GLFW_INCLUDE_NONE
     TD_SHADER_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders"
@@ -126,3 +129,12 @@ target_include_directories(blocking_test PRIVATE src)
 target_link_libraries(blocking_test PRIVATE glm::glm)
 td_set_warnings(blocking_test)
 add_test(NAME blocking_test COMMAND blocking_test)
+
+add_executable(model_test tests/model_test.cpp src/SkinnedModel.cpp)
+target_include_directories(model_test PRIVATE src ${CGLTF_INCLUDE_DIR})
+target_compile_definitions(model_test PRIVATE
+    TD_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
+)
+target_link_libraries(model_test PRIVATE glm::glm)
+td_set_warnings(model_test)
+add_test(NAME model_test COMMAND model_test)
