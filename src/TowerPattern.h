@@ -23,16 +23,17 @@ struct TowerStats {
     int damage;
     int displacementSign = 0;
     int skillRange = 0;
+    int blockCount = 0;
 };
 
 inline constexpr TowerStats StatsOf(TowerPreset preset) {
     switch (preset) {
         case TowerPreset::Fan: return {"Fan Tower", "High ground / single target", "Fan: 1 / 3 / 3 tiles", 12, 1};
-        case TowerPreset::Push: return {"Pusher", "Ground / displacement", "1st tile ahead", 10, 1, 1, 1};
-        case TowerPreset::Pull: return {"Puller", "Ground / displacement", "2nd tile ahead", 10, 1, -1, 2};
-        case TowerPreset::Line: return {"Line Tower", "Ground / single target", "Straight line: 4 tiles", 8, 1};
+        case TowerPreset::Push: return {"Pusher", "Ground / displacement", "1st tile ahead", 10, 1, 1, 1, 1};
+        case TowerPreset::Pull: return {"Puller", "Ground / displacement", "2nd tile ahead", 10, 1, -1, 2, 1};
+        case TowerPreset::Line: return {"Line Tower", "Ground / single target", "Straight line: 4 tiles", 8, 1, 0, 0, 2};
     }
-    return {"Line Tower", "Ground / single target", "Straight line: 4 tiles", 8, 1};
+    return {"Line Tower", "Ground / single target", "Straight line: 4 tiles", 8, 1, 0, 0, 2};
 }
 
 inline constexpr std::size_t PresetIndex(TowerPreset preset) {

@@ -136,10 +136,10 @@ const char* PlacementMessage(Game::Placement placement) {
         case Game::Placement::Redeploying: return "Tower card is on cooldown";
         case Game::Placement::BoxSiteRequired: return "Boxes require a road tile with gold marks";
         case Game::Placement::NoBoxes: return "Box limit reached | Retreat a box to free a slot";
-        case Game::Placement::EnemyOccupied: return "An enemy is on this box site";
+        case Game::Placement::EnemyOccupied: return "An enemy occupies this tile";
         case Game::Placement::RouteBlocked: return "Box blocked: an enemy would lose its route to the base";
         case Game::Placement::WaterRequired: return "Float pads need rising water above a low tile";
-        case Game::Placement::PadSiteRequired: return "Float pads need flooded ground or a pit";
+        case Game::Placement::PadSiteRequired: return "Float pads need flooded ground, road or a pit";
     }
     return "";
 }
@@ -159,15 +159,17 @@ const char* DeploymentMessage(const Deployment& deployment) {
         case DeploymentStage::Idle: return "Choose a tower or box card";
         case DeploymentStage::HoverGhost:
             return deployment.Preset() == TowerPreset::Fan ? "Pick a high tile or float pad"
-                                                            : "Pick a ground tile or float pad";
+                                                            : "Pick a ground tile, road tile or float pad";
         case DeploymentStage::ChoosingDirection: return "Aim around the tile | LMB confirm | RMB back";
         case DeploymentStage::InspectingTower: return "Inspecting tower | X retreat | Esc close";
         case DeploymentStage::BoxHover: return "Box | Pick a marked road tile";
         case DeploymentStage::InspectingBox: return "Inspecting box | X retreat | Esc close";
-        case DeploymentStage::PadHover: return "Float pad | Pick flooded ground or a pit";
+        case DeploymentStage::PadHover: return "Float pad | Pick flooded ground, road or a pit";
         case DeploymentStage::InspectingPad: return "Inspecting float pad | Deploy either tower on it";
         case DeploymentStage::InspectingPillar: return "Inspecting pillar | Towers can target its cell";
         case DeploymentStage::InspectingRock: return "Inspecting rock | X clear road | Esc close";
+        case DeploymentStage::InspectingEnemy: return "Inspecting enemy | Esc close";
+        case DeploymentStage::InspectingFloor: return "Inspecting terrain | Esc close";
     }
     return "";
 }
@@ -301,6 +303,7 @@ void Run(GLFWwindow* window) {
 
     while (glfwWindowShouldClose(window) == GLFW_FALSE) {
         glfwPollEvents();
+        const bool wasInspecting = deployment.InspectedCell() || deployment.InspectedEnemy();
         if (JustPressed(KeyDown(window, GLFW_KEY_ESCAPE), input.escapeDown)) {
             if (deployment.Stage() == DeploymentStage::Idle) {
                 glfwSetWindowShouldClose(window, GLFW_TRUE);
@@ -331,7 +334,7 @@ void Run(GLFWwindow* window) {
         camera.SetViewport(framebufferWidth, framebufferHeight);
         UpdateCamera(window, input, camera, deltaSeconds);
         if (JustPressed(KeyDown(window, GLFW_KEY_F), input.overviewDown)) {
-            if (deployment.Stage() == DeploymentStage::InspectingTower) {
+            if (deployment.InspectedCell() || deployment.InspectedEnemy()) {
                 deployment.Cancel();
             }
             camera.ReturnToOverview();
@@ -481,7 +484,16 @@ void Run(GLFWwindow* window) {
                                                             : PlacementMessage(result);
                 noticeTime = 2.4F;
             } else {
-                deployment.Inspect(game, PickStructure(rayAt(*click), game));
+                const auto hit = PickInspection(rayAt(*click), game);
+                if (hit.enemy) {
+                    deployment.InspectEnemy(game, *hit.enemy);
+                } else {
+                    deployment.Inspect(game, hit.cell);
+                }
+                if (deployment.Stage() != DeploymentStage::InspectingTower &&
+                    (deployment.InspectedCell() || deployment.InspectedEnemy())) {
+                    camera.HoldView();
+                }
                 if (deployment.Stage() == DeploymentStage::InspectingTower &&
                     camera.GetMode() == Camera::Mode::Manual) {
                     cameraSelection.reset();
@@ -492,14 +504,12 @@ void Run(GLFWwindow* window) {
 
         const auto selected = deployment.Stage() == DeploymentStage::InspectingTower
             ? deployment.InspectedCell() : std::nullopt;
-        if (selected != cameraSelection) {
-            if (selected) {
-                camera.FocusOn(game.TowerBase(*selected) + glm::vec3{0.0F, 0.42F, 0.0F});
-            } else {
-                camera.ReturnToOverview();
-            }
-            cameraSelection = selected;
+        if (selected && selected != cameraSelection) {
+            camera.FocusOn(game.TowerBase(*selected) + glm::vec3{0.0F, 0.42F, 0.0F});
+        } else if (wasInspecting && !deployment.InspectedCell() && !deployment.InspectedEnemy()) {
+            camera.ReturnToOverview();
         }
+        cameraSelection = selected;
 
         UpdateTitle(window, game, deployment, noticeTime > 0.0F ? notice : nullptr, showFields, title);
         renderer.Draw(game, camera, deployment, hovered, hud, input.cursor, windowWidth, windowHeight,

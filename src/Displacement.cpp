@@ -33,9 +33,9 @@ bool Game::SetEnemyWeightReduction(std::uint32_t id, int reduction) {
     return true;
 }
 
-bool Game::WalkableForDisplacement(TileCoord cell, std::optional<TileCoord> blocked) const {
+bool Game::WalkableForRecovery(TileCoord cell, std::optional<TileCoord> blocked) const {
     if (!m_grid.Contains(cell) || blocked == cell || HasBox(cell) || HasRock(cell) ||
-        HasPad(cell) || FindTower(cell) || FindPillar(cell)) {
+        HasPad(cell) || FindPillar(cell)) {
         return false;
     }
     const auto kind = m_grid.At(cell).kind;
@@ -44,11 +44,14 @@ bool Game::WalkableForDisplacement(TileCoord cell, std::optional<TileCoord> bloc
 
 std::optional<TileCoord> Game::NextEnemyCell(TileCoord cell, const RouteField& routes,
                                             std::optional<TileCoord> blocked) const {
-    if (!WalkableForDisplacement(cell, blocked)) {
+    if (!m_grid.Contains(cell) || blocked == cell) {
         return std::nullopt;
     }
     if (IsRouteTile(m_grid.At(cell).kind)) {
         return routes.Next(cell);
+    }
+    if (!WalkableForRecovery(cell, blocked)) {
+        return std::nullopt;
     }
 
     // Only displaced enemies may look for a return through open, same-height terrain.
@@ -66,7 +69,7 @@ std::optional<TileCoord> Game::NextEnemyCell(TileCoord cell, const RouteField& r
         const auto node = queue[i];
         for (const auto direction : kSteps) {
             const auto next = Offset(node.cell, direction);
-            if (!WalkableForDisplacement(next, blocked) || visited[index(next)] ||
+            if (!m_grid.Contains(next) || blocked == next || visited[index(next)] ||
                 m_grid.At(next).height != height) {
                 continue;
             }
@@ -74,7 +77,7 @@ std::optional<TileCoord> Game::NextEnemyCell(TileCoord cell, const RouteField& r
             if (routes.ReachesGoal(next)) {
                 return first;
             }
-            if (!IsRouteTile(m_grid.At(next).kind)) {
+            if (!IsRouteTile(m_grid.At(next).kind) && WalkableForRecovery(next, blocked)) {
                 visited[index(next)] = true;
                 queue.push_back({next, first});
             }
@@ -129,7 +132,7 @@ Game::Displacement Game::TryDisplaceEnemy(std::uint32_t id, TileCoord direction)
         return deny(Displacement::PitImmune);
     }
     if ((pit && HasPad(destination)) ||
-        (!pit && (!WalkableForDisplacement(destination, std::nullopt) ||
+        (!pit && (FindTower(destination) || !WalkableForRecovery(destination, std::nullopt) ||
                   m_grid.At(destination).height != m_grid.At(*source).height ||
                   !CanRejoinRoute(destination, m_routes)))) {
         return deny(Displacement::Blocked);
@@ -139,6 +142,7 @@ Game::Displacement Game::TryDisplaceEnemy(std::uint32_t id, TileCoord direction)
     const float size = m_grid.TileSize();
     const float portion = 0.5F - glm::dot(enemy.position - m_grid.CellCenter(*source), unit) / size;
     const float entry = std::clamp(portion, 0.0F, 1.0F) * kDisplacementSeconds;
+    enemy.blockedBy.reset();
     enemy.forced = ForcedMotion{*source, destination, enemy.position, enemy.position + unit * size,
                                 entry, 0.0F, pit};
     enemy.blockedFeedback = 0.0F;

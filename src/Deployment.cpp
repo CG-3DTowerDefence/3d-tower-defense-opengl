@@ -26,6 +26,9 @@ std::optional<glm::vec2> Project(const glm::mat4& viewProjection,
 } // namespace
 
 DeploymentStage Deployment::Stage() const {
+    if (m_inspectedEnemy) {
+        return DeploymentStage::InspectingEnemy;
+    }
     if (m_inspected) {
         return m_inspectedStage;
     }
@@ -107,6 +110,7 @@ void Deployment::Inspect(const Game& game, std::optional<TileCoord> cell) {
         return;
     }
     m_inspected.reset();
+    m_inspectedEnemy.reset();
     m_inspectedStage = DeploymentStage::Idle;
     if (!cell) {
         return;
@@ -121,13 +125,29 @@ void Deployment::Inspect(const Game& game, std::optional<TileCoord> cell) {
         m_inspectedStage = DeploymentStage::InspectingPad;
     } else if (game.FindPillar(*cell)) {
         m_inspectedStage = DeploymentStage::InspectingPillar;
+    } else if (game.Grid().Contains(*cell) &&
+               (game.HasResonance(*cell) || game.Grid().At(*cell).kind == TileKind::Pit ||
+                game.Grid().At(*cell).effect != TileEffect::None)) {
+        m_inspectedStage = DeploymentStage::InspectingFloor;
     } else {
         return;
     }
     m_inspected = cell;
 }
 
+void Deployment::InspectEnemy(const Game& game, std::uint32_t id) {
+    if (!m_preset && !m_boxSelected && !m_padSelected) {
+        Cancel();
+        if (game.FindEnemy(id)) {
+            m_inspectedEnemy = id;
+        }
+    }
+}
+
 void Deployment::ValidateInspection(const Game& game) {
+    if (m_inspectedEnemy && !game.FindEnemy(*m_inspectedEnemy)) {
+        Cancel();
+    }
     if (m_inspected) {
         const auto previous = m_inspectedStage;
         Inspect(game, m_inspected);
@@ -196,6 +216,7 @@ void Deployment::Cancel() {
     m_locked.reset();
     m_preset.reset();
     m_inspected.reset();
+    m_inspectedEnemy.reset();
     m_boxSelected = false;
     m_padSelected = false;
     m_inspectedStage = DeploymentStage::Idle;

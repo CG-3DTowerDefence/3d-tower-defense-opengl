@@ -17,8 +17,8 @@ public:
     static constexpr float kEnemyOriginiumFirstTick = 0.30F;
     static constexpr int kTowerHealth = 10;
     static constexpr float kDeploymentFreezeSeconds = 10.0F;
-    static constexpr int kInitialBaseHealth = 5;
-    static constexpr int kWaveSize = 10;
+    static constexpr int kInitialBaseHealth = 30;
+    static constexpr int kWaveSize = 30;
     static constexpr int kInitialCost = 10;
     static constexpr int kMaxCost = 99;
     static constexpr float kRedeploySeconds = 10.0F;
@@ -35,6 +35,13 @@ public:
     static constexpr float kDisplacementSeconds = 0.24F;
     static constexpr float kPitFallSeconds = 0.40F;
     static constexpr float kDisplacementCooldown = 1.40F;
+    static constexpr float kEnemyMeleeInterval = 1.0F;
+    static constexpr float kHitFlashSeconds = 0.19F;
+    static constexpr double kResonanceSpreadSeconds = 2.5;
+    static constexpr double kResonanceFillSeconds = 3.0;
+    static constexpr double kResonanceRecoverySeconds = 2.0;
+    static constexpr float kResonanceWashSeconds = 0.65F;
+    static constexpr int kResonanceMaxCells = 36;
 
     enum class Phase { Build, Wave, Victory, Defeat };
     enum class Placement { Allowed, OutsideMap, Blocked, Occupied, WrongHeight, Dark,
@@ -52,7 +59,21 @@ public:
         bool landedFromPad = false;
         float tileTick = 0.0F;
         float skillCooldown = 0.0F;
+        float hitFlashRemaining = 0.0F;
+        double resonanceCycle = 0.0;
         bool IsFrozen() const { return effects.frozenRemaining > 0.0F; }
+        bool IsStunned() const { return resonanceCycle >= kResonanceFillSeconds; }
+        float ResonanceMeter() const {
+            return static_cast<float>(IsStunned()
+                ? 1.0 - (resonanceCycle - kResonanceFillSeconds) / kResonanceRecoverySeconds
+                : resonanceCycle / kResonanceFillSeconds);
+        }
+    };
+
+    struct ResonanceTile {
+        std::optional<double> nextSpread;
+        double activatedAt = 0.0;
+        float washRemaining = 0.0F;
     };
 
     struct ForcedMotion {
@@ -77,6 +98,10 @@ public:
         bool pitImmune = false;
         std::optional<ForcedMotion> forced;
         float blockedFeedback = 0.0F;
+        std::optional<TileCoord> blockedBy;
+        double meleeProgress = 0.0;
+        float blockOffset = 0.0F;
+        float hitFlashRemaining = 0.0F;
     };
 
     struct FallingEnemy {
@@ -99,6 +124,7 @@ public:
         std::optional<TileCoord> fallStep;
         float fallElapsed = 0.0F;
         bool collapsed = false;
+        float hitFlashRemaining = 0.0F;
     };
 
     explicit Game(int initialCost = kInitialCost);
@@ -139,9 +165,16 @@ public:
     TileEffect TowerFloor(const Tower& tower) const;
     int TowerAttack(const Tower& tower) const;
     bool CanTowerAct(const Tower& tower) const;
+    const ResonanceTile& ResonanceAt(TileCoord cell) const;
+    bool HasResonance(TileCoord cell) const;
+    bool IsResonanceSuppressed(TileCoord cell) const;
+    float ResonanceSpreadProgress(TileCoord cell) const;
     glm::vec3 TowerBase(TileCoord cell) const;
     float PadHeight() const;
     const Tower* FindTower(TileCoord cell) const;
+    const Enemy* FindEnemy(std::uint32_t id) const;
+    int BlockedCount(TileCoord tower) const;
+    glm::vec3 EnemyDisplayPosition(const Enemy& enemy) const;
     Placement CardAvailability(TowerPreset preset) const;
     Placement CheckPlacement(TileCoord cell, TowerPreset preset) const;
     Placement PlaceTower(const TowerPlacement& placement);
@@ -169,11 +202,21 @@ public:
 private:
     void SpawnEnemies(float deltaSeconds);
     void MoveEnemies(float deltaSeconds);
+    bool TryAssignBlock(Enemy& enemy, const Tower& tower);
+    bool AdvanceBlocking(Enemy& enemy, TileCoord cell, float seconds);
+    void ReleaseBlocks(TileCoord tower);
+    void RefreshBlocks();
     void MoveProjectiles(float deltaSeconds);
     void FireTowers(float deltaSeconds);
     void TryTowerDisplacement(Tower& tower, float deltaSeconds);
     float AdvanceForcedMotion(Enemy& enemy, float remaining);
     void UpdateTowerEffects(float deltaSeconds);
+    void ResetResonance();
+    void UpdateResonance(float deltaSeconds);
+    void SpreadResonance(double until);
+    void RestartResonance(TileCoord cell);
+    bool CanSpreadResonanceTo(TileCoord cell) const;
+    std::size_t ResonanceIndex(TileCoord cell) const;
     void UpdatePillars(float deltaSeconds);
     void AdvanceEnemyFloor(Enemy& enemy, TileEffect effect, float seconds);
     void AdvanceTowerFloor(Tower& tower, float seconds);
@@ -187,7 +230,7 @@ private:
     RouteField BuildRoutes(const std::vector<TileCoord>& boxes, const std::vector<TileCoord>& rocks,
                            std::optional<TileCoord> candidate = std::nullopt) const;
     bool RoutesAreSafe(const RouteField& routes, std::optional<TileCoord> blocked = std::nullopt) const;
-    bool WalkableForDisplacement(TileCoord cell, std::optional<TileCoord> blocked) const;
+    bool WalkableForRecovery(TileCoord cell, std::optional<TileCoord> blocked) const;
     std::optional<TileCoord> NextEnemyCell(TileCoord cell, const RouteField& routes,
                                           std::optional<TileCoord> blocked = std::nullopt) const;
     bool CanRejoinRoute(TileCoord cell, const RouteField& routes,
@@ -206,6 +249,9 @@ private:
     std::vector<TileCoord> m_rocks;
     std::vector<Pillar> m_pillars;
     RouteField m_routes;
+    std::vector<ResonanceTile> m_resonance;
+    int m_resonanceCount = 0;
+    double m_resonanceTime = 0.0;
     std::vector<Tower> m_towers;
     std::vector<Enemy> m_enemies;
     std::vector<FallingEnemy> m_fallingEnemies;

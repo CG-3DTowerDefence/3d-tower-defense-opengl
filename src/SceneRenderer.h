@@ -4,6 +4,7 @@
 #include "Deployment.h"
 #include "HudRenderer.h"
 #include "Mesh.h"
+#include "SelectionCorners.h"
 #include "Shader.h"
 #include "WeatherParticles.h"
 
@@ -26,18 +27,21 @@ private:
     void DrawTower(glm::vec3 base, const TowerPlacement& tower, float alpha,
                    float brightness = 1.0F) const;
     void DrawTerrain(const Game& game) const;
+    void DrawResonance(const Game& game) const;
     void DrawPad(glm::vec3 top, float alpha) const;
     void DrawWater(const Environment& environment, const Camera& camera,
                    const glm::mat4& viewProjection) const;
     void DrawIceShells(const Game& game) const;
     void DrawWindField(const Environment& environment, const MapGrid& grid) const;
     void DrawRoutes(const Game& game) const;
-    void DrawBoxSelection(const Game& game, const Deployment& deployment,
-                          std::optional<TileCoord> hovered) const;
+    void DrawObjectPreview(const Game& game, const Deployment& deployment,
+                           std::optional<TileCoord> hovered) const;
     void DrawTileOverlay(const glm::vec3& top, float width, const glm::vec4& color) const;
     void DrawDeployment(const Game& game, const Deployment& deployment,
                         std::optional<TileCoord> hoveredCell) const;
     void DrawInspection(const Game& game, TileCoord cell) const;
+    void DrawSelection(const Game& game, const Deployment& deployment,
+                       const glm::mat4& viewProjection) const;
     void DrawHealthBars(const Game& game, const glm::mat4& view) const;
     void DrawStatusBar(const glm::mat3& cameraAxes, glm::vec3 anchor, float fraction,
                        const glm::vec4& color) const;
@@ -52,6 +56,7 @@ private:
     Mesh m_iceShell;
     Mesh m_windArrow;
     WeatherParticles m_particles;
+    SelectionCorners m_selection;
     HudRenderer m_hud;
     GLuint m_terrainTexture = 0;
     glm::vec3 m_gridTransform{};

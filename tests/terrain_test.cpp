@@ -164,6 +164,8 @@ void TestPillar(bool obstructDetour) {
     game.StartWave();
     bool unstable = false;
     bool fallingNorth = false;
+    bool hitFlash = false;
+    bool toppleFlash = false;
     int killsBeforeImpact = 0;
     for (int i = 0; i < 700; ++i) {
         game.Update(kStep);
@@ -172,13 +174,16 @@ void TestPillar(bool obstructDetour) {
             break;
         }
         unstable |= pillar->health == 0 && !pillar->fallStep;
+        hitFlash |= pillar->health < Game::kPillarHealth && pillar->hitFlashRemaining > 0.0F;
         if (pillar->fallStep) {
             fallingNorth = *pillar->fallStep == TileCoord{0, -1};
+            toppleFlash |= pillar->hitFlashRemaining > 0.0F;
             killsBeforeImpact = game.Kills();
         }
     }
     Expect(unstable && fallingNorth && !game.FindPillar(kPillarCell),
            "zero HP arms the pillar and a separate hit tips it away from the tower");
+    Expect(hitFlash && toppleFlash, "both damaging and toppling hits flash on the pillar");
     Expect(game.Kills() > killsBeforeImpact, "impact kills an enemy occupying a swept tile");
     if (obstructDetour) {
         Expect(!game.HasRock(kImpact) && game.Routes().ReachesGoal(kEntryCell),
@@ -233,6 +238,199 @@ void TestPadsAndPit() {
            game.FindPillar(kPillarCell)->health == Game::kPillarHealth, "reset restores the stage fixtures");
 }
 
+void TestPadsOnRoad() {
+    Game game(Game::kMaxCost);
+    constexpr TileCoord road{1, 5};
+    constexpr TileCoord boxSite{6, 2};
+    game.ForceEnvironment(Mode::Tide);
+    game.Update(2.5F);
+    Expect(game.CheckPadPlacement(kEntryCell) == Placement::PadSiteRequired &&
+           game.CheckPadPlacement(kGoalCell) == Placement::PadSiteRequired,
+           "entry and goal are reserved");
+    Expect(game.PlacePad(boxSite) == Placement::Allowed &&
+           game.CheckBoxPlacement(boxSite) == Placement::Occupied,
+           "a pad and a box cannot share a marked road tile");
+
+    game.StartWave();
+    for (int i = 0; i < 70; ++i) {
+        game.Update(kStep);
+    }
+    const auto* enemy = game.FindEnemy(1);
+    Expect(enemy && game.Grid().WorldToCell(enemy->position) == road, "first enemy occupies the road tile");
+    Expect(game.PlacePad(road) == Placement::Allowed &&
+           game.PlaceTower({road, kLine, Facing::South}) == Placement::Allowed &&
+           game.Routes().Next(kEntryCell) == road && game.BlockedCount(road) == 0,
+           "a pad accepts a tower above an occupied route without blocking it");
+    for (int i = 0; i < 135; ++i) {
+        game.Update(kStep);
+    }
+    enemy = game.FindEnemy(1);
+    Expect(enemy && game.Grid().WorldToCell(enemy->position) == TileCoord{2, 5},
+           "enemy walks through the tile underneath the pad");
+
+    game.ForceEnvironment(Mode::Tide, TideDirection::Ebbing);
+    game.Update(2.5F);
+    const auto* tower = game.FindTower(road);
+    Expect(!game.HasPad(road) && tower && !tower->onPad && tower->landedFromPad,
+           "a tower lands safely on the normal road as the water recedes");
+}
+
+void TestResonanceSpreadAndWash() {
+    constexpr auto source = kResonanceSeeds.front();
+    constexpr TileCoord right{5, 5};
+    constexpr TileCoord nextRing{2, 5};
+    constexpr TileCoord raised{3, 6};
+    constexpr TileCoord rockWall{6, 6};
+    Game game(Game::kMaxCost);
+    game.ForceEnvironment(Mode::Normal);
+    Deployment panel;
+    panel.Inspect(game, source);
+    Expect(game.HasResonance(source) && panel.Stage() == DeploymentStage::InspectingFloor,
+           "the original resonance source is inspectable");
+    game.Update(2.49F);
+    Expect(!game.HasResonance(right) && game.ResonanceSpreadProgress(source) > 0.95F,
+           "spread waits a full interval");
+    game.Update(0.02F);
+    for (const auto cell : {right, TileCoord{3, 5}, TileCoord{4, 4}, TileCoord{4, 6}}) {
+        Expect(game.HasResonance(cell), "each eligible orthogonal neighbor is infected");
+    }
+    Expect(!game.HasResonance(nextRing) && !game.HasResonance({3, 4}),
+           "one spread tick does not jump two cells or spread diagonally");
+    game.Update(2.5F);
+    Expect(game.HasResonance(nextRing) && !game.HasResonance(raised) && !game.HasResonance(rockWall),
+           "second generation advances along flat ground but avoids high ground and walls");
+
+    game.ForceEnvironment(Mode::Tide);
+    game.Update(0.20F);
+    Expect(game.HasResonance(source), "rising water washes only after it covers the floor");
+    game.Update(1.0F);
+    panel.ValidateInspection(game);
+    Expect(!game.HasResonance(source) && game.ResonanceAt(source).washRemaining > 0.0F &&
+           panel.Stage() == DeploymentStage::Idle, "wash clears gameplay and selection before the visual fades");
+    Expect(!game.HasResonance(right) && game.Grid().At(right).effect == TileEffect::Heal,
+           "tide restores the underlying healing floor");
+    game.ForceEnvironment(Mode::Tide, TideDirection::Ebbing);
+    game.Update(12.0F);
+    Expect(!game.HasResonance(source) && game.ResonanceAt(source).washRemaining == 0.0F,
+           "ebb does not regenerate washed sources");
+
+    Game capped(Game::kMaxCost);
+    constexpr TileCoord boxSite{6, 2};
+    Expect(capped.PlaceBox(boxSite) == Placement::Allowed, "demo box site admits a route box");
+    capped.Update(40.0F);
+    int count = 0;
+    for (int z = 0; z < capped.Grid().CellsZ(); ++z) {
+        for (int x = 0; x < capped.Grid().CellsX(); ++x) {
+            count += capped.HasResonance({x, z}) ? 1 : 0;
+        }
+    }
+    Expect(count == Game::kResonanceMaxCells && !capped.HasResonance(boxSite) &&
+           !capped.HasResonance(kDisplacementPitCell) && !capped.HasResonance(kEntryCell),
+           "the cap bounds a long update and spread avoids boxes, pits and reserved cells");
+    capped.Reset();
+    Expect(capped.HasResonance(source) && !capped.HasResonance(right),
+           "reset restores only the configured seeds");
+}
+
+void TestResonanceStunAndSuppression() {
+    constexpr auto source = kResonanceSeeds.front();
+    constexpr TileCoord neighbor{3, 5};
+    Game game(Game::kMaxCost);
+    game.ForceEnvironment(Mode::Normal);
+    Expect(game.PlaceTower({source, kLine, Facing::South}) == Placement::Allowed &&
+           game.IsResonanceSuppressed(source) && game.ResonanceSpreadProgress(source) == 0.0F,
+           "deployment immediately suppresses the resonance source");
+    game.StartWave();
+    const auto step = [&](int frames) {
+        for (int i = 0; i < frames; ++i) {
+            game.Update(kStep);
+        }
+    };
+    step(280);
+    const auto* tower = game.FindTower(source);
+    Expect(tower && !tower->IsStunned() && tower->ResonanceMeter() > 0.85F &&
+           game.BlockedCount(source) > 0 && !game.HasResonance(neighbor),
+           "corruption rises while the tower blocks and the source stays contained");
+    step(50);
+    tower = game.FindTower(source);
+    Expect(tower && tower->IsStunned() && !game.CanTowerAct(*tower) &&
+           tower->ResonanceMeter() < 1.0F && game.BlockedCount(source) == 0 &&
+           game.Projectiles().empty() && game.IsResonanceSuppressed(source),
+           "stun stops attacks and blocking but retains suppression while the meter drains");
+    step(176);
+    tower = game.FindTower(source);
+    Expect(tower && !tower->IsStunned() && game.CanTowerAct(*tower) &&
+           tower->ResonanceMeter() < 0.03F, "recovery ends at zero and restarts the meter");
+    step(110);
+    tower = game.FindTower(source);
+    Expect(tower && tower->ResonanceMeter() > 0.30F && game.BlockedCount(source) > 0,
+           "recovered tower can block again while the next cycle builds up");
+    Expect(game.RetreatTower(source) && !game.IsResonanceSuppressed(source) &&
+           game.ResonanceSpreadProgress(source) == 0.0F, "retreat restarts the full spread interval");
+    step(248);
+    Expect(!game.HasResonance(neighbor), "retreat does not spread immediately");
+    step(4);
+    Expect(game.HasResonance(neighbor), "the source spreads after the full interval following retreat");
+
+    Game washed;
+    washed.PlaceTower({source, kLine, Facing::South});
+    washed.Update(3.2F);
+    Expect(washed.FindTower(source) && washed.FindTower(source)->IsStunned(), "prepare also runs the meter");
+    washed.ForceEnvironment(Mode::Tide);
+    washed.Update(1.0F);
+    tower = washed.FindTower(source);
+    Expect(tower && !tower->IsStunned() && tower->ResonanceMeter() == 0.0F && !washed.CanTowerAct(*tower),
+           "flooding clears corruption while the usual tide rules still stop the tower");
+}
+
+void TestResonanceWhilePausedAndReset() {
+    constexpr auto source = kResonanceSeeds.front();
+    Game game;
+    game.ForceEnvironment(Mode::Normal);
+    Expect(game.PlaceTower({kHealTowerCell, kLine, Facing::North}) == Placement::Allowed,
+           "the tower starts beside the resonance source");
+    game.StartWave();
+    game.Update(0.2F);
+    const auto* enemy = game.FindEnemy(1);
+    Expect(enemy != nullptr, "the wave spawns an enemy before pause");
+    if (!enemy) {
+        return;
+    }
+    const auto position = enemy->position;
+    const int cost = game.Cost();
+    const float environmentTime = game.GetEnvironment().AnimationTime();
+    const float spreadProgress = game.ResonanceSpreadProgress(source);
+    game.ToggleSpeed();
+    game.TogglePause();
+    game.Update(5.0F);
+    const auto* tower = game.FindTower(kHealTowerCell);
+    Expect(!game.HasResonance(kHealTowerCell) && game.ResonanceSpreadProgress(source) == spreadProgress &&
+           tower && tower->ResonanceMeter() == 0.0F &&
+           game.Enemies().size() == 1 && game.Enemies().front().position == position &&
+           game.Cost() == cost && game.GetEnvironment().AnimationTime() == environmentTime,
+           "global pause freezes spread, enemies, economy and environment, even at 2x");
+    game.ToggleSpeed();
+    game.TogglePause();
+    game.Update(2.25F);
+    Expect(!game.HasResonance(kHealTowerCell), "resuming still requires the remaining spread time");
+    game.Update(0.1F);
+    tower = game.FindTower(kHealTowerCell);
+    Expect(game.HasResonance(kHealTowerCell) && tower &&
+           tower->ResonanceMeter() > 0.0F && tower->ResonanceMeter() < 0.05F,
+           "spread resumes from its frozen progress and starts the tower meter");
+    const float meter = tower ? tower->ResonanceMeter() : 0.0F;
+    game.TogglePause();
+    game.Update(5.0F);
+    Expect(tower && tower->ResonanceMeter() == meter, "global pause freezes an already active meter");
+    game.Reset();
+    Expect(!game.IsPaused() && game.GetPhase() == Game::Phase::Build &&
+           game.Towers().empty() && game.Enemies().empty() && game.Cost() == Game::kInitialCost &&
+           game.BaseHealth() == Game::kInitialBaseHealth && game.GetEnvironment().IsAutomatic() &&
+           game.HasResonance(source) && !game.HasResonance(kHealTowerCell) &&
+           game.ResonanceSpreadProgress(source) == 0.0F,
+           "reset from pause restores the initial level and resonance timer");
+}
+
 } // namespace
 
 int main() {
@@ -241,5 +439,9 @@ int main() {
     TestPillar(false);
     TestPillar(true);
     TestPadsAndPit();
+    TestPadsOnRoad();
+    TestResonanceSpreadAndWash();
+    TestResonanceStunAndSuppression();
+    TestResonanceWhilePausedAndReset();
     return failures == 0 ? 0 : 1;
 }

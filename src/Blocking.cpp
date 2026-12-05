@@ -1,0 +1,99 @@
+#include "Game.h"
+
+#include <algorithm>
+#include <cmath>
+
+const Game::Enemy* Game::FindEnemy(std::uint32_t id) const {
+    const auto found = std::find_if(m_enemies.begin(), m_enemies.end(),
+        [id](const Enemy& enemy) { return enemy.id == id && enemy.health > 0; });
+    return found == m_enemies.end() ? nullptr : &*found;
+}
+
+int Game::BlockedCount(TileCoord tower) const {
+    return static_cast<int>(std::count_if(m_enemies.begin(), m_enemies.end(),
+        [tower](const Enemy& enemy) { return enemy.health > 0 && enemy.blockedBy == tower; }));
+}
+
+glm::vec3 Game::EnemyDisplayPosition(const Enemy& enemy) const {
+    if (!enemy.blockedBy || !enemy.movementTarget) {
+        return enemy.position;
+    }
+    const glm::vec3 travel = m_grid.CellCenter(*enemy.movementTarget) - enemy.position;
+    const bool alongX = std::abs(travel.x) >= std::abs(travel.z);
+    const glm::vec3 side = alongX ? glm::vec3{0.0F, 0.0F, 1.0F} : glm::vec3{1.0F, 0.0F, 0.0F};
+    const glm::vec3 center = m_grid.CellCenter(*enemy.blockedBy);
+    const float limit = m_grid.TileSize() * 0.47F;
+    glm::vec3 display = enemy.position + side * enemy.blockOffset;
+    display.x = std::clamp(display.x, center.x - limit, center.x + limit);
+    display.z = std::clamp(display.z, center.z - limit, center.z + limit);
+    return display;
+}
+
+void Game::ReleaseBlocks(TileCoord tower) {
+    for (auto& enemy : m_enemies) {
+        if (enemy.blockedBy == tower) {
+            enemy.blockedBy.reset();
+        }
+    }
+}
+
+void Game::RefreshBlocks() {
+    for (const auto& tower : m_towers) {
+        if (!CanTowerAct(tower) || tower.onPad || m_phase != Phase::Wave) {
+            ReleaseBlocks(tower.placement.cell);
+        }
+    }
+}
+
+bool Game::TryAssignBlock(Enemy& enemy, const Tower& tower) {
+    if (enemy.health <= 0 || enemy.forced || tower.onPad || !CanTowerAct(tower)) {
+        return false;
+    }
+    const auto cell = tower.placement.cell;
+    if (enemy.blockedBy == cell) {
+        return true;
+    }
+    const int capacity = StatsOf(tower.placement.preset).blockCount;
+    if (capacity == 0 || BlockedCount(cell) >= capacity) {
+        return false;
+    }
+    const bool leftTaken = std::any_of(m_enemies.begin(), m_enemies.end(), [cell](const Enemy& other) {
+        return other.health > 0 && other.blockedBy == cell && other.blockOffset < 0.0F;
+    });
+    enemy.blockedBy = cell;
+    enemy.blockOffset = capacity == 1 ? 0.0F : (leftTaken ? 0.24F : -0.24F);
+    enemy.meleeProgress = 0.0;
+    return true;
+}
+
+bool Game::AdvanceBlocking(Enemy& enemy, TileCoord cell, float seconds) {
+    const auto tower = std::find_if(m_towers.begin(), m_towers.end(),
+        [cell](const Tower& candidate) { return candidate.placement.cell == cell; });
+    if (tower == m_towers.end() || !TryAssignBlock(enemy, *tower)) {
+        enemy.blockedBy.reset();
+        return false;
+    }
+    // Settle just inside the block tile so terrain and attack-range queries agree at the boundary.
+    if (m_grid.WorldToCell(enemy.position) != cell) {
+        const glm::vec3 delta = m_grid.CellCenter(cell) - enemy.position;
+        enemy.position += delta * 0.001F;
+    }
+    AdvanceEnemyFloor(enemy, m_grid.At(cell).effect, seconds);
+    if (enemy.health <= 0) {
+        enemy.blockedBy.reset();
+        return true;
+    }
+    enemy.meleeProgress += seconds;
+    const double hits = std::floor(enemy.meleeProgress / kEnemyMeleeInterval);
+    enemy.meleeProgress -= hits * kEnemyMeleeInterval;
+    if (hits > 0.0) {
+        tower->hitFlashRemaining = kHitFlashSeconds;
+    }
+    tower->health -= static_cast<int>(std::min(static_cast<double>(tower->health),
+                                              hits * EnemyAttack(enemy)));
+    if (tower->health == 0) {
+        RemoveTowerAt(cell);
+        SetTerrainNotice("Tower defeated in melee");
+    }
+    return true;
+}

@@ -109,8 +109,9 @@ std::optional<TileCoord> PickTile(const Ray& ray, const MapGrid& grid) {
     return PickTerrain(ray, grid).cell;
 }
 
-std::optional<TileCoord> PickStructure(const Ray& ray, const Game& game) {
-    float closest = PickTerrain(ray, game.Grid()).distance;
+namespace {
+
+std::optional<TileCoord> PickTowers(const Ray& ray, const Game& game, float closest) {
     std::optional<TileCoord> hit;
     for (const auto& tower : game.Towers()) {
         const auto& placement = tower.placement;
@@ -131,6 +132,11 @@ std::optional<TileCoord> PickStructure(const Ray& ray, const Game& game) {
             }
         }
     }
+    return hit;
+}
+
+std::optional<TileCoord> PickTerrainObjects(const Ray& ray, const Game& game, float closest) {
+    std::optional<TileCoord> hit;
     const auto tryGeometry = [&](TileCoord cell, glm::vec3 origin, float radius, float height) {
         const glm::vec3 min = origin + glm::vec3{-radius, 0.0F, -radius};
         const glm::vec3 max = origin + glm::vec3{radius, height, radius};
@@ -157,4 +163,38 @@ std::optional<TileCoord> PickStructure(const Ray& ray, const Game& game) {
         }
     }
     return hit;
+}
+
+} // namespace
+
+std::optional<TileCoord> PickStructure(const Ray& ray, const Game& game) {
+    const auto terrain = PickTerrain(ray, game.Grid());
+    const auto tower = PickTowers(ray, game, terrain.distance);
+    return tower ? tower : PickTerrainObjects(ray, game, terrain.distance);
+}
+
+InspectionHit PickInspection(const Ray& ray, const Game& game) {
+    const auto terrain = PickTerrain(ray, game.Grid());
+    if (const auto tower = PickTowers(ray, game, terrain.distance)) {
+        return {tower, std::nullopt};
+    }
+    float closest = terrain.distance;
+    std::optional<std::uint32_t> enemyId;
+    constexpr float halfWidth = Game::kEnemyHalfWidth;
+    for (const auto& enemy : game.Enemies()) {
+        const auto base = game.EnemyDisplayPosition(enemy);
+        const auto distance = IntersectBox(ray, base + glm::vec3{-halfWidth, 0.0F, -halfWidth},
+            base + glm::vec3{halfWidth, Game::kEnemyCenterHeight * 2.0F, halfWidth});
+        if (enemy.health > 0 && distance && *distance < closest) {
+            closest = *distance;
+            enemyId = enemy.id;
+        }
+    }
+    if (enemyId) {
+        return {std::nullopt, enemyId};
+    }
+    if (const auto object = PickTerrainObjects(ray, game, terrain.distance)) {
+        return {object, std::nullopt};
+    }
+    return {terrain.cell, std::nullopt};
 }

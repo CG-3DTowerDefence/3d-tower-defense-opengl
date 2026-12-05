@@ -7,7 +7,7 @@
 
 enum class DeploymentStage { Idle, HoverGhost, ChoosingDirection, InspectingTower,
                              BoxHover, InspectingBox, PadHover, InspectingPad,
-                             InspectingPillar, InspectingRock };
+                             InspectingPillar, InspectingRock, InspectingEnemy, InspectingFloor };
 
 class Deployment {
 public:
@@ -16,6 +16,7 @@ public:
     std::optional<TowerPlacement> Locked() const { return m_locked; }
 
     std::optional<TileCoord> InspectedCell() const { return m_inspected; }
+    std::optional<std::uint32_t> InspectedEnemy() const { return m_inspectedEnemy; }
 
     Game::Placement Select(const Game& game, TowerPreset preset);
     Game::Placement SelectBox(const Game& game);
@@ -23,6 +24,7 @@ public:
     Game::Placement SelectPad(const Game& game);
     Game::Placement ConfirmPad(Game& game, TileCoord cell);
     void Inspect(const Game& game, std::optional<TileCoord> cell);
+    void InspectEnemy(const Game& game, std::uint32_t id);
     void ValidateInspection(const Game& game);
     bool Retreat(Game& game);
     Game::Placement Lock(const Game& game, TileCoord cell);
@@ -35,6 +37,7 @@ private:
     std::optional<TowerPreset> m_preset;
     std::optional<TowerPlacement> m_locked;
     std::optional<TileCoord> m_inspected;
+    std::optional<std::uint32_t> m_inspectedEnemy;
     bool m_boxSelected = false;
     bool m_padSelected = false;
     DeploymentStage m_inspectedStage = DeploymentStage::Idle;

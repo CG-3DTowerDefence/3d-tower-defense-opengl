@@ -6,6 +6,7 @@ layout (location = 2) in vec3 aNormal;
 
 uniform mat4 uViewProjection;
 uniform mat4 uModel;
+uniform float uLightenLift;
 
 out vec3 vColor;
 out vec3 vNormal;
@@ -13,6 +14,7 @@ out vec3 vWorldPosition;
 
 void main() {
     vec4 world = uModel * vec4(aPosition, 1.0);
+    world.y += uLightenLift;
     gl_Position = uViewProjection * world;
     vWorldPosition = world.xyz;
     vColor = aColor;
