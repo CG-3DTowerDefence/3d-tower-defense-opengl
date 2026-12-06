@@ -5,42 +5,24 @@
 
 SkinnedMesh::SkinnedMesh(const SkinnedModel& model)
     : m_indexCount(static_cast<GLsizei>(model.Indices().size())) {
-    glGenVertexArrays(1, &m_vertexArray);
-    glGenBuffers(1, &m_vertexBuffer);
-    glGenBuffers(1, &m_indexBuffer);
-
-    glBindVertexArray(m_vertexArray);
-
-    glBindBuffer(GL_ARRAY_BUFFER, m_vertexBuffer);
-    glBufferData(GL_ARRAY_BUFFER,
-                 static_cast<GLsizeiptr>(model.Vertices().size() *
-                                         sizeof(SkinnedVertex)),
-                 model.Vertices().data(), GL_STATIC_DRAW);
-
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_indexBuffer);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER,
-                 static_cast<GLsizeiptr>(model.Indices().size() *
-                                         sizeof(std::uint32_t)),
-                 model.Indices().data(), GL_STATIC_DRAW);
-
-    const auto stride = static_cast<GLsizei>(sizeof(SkinnedVertex));
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride,
-                          reinterpret_cast<void*>(offsetof(SkinnedVertex, position)));
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride,
-                          reinterpret_cast<void*>(offsetof(SkinnedVertex, color)));
-    glEnableVertexAttribArray(1);
-    glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, stride,
-                          reinterpret_cast<void*>(offsetof(SkinnedVertex, normal)));
-    glEnableVertexAttribArray(2);
-    glVertexAttribIPointer(3, 4, GL_UNSIGNED_INT, stride,
-                           reinterpret_cast<void*>(offsetof(SkinnedVertex, joints)));
-    glEnableVertexAttribArray(3);
-    glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, stride,
-                          reinterpret_cast<void*>(offsetof(SkinnedVertex, weights)));
-    glEnableVertexAttribArray(4);
-
-    glBindVertexArray(0);
+    glCreateVertexArrays(1, &m_vertexArray);
+    glCreateBuffers(1, &m_vertexBuffer);
+    glCreateBuffers(1, &m_indexBuffer);
+    glNamedBufferData(m_vertexBuffer, static_cast<GLsizeiptr>(model.Vertices().size() * sizeof(SkinnedVertex)),
+                      model.Vertices().data(), GL_STATIC_DRAW);
+    glNamedBufferData(m_indexBuffer, static_cast<GLsizeiptr>(model.Indices().size() * sizeof(std::uint32_t)),
+                      model.Indices().data(), GL_STATIC_DRAW);
+    glVertexArrayVertexBuffer(m_vertexArray, 0, m_vertexBuffer, 0, sizeof(SkinnedVertex));
+    glVertexArrayElementBuffer(m_vertexArray, m_indexBuffer);
+    glVertexArrayAttribFormat(m_vertexArray, 0, 3, GL_FLOAT, GL_FALSE, offsetof(SkinnedVertex, position));
+    glVertexArrayAttribFormat(m_vertexArray, 1, 3, GL_FLOAT, GL_FALSE, offsetof(SkinnedVertex, color));
+    glVertexArrayAttribFormat(m_vertexArray, 2, 3, GL_FLOAT, GL_FALSE, offsetof(SkinnedVertex, normal));
+    glVertexArrayAttribIFormat(m_vertexArray, 3, 4, GL_UNSIGNED_INT, offsetof(SkinnedVertex, joints));
+    glVertexArrayAttribFormat(m_vertexArray, 4, 4, GL_FLOAT, GL_FALSE, offsetof(SkinnedVertex, weights));
+    for (GLuint attribute = 0; attribute < 5; ++attribute) {
+        glVertexArrayAttribBinding(m_vertexArray, attribute, 0);
+        glEnableVertexArrayAttrib(m_vertexArray, attribute);
+    }
 }
 
 SkinnedMesh::~SkinnedMesh() {

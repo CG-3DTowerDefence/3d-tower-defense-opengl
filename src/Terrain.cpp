@@ -36,7 +36,8 @@ TileEffect Game::TowerFloor(const Tower& tower) const {
 }
 
 int Game::TowerAttack(const Tower& tower) const {
-    return StatsOf(tower.placement.preset).damage + (TowerFloor(tower) == TileEffect::Originium ? 1 : 0);
+    return StatsOf(tower.placement.preset).damage + kTowerLevels[tower.level].damageBonus +
+           (TowerFloor(tower) == TileEffect::Originium ? 1 : 0);
 }
 
 bool Game::CanTowerAct(const Tower& tower) const {
@@ -101,6 +102,10 @@ void Game::AdvanceHealingInStorm(Tower& tower, float seconds) {
 bool Game::HasPad(TileCoord cell) const { return Contains(m_pads, cell); }
 bool Game::HasRock(TileCoord cell) const { return Contains(m_rocks, cell); }
 
+Game::StructureOccupancy Game::StructuresAt(TileCoord cell) const {
+    return {FindTower(cell) || HasBox(cell) || HasRock(cell) || FindPillar(cell), HasPad(cell)};
+}
+
 const Game::Pillar* Game::FindPillar(TileCoord cell) const {
     const auto pillar = std::find_if(m_pillars.begin(), m_pillars.end(),
         [cell](const Pillar& candidate) { return candidate.cell == cell && !candidate.collapsed; });
@@ -140,7 +145,7 @@ Game::Placement Game::CheckPadPlacement(TileCoord cell) const {
     if (!m_grid.Contains(cell)) {
         return Placement::OutsideMap;
     }
-    if (HasPad(cell) || HasRock(cell) || HasBox(cell) || FindTower(cell) || FindPillar(cell)) {
+    if (StructuresAt(cell).Any()) {
         return Placement::Occupied;
     }
     const auto kind = m_grid.At(cell).kind;
@@ -287,8 +292,7 @@ void Game::FinishCollapse(Pillar& pillar) {
         const auto kind = m_grid.At(landing).kind;
         const bool supportsRock = kind == TileKind::Path || kind == TileKind::Build ||
                                   kind == TileKind::Ground;
-        if (supportsRock && !HasBox(landing) && !HasRock(landing) && !HasPad(landing) &&
-            !FindTower(landing)) {
+        if (supportsRock && !StructuresAt(landing).Any()) {
             auto routes = BuildRoutes(m_boxes, m_rocks, landing);
             if (RoutesAreSafe(routes, landing)) {
                 m_rocks.push_back(landing);

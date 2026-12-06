@@ -21,6 +21,8 @@ class SceneRenderer {
 public:
     SceneRenderer(const std::filesystem::path& shaderDir, const MapGrid& grid);
     ~SceneRenderer();
+    SceneRenderer(const SceneRenderer&) = delete;
+    SceneRenderer& operator=(const SceneRenderer&) = delete;
     void Draw(const Game& game, const Camera& camera, const Deployment& deployment,
               std::optional<TileCoord> hoveredCell, const HudLayout& hud, glm::vec2 cursor,
               int windowWidth, int windowHeight, int framebufferHeight, bool showFields,

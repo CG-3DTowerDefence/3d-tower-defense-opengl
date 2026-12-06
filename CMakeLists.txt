@@ -37,6 +37,7 @@ set(TD_CORE_SOURCES
     src/MapGrid.cpp
     src/Picking.cpp
     src/Resonance.cpp
+    src/ResonanceField.cpp
     src/RouteField.cpp
     src/Terrain.cpp
 )
@@ -49,6 +50,7 @@ add_executable(tower_defense
     src/PartyMode.cpp
     src/Primitives.cpp
     src/SceneRenderer.cpp
+    src/SceneEnvironment.cpp
     src/SelectionCorners.cpp
     src/Shader.cpp
     src/SkinnedMesh.cpp
@@ -73,10 +75,15 @@ td_set_warnings(tower_defense)
 
 set(TD_ASSETS "${CMAKE_CURRENT_SOURCE_DIR}/assets")
 set(TD_RUNTIME_ASSETS "$<TARGET_FILE_DIR:tower_defense>/assets")
+set(TD_RUNTIME_SHADER_FILES
+    mesh.vert mesh.frag skinned.vert hud.vert hud.frag selection.vert selection.frag
+    water.vert water.frag weather.vert weather.frag
+)
+list(TRANSFORM TD_RUNTIME_SHADER_FILES PREPEND "${TD_ASSETS}/shaders/")
 add_custom_target(tower_defense_assets
     COMMAND ${CMAKE_COMMAND} -E make_directory
         "${TD_RUNTIME_ASSETS}/shaders" "${TD_RUNTIME_ASSETS}/models" "${TD_RUNTIME_ASSETS}/audio"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${TD_ASSETS}/shaders" "${TD_RUNTIME_ASSETS}/shaders"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${TD_RUNTIME_SHADER_FILES} "${TD_RUNTIME_ASSETS}/shaders"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${TD_ASSETS}/models/monster.glb" "${TD_RUNTIME_ASSETS}/models/monster.glb"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different

@@ -244,6 +244,10 @@ void TestPadsOnRoad() {
     constexpr TileCoord boxSite{6, 2};
     game.ForceEnvironment(Mode::Tide);
     game.Update(2.5F);
+    Expect(game.CheckBoxPlacement(kPillarCell) == Placement::Occupied &&
+           game.CheckPadPlacement(kPillarCell) == Placement::Occupied &&
+           game.CheckPlacement(kPillarCell, kLine) == Placement::Occupied,
+           "pillar occupancy is shared by tower, box and pad placement");
     Expect(game.CheckPadPlacement(kEntryCell) == Placement::PadSiteRequired &&
            game.CheckPadPlacement(kGoalCell) == Placement::PadSiteRequired,
            "entry and goal are reserved");

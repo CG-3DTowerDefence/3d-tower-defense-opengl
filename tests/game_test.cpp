@@ -18,16 +18,125 @@ void RunWave(Game& game) {
     for (int frame = 0; frame < 1500; ++frame) {
         game.Update(1.0F / 60.0F);
     }
-    Expect(game.GetPhase() == Game::Phase::Wave && game.BaseHealth() < Game::kInitialBaseHealth,
+    Expect(game.IsPlaying() && game.BaseHealth() < Game::kInitialBaseHealth,
            "the undefended test wave remains playable at 25 seconds even after breaches");
-    for (int frame = 1500; frame < 3600 && game.GetPhase() == Game::Phase::Wave; ++frame) {
+    for (int frame = 1500; frame < 6000 && game.IsPlaying(); ++frame) {
         game.Update(1.0F / 60.0F);
     }
+}
+
+void TestIntermissionAndSpawns() {
+    Game game(Game::kMaxCost);
+    game.ForceEnvironment(EnvironmentState::Normal);
+    game.StartWave();
+    for (int frame = 0; frame < 3600 && game.GetPhase() == Game::Phase::Wave; ++frame) {
+        game.Update(1.0F / 60.0F);
+    }
+    Expect(game.GetPhase() == Game::Phase::Intermission && game.WaveNumber() == 2 &&
+           game.Enemies().empty() && game.Remaining() == 18, "wave one advances to the next construction break");
+    const double time = game.BuildSeconds();
+    game.TogglePause();
+    game.Update(10.0F);
+    Expect(game.BuildSeconds() == time && game.GetPhase() == Game::Phase::Intermission,
+           "global pause freezes the build countdown");
+    game.TogglePause();
+    game.Update(8.01F);
+    Expect(game.GetPhase() == Game::Phase::Wave, "wave two starts automatically after the break");
+    game.Update(0.01F);
+    const auto* swift = game.FindEnemy(13);
+    Expect(swift && swift->archetype == EnemyArchetype::Swift && swift->health == 15,
+           "the wave spawns a distinct swift enemy and keeps enemy IDs unique");
+    for (int i = 0; i < 190; ++i) {
+        game.Update(1.0F / 60.0F);
+    }
+    const auto* armored = game.FindEnemy(15);
+    Expect(armored && armored->archetype == EnemyArchetype::Armored && armored->health == 26 &&
+           EnemyStatsOf(armored->archetype).armor == 1, "second wave also spawns a distinct armored enemy");
+    game.Reset();
+    Expect(game.WaveNumber() == 1 && game.BuildSeconds() == 0.0 && game.Remaining() == 30,
+           "restart clears the wave cursor and intermission timer");
+}
+
+void TestUpgradeAndSlow() {
+    Game game(30);
+    constexpr TileCoord cell{1, 4};
+    Expect(game.PlaceTower({cell, TowerPreset::Slow, Facing::South}) == Game::Placement::Allowed,
+           "the frost tower can deploy on low ground");
+    Expect(game.UpgradeTower(cell) && game.UpgradeTower(cell) && !game.UpgradeTower(cell) &&
+           game.Cost() == 11, "two upgrades charge only the configured prices");
+    const auto* tower = game.FindTower(cell);
+    Expect(tower && game.TowerAttack(*tower) == 5, "the two upgrades increase attack");
+    game.ForceEnvironment(EnvironmentState::Normal);
+    game.StartWave();
+    bool sawSlow = false;
+    for (int i = 0; i < 130; ++i) {
+        game.Update(0.01F);
+        const auto* target = game.FindEnemy(1);
+        sawSlow |= target && target->slowedRemaining > 0.0F;
+    }
+    Expect(sawSlow, "a frost hit applies the slow timer");
+    const int before = game.Cost();
+    Expect(game.RetreatTower(cell) && game.Cost() == before + 4,
+           "retreat still returns half of the base deployment cost");
+}
+
+void TestFanSplash() {
+    Game game(30);
+    game.ForceEnvironment(EnvironmentState::Normal);
+    Expect(game.PlaceTower({{2, 5}, TowerPreset::Line, Facing::East}) == Game::Placement::Allowed &&
+           game.PlaceTower({{2, 4}, TowerPreset::Fan, Facing::South}) == Game::Placement::Allowed,
+           "a line tower can group enemies in the fan tower footprint");
+    game.StartWave();
+    bool sawSplash = false;
+    for (int frame = 0; frame < 410 && !sawSplash; ++frame) {
+        game.Update(0.01F);
+        const auto* first = game.FindEnemy(1);
+        const auto* second = game.FindEnemy(2);
+        sawSplash = first && second && first->hitFlashRemaining == Game::kHitFlashSeconds &&
+                    second->hitFlashRemaining == Game::kHitFlashSeconds;
+    }
+    Expect(sawSplash, "the fan tower can damage multiple nearby enemies in a single impact");
+}
+
+void TestPlayableVictory() {
+    Game game;
+    game.ForceEnvironment(EnvironmentState::Normal);
+    constexpr TileCoord line{5, 5};
+    constexpr TileCoord fan{2, 4};
+    constexpr TileCoord reinforcements{3, 4};
+    Expect(game.PlaceTower({line, TowerPreset::Line, Facing::West}) == Game::Placement::Allowed,
+           "standard starting funds can deploy the first line tower");
+    game.StartWave();
+    for (int frame = 0; frame < 9000 && game.IsPlaying(); ++frame) {
+        game.Update(1.0F / 60.0F);
+        const auto* tower = game.FindTower(line);
+        if (tower && tower->UpgradeCost() != 0) {
+            game.UpgradeTower(line);
+        } else if (!game.FindTower(fan)) {
+            game.PlaceTower({fan, TowerPreset::Fan, Facing::South});
+        } else if (game.FindTower(fan)->UpgradeCost() != 0) {
+            game.UpgradeTower(fan);
+        } else if (!game.FindTower(reinforcements)) {
+            game.PlaceTower({reinforcements, TowerPreset::Line, Facing::South});
+        } else {
+            game.UpgradeTower(reinforcements);
+        }
+    }
+    if (game.GetPhase() != Game::Phase::Victory) {
+        std::cerr << "Defended run finished with " << game.BaseHealth() << " base health, "
+                  << game.Kills() << " kills and " << game.Remaining() << " enemies left.\n";
+    }
+    Expect(game.GetPhase() == Game::Phase::Victory && game.BaseHealth() > 0 && game.Remaining() == 0,
+           "a defended base can win both waves");
 }
 
 } // namespace
 
 int main() {
+    TestIntermissionAndSpawns();
+    TestUpgradeAndSlow();
+    TestFanSplash();
+    TestPlayableVictory();
     using Placement = Game::Placement;
     constexpr TowerPreset line = TowerPreset::Line;
     constexpr TowerPreset fan = TowerPreset::Fan;
@@ -43,7 +152,8 @@ int main() {
            game.CheckPlacement({2, 4}, line) == Placement::WrongHeight,
            "each card rejects the wrong height");
 
-    Expect(game.Remaining() == 30 && game.BaseHealth() == 30, "the longer test wave starts with extra headroom");
+    Expect(game.Remaining() == 30 && game.BaseHealth() == Game::kInitialBaseHealth,
+           "the two-wave test starts with its full enemy and base budgets");
     RunWave(game);
     Expect(game.GetPhase() == Game::Phase::Defeat && game.BaseHealth() == 0 &&
            game.Towers().empty(), "undefended base still reaches defeat with hazardous ground");

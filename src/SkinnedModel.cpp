@@ -4,6 +4,8 @@
 
 #include "SkinnedModel.h"
 
+#include <array>
+
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <glm/gtx/matrix_decompose.hpp>
@@ -147,6 +149,10 @@ bool SkinnedModel::Load(const std::filesystem::path& path, std::string& error) {
     }
 
     const cgltf_skin& skin = *meshNode->skin;
+    if (skin.joints_count == 0 || skin.joints_count > kMaxBones) {
+        error = "glTF skin must contain 1 to 64 joints: " + file;
+        return false;
+    }
     std::vector<int> nodeToBone(data->nodes_count, -1);
     m_bones.reserve(skin.joints_count);
 
@@ -344,6 +350,10 @@ bool SkinnedModel::BuildMesh(const void* opaque, std::string& error) {
             }
             vertex.joints = {jointValues[0], jointValues[1], jointValues[2],
                              jointValues[3]};
+            if (glm::any(glm::greaterThanEqual(vertex.joints, glm::uvec4(static_cast<unsigned>(m_bones.size()))))) {
+                error = "glTF vertex refers to a joint outside its skin";
+                return false;
+            }
 
             float weightValues[4]{1.0F, 0.0F, 0.0F, 0.0F};
             if (weights != nullptr && weights->data != nullptr) {
@@ -383,7 +393,7 @@ bool SkinnedModel::BuildMesh(const void* opaque, std::string& error) {
 void SkinnedModel::ComputeJointMatrices(int clipIndex, float time,
                                         std::vector<glm::mat4>& out) const {
     const auto boneCount = m_bones.size();
-    out.assign(boneCount, glm::mat4{1.0F});
+    out.resize(boneCount);
     if (boneCount == 0) {
         return;
     }
@@ -398,8 +408,9 @@ void SkinnedModel::ComputeJointMatrices(int clipIndex, float time,
         sampleTime = std::clamp(time, 0.0F, clip->duration);
     }
 
-    std::vector<glm::mat4> local(boneCount, glm::mat4{1.0F});
-    for (std::size_t i = 0; i < boneCount; ++i) {
+    std::array<glm::mat4, kMaxBones> world;
+    for (const int index : m_boneOrder) {
+        const auto i = static_cast<std::size_t>(index);
         const Bone& bone = m_bones[i];
         glm::vec3 translation = bone.bindTranslation;
         glm::quat rotation = bone.bindRotation;
@@ -415,16 +426,7 @@ void SkinnedModel::ComputeJointMatrices(int clipIndex, float time,
         glm::mat4 matrix = glm::translate(glm::mat4{1.0F}, translation);
         matrix *= glm::mat4_cast(rotation);
         matrix = glm::scale(matrix, scale);
-        local[i] = matrix;
-    }
-
-    std::vector<glm::mat4> world(boneCount, glm::mat4{1.0F});
-    for (const int index : m_boneOrder) {
-        const auto bone = static_cast<std::size_t>(index);
-        const int parent = m_bones[bone].parent;
-        world[bone] = parent >= 0
-                          ? world[static_cast<std::size_t>(parent)] * local[bone]
-                          : local[bone];
+        world[i] = bone.parent >= 0 ? world[static_cast<std::size_t>(bone.parent)] * matrix : matrix;
     }
 
     for (std::size_t i = 0; i < boneCount; ++i) {

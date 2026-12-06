@@ -2,6 +2,8 @@
 
 #include "Environment.h"
 #include "RouteField.h"
+#include "ResonanceField.h"
+#include "WaveManager.h"
 
 #include <array>
 #include <cstddef>
@@ -17,8 +19,7 @@ public:
     static constexpr float kEnemyOriginiumFirstTick = 0.30F;
     static constexpr int kTowerHealth = 10;
     static constexpr float kDeploymentFreezeSeconds = 10.0F;
-    static constexpr int kInitialBaseHealth = 30;
-    static constexpr int kWaveSize = 30;
+    static constexpr int kInitialBaseHealth = 50;
     static constexpr int kInitialCost = 10;
     static constexpr int kMaxCost = 99;
     static constexpr float kRedeploySeconds = 10.0F;
@@ -37,13 +38,13 @@ public:
     static constexpr float kDisplacementCooldown = 1.40F;
     static constexpr float kEnemyMeleeInterval = 1.0F;
     static constexpr float kHitFlashSeconds = 0.19F;
-    static constexpr double kResonanceSpreadSeconds = 2.5;
+    static constexpr double kResonanceSpreadSeconds = ResonanceField::kSpreadSeconds;
     static constexpr double kResonanceFillSeconds = 3.0;
     static constexpr double kResonanceRecoverySeconds = 2.0;
-    static constexpr float kResonanceWashSeconds = 0.65F;
-    static constexpr int kResonanceMaxCells = 36;
+    static constexpr float kResonanceWashSeconds = ResonanceField::kWashSeconds;
+    static constexpr int kResonanceMaxCells = ResonanceField::kMaxCells;
 
-    enum class Phase { Build, Wave, Victory, Defeat };
+    enum class Phase { Build, Wave, Intermission, Victory, Defeat };
     enum class Placement { Allowed, OutsideMap, Blocked, Occupied, WrongHeight, Dark,
                            GameOver, NoSelection, InsufficientCost, Redeploying,
                            BoxSiteRequired, NoBoxes, EnemyOccupied, RouteBlocked,
@@ -61,6 +62,8 @@ public:
         float skillCooldown = 0.0F;
         float hitFlashRemaining = 0.0F;
         double resonanceCycle = 0.0;
+        std::size_t level = 0;
+        int UpgradeCost() const { return level + 1 < kTowerLevels.size() ? kTowerLevels[level + 1].cost : 0; }
         bool IsFrozen() const { return effects.frozenRemaining > 0.0F; }
         bool IsStunned() const { return resonanceCycle >= kResonanceFillSeconds; }
         float ResonanceMeter() const {
@@ -68,12 +71,6 @@ public:
                 ? 1.0 - (resonanceCycle - kResonanceFillSeconds) / kResonanceRecoverySeconds
                 : resonanceCycle / kResonanceFillSeconds);
         }
-    };
-
-    struct ResonanceTile {
-        std::optional<double> nextSpread;
-        double activatedAt = 0.0;
-        float washRemaining = 0.0F;
     };
 
     struct ForcedMotion {
@@ -91,6 +88,8 @@ public:
         glm::vec3 position;
         std::optional<TileCoord> movementTarget;
         int health = kEnemyHealth;
+        EnemyArchetype archetype = EnemyArchetype::Regular;
+        int MaxHealth() const { return EnemyStatsOf(archetype).health; }
         EnvironmentEffects effects{};
         float originiumTickRemaining = kEnemyOriginiumFirstTick;
         int baseWeight = 1;
@@ -102,6 +101,7 @@ public:
         double meleeProgress = 0.0;
         float blockOffset = 0.0F;
         float hitFlashRemaining = 0.0F;
+        float slowedRemaining = 0.0F;
     };
 
     struct FallingEnemy {
@@ -148,7 +148,11 @@ public:
     float RedeployRemaining(TowerPreset preset) const { return m_redeploy[PresetIndex(preset)]; }
     bool IsPaused() const { return m_paused; }
     int Speed() const { return m_speed; }
-    int Remaining() const { return kWaveSize - m_spawned + static_cast<int>(m_enemies.size()); }
+    int Remaining() const { return m_wave.UnspawnedTotal() + static_cast<int>(m_enemies.size()); }
+    int WaveNumber() const { return m_wave.Number(); }
+    int WaveRemaining() const { return m_wave.Pending() + static_cast<int>(m_enemies.size()); }
+    double BuildSeconds() const { return m_wave.BuildSeconds(); }
+    bool IsPlaying() const { return m_phase != Phase::Victory && m_phase != Phase::Defeat; }
     const Environment& GetEnvironment() const { return m_environment; }
 
     void ForceEnvironment(EnvironmentState state, TideDirection tide = TideDirection::Rising);
@@ -179,6 +183,7 @@ public:
     Placement CheckPlacement(TileCoord cell, TowerPreset preset) const;
     Placement PlaceTower(const TowerPlacement& placement);
     bool RetreatTower(TileCoord cell);
+    bool UpgradeTower(TileCoord cell);
     bool HasBox(TileCoord cell) const;
     Placement BoxAvailability() const;
     Placement CheckBoxPlacement(TileCoord cell) const;
@@ -200,6 +205,12 @@ public:
     void Reset();
 
 private:
+    struct StructureOccupancy {
+        bool blocksTower;
+        bool pad;
+        bool Any() const { return blocksTower || pad; }
+    };
+    StructureOccupancy StructuresAt(TileCoord cell) const;
     void SpawnEnemies(float deltaSeconds);
     void MoveEnemies(float deltaSeconds);
     bool TryAssignBlock(Enemy& enemy, const Tower& tower);
@@ -213,10 +224,6 @@ private:
     void UpdateTowerEffects(float deltaSeconds);
     void ResetResonance();
     void UpdateResonance(float deltaSeconds);
-    void SpreadResonance(double until);
-    void RestartResonance(TileCoord cell);
-    bool CanSpreadResonanceTo(TileCoord cell) const;
-    std::size_t ResonanceIndex(TileCoord cell) const;
     void UpdatePillars(float deltaSeconds);
     void AdvanceEnemyFloor(Enemy& enemy, TileEffect effect, float seconds);
     void AdvanceTowerFloor(Tower& tower, float seconds);
@@ -249,16 +256,14 @@ private:
     std::vector<TileCoord> m_rocks;
     std::vector<Pillar> m_pillars;
     RouteField m_routes;
-    std::vector<ResonanceTile> m_resonance;
-    int m_resonanceCount = 0;
-    double m_resonanceTime = 0.0;
+    ResonanceField m_resonance;
     std::vector<Tower> m_towers;
     std::vector<Enemy> m_enemies;
     std::vector<FallingEnemy> m_fallingEnemies;
     std::vector<Projectile> m_projectiles;
     Phase m_phase = Phase::Build;
-    float m_spawnTimer = 0.0F;
-    int m_spawned = 0;
+    WaveManager m_wave;
+    std::uint32_t m_nextEnemyId = 1;
     int m_baseHealth = kInitialBaseHealth;
     int m_kills = 0;
     int m_initialCost;

@@ -109,7 +109,7 @@ Shader::~Shader() {
 }
 
 Shader::Shader(Shader&& other) noexcept
-    : m_program(std::exchange(other.m_program, 0)) {}
+    : m_program(std::exchange(other.m_program, 0)), m_uniformLocations(std::move(other.m_uniformLocations)) {}
 
 Shader& Shader::operator=(Shader&& other) noexcept {
     if (this != &other) {
@@ -117,6 +117,7 @@ Shader& Shader::operator=(Shader&& other) noexcept {
             glDeleteProgram(m_program);
         }
         m_program = std::exchange(other.m_program, 0);
+        m_uniformLocations = std::move(other.m_uniformLocations);
     }
     return *this;
 }
@@ -125,25 +126,37 @@ void Shader::Use() const {
     glUseProgram(m_program);
 }
 
+GLint Shader::Location(const char* name) const {
+    const auto known = m_uniformLocations.find(name);
+    if (known != m_uniformLocations.end()) {
+        return known->second;
+    }
+    return m_uniformLocations.emplace(name, glGetUniformLocation(m_program, name)).first->second;
+}
+
 void Shader::SetInt(const char* name, int value) const {
-    glUniform1i(glGetUniformLocation(m_program, name), value);
+    glUniform1i(Location(name), value);
 }
 
 void Shader::SetFloat(const char* name, float value) const {
-    glUniform1f(glGetUniformLocation(m_program, name), value);
+    glUniform1f(Location(name), value);
 }
 
 void Shader::SetVec3(const char* name, const glm::vec3& value) const {
-    glUniform3fv(glGetUniformLocation(m_program, name), 1, glm::value_ptr(value));
+    glUniform3fv(Location(name), 1, glm::value_ptr(value));
 }
 
 void Shader::SetVec4(const char* name, const glm::vec4& value) const {
-    glUniform4fv(glGetUniformLocation(m_program, name), 1, glm::value_ptr(value));
+    glUniform4fv(Location(name), 1, glm::value_ptr(value));
 }
 
 void Shader::SetMat4(const char* name, const glm::mat4& value) const {
-    glUniformMatrix4fv(glGetUniformLocation(m_program, name), 1, GL_FALSE,
+    glUniformMatrix4fv(Location(name), 1, GL_FALSE,
                        glm::value_ptr(value));
+}
+
+void Shader::SetMat3(const char* name, const glm::mat3& value) const {
+    glUniformMatrix3fv(Location(name), 1, GL_FALSE, glm::value_ptr(value));
 }
 
 void Shader::SetMat4Array(const char* name, const glm::mat4* values,
@@ -151,6 +164,6 @@ void Shader::SetMat4Array(const char* name, const glm::mat4* values,
     if (count <= 0 || values == nullptr) {
         return;
     }
-    glUniformMatrix4fv(glGetUniformLocation(m_program, name), count, GL_FALSE,
+    glUniformMatrix4fv(Location(name), count, GL_FALSE,
                        glm::value_ptr(values[0]));
 }

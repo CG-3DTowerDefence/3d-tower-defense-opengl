@@ -62,6 +62,7 @@ struct Input {
     bool speedDown = false;
     bool lighteningDown = false;
     bool retreatDown = false;
+    bool upgradeDown = false;
     bool partyDown = false;
     std::array<bool, 7> environmentDown{};
 };
@@ -168,6 +169,7 @@ const char* PhaseMessage(Game::Phase phase) {
     switch (phase) {
         case Game::Phase::Build: return "BUILD | Space / Enter start";
         case Game::Phase::Wave: return "WAVE";
+        case Game::Phase::Intermission: return "INTERMISSION";
         case Game::Phase::Victory: return "VICTORY | R restart";
         case Game::Phase::Defeat: return "DEFEAT | R restart";
     }
@@ -246,13 +248,7 @@ void UpdateTitle(GLFWwindow* window, const Game& game, const Deployment& deploym
     if (game.DemoLightening()) {
         title += " | L: weight 2 lightened";
     }
-    title += " | Base " + std::to_string(game.BaseHealth()) +
-             " | Kills " + std::to_string(game.Kills()) + " | Cost " + std::to_string(game.Cost()) +
-             " | Boxes " + std::to_string(game.AvailableBoxes()) + "/" + std::to_string(Game::kMaxBoxes);
     title += game.IsPaused() ? " | PAUSED" : (game.Speed() == 1 ? " | 1x" : " | 2x");
-    if (game.GetPhase() == Game::Phase::Wave) {
-        title += " | Remaining " + std::to_string(game.Remaining());
-    }
     if (notice != nullptr) {
         title += " | ";
         title += notice;
@@ -317,7 +313,7 @@ void Run(GLFWwindow* window) {
     std::cout << "WASD move | Q/E or wheel zoom | RMB/MMB drag rotate | F overview\n"
                  "LMB card, tile, then direction | RMB click backs up | Esc cancels or exits\n"
                  "Space start/pause/resume | Enter start | T speed | R restart | L lighten weight 2 | F8 party mode\n"
-                 "Click a placed tower or box to inspect it | X/Delete retreat\n"
+                 "Click a placed tower or box to inspect it | U upgrade | X/Delete retreat\n"
                  "0 automatic | 1 normal | 2 rise | 3 ebb | 4 darkness | 5 freeze | 6 storm | V routes/wind\n";
     std::string title;
     const char* notice = nullptr;
@@ -380,9 +376,11 @@ void Run(GLFWwindow* window) {
         const bool enterPressed = JustPressed(KeyDown(window, GLFW_KEY_ENTER) ||
                                                KeyDown(window, GLFW_KEY_KP_ENTER), input.startDown);
         const bool spacePressed = JustPressed(KeyDown(window, GLFW_KEY_SPACE), input.pauseDown);
-        if (game.GetPhase() == Game::Phase::Build && (enterPressed || spacePressed)) {
+        if ((game.GetPhase() == Game::Phase::Build && (enterPressed || spacePressed)) ||
+            (game.GetPhase() == Game::Phase::Intermission && enterPressed)) {
             game.StartWave();
-        } else if (spacePressed && game.GetPhase() == Game::Phase::Wave) {
+        } else if (spacePressed && (game.GetPhase() == Game::Phase::Wave ||
+                                   game.GetPhase() == Game::Phase::Intermission)) {
             game.TogglePause();
         }
         if (JustPressed(KeyDown(window, GLFW_KEY_F8), input.partyDown)) {
@@ -448,6 +446,16 @@ void Run(GLFWwindow* window) {
                         input.retreatDown)) {
             retreat();
             input.leftClick.reset();
+        }
+        if (JustPressed(KeyDown(window, GLFW_KEY_U), input.upgradeDown) &&
+            deployment.Stage() == DeploymentStage::InspectingTower) {
+            const auto cell = *deployment.InspectedCell();
+            const auto* tower = game.FindTower(cell);
+            if (tower && game.IsPlaying()) {
+                notice = game.UpgradeTower(cell) ? "Tower upgraded" :
+                    (tower->UpgradeCost() == 0 ? "Tower is at max level" : "Not enough cost to upgrade");
+                noticeTime = 2.4F;
+            }
         }
 
         const HudLayout hud = MakeHudLayout(windowWidth, windowHeight);

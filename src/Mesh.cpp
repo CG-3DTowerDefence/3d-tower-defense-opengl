@@ -6,39 +6,22 @@
 Mesh::Mesh(std::vector<Vertex> vertices, std::vector<std::uint32_t> indices,
            GLenum primitive)
     : m_indexCount(static_cast<GLsizei>(indices.size())), m_primitive(primitive) {
-    glGenVertexArrays(1, &m_vertexArray);
-    glGenBuffers(1, &m_vertexBuffer);
-    glGenBuffers(1, &m_indexBuffer);
-
-    glBindVertexArray(m_vertexArray);
-
-    glBindBuffer(GL_ARRAY_BUFFER, m_vertexBuffer);
-    glBufferData(GL_ARRAY_BUFFER,
-                 static_cast<GLsizeiptr>(vertices.size() * sizeof(Vertex)),
-                 vertices.data(), GL_STATIC_DRAW);
-
-    // 索引缓冲的绑定会被记录进当前 VAO，因此这里不能提前解绑。
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_indexBuffer);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER,
-                 static_cast<GLsizeiptr>(indices.size() * sizeof(std::uint32_t)),
-                 indices.data(), GL_STATIC_DRAW);
-
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE,
-                          static_cast<GLsizei>(sizeof(Vertex)),
-                          reinterpret_cast<void*>(offsetof(Vertex, position)));
-    glEnableVertexAttribArray(0);
-
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE,
-                          static_cast<GLsizei>(sizeof(Vertex)),
-                          reinterpret_cast<void*>(offsetof(Vertex, color)));
-    glEnableVertexAttribArray(1);
-
-    glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE,
-                          static_cast<GLsizei>(sizeof(Vertex)),
-                          reinterpret_cast<const void*>(offsetof(Vertex, normal)));
-    glEnableVertexAttribArray(2);
-
-    glBindVertexArray(0);
+    glCreateVertexArrays(1, &m_vertexArray);
+    glCreateBuffers(1, &m_vertexBuffer);
+    glCreateBuffers(1, &m_indexBuffer);
+    glNamedBufferData(m_vertexBuffer, static_cast<GLsizeiptr>(vertices.size() * sizeof(Vertex)),
+                      vertices.data(), GL_STATIC_DRAW);
+    glNamedBufferData(m_indexBuffer, static_cast<GLsizeiptr>(indices.size() * sizeof(std::uint32_t)),
+                      indices.data(), GL_STATIC_DRAW);
+    glVertexArrayVertexBuffer(m_vertexArray, 0, m_vertexBuffer, 0, sizeof(Vertex));
+    glVertexArrayElementBuffer(m_vertexArray, m_indexBuffer);
+    glVertexArrayAttribFormat(m_vertexArray, 0, 3, GL_FLOAT, GL_FALSE, offsetof(Vertex, position));
+    glVertexArrayAttribFormat(m_vertexArray, 1, 3, GL_FLOAT, GL_FALSE, offsetof(Vertex, color));
+    glVertexArrayAttribFormat(m_vertexArray, 2, 3, GL_FLOAT, GL_FALSE, offsetof(Vertex, normal));
+    for (GLuint attribute = 0; attribute < 3; ++attribute) {
+        glVertexArrayAttribBinding(m_vertexArray, attribute, 0);
+        glEnableVertexArrayAttrib(m_vertexArray, attribute);
+    }
 }
 
 Mesh::~Mesh() {

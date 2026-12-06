@@ -46,6 +46,13 @@ void Environment::ResumeAutomatic() {
     ApplySchedule();
 }
 
+void Environment::BeginWave() {
+    m_waveTime = 0.0F;
+    if (m_automatic) {
+        ApplySchedule();
+    }
+}
+
 void Environment::ApplySchedule() {
     if (m_waveTime >= kDarkAt) {
         SetState(EnvironmentState::Darkness, TideDirection::Rising);
