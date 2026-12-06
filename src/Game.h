@@ -42,7 +42,6 @@ public:
     static constexpr double kResonanceFillSeconds = 3.0;
     static constexpr double kResonanceRecoverySeconds = 2.0;
     static constexpr float kResonanceWashSeconds = ResonanceField::kWashSeconds;
-    static constexpr int kResonanceMaxCells = ResonanceField::kMaxCells;
 
     enum class Phase { Build, Wave, Intermission, Victory, Defeat };
     enum class Placement { Allowed, OutsideMap, Blocked, Occupied, WrongHeight, Dark,
@@ -62,8 +61,6 @@ public:
         float skillCooldown = 0.0F;
         float hitFlashRemaining = 0.0F;
         double resonanceCycle = 0.0;
-        std::size_t level = 0;
-        int UpgradeCost() const { return level + 1 < kTowerLevels.size() ? kTowerLevels[level + 1].cost : 0; }
         bool IsFrozen() const { return effects.frozenRemaining > 0.0F; }
         bool IsStunned() const { return resonanceCycle >= kResonanceFillSeconds; }
         float ResonanceMeter() const {
@@ -158,6 +155,7 @@ public:
     void ForceEnvironment(EnvironmentState state, TideDirection tide = TideDirection::Rising);
     void ResumeEnvironmentSchedule();
     bool IsFlooded(TileCoord cell) const;
+    bool IsTowerSubmerged(const Tower& tower) const;
     bool IsEmpowered(const Enemy& enemy) const;
     int EffectiveWeight(const Enemy& enemy) const;
     bool DemoLightening() const { return m_demoLightening; }
@@ -183,7 +181,6 @@ public:
     Placement CheckPlacement(TileCoord cell, TowerPreset preset) const;
     Placement PlaceTower(const TowerPlacement& placement);
     bool RetreatTower(TileCoord cell);
-    bool UpgradeTower(TileCoord cell);
     bool HasBox(TileCoord cell) const;
     Placement BoxAvailability() const;
     Placement CheckBoxPlacement(TileCoord cell) const;

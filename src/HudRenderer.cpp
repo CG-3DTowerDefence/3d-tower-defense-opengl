@@ -389,7 +389,7 @@ void HudRenderer::DrawDetails(const Game& game, const Deployment& deployment, co
     };
     Quad(panel, kPanel);
     Quad({panel.x, panel.y, panel.width, 3.0F * s}, accent);
-    line(10, tower ? "DEPLOYED TOWER  LV." + std::to_string(tower->level + 1) : "DEPLOYMENT CARD", 12, accent);
+    line(10, tower ? "DEPLOYED TOWER" : "DEPLOYMENT CARD", 12, accent);
     line(27, stats.name, 26, kText);
     line(63, stats.type, 15, kMuted);
     Quad({left, panel.y + 90.0F * s, panel.width - 28.0F * s, s}, kTrack);
@@ -435,8 +435,8 @@ void HudRenderer::DrawDetails(const Game& game, const Deployment& deployment, co
     if (tower->IsFrozen()) {
         status = "Frozen " + std::to_string(static_cast<int>(std::ceil(tower->effects.frozenRemaining))) + "s";
     }
-    if (!tower->onPad && game.IsFlooded(tower->placement.cell)) {
-        status += status.empty() ? "Flooded" : " / Flooded";
+    if (game.IsTowerSubmerged(*tower)) {
+        status += status.empty() ? "Flooded: 50% fire rate" : " / Flooded: 50% fire rate";
     }
     if (game.GetEnvironment().State() == EnvironmentState::OriginiumStorm &&
         game.IsPlaying()) {
@@ -451,10 +451,6 @@ void HudRenderer::DrawDetails(const Game& game, const Deployment& deployment, co
         }
     }
     line(197, status, 13, tower->IsFrozen() ? kIce : kMuted);
-    const int upgrade = tower->UpgradeCost();
-    const std::string upgradeText = upgrade ? "[U] " + std::to_string(upgrade) + " COST" : "MAX LEVEL";
-    Text({panel.x + panel.width - 14.0F * s - TextWidth(upgradeText, 13.0F * s), panel.y + 162.0F * s},
-         upgradeText, 13.0F * s, upgrade && game.Cost() >= upgrade ? kGold : kMuted);
     if (onResonance) {
         const float meter = tower->ResonanceMeter();
         const glm::vec4 color = tower->IsStunned() ? kGold : kResonanceAccent;

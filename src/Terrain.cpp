@@ -36,12 +36,16 @@ TileEffect Game::TowerFloor(const Tower& tower) const {
 }
 
 int Game::TowerAttack(const Tower& tower) const {
-    return StatsOf(tower.placement.preset).damage + kTowerLevels[tower.level].damageBonus +
+    return StatsOf(tower.placement.preset).damage +
            (TowerFloor(tower) == TileEffect::Originium ? 1 : 0);
 }
 
 bool Game::CanTowerAct(const Tower& tower) const {
-    return !tower.IsFrozen() && !tower.IsStunned() && (tower.onPad || !IsFlooded(tower.placement.cell));
+    return !tower.IsFrozen() && !tower.IsStunned();
+}
+
+bool Game::IsTowerSubmerged(const Tower& tower) const {
+    return !tower.onPad && IsFlooded(tower.placement.cell);
 }
 
 void Game::AdvanceEnemyFloor(Enemy& enemy, TileEffect effect, float seconds) {

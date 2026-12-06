@@ -45,13 +45,11 @@ float ResonanceField::Progress(const MapGrid& grid, TileCoord cell) const {
 
 void ResonanceField::Reset(const MapGrid& grid, const TileCoord* seeds, std::size_t count) {
     m_tiles.assign(static_cast<std::size_t>(grid.CellsX()) * grid.CellsZ(), {});
-    m_count = 0;
     m_time = 0.0;
-    for (std::size_t i = 0; i < count && m_count < kMaxCells; ++i) {
+    for (std::size_t i = 0; i < count; ++i) {
         const auto cell = seeds[i];
         if (EligibleFloor(grid, cell) && !Has(grid, cell)) {
             m_tiles[Index(grid, cell)].nextSpread = kSpreadSeconds;
-            ++m_count;
         }
     }
 }
@@ -70,15 +68,12 @@ void ResonanceField::Update(const MapGrid& grid, float seconds, bool playing, co
             tile.washRemaining = std::max(0.0F, tile.washRemaining - seconds);
             if (tile.nextSpread && query(cell).flooded) {
                 tile = {std::nullopt, 0.0, kWashSeconds};
-                --m_count;
             }
         }
     }
     if (playing) {
         m_time += seconds;
-        if (m_count > 0) {
-            Spread(grid, m_time, query);
-        }
+        Spread(grid, m_time, query);
     }
 }
 
@@ -96,7 +91,7 @@ void ResonanceField::Spread(const MapGrid& grid, double until, const Query& quer
         return !rules.blocksSpread && !rules.flooded;
     };
     // Process the oldest source first. A newborn cell gets a full interval before it can spread.
-    while (m_count < kMaxCells) {
+    while (true) {
         auto source = m_tiles.size();
         double firstDue = until;
         for (std::size_t index = 0; index < m_tiles.size(); ++index) {
@@ -120,9 +115,8 @@ void ResonanceField::Spread(const MapGrid& grid, double until, const Query& quer
         m_tiles[source].nextSpread = next;
         for (const auto offset : kNeighbors) {
             const auto cell = Neighbor(cellOf(source), offset);
-            if (m_count < kMaxCells && canSpreadTo(cell)) {
+            if (canSpreadTo(cell)) {
                 m_tiles[Index(grid, cell)] = {next, firstDue, 0.0F};
-                ++m_count;
             }
         }
     }

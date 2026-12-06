@@ -9,6 +9,7 @@
 namespace {
 
 constexpr float kFloodedSpeed = 0.50F;
+constexpr float kSubmergedFireRate = 0.50F;
 constexpr float kFrozenEnemySpeed = 0.60F;
 constexpr float kDarkSpeed = 1.45F;
 constexpr float kHasteEnemySpeed = 1.40F;
@@ -93,21 +94,6 @@ Game::Placement Game::PlaceTower(const TowerPlacement& placement) {
         }
     }
     return result;
-}
-
-bool Game::UpgradeTower(TileCoord cell) {
-    const auto tower = std::find_if(m_towers.begin(), m_towers.end(),
-        [cell](const Tower& candidate) { return candidate.placement.cell == cell; });
-    if (!IsPlaying() || tower == m_towers.end()) {
-        return false;
-    }
-    const int cost = tower->UpgradeCost();
-    if (cost == 0 || m_cost < cost) {
-        return false;
-    }
-    m_cost -= cost;
-    ++tower->level;
-    return true;
 }
 
 bool Game::RetreatTower(TileCoord cell) {
@@ -494,13 +480,17 @@ void Game::FireTowers(float deltaSeconds) {
         if (!CanTowerAct(tower)) {
             continue;
         }
-        TryTowerDisplacement(tower, deltaSeconds);
-        tower.cooldown = std::max(0.0F, tower.cooldown - deltaSeconds);
+        const bool submerged = IsTowerSubmerged(tower);
+        if (!submerged) {
+            TryTowerDisplacement(tower, deltaSeconds);
+        }
+        const float shotTime = deltaSeconds * (submerged ? kSubmergedFireRate : 1.0F);
+        tower.cooldown = std::max(0.0F, tower.cooldown - shotTime);
         if (tower.cooldown > 0.0F) {
             continue;
         }
 
-        const float interval = kShotInterval * kTowerLevels[tower.level].intervalMultiplier *
+        const float interval = kShotInterval *
             (TowerFloor(tower) == TileEffect::Haste ? kHasteShotInterval : 1.0F);
         const auto& placement = tower.placement;
         const glm::vec3 lift = TowerBase(placement.cell) - m_grid.CellCenter(placement.cell);

@@ -62,7 +62,6 @@ struct Input {
     bool speedDown = false;
     bool lighteningDown = false;
     bool retreatDown = false;
-    bool upgradeDown = false;
     bool partyDown = false;
     std::array<bool, 7> environmentDown{};
 };
@@ -313,7 +312,7 @@ void Run(GLFWwindow* window) {
     std::cout << "WASD move | Q/E or wheel zoom | RMB/MMB drag rotate | F overview\n"
                  "LMB card, tile, then direction | RMB click backs up | Esc cancels or exits\n"
                  "Space start/pause/resume | Enter start | T speed | R restart | L lighten weight 2 | F8 party mode\n"
-                 "Click a placed tower or box to inspect it | U upgrade | X/Delete retreat\n"
+                 "Click a placed tower or box to inspect it | X/Delete retreat\n"
                  "0 automatic | 1 normal | 2 rise | 3 ebb | 4 darkness | 5 freeze | 6 storm | V routes/wind\n";
     std::string title;
     const char* notice = nullptr;
@@ -447,17 +446,6 @@ void Run(GLFWwindow* window) {
             retreat();
             input.leftClick.reset();
         }
-        if (JustPressed(KeyDown(window, GLFW_KEY_U), input.upgradeDown) &&
-            deployment.Stage() == DeploymentStage::InspectingTower) {
-            const auto cell = *deployment.InspectedCell();
-            const auto* tower = game.FindTower(cell);
-            if (tower && game.IsPlaying()) {
-                notice = game.UpgradeTower(cell) ? "Tower upgraded" :
-                    (tower->UpgradeCost() == 0 ? "Tower is at max level" : "Not enough cost to upgrade");
-                noticeTime = 2.4F;
-            }
-        }
-
         const HudLayout hud = MakeHudLayout(windowWidth, windowHeight);
         const auto onPanel = [&](glm::vec2 point) {
             return deployment.Stage() != DeploymentStage::Idle && hud.panel.Contains(point);

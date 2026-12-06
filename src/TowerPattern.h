@@ -43,16 +43,6 @@ inline constexpr std::size_t PresetIndex(TowerPreset preset) {
 
 inline constexpr int RetreatRefund(TowerPreset preset) { return StatsOf(preset).cost / 2; }
 
-struct TowerUpgradeData {
-    int cost;
-    int damageBonus;
-    float intervalMultiplier;
-};
-
-inline constexpr std::array<TowerUpgradeData, 3> kTowerLevels{{
-    {0, 0, 1.0F}, {4, 2, 0.85F}, {6, 4, 0.65F},
-}};
-
 struct TowerPlacement {
     TileCoord cell;
     TowerPreset preset;

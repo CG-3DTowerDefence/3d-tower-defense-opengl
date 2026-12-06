@@ -1,6 +1,7 @@
 #include "Game.h"
 
 #include <iostream>
+#include <iterator>
 
 namespace {
 
@@ -57,15 +58,14 @@ void TestIntermissionAndSpawns() {
            "restart clears the wave cursor and intermission timer");
 }
 
-void TestUpgradeAndSlow() {
+void TestFrostSlowAndRefund() {
     Game game(30);
     constexpr TileCoord cell{1, 4};
     Expect(game.PlaceTower({cell, TowerPreset::Slow, Facing::South}) == Game::Placement::Allowed,
            "the frost tower can deploy on low ground");
-    Expect(game.UpgradeTower(cell) && game.UpgradeTower(cell) && !game.UpgradeTower(cell) &&
-           game.Cost() == 11, "two upgrades charge only the configured prices");
     const auto* tower = game.FindTower(cell);
-    Expect(tower && game.TowerAttack(*tower) == 5, "the two upgrades increase attack");
+    Expect(tower && game.TowerAttack(*tower) == 1 && game.Cost() == 21,
+           "the frost tower has its fixed attack and deployment price");
     game.ForceEnvironment(EnvironmentState::Normal);
     game.StartWave();
     bool sawSlow = false;
@@ -101,25 +101,22 @@ void TestFanSplash() {
 void TestPlayableVictory() {
     Game game;
     game.ForceEnvironment(EnvironmentState::Normal);
-    constexpr TileCoord line{5, 5};
-    constexpr TileCoord fan{2, 4};
-    constexpr TileCoord reinforcements{3, 4};
-    Expect(game.PlaceTower({line, TowerPreset::Line, Facing::West}) == Game::Placement::Allowed,
-           "standard starting funds can deploy the first line tower");
+    constexpr TowerPlacement reinforcements[]{
+        {{1, 7}, TowerPreset::Pull, Facing::North},
+        {{2, 4}, TowerPreset::Fan, Facing::South},
+        {{3, 4}, TowerPreset::Line, Facing::South},
+        {{5, 5}, TowerPreset::Line, Facing::West},
+        {{12, 5}, TowerPreset::Line, Facing::West},
+    };
+    Expect(game.PlaceTower({{1, 4}, TowerPreset::Push, Facing::South}) == Game::Placement::Allowed,
+           "standard starting funds can deploy a pusher beside the pit lane");
     game.StartWave();
+    std::size_t nextTower = 0;
     for (int frame = 0; frame < 9000 && game.IsPlaying(); ++frame) {
         game.Update(1.0F / 60.0F);
-        const auto* tower = game.FindTower(line);
-        if (tower && tower->UpgradeCost() != 0) {
-            game.UpgradeTower(line);
-        } else if (!game.FindTower(fan)) {
-            game.PlaceTower({fan, TowerPreset::Fan, Facing::South});
-        } else if (game.FindTower(fan)->UpgradeCost() != 0) {
-            game.UpgradeTower(fan);
-        } else if (!game.FindTower(reinforcements)) {
-            game.PlaceTower({reinforcements, TowerPreset::Line, Facing::South});
-        } else {
-            game.UpgradeTower(reinforcements);
+        if (nextTower < std::size(reinforcements) &&
+            game.PlaceTower(reinforcements[nextTower]) == Game::Placement::Allowed) {
+            ++nextTower;
         }
     }
     if (game.GetPhase() != Game::Phase::Victory) {
@@ -134,7 +131,7 @@ void TestPlayableVictory() {
 
 int main() {
     TestIntermissionAndSpawns();
-    TestUpgradeAndSlow();
+    TestFrostSlowAndRefund();
     TestFanSplash();
     TestPlayableVictory();
     using Placement = Game::Placement;

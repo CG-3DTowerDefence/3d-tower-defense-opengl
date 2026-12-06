@@ -291,6 +291,13 @@ void TestResonanceSpreadAndWash() {
     panel.Inspect(game, source);
     Expect(game.HasResonance(source) && panel.Stage() == DeploymentStage::InspectingFloor,
            "the original resonance source is inspectable");
+    game.Update(12.0F);
+    Expect(game.GetPhase() == Game::Phase::Build && game.HasResonance(source) &&
+           !game.HasResonance(right) && !game.HasResonance({3, 5}) &&
+           !game.HasResonance({4, 4}) && !game.HasResonance({4, 6}) &&
+           game.ResonanceSpreadProgress(source) == 0.0F,
+           "preparation preserves the seed without spreading or banking progress");
+    game.StartWave();
     game.Update(2.49F);
     Expect(!game.HasResonance(right) && game.ResonanceSpreadProgress(source) > 0.95F,
            "spread waits a full interval");
@@ -318,21 +325,25 @@ void TestResonanceSpreadAndWash() {
     Expect(!game.HasResonance(source) && game.ResonanceAt(source).washRemaining == 0.0F,
            "ebb does not regenerate washed sources");
 
-    Game capped(Game::kMaxCost);
+    Game fullSpread(Game::kMaxCost);
+    fullSpread.ForceEnvironment(Mode::Normal);
     constexpr TileCoord boxSite{6, 2};
-    Expect(capped.PlaceBox(boxSite) == Placement::Allowed, "demo box site admits a route box");
-    capped.Update(40.0F);
+    Expect(fullSpread.PlaceBox(boxSite) == Placement::Allowed, "demo box site admits a route box");
+    fullSpread.StartWave();
+    fullSpread.Update(100.0F);
     int count = 0;
-    for (int z = 0; z < capped.Grid().CellsZ(); ++z) {
-        for (int x = 0; x < capped.Grid().CellsX(); ++x) {
-            count += capped.HasResonance({x, z}) ? 1 : 0;
+    for (int z = 0; z < fullSpread.Grid().CellsZ(); ++z) {
+        for (int x = 0; x < fullSpread.Grid().CellsX(); ++x) {
+            count += fullSpread.HasResonance({x, z}) ? 1 : 0;
         }
     }
-    Expect(count == Game::kResonanceMaxCells && !capped.HasResonance(boxSite) &&
-           !capped.HasResonance(kDisplacementPitCell) && !capped.HasResonance(kEntryCell),
-           "the cap bounds a long update and spread avoids boxes, pits and reserved cells");
-    capped.Reset();
-    Expect(capped.HasResonance(source) && !capped.HasResonance(right),
+    Expect(count > 36 && fullSpread.HasResonance({0, 7}) && fullSpread.HasResonance({15, 0}),
+           "spread exceeds the former cap and reaches both distant map edges");
+    Expect(!fullSpread.HasResonance(boxSite) && !fullSpread.HasResonance(kDisplacementPitCell) &&
+           !fullSpread.HasResonance(kEntryCell),
+           "unlimited spread still avoids boxes, pits and reserved cells");
+    fullSpread.Reset();
+    Expect(fullSpread.HasResonance(source) && !fullSpread.HasResonance(right),
            "reset restores only the configured seeds");
 }
 
@@ -377,14 +388,23 @@ void TestResonanceStunAndSuppression() {
     Expect(game.HasResonance(neighbor), "the source spreads after the full interval following retreat");
 
     Game washed;
+    washed.ForceEnvironment(Mode::Normal);
     washed.PlaceTower({source, kLine, Facing::South});
     washed.Update(3.2F);
-    Expect(washed.FindTower(source) && washed.FindTower(source)->IsStunned(), "prepare also runs the meter");
+    tower = washed.FindTower(source);
+    Expect(tower && tower->ResonanceMeter() == 0.0F, "preparation freezes tower corruption too");
+    washed.StartWave();
+    for (int i = 0; i < 330; ++i) {
+        washed.Update(kStep);
+    }
+    Expect(washed.FindTower(source) && washed.FindTower(source)->IsStunned(),
+           "tower corruption begins when the first wave starts");
     washed.ForceEnvironment(Mode::Tide);
     washed.Update(1.0F);
     tower = washed.FindTower(source);
-    Expect(tower && !tower->IsStunned() && tower->ResonanceMeter() == 0.0F && !washed.CanTowerAct(*tower),
-           "flooding clears corruption while the usual tide rules still stop the tower");
+    Expect(tower && !tower->IsStunned() && tower->ResonanceMeter() == 0.0F &&
+           washed.IsTowerSubmerged(*tower) && washed.CanTowerAct(*tower),
+           "flooding clears corruption and lets the submerged tower fire again");
 }
 
 void TestResonanceWhilePausedAndReset() {

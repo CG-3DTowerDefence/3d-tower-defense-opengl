@@ -14,7 +14,6 @@ class ResonanceField {
 public:
     static constexpr double kSpreadSeconds = 2.5;
     static constexpr float kWashSeconds = 0.65F;
-    static constexpr int kMaxCells = 36;
 
     struct CellRules {
         bool flooded;
@@ -34,6 +33,5 @@ public:
 private:
     void Spread(const MapGrid& grid, double until, const Query& query);
     std::vector<ResonanceTile> m_tiles;
-    int m_count = 0;
     double m_time = 0.0;
 };

@@ -30,13 +30,13 @@ void Game::UpdateResonance(float deltaSeconds) {
         return ResonanceField::CellRules{IsFlooded(cell), occupied, occupied || FindTower(cell)};
     };
     const double previousTime = m_resonance.Time();
-    const bool playing = IsPlaying();
-    m_resonance.Update(m_grid, deltaSeconds, playing, rules);
+    const bool advanceResonance = IsPlaying() && m_phase != Phase::Build;
+    m_resonance.Update(m_grid, deltaSeconds, advanceResonance, rules);
     for (auto& tower : m_towers) {
         const auto& tile = ResonanceAt(tower.placement.cell);
         if (!tile.nextSpread || tower.onPad) {
             tower.resonanceCycle = 0.0;
-        } else if (playing) {
+        } else if (advanceResonance) {
             const double elapsed = m_resonance.Time() - std::max(previousTime, tile.activatedAt);
             const double cycle = tower.resonanceCycle + elapsed;
             if (!tower.IsStunned() && cycle >= kResonanceFillSeconds) {
