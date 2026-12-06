@@ -117,6 +117,33 @@ git merge origin/main
 
 生成顺序、敌人属性和波次间隔见 `WaveManager.h`，塔的数值见 `TowerPattern.h`。Windows PR 工作流会编译、执行 CTest，并确认发布目录包含双方怪物模型和节拍音轨。
 
+## 渲染调试（Step 1）
+
+按 **F1** 打开或收起渲染调试台。默认使用离屏渲染，Tone Mapping 为 None，Exposure 为 1.0。暂停游戏并保持机位，切换 **Use Offscreen HDR** 对照两种画面。**Wireframe (opaque)** 只影响不透明物体。Color 预览显示未经曝光处理的线性 HDR 颜色，Depth 预览显示线性视距，近处较亮。GPU 计时使用延迟读取的硬件时间戳，覆盖不透明、透明、呈现和覆盖物/HUD；总时间不含交换缓冲与垂直同步等待。
+
+HDR 颜色和深度分别使用 RGBA16F 与 DEPTH_COMPONENT24。HDR 路径把呈现后的颜色和对应深度写到线性 RGBA8 合成目标。直出对照直接绘制到该合成目标，跳过 HDR 和曝光处理。世界空间提示继续对场景深度测试，然后两种模式共用一次着色器 sRGB 编码输出到窗口，再绘制 2D HUD 和 ImGui。
+
+## 方向光阴影（Step 2A）
+
+打开 **F1**，展开 **Shadows (Step 2B)** 并选择 **Single (2A)**。方向光固定使用一张覆盖整张地图的 2048×2048 深度贴图。改变相机视角不会改变光照覆盖范围。暂停后拉近塔或石柱，可直接比较 Hard、PCF 3x3 和 PCF 5x5。PCF Radius 以纹素为单位控制采样覆盖的半径。Bias 和 Slope Bias 调得过小会出现自遮挡纹，调得过大则会让接触处的影子脱离。额外的逐采样接收面深度修正能减轻地面条纹。调整方位角或俯仰角时可查看 Shadow Depth Map，GPU timing 会单独列出 ShadowPass。
+
+## 级联阴影与 PCSS（Step 2B）
+
+按 **F1** 展开 **Shadows (Step 2B)**。默认使用 CSM，四层各为 2048×2048，阴影距离为 40，Lambda 为 0.6。切换 **Single (2A)** 可在相同机位比较原有单张贴图；两个模式均支持 Hard、PCF 3×3、PCF 5×5 和 PCSS。
+
+- **Cascades** 可查看或调整分割、稳定化、混合与分级染色。稳定化使用子视锥包围球和光空间纹素对齐。每级都保留整张地图的投射体深度范围，交界带取前一级末尾区间的 10%。PCF 的宽度在 CSM 中以世界单位设置。
+- **Light & Filter** 可调整太阳方向和滤波。PCSS 先搜索遮挡物，再用遮挡物到接收面的世界空间光向距离乘以 **Light Size**，估算半影半径。**Max Filter Radius** 限制搜索和滤波范围。将太阳俯仰调低，对着石柱比较 PCF 5×5 与 PCSS，可观察接触处和远端软硬的差异。
+- **Depth Preview** 可切换四宫格和单层深度。全景下近层可能为空，拉近后可看它覆盖地面。**ShadowPass** 统计单层或四层的深度绘制总耗时，滤波开销计入 **Opaque**。
+
+## 前向 PBR、IBL 与材质调试（Step 3）
+
+游戏默认从 **Legacy** 启动。按 **F1**，展开 **PBR & IBL (Step 3)**，切换 **Shading Mode**。建议打开 **Use Offscreen HDR**，选择 **ACES Filmic**，并保持 **Exposure = 1.0**。
+
+- **Show PBR Calibration Spheres** 打开独立的 5×5 球阵。粗糙度从左到右递增，金属度从下到上递增。切换 **IBL Diffuse** 与 **IBL Specular** 可观察漫反射补光和镜面环境反射。
+- **Debug View** 可逐项检查材质。地形与石柱使用程序生成的法线和粗糙度贴图。glTF 的 Base Color 与 Emissive 贴图以 sRGB 上传，其余贴图以线性格式上传。材质视图以固定曝光呈现。
+- 启动时生成环境立方体贴图、漫反射辐照度图、五级镜面预滤波图和 BRDF LUT。要使用有授权的等距柱状 Radiance HDR，启动前将绝对路径写入环境变量 `TD_HDR_ENV`。缺少文件或解码失败时使用程序化天空。调试面板显示当前来源和 GPU 预计算耗时。
+- 阴影仅衰减太阳直射光。五种环境平滑调整太阳、天空和 IBL 色调，调试面板可继续切换 Single、CSM、PCF 和 PCSS。
+
 ## Phase 10 节拍动作彩蛋
 
 - 按 **F8** 开关。开启时，已部署的塔和存活敌人的**身体随节拍垂直压扁/回弹**：重拍压扁约 45%、反拍拉高约 30%，脚底保持贴地，身体变矮变宽，再拉高变窄；不再横向摇摆或倾斜。选中角标和血条跟随模型，鼠标命中继续按原来的包围盒判定。关闭时音乐立即停止，模型在约 0.15 秒内恢复。

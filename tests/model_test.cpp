@@ -29,6 +29,18 @@ bool MatrixFinite(const glm::mat4& matrix) {
     return true;
 }
 
+bool HasValidTangentFrames(const SkinnedModel& model) {
+    for (const auto& vertex : model.Vertices()) {
+        const glm::vec3 tangent{vertex.tangent};
+        if (!std::isfinite(vertex.tangent.w) || std::abs(vertex.tangent.w) != 1.0F ||
+            !(std::abs(glm::length(tangent) - 1.0F) < 1.0e-3F) ||
+            !(std::abs(glm::dot(tangent, vertex.normal)) < 1.0e-3F)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 int main() {
@@ -43,6 +55,7 @@ int main() {
     Expect(!model.Vertices().empty(), "model has vertices");
     Expect(!model.Indices().empty(), "model has indices");
     Expect(!model.Bones().empty(), "model has bones");
+    Expect(HasValidTangentFrames(model), "red monster tangents are unit length and orthogonal");
     Expect(model.Bones().size() <= static_cast<std::size_t>(SkinnedModel::kMaxBones),
            "bone count fits the shader limit");
 
@@ -97,6 +110,7 @@ int main() {
         Expect(!fur.Vertices().empty(), "fur model has vertices");
         Expect(!fur.Indices().empty(), "fur model has indices");
         Expect(!fur.Bones().empty(), "fur model has bones");
+        Expect(HasValidTangentFrames(fur), "fur monster tangents are unit length and orthogonal");
         Expect(fur.FindClip("Idle") >= 0, "fur Idle clip exists");
         Expect(fur.FindClip("Walk") >= 0, "fur Walk clip exists");
         Expect(fur.FindClip("Attack") >= 0, "fur Attack clip exists");

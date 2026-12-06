@@ -3,8 +3,11 @@
 #include "BeatAnimation.h"
 #include "Camera.h"
 #include "Deployment.h"
+#include "GpuTimer.h"
 #include "HudRenderer.h"
 #include "Mesh.h"
+#include "PbrRenderer.h"
+#include "RenderPipeline.h"
 #include "SelectionCorners.h"
 #include "Shader.h"
 #include "SkinnedMesh.h"
@@ -19,24 +22,48 @@
 // Draws a read-only snapshot of the simulation with an active GL context.
 class SceneRenderer {
 public:
-    SceneRenderer(const std::filesystem::path& shaderDir, const MapGrid& grid);
+    SceneRenderer(const std::filesystem::path& shaderDir, const std::filesystem::path& hdrPath, const MapGrid& grid);
     ~SceneRenderer();
     SceneRenderer(const SceneRenderer&) = delete;
     SceneRenderer& operator=(const SceneRenderer&) = delete;
     void Draw(const Game& game, const Camera& camera, const Deployment& deployment,
               std::optional<TileCoord> hoveredCell, const HudLayout& hud, glm::vec2 cursor,
-              int windowWidth, int windowHeight, int framebufferHeight, bool showFields,
-              const BeatFrame& beat);
+              int windowWidth, int windowHeight, glm::ivec2 framebufferSize, bool showFields,
+              const BeatFrame& beat, const RenderSettings& settings, bool previewDepth, float deltaSeconds,
+              GpuTimer& timer);
+    const RenderPipeline& Pipeline() const { return m_pipeline; }
+    const ShadowMap& Shadows() const { return m_shadowMap; }
+    const PbrRenderer& Pbr() const { return m_pbr; }
 
 private:
-    void DrawMesh(const Mesh& mesh, const glm::mat4& model, const glm::vec4& tint) const;
-    void DrawBox(const glm::vec3& center, const glm::vec3& size, const glm::vec4& color) const;
-    void DrawCrate(glm::vec3 base, float alpha) const;
+    struct EnemyPose {
+        const SkinnedMesh* mesh = nullptr;
+        glm::mat4 model{1.0F};
+        std::vector<glm::mat4> joints;
+        float lift = 0.0F;
+    };
+    void PrepareEnemyPose(EnemyPose& pose, const Game& game, const Game::Enemy& enemy, const BeatFrame& beat) const;
+    void DrawShadow(const Game& game, const BeatFrame& beat);
+    void DrawShadowCasters(const Game& game, const BeatFrame& beat);
+    void DrawOpaque(const Game& game, const Camera& camera, const glm::mat4& viewProjection,
+                    const BeatFrame& beat, const RenderSettings& settings);
+    void DrawTransparent(const Game& game, const Camera& camera, const glm::mat4& viewProjection,
+                         const BeatFrame& beat, int framebufferHeight, const PbrSettings& pbr);
+    void DrawWorldOverlay(const Game& game, const Deployment& deployment,
+                          std::optional<TileCoord> hoveredCell, const glm::mat4& view,
+                          const glm::mat4& viewProjection, bool showFields, const BeatFrame& beat);
+    void DrawMesh(const Mesh& mesh, const glm::mat4& model, const glm::vec4& tint,
+                  const Shader* depth = nullptr) const;
+    void DrawBox(const glm::vec3& center, const glm::vec3& size, const glm::vec4& color,
+                 const Shader* depth = nullptr) const;
+    void DrawCrate(glm::vec3 base, float alpha, const Shader* depth = nullptr) const;
     void DrawTower(const glm::mat4& model, TowerPreset preset, float alpha,
-                   float brightness = 1.0F) const;
-    void DrawTerrain(const Game& game) const;
+                   float brightness = 1.0F, const Shader* depth = nullptr) const;
+    void DrawStructures(const Game& game, const BeatFrame& beat, const Shader* depth = nullptr, bool pbr = false) const;
+    void DrawFallingEnemies(const Game& game, const Shader* depth = nullptr) const;
+    void DrawBeacon(const Game& game, const Shader* depth = nullptr) const;
     void DrawResonance(const Game& game) const;
-    void DrawPad(glm::vec3 top, float alpha) const;
+    void DrawPad(glm::vec3 top, float alpha, const Shader* depth = nullptr) const;
     void DrawWater(const Environment& environment, const Camera& camera,
                    const glm::mat4& viewProjection) const;
     void DrawIceShells(const Game& game, const BeatFrame& beat) const;
@@ -53,28 +80,31 @@ private:
     void DrawHealthBars(const Game& game, const glm::mat4& view, const BeatFrame& beat) const;
     void DrawStatusBar(const glm::mat3& cameraAxes, glm::vec3 anchor, float fraction,
                        const glm::vec4& color) const;
-    void DrawEnemyModel(const Game& game, const Game::Enemy& enemy, const BeatFrame& beat);
+    void SetEnemyPose(const EnemyPose& pose, const Shader& shader) const;
     bool HasSkinnedEnemy() const {
         return m_monsterMesh != nullptr || m_furMesh != nullptr;
     }
     bool UsesFurModel(const Game::Enemy& enemy) const;
 
+    RenderPipeline m_pipeline;
+    PbrRenderer m_pbr;
+    ShadowMap m_shadowMap;
     Shader m_shader;
     Shader m_skinnedShader;
     Shader m_waterShader;
     std::unique_ptr<SkinnedModel> m_monsterModel;
     std::unique_ptr<SkinnedMesh> m_monsterMesh;
-    std::vector<glm::mat4> m_monsterJoints;
     int m_idleClip = -1;
     int m_walkClip = -1;
     int m_attackClip = -1;
     std::unique_ptr<SkinnedModel> m_furModel;
     std::unique_ptr<SkinnedMesh> m_furMesh;
-    std::vector<glm::mat4> m_furJoints;
+    std::vector<EnemyPose> m_enemyPoses;
     int m_furIdleClip = -1;
     int m_furWalkClip = -1;
     int m_furAttackClip = -1;
     Mesh m_map;
+    Mesh m_boxMarkers;
     Mesh m_floorMarkers;
     Mesh m_cube;
     Mesh m_quad;

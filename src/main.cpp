@@ -7,6 +7,7 @@
 #include "Game.h"
 #include "PartyMode.h"
 #include "Picking.h"
+#include "RenderDebugPanel.h"
 #include "SceneRenderer.h"
 
 #include <GLFW/glfw3.h>
@@ -28,6 +29,14 @@ namespace {
 
 constexpr int kWindowWidth = 1280;
 constexpr int kWindowHeight = 720;
+
+#ifndef NDEBUG
+void APIENTRY ReportGlError(GLenum, GLenum type, GLuint, GLenum, GLsizei, const GLchar* message, const void*) {
+    if (type == GL_DEBUG_TYPE_ERROR || type == GL_DEBUG_TYPE_UNDEFINED_BEHAVIOR) {
+        std::cerr << "OpenGL debug: " << message << '\n';
+    }
+}
+#endif
 
 std::filesystem::path ShaderDirectory() {
     std::wstring executable(32768, L'\0');
@@ -63,7 +72,16 @@ struct Input {
     bool lighteningDown = false;
     bool retreatDown = false;
     bool partyDown = false;
+    bool debugDown = false;
+    bool keyboardCaptured = false;
     std::array<bool, 7> environmentDown{};
+
+    void ClearMouse() {
+        scroll = 0.0;
+        orbitDelta = glm::vec2{0.0F};
+        leftClick.reset();
+        rightDown = rightDragged = middleDown = rightClick = false;
+    }
 };
 
 bool KeyDown(GLFWwindow* window, int key) {
@@ -74,6 +92,10 @@ bool JustPressed(bool pressed, bool& previous) {
     const bool rising = pressed && !previous;
     previous = pressed;
     return rising;
+}
+
+bool GamePressed(const Input& input, bool pressed, bool& previous) {
+    return JustPressed(pressed, previous) && !input.keyboardCaptured;
 }
 
 void OnScroll(GLFWwindow* window, double, double offset) {
@@ -124,18 +146,47 @@ void OnMouseButton(GLFWwindow* window, int button, int action, int) {
     }
 }
 
+class InputCallbacks {
+public:
+    InputCallbacks(GLFWwindow* window, Input& input) : m_window(window) {
+        glfwSetWindowUserPointer(window, &input);
+        glfwSetScrollCallback(window, OnScroll);
+        glfwSetCursorPosCallback(window, OnCursor);
+        glfwSetMouseButtonCallback(window, OnMouseButton);
+        glfwSetWindowFocusCallback(window, [](GLFWwindow* target, int focused) {
+            if (!focused) {
+                static_cast<Input*>(glfwGetWindowUserPointer(target))->ClearMouse();
+            }
+        });
+        double x = 0.0, y = 0.0;
+        glfwGetCursorPos(window, &x, &y);
+        OnCursor(window, x, y);
+    }
+
+    ~InputCallbacks() {
+        glfwSetScrollCallback(m_window, nullptr);
+        glfwSetWindowFocusCallback(m_window, nullptr);
+        glfwSetMouseButtonCallback(m_window, nullptr);
+        glfwSetCursorPosCallback(m_window, nullptr);
+        glfwSetWindowUserPointer(m_window, nullptr);
+    }
+    InputCallbacks(const InputCallbacks&) = delete;
+    InputCallbacks& operator=(const InputCallbacks&) = delete;
+
+private:
+    GLFWwindow* m_window;
+};
+
 void UpdateCamera(GLFWwindow* window, Input& input, Camera& camera, float deltaSeconds) {
     camera.Orbit(input.orbitDelta.x, input.orbitDelta.y);
     input.orbitDelta = glm::vec2{0.0F};
 
-    const float right = static_cast<float>(KeyDown(window, GLFW_KEY_D)) -
-                        static_cast<float>(KeyDown(window, GLFW_KEY_A));
-    const float forward = static_cast<float>(KeyDown(window, GLFW_KEY_W)) -
-                          static_cast<float>(KeyDown(window, GLFW_KEY_S));
+    const auto key = [&](int code) { return static_cast<float>(!input.keyboardCaptured && KeyDown(window, code)); };
+    const float right = key(GLFW_KEY_D) - key(GLFW_KEY_A);
+    const float forward = key(GLFW_KEY_W) - key(GLFW_KEY_S);
     camera.Pan(right, forward, deltaSeconds);
 
-    const float zoomKeys = static_cast<float>(KeyDown(window, GLFW_KEY_E)) -
-                           static_cast<float>(KeyDown(window, GLFW_KEY_Q));
+    const float zoomKeys = key(GLFW_KEY_E) - key(GLFW_KEY_Q);
     camera.Zoom(zoomKeys * deltaSeconds + static_cast<float>(input.scroll) * 0.15F);
     input.scroll = 0.0;
 
@@ -200,7 +251,7 @@ bool MatchEnded(const Game& game) {
 }
 
 void UpdateEnvironmentKeys(GLFWwindow* window, Input& input, Game& game) {
-    if (JustPressed(KeyDown(window, GLFW_KEY_0), input.environmentDown[0])) {
+    if (GamePressed(input, KeyDown(window, GLFW_KEY_0), input.environmentDown[0])) {
         game.ResumeEnvironmentSchedule();
     }
     constexpr std::array states{EnvironmentState::Normal, EnvironmentState::Tide,
@@ -208,7 +259,7 @@ void UpdateEnvironmentKeys(GLFWwindow* window, Input& input, Game& game) {
                                 EnvironmentState::Freeze, EnvironmentState::OriginiumStorm};
     for (std::size_t i = 0; i < states.size(); ++i) {
         const int key = GLFW_KEY_1 + static_cast<int>(i);
-        if (JustPressed(KeyDown(window, key), input.environmentDown[i + 1])) {
+        if (GamePressed(input, KeyDown(window, key), input.environmentDown[i + 1])) {
             game.ForceEnvironment(states[i], key == GLFW_KEY_3 ? TideDirection::Ebbing
                                                               : TideDirection::Rising);
         }
@@ -279,40 +330,26 @@ void Run(GLFWwindow* window) {
     camera.SetBounds(boundsMin, grid.Max() + glm::vec3{0.0F, 0.8F, 0.0F});
 
     const auto shaderDir = ShaderDirectory();
+    std::filesystem::path hdr;
+    std::wstring hdrSetting(32768, L'\0');
+    const auto hdrLength = GetEnvironmentVariableW(L"TD_HDR_ENV", hdrSetting.data(), static_cast<DWORD>(hdrSetting.size()));
+    if (hdrLength > 0 && hdrLength < hdrSetting.size()) {
+        hdrSetting.resize(hdrLength);
+        hdr = hdrSetting;
+    }
     PartyMode party(shaderDir.parent_path() / "audio");
-    SceneRenderer renderer(shaderDir, grid);
-    glEnable(GL_DEPTH_TEST);
-    glClearColor(0.065F, 0.09F, 0.13F, 1.0F);
-
+    SceneRenderer renderer(shaderDir, hdr, grid);
+    GpuTimer gpuTimer;
+    RenderSettings renderSettings;
     Input input;
-    glfwSetWindowUserPointer(window, &input);
-    glfwSetScrollCallback(window, OnScroll);
-    glfwSetCursorPosCallback(window, OnCursor);
-    glfwSetMouseButtonCallback(window, OnMouseButton);
-    glfwSetWindowFocusCallback(window, [](GLFWwindow* target, int focused) {
-        if (!focused) {
-            auto& state = *static_cast<Input*>(glfwGetWindowUserPointer(target));
-            state.rightDown = state.rightDragged = state.middleDown = state.rightClick = false;
-            state.leftClick.reset();
-            state.orbitDelta = glm::vec2{0.0F};
-        }
-    });
-    double initialX = 0.0;
-    double initialY = 0.0;
-    glfwGetCursorPos(window, &initialX, &initialY);
-    OnCursor(window, initialX, initialY);
-    glfwSetFramebufferSizeCallback(window, [](GLFWwindow*, int width, int height) {
-        glViewport(0, 0, width, height);
-    });
-    int framebufferWidth = 0;
-    int framebufferHeight = 0;
-    glfwGetFramebufferSize(window, &framebufferWidth, &framebufferHeight);
-    glViewport(0, 0, framebufferWidth, framebufferHeight);
+    InputCallbacks inputCallbacks(window, input);
+    // Install the ImGui callbacks after the game callbacks so its GLFW backend can chain them.
+    RenderDebugPanel renderDebug(window);
 
     std::cout << "WASD move | Q/E or wheel zoom | RMB/MMB drag rotate | F overview\n"
                  "LMB card, tile, then direction | RMB click backs up | Esc cancels or exits\n"
                  "Space start/pause/resume | Enter start | T speed | R restart | L lighten weight 2 | F8 party mode\n"
-                 "Click a placed tower or box to inspect it | X/Delete retreat\n"
+                 "Click a placed tower or box to inspect it | X/Delete retreat | F1 rendering debug\n"
                  "0 automatic | 1 normal | 2 rise | 3 ebb | 4 darkness | 5 freeze | 6 storm | V routes/wind\n";
     std::string title;
     const char* notice = nullptr;
@@ -323,11 +360,38 @@ void Run(GLFWwindow* window) {
 
     while (glfwWindowShouldClose(window) == GLFW_FALSE) {
         glfwPollEvents();
+        const double now = glfwGetTime();
+        const double realDeltaSeconds = now - previousTime;
+        const float deltaSeconds = std::min(static_cast<float>(realDeltaSeconds), 0.05F);
+        previousTime = now;
+        int framebufferWidth = 0, framebufferHeight = 0;
+        int windowWidth = 0, windowHeight = 0;
+        glfwGetFramebufferSize(window, &framebufferWidth, &framebufferHeight);
+        glfwGetWindowSize(window, &windowWidth, &windowHeight);
+        if (framebufferWidth <= 0 || framebufferHeight <= 0 || windowWidth <= 0 || windowHeight <= 0 ||
+            glfwGetWindowAttrib(window, GLFW_ICONIFIED)) {
+            party.Update(realDeltaSeconds, game.IsPaused());
+            input.ClearMouse();
+            glfwWaitEventsTimeout(0.1);
+            continue;
+        }
+        const bool debugToggled = JustPressed(KeyDown(window, GLFW_KEY_F1), input.debugDown);
+        if (debugToggled) {
+            renderDebug.Toggle();
+        }
+        // Discard accumulated GLFW events if either ImGui frame owned the gesture.
+        const bool previousMouseCapture = renderDebug.CapturesMouse();
+        const bool previousKeyboardCapture = renderDebug.CapturesKeyboard();
+        renderDebug.BeginFrame();
+        const bool mouseCaptured = debugToggled || previousMouseCapture || renderDebug.CapturesMouse();
+        input.keyboardCaptured = mouseCaptured || previousKeyboardCapture || renderDebug.CapturesKeyboard();
+        if (mouseCaptured) {
+            input.ClearMouse();
+        }
         const bool wasInspecting = deployment.InspectedCell() || deployment.InspectedEnemy();
-        if (JustPressed(KeyDown(window, GLFW_KEY_ESCAPE), input.escapeDown)) {
+        if (GamePressed(input, KeyDown(window, GLFW_KEY_ESCAPE), input.escapeDown)) {
             if (deployment.Stage() == DeploymentStage::Idle) {
                 glfwSetWindowShouldClose(window, GLFW_TRUE);
-                break;
             }
             deployment.Cancel();
             input.leftClick.reset();
@@ -339,23 +403,9 @@ void Run(GLFWwindow* window) {
             noticeTime = 0.0F;
         }
 
-        const double now = glfwGetTime();
-        const double realDeltaSeconds = now - previousTime;
-        const float deltaSeconds = std::min(static_cast<float>(realDeltaSeconds), 0.05F);
-        previousTime = now;
-        glfwGetFramebufferSize(window, &framebufferWidth, &framebufferHeight);
-        if (framebufferWidth <= 0 || framebufferHeight <= 0) {
-            party.Update(realDeltaSeconds, game.IsPaused());
-            input.scroll = 0.0;
-            input.orbitDelta = glm::vec2{0.0F};
-            input.leftClick.reset();
-            glfwWaitEventsTimeout(0.1);
-            continue;
-        }
-
         camera.SetViewport(framebufferWidth, framebufferHeight);
         UpdateCamera(window, input, camera, deltaSeconds);
-        if (JustPressed(KeyDown(window, GLFW_KEY_F), input.overviewDown)) {
+        if (GamePressed(input, KeyDown(window, GLFW_KEY_F), input.overviewDown)) {
             if (deployment.InspectedCell() || deployment.InspectedEnemy()) {
                 deployment.Cancel();
             }
@@ -363,7 +413,7 @@ void Run(GLFWwindow* window) {
         }
 
         noticeTime -= deltaSeconds;
-        if (JustPressed(KeyDown(window, GLFW_KEY_R), input.resetDown)) {
+        if (GamePressed(input, KeyDown(window, GLFW_KEY_R), input.resetDown)) {
             game.Reset();
             party.Reset();
             showFields = false;
@@ -372,9 +422,9 @@ void Run(GLFWwindow* window) {
             camera.ReturnToOverview();
             noticeTime = 0.0F;
         }
-        const bool enterPressed = JustPressed(KeyDown(window, GLFW_KEY_ENTER) ||
+        const bool enterPressed = GamePressed(input, KeyDown(window, GLFW_KEY_ENTER) ||
                                                KeyDown(window, GLFW_KEY_KP_ENTER), input.startDown);
-        const bool spacePressed = JustPressed(KeyDown(window, GLFW_KEY_SPACE), input.pauseDown);
+        const bool spacePressed = GamePressed(input, KeyDown(window, GLFW_KEY_SPACE), input.pauseDown);
         if ((game.GetPhase() == Game::Phase::Build && (enterPressed || spacePressed)) ||
             (game.GetPhase() == Game::Phase::Intermission && enterPressed)) {
             game.StartWave();
@@ -382,18 +432,18 @@ void Run(GLFWwindow* window) {
                                    game.GetPhase() == Game::Phase::Intermission)) {
             game.TogglePause();
         }
-        if (JustPressed(KeyDown(window, GLFW_KEY_F8), input.partyDown)) {
+        if (GamePressed(input, KeyDown(window, GLFW_KEY_F8), input.partyDown)) {
             party.Toggle(game.IsPaused());
         }
         party.Update(realDeltaSeconds, game.IsPaused());
         UpdateEnvironmentKeys(window, input, game);
-        if (JustPressed(KeyDown(window, GLFW_KEY_V) || KeyDown(window, GLFW_KEY_TAB), input.fieldOverlayDown)) {
+        if (GamePressed(input, KeyDown(window, GLFW_KEY_V) || KeyDown(window, GLFW_KEY_TAB), input.fieldOverlayDown)) {
             showFields = !showFields;
         }
-        if (JustPressed(KeyDown(window, GLFW_KEY_T), input.speedDown)) {
+        if (GamePressed(input, KeyDown(window, GLFW_KEY_T), input.speedDown)) {
             game.ToggleSpeed();
         }
-        if (JustPressed(KeyDown(window, GLFW_KEY_L), input.lighteningDown)) {
+        if (GamePressed(input, KeyDown(window, GLFW_KEY_L), input.lighteningDown)) {
             game.ToggleDemoLightening();
         }
         game.Update(deltaSeconds);
@@ -403,13 +453,6 @@ void Run(GLFWwindow* window) {
             deployment.Cancel();
         }
 
-        int windowWidth = 0;
-        int windowHeight = 0;
-        glfwGetWindowSize(window, &windowWidth, &windowHeight);
-        if (windowWidth <= 0 || windowHeight <= 0) {
-            input.leftClick.reset();
-            continue;
-        }
         const auto inside = [windowWidth, windowHeight](glm::vec2 point) {
             return point.x >= 0.0F && point.x < windowWidth &&
                    point.y >= 0.0F && point.y < windowHeight;
@@ -441,7 +484,7 @@ void Run(GLFWwindow* window) {
                 noticeTime = 2.4F;
             }
         };
-        if (JustPressed(KeyDown(window, GLFW_KEY_X) || KeyDown(window, GLFW_KEY_DELETE),
+        if (GamePressed(input, KeyDown(window, GLFW_KEY_X) || KeyDown(window, GLFW_KEY_DELETE),
                         input.retreatDown)) {
             retreat();
             input.leftClick.reset();
@@ -452,7 +495,7 @@ void Run(GLFWwindow* window) {
         };
         const bool cameraDrag = input.rightDown || input.middleDown;
         std::optional<TileCoord> hovered;
-        if (!cameraDrag && inside(input.cursor) && !hud.HitCard(input.cursor) &&
+        if (!mouseCaptured && !cameraDrag && inside(input.cursor) && !hud.HitCard(input.cursor) &&
             !hud.box.Contains(input.cursor) && !hud.pad.Contains(input.cursor) &&
             !hud.cost.Contains(input.cursor) && !onPanel(input.cursor)) {
             if (const auto locked = deployment.Locked()) {
@@ -541,8 +584,12 @@ void Run(GLFWwindow* window) {
 
         UpdateTitle(window, game, deployment, noticeTime > 0.0F ? notice : nullptr, showFields,
                     party.Frame().Status(), title);
-        renderer.Draw(game, camera, deployment, hovered, hud, input.cursor, windowWidth, windowHeight,
-                      framebufferHeight, showFields, party.Frame());
+        gpuTimer.Poll();
+        renderer.Draw(game, camera, deployment, hovered, hud, mouseCaptured ? glm::vec2{-1.0F} : input.cursor,
+                      windowWidth, windowHeight, {framebufferWidth, framebufferHeight}, showFields,
+                      party.Frame(), renderSettings, renderDebug.ShowsPreviews(), deltaSeconds, gpuTimer);
+        renderDebug.Draw(renderSettings, renderer.Pipeline(), gpuTimer, renderer.Shadows(), renderer.Pbr());
+        gpuTimer.End();
         glfwSwapBuffers(window);
     }
 
@@ -552,12 +599,9 @@ void Run(GLFWwindow* window) {
     glUseProgram(0);
     glBindTextureUnit(0, 0);
     glBindTextureUnit(1, 0);
+    glBindTextureUnit(2, 0);
+    glBindTextureUnit(3, 0);
 
-    glfwSetScrollCallback(window, nullptr);
-    glfwSetWindowFocusCallback(window, nullptr);
-    glfwSetMouseButtonCallback(window, nullptr);
-    glfwSetCursorPosCallback(window, nullptr);
-    glfwSetWindowUserPointer(window, nullptr);
 }
 
 } // namespace
@@ -571,6 +615,11 @@ int main() {
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 5);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    glfwWindowHint(GLFW_SAMPLES, 0);
+    glfwWindowHint(GLFW_DEPTH_BITS, 24);
+#ifndef NDEBUG
+    glfwWindowHint(GLFW_OPENGL_DEBUG_CONTEXT, GLFW_TRUE);
+#endif
     GLFWwindow* window = glfwCreateWindow(kWindowWidth, kWindowHeight, "3D Tower Defense",
                                           nullptr, nullptr);
     if (window == nullptr) {
@@ -588,6 +637,11 @@ int main() {
         std::cerr << "GLAD could not load OpenGL functions.\n";
         result = 1;
     } else {
+#ifndef NDEBUG
+        glEnable(GL_DEBUG_OUTPUT);
+        glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
+        glDebugMessageCallback(ReportGlError, nullptr);
+#endif
         std::cout << "OpenGL: " << glGetString(GL_VERSION) << '\n'
                   << "Renderer: " << glGetString(GL_RENDERER) << '\n';
         try {

@@ -1,0 +1,126 @@
+#include "IblEnvironment.h"
+
+#include "ImageDecode.h"
+
+#include <iostream>
+#include <memory>
+
+IblEnvironment::FullscreenVao::FullscreenVao() {
+    glCreateVertexArrays(1, &id);
+}
+
+IblEnvironment::FullscreenVao::~FullscreenVao() {
+    glDeleteVertexArrays(1, &id);
+}
+
+IblEnvironment::IblEnvironment(const std::filesystem::path& shaderDir, const std::filesystem::path& hdrPath) {
+    const auto vertex = shaderDir / "fullscreen.vert";
+    const Shader environment(vertex, shaderDir / "ibl_environment.frag");
+    const Shader irradiance(vertex, shaderDir / "ibl_irradiance.frag");
+    const Shader prefilter(vertex, shaderDir / "ibl_prefilter.frag");
+    const Shader integration(vertex, shaderDir / "ibl_brdf.frag");
+    const Framebuffer colorFace(m_sky);
+    const Framebuffer lutTarget(m_lut);
+
+    std::unique_ptr<Texture2D> source;
+    if (!hdrPath.empty()) {
+        if (const auto image = DecodeHdrImage(hdrPath)) {
+            source = std::make_unique<Texture2D>(image.width, image.height, GL_RGBA16F, GL_LINEAR);
+            glTextureParameteri(source->Id(), GL_TEXTURE_WRAP_S, GL_REPEAT);
+            glTextureSubImage2D(source->Id(), 0, 0, 0, image.width, image.height,
+                                GL_RGBA, GL_FLOAT, image.rgba.data());
+            m_externalHdr = true;
+        } else {
+            std::cerr << "Could not decode the configured HDR. Using the procedural sky.\n";
+        }
+    }
+    std::cout << (m_externalHdr ? "IBL source: external HDR\n" : "IBL source: procedural sky\n");
+    glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
+    glDisable(GL_FRAMEBUFFER_SRGB);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+
+    // The timer spans the GPU draws, cubemap mip generation and LUT.
+    // Prepare the attachments and reusable shaders before beginning the query.
+    GLuint query = 0;
+    glCreateQueries(GL_TIME_ELAPSED, 1, &query);
+    glBeginQuery(GL_TIME_ELAPSED, query);
+    try {
+        glBindFramebuffer(GL_FRAMEBUFFER, colorFace.Id());
+        environment.Use();
+        environment.SetInt("uExternalHdr", m_externalHdr);
+        glBindTextureUnit(0, source ? source->Id() : 0);
+        DrawFaces(colorFace, m_sky, environment, kSkySize, 0);
+        // Detach the base level before building its mip chain and sampling it.
+        colorFace.AttachFace(m_irradiance, 0, 0);
+        glGenerateTextureMipmap(m_sky.Id());
+        glBindTextureUnit(0, m_sky.Id());
+
+        irradiance.Use();
+        DrawFaces(colorFace, m_irradiance, irradiance, kIrradianceSize, 0);
+        prefilter.Use();
+        for (int mip = 0; mip < kPrefilterLevels; ++mip) {
+            prefilter.SetFloat("uRoughness", static_cast<float>(mip) / (kPrefilterLevels - 1));
+            DrawFaces(colorFace, m_prefiltered, prefilter, kPrefilterSize >> mip, mip);
+        }
+
+        glBindFramebuffer(GL_FRAMEBUFFER, lutTarget.Id());
+        glViewport(0, 0, kLutSize, kLutSize);
+        integration.Use();
+        DrawTriangle();
+    } catch (...) {
+        glEndQuery(GL_TIME_ELAPSED);
+        glDeleteQueries(1, &query);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glUseProgram(0);
+        throw;
+    }
+    glEndQuery(GL_TIME_ELAPSED);
+    m_precomputeQuery = query;
+    glBindTextureUnit(0, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glUseProgram(0);
+}
+
+IblEnvironment::~IblEnvironment() {
+    glDeleteQueries(1, &m_precomputeQuery);
+}
+
+void IblEnvironment::DrawFaces(const Framebuffer& target, const Cubemap& cube, const Shader& shader,
+                               int size, int mip) const {
+    glViewport(0, 0, size, size);
+    for (int face = 0; face < 6; ++face) {
+        target.AttachFace(cube, face, mip);
+        shader.SetInt("uFace", face);
+        DrawTriangle();
+    }
+}
+
+void IblEnvironment::BindLighting() const {
+    glBindTextureUnit(4, m_irradiance.Id());
+    glBindTextureUnit(5, m_prefiltered.Id());
+    glBindTextureUnit(6, m_lut.Id());
+}
+
+void IblEnvironment::BindSky() const {
+    glBindTextureUnit(4, m_sky.Id());
+}
+
+void IblEnvironment::DrawTriangle() const {
+    glBindVertexArray(m_triangle.id);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glBindVertexArray(0);
+}
+
+const std::optional<double>& IblEnvironment::PrecomputeMilliseconds() const {
+    if (!m_precomputeMs) {
+        GLuint available = GL_FALSE;
+        glGetQueryObjectuiv(m_precomputeQuery, GL_QUERY_RESULT_AVAILABLE, &available);
+        if (available == GL_TRUE) {
+            GLuint64 ns = 0;
+            glGetQueryObjectui64v(m_precomputeQuery, GL_QUERY_RESULT, &ns);
+            m_precomputeMs = static_cast<double>(ns) * 1e-6;
+        }
+    }
+    return m_precomputeMs;
+}

@@ -1,6 +1,7 @@
 #include "Primitives.h"
 
 #include <array>
+#include <cmath>
 #include <utility>
 #include <vector>
 
@@ -11,10 +12,15 @@ void AddQuad(std::vector<Vertex>& vertices, std::vector<std::uint32_t>& indices,
     const glm::vec3 normal = glm::normalize(glm::cross(corners[1] - corners[0],
                                                        corners[2] - corners[0]));
     const auto base = static_cast<std::uint32_t>(vertices.size());
-    for (const glm::vec3& corner : corners) {
+    const auto tangent = glm::normalize(corners[3] - corners[0]);
+    const float sign = glm::dot(glm::cross(normal, tangent), corners[1] - corners[0]) < 0.0F ? -1.0F : 1.0F;
+    constexpr std::array<glm::vec2, 4> uvs{{{0, 0}, {0, 1}, {1, 1}, {1, 0}}};
+    for (std::size_t i = 0; i < corners.size(); ++i) {
+        const auto& corner = corners[i];
         vertices.push_back({{corner.x, corner.y, corner.z},
                             {color.x, color.y, color.z},
-                            {normal.x, normal.y, normal.z}});
+                            {normal.x, normal.y, normal.z},
+                            {uvs[i].x, uvs[i].y}, {tangent.x, tangent.y, tangent.z, sign}});
     }
     indices.insert(indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
 }
@@ -88,6 +94,18 @@ Mesh CreateTileMapMesh(const MapGrid& grid) {
             const TileBounds bounds = grid.BoundsOf(cell);
             const Tile& tile = grid.At(cell);
             AddBox(vertices, indices, bounds.min, bounds.max, TileColor(tile));
+        }
+    }
+    return Mesh(std::move(vertices), std::move(indices), GL_TRIANGLES);
+}
+
+Mesh CreateBoxMarkersMesh(const MapGrid& grid) {
+    std::vector<Vertex> vertices;
+    std::vector<std::uint32_t> indices;
+    for (int z = 0; z < grid.CellsZ(); ++z) {
+        for (int x = 0; x < grid.CellsX(); ++x) {
+            const TileCoord cell{x, z};
+            const auto& tile = grid.At(cell);
             if (tile.boxAllowed) {
                 const auto center = grid.CellCenter(cell);
                 const float size = grid.TileSize();
@@ -150,6 +168,33 @@ Mesh CreateCubeMesh(float halfExtent) {
     std::vector<Vertex> vertices;
     std::vector<std::uint32_t> indices;
     AddBox(vertices, indices, glm::vec3{-halfExtent}, glm::vec3{halfExtent}, glm::vec3{1.0F});
+    return Mesh(std::move(vertices), std::move(indices), GL_TRIANGLES);
+}
+
+Mesh CreateCalibrationSphere() {
+    constexpr std::uint32_t stacks = 24;
+    constexpr std::uint32_t slices = 40;
+    constexpr float pi = 3.14159265359F;
+    std::vector<Vertex> vertices;
+    std::vector<std::uint32_t> indices;
+    for (std::uint32_t y = 0; y <= stacks; ++y) {
+        const float v = static_cast<float>(y) / stacks;
+        const float angle = pi * v;
+        for (std::uint32_t x = 0; x <= slices; ++x) {
+            const float u = static_cast<float>(x) / slices;
+            const float longitude = 2.0F * pi * u;
+            const float c = std::cos(longitude);
+            const float s = std::sin(longitude);
+            const glm::vec3 n{std::sin(angle) * c, std::cos(angle), std::sin(angle) * s};
+            vertices.push_back({{n.x, n.y, n.z}, {1.0F, 1.0F, 1.0F}, {n.x, n.y, n.z},
+                                {u, v}, {-s, 0.0F, c, 1.0F}});
+            if (x < slices && y < stacks) {
+                const auto a = y * (slices + 1) + x;
+                const auto b = a + slices + 1;
+                indices.insert(indices.end(), {a, a + 1, b, b, a + 1, b + 1});
+            }
+        }
+    }
     return Mesh(std::move(vertices), std::move(indices), GL_TRIANGLES);
 }
 

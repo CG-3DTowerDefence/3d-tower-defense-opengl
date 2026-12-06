@@ -1,0 +1,45 @@
+#pragma once
+
+#include "Environment.h"
+#include "IblEnvironment.h"
+#include "Mesh.h"
+#include "PbrMaterial.h"
+#include "PbrSettings.h"
+
+class PbrRenderer {
+public:
+    PbrRenderer(const std::filesystem::path& shaderDir, const std::filesystem::path& hdrPath);
+    void Update(EnvironmentState state, float deltaSeconds);
+    void Configure(const Shader& shader, const PbrSettings& settings) const;
+    void DrawSky(const glm::mat4& viewProjection, const glm::vec3& eye) const;
+    void DrawCalibration(const PbrSettings& settings, glm::vec3 light, bool aces, float exposure,
+                         glm::ivec2 windowPixels);
+    const MaterialLibrary& Materials() const { return m_materials; }
+    const IblEnvironment& Ibl() const { return m_ibl; }
+    GLuint CalibrationTexture() const { return m_calibration ? m_calibration->display.Id() : 0; }
+
+private:
+    struct Profile {
+        glm::vec3 sun;
+        glm::vec3 ambient;
+        glm::vec3 sky;
+    };
+    static Profile ProfileFor(EnvironmentState state);
+
+    struct CalibrationTarget {
+        static constexpr int size = 512;
+        Texture2D hdr{size, size, GL_RGBA16F, GL_LINEAR};
+        Texture2D depth{size, size, GL_DEPTH_COMPONENT24, GL_NEAREST};
+        Framebuffer scene{hdr, &depth};
+        Texture2D display{size, size, GL_RGBA8, GL_LINEAR};
+        Framebuffer output{display};
+    };
+    MaterialLibrary m_materials;
+    IblEnvironment m_ibl;
+    Shader m_sky;
+    Shader m_sphereShader;
+    Shader m_calibrationOutput;
+    Mesh m_sphere;
+    std::unique_ptr<CalibrationTarget> m_calibration;
+    Profile m_profile = ProfileFor(EnvironmentState::Normal);
+};

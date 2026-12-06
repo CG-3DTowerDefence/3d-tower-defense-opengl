@@ -7,9 +7,6 @@
 void SceneRenderer::DrawResonance(const Game& game) const {
     const auto& grid = game.Grid();
     const float time = game.GetEnvironment().AnimationTime();
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glDepthMask(GL_FALSE);
     for (int z = 0; z < grid.CellsZ(); ++z) {
         for (int x = 0; x < grid.CellsX(); ++x) {
             const TileCoord cell{x, z};
@@ -26,16 +23,11 @@ void SceneRenderer::DrawResonance(const Game& game) const {
         }
     }
     m_shader.SetVec4("uResonance", glm::vec4{0.0F});
-    glDepthMask(GL_TRUE);
-    glDisable(GL_BLEND);
 }
 
 void SceneRenderer::DrawRoutes(const Game& game) const {
     const MapGrid& grid = game.Grid();
     const auto& routes = game.Routes();
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glDepthMask(GL_FALSE);
     for (int z = 0; z < grid.CellsZ(); ++z) {
         for (int x = 0; x < grid.CellsX(); ++x) {
             const TileCoord cell{x, z};
@@ -49,16 +41,11 @@ void SceneRenderer::DrawRoutes(const Game& game) const {
             DrawMesh(m_windArrow, glm::scale(model, glm::vec3{0.65F}), {0.47F, 1.0F, 0.62F, 0.91F});
         }
     }
-    glDepthMask(GL_TRUE);
-    glDisable(GL_BLEND);
 }
 
 void SceneRenderer::DrawWindField(const Environment& environment, const MapGrid& grid) const {
     constexpr glm::vec4 weak{0.35F, 0.82F, 1.0F, 0.92F};
     constexpr glm::vec4 strong{1.0F, 0.72F, 0.28F, 0.92F};
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glDepthMask(GL_FALSE);
     for (int z = 0; z < grid.CellsZ(); z += 2) {
         for (int x = 0; x < grid.CellsX(); x += 2) {
             glm::vec3 origin = grid.CellCenter({x, z});
@@ -72,8 +59,6 @@ void SceneRenderer::DrawWindField(const Environment& environment, const MapGrid&
             DrawMesh(m_windArrow, model, glm::mix(weak, strong, intensity));
         }
     }
-    glDepthMask(GL_TRUE);
-    glDisable(GL_BLEND);
 }
 
 void SceneRenderer::DrawWater(const Environment& environment, const Camera& camera,
@@ -85,10 +70,5 @@ void SceneRenderer::DrawWater(const Environment& environment, const Camera& came
     m_waterShader.SetFloat("uTime", environment.AnimationTime());
     m_waterShader.SetFloat("uWaterHeight", environment.WaterHeight());
     m_waterShader.SetFloat("uWaveHeight", Environment::kMaxWaveHeight);
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glDepthMask(GL_FALSE);
     m_water.Draw();
-    glDepthMask(GL_TRUE);
-    glDisable(GL_BLEND);
 }

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "MaterialData.h"
+
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
@@ -15,6 +17,11 @@ struct SkinnedVertex {
     glm::vec3 color{1.0F};
     glm::uvec4 joints{0U};
     glm::vec4 weights{1.0F, 0.0F, 0.0F, 0.0F};
+    glm::vec4 tangent{1.0F, 0.0F, 0.0F, 1.0F};
+    glm::vec4 baseMrUv{0.0F};
+    glm::vec4 normalAoUv{0.0F};
+    glm::vec2 emissiveUv{0.0F};
+    float alpha = 1.0F;
 };
 
 struct Bone {
@@ -60,6 +67,8 @@ public:
     const std::vector<std::uint32_t>& Indices() const { return m_indices; }
     const std::vector<Bone>& Bones() const { return m_bones; }
     const std::vector<AnimationClip>& Clips() const { return m_clips; }
+    const std::vector<MaterialImage>& Images() const { return m_images; }
+    const std::vector<MaterialPart>& Parts() const { return m_parts; }
 
     int FindClip(std::string_view name) const;
 
@@ -76,4 +85,6 @@ private:
     std::vector<Bone> m_bones;
     std::vector<AnimationClip> m_clips;
     std::vector<int> m_boneOrder;
+    std::vector<MaterialImage> m_images;
+    std::vector<MaterialPart> m_parts;
 };

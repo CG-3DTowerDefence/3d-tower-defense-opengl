@@ -27,6 +27,95 @@ const cgltf_attribute* FindAttribute(const cgltf_primitive& primitive,
     return nullptr;
 }
 
+MaterialTexture ReadTexture(const cgltf_data& data, const cgltf_texture_view& view) {
+    MaterialTexture result;
+    if (!view.texture || !view.texture->image) {
+        return result;
+    }
+    result.image = static_cast<int>(view.texture->image - data.images);
+    if (const auto* sampler = view.texture->sampler) {
+        result.minFilter = sampler->min_filter;
+        result.magFilter = sampler->mag_filter;
+        result.wrapS = sampler->wrap_s;
+        result.wrapT = sampler->wrap_t;
+    }
+    return result;
+}
+
+struct TextureCoords {
+    const cgltf_accessor* accessor = nullptr;
+    glm::vec2 offset{0.0F};
+    glm::vec2 scale{1.0F};
+    float rotation = 0.0F;
+
+    glm::vec2 Read(cgltf_size i) const {
+        glm::vec2 uv{0.0F};
+        if (accessor && i < accessor->count) {
+            cgltf_accessor_read_float(accessor, i, &uv.x, 2);
+        }
+        const auto scaled = uv * scale;
+        const float c = std::cos(rotation);
+        const float s = std::sin(rotation);
+        return offset + glm::vec2{c * scaled.x - s * scaled.y, s * scaled.x + c * scaled.y};
+    }
+};
+
+TextureCoords ReadCoords(const cgltf_primitive& primitive, const cgltf_texture_view* view) {
+    TextureCoords result;
+    int set = view ? view->texcoord : 0;
+    if (view && view->has_transform) {
+        const auto& transform = view->transform;
+        set = transform.has_texcoord ? transform.texcoord : set;
+        result.offset = {transform.offset[0], transform.offset[1]};
+        result.scale = {transform.scale[0], transform.scale[1]};
+        result.rotation = transform.rotation;
+    }
+    result.accessor = cgltf_find_accessor(&primitive, cgltf_attribute_type_texcoord, set);
+    return result;
+}
+
+glm::vec3 StableNormal(const glm::vec3& n) {
+    return glm::dot(n, n) > 1.0e-12F ? glm::normalize(n) : glm::vec3{0.0F, 1.0F, 0.0F};
+}
+
+void GenerateTangents(std::vector<SkinnedVertex>& vertices, const std::vector<std::uint32_t>& indices,
+                      std::size_t firstVertex, std::size_t firstIndex) {
+    const std::size_t count = vertices.size() - firstVertex;
+    std::vector<glm::vec3> tangent(count, glm::vec3{0.0F});
+    std::vector<glm::vec3> bitangent(count, glm::vec3{0.0F});
+    for (std::size_t i = firstIndex; i + 2 < indices.size(); i += 3) {
+        const auto a = indices[i];
+        const auto b = indices[i + 1];
+        const auto c = indices[i + 2];
+        const auto ab = vertices[b].position - vertices[a].position;
+        const auto ac = vertices[c].position - vertices[a].position;
+        const glm::vec2 uvA{vertices[a].normalAoUv};
+        const glm::vec2 uvAb = glm::vec2(vertices[b].normalAoUv) - uvA;
+        const glm::vec2 uvAc = glm::vec2(vertices[c].normalAoUv) - uvA;
+        const float determinant = uvAb.x * uvAc.y - uvAb.y * uvAc.x;
+        if (std::abs(determinant) <= 1.0e-8F) {
+            continue;
+        }
+        const auto t = (ab * uvAc.y - ac * uvAb.y) / determinant;
+        const auto bt = (ac * uvAb.x - ab * uvAc.x) / determinant;
+        for (const auto index : {a, b, c}) {
+            tangent[index - firstVertex] += t;
+            bitangent[index - firstVertex] += bt;
+        }
+    }
+    for (std::size_t i = 0; i < count; ++i) {
+        auto& vertex = vertices[firstVertex + i];
+        const auto n = StableNormal(vertex.normal);
+        auto t = tangent[i] - n * glm::dot(n, tangent[i]);
+        if (glm::dot(t, t) < 1.0e-12F) {
+            const glm::vec3 axis = std::abs(n.y) < 0.9F ? glm::vec3{0, 1, 0} : glm::vec3{1, 0, 0};
+            t = glm::cross(axis, n);
+        }
+        t = glm::normalize(t);
+        vertex.tangent = {t, glm::dot(glm::cross(n, t), bitangent[i]) < 0.0F ? -1.0F : 1.0F};
+    }
+}
+
 void NodeTransform(const cgltf_node& node, glm::vec3& translation,
                    glm::quat& rotation, glm::vec3& scale) {
     if (node.has_matrix != 0) {
@@ -104,6 +193,8 @@ int SkinnedModel::FindClip(std::string_view name) const {
 bool SkinnedModel::Load(const std::filesystem::path& path, std::string& error) {
     m_vertices.clear();
     m_indices.clear();
+    m_images.clear();
+    m_parts.clear();
     m_bones.clear();
     m_clips.clear();
     m_boneOrder.clear();
@@ -285,6 +376,21 @@ bool SkinnedModel::Load(const std::filesystem::path& path, std::string& error) {
 bool SkinnedModel::BuildMesh(const void* opaque, std::string& error) {
     const auto& data = *static_cast<const cgltf_data*>(opaque);
 
+    m_images.resize(data.images_count);
+    for (cgltf_size i = 0; i < data.images_count; ++i) {
+        const auto& image = data.images[i];
+        auto& stored = m_images[i];
+        if (image.uri) {
+            stored.uri = image.uri;
+            stored.uri.resize(cgltf_decode_uri(stored.uri.data()));
+        }
+        if (image.buffer_view) {
+            if (const auto* bytes = cgltf_buffer_view_data(image.buffer_view)) {
+                stored.embedded.assign(bytes, bytes + image.buffer_view->size);
+            }
+        }
+    }
+
     const cgltf_node* meshNode = nullptr;
     for (cgltf_size i = 0; i < data.nodes_count; ++i) {
         if (data.nodes[i].mesh != nullptr && data.nodes[i].skin != nullptr) {
@@ -303,7 +409,7 @@ bool SkinnedModel::BuildMesh(const void* opaque, std::string& error) {
             meshNode->mesh->primitives[primitiveIndex];
         const cgltf_attribute* position =
             FindAttribute(primitive, cgltf_attribute_type_position);
-        if (position == nullptr || position->data == nullptr) {
+        if (position == nullptr || position->data == nullptr || primitive.type != cgltf_primitive_type_triangles) {
             continue;
         }
         const cgltf_attribute* normal =
@@ -315,19 +421,39 @@ bool SkinnedModel::BuildMesh(const void* opaque, std::string& error) {
         const cgltf_attribute* color =
             FindAttribute(primitive, cgltf_attribute_type_color);
 
-        glm::vec3 baseColor{1.0F};
-        if (primitive.material != nullptr) {
-            const auto& factor =
-                primitive.material->pbr_metallic_roughness.base_color_factor;
-            baseColor = {factor[0], factor[1], factor[2]};
+        MaterialPart part;
+        part.firstIndex = m_indices.size();
+        std::array<const cgltf_texture_view*, MaterialChannels> views{};
+        if (const auto* material = primitive.material) {
+            const auto& pbr = material->pbr_metallic_roughness;
+            part.factors.baseColor = glm::make_vec4(pbr.base_color_factor);
+            part.factors.metallic = pbr.metallic_factor;
+            part.factors.roughness = pbr.roughness_factor;
+            part.factors.normalScale = material->normal_texture.texture ? material->normal_texture.scale : 1.0F;
+            part.factors.occlusionStrength = material->occlusion_texture.texture ? material->occlusion_texture.scale : 1.0F;
+            part.factors.emission = glm::make_vec3(material->emissive_factor);
+            part.factors.alphaCutoff = material->alpha_mode == cgltf_alpha_mode_mask ? material->alpha_cutoff : -1.0F;
+            views = {&pbr.base_color_texture, &pbr.metallic_roughness_texture, &material->normal_texture,
+                     &material->occlusion_texture, &material->emissive_texture};
         }
+        std::array<TextureCoords, MaterialChannels> uvs;
+        for (std::size_t channel = 0; channel < MaterialChannels; ++channel) {
+            uvs[channel] = ReadCoords(primitive, views[channel]);
+            if (views[channel]) {
+                part.textures[channel] = ReadTexture(data, *views[channel]);
+            }
+        }
+        const auto* tangent = cgltf_find_accessor(&primitive, cgltf_attribute_type_tangent, 0);
+        const bool keepTangent = tangent && (!views[NormalMap] ||
+            (views[NormalMap]->texcoord == 0 && !views[NormalMap]->has_transform));
 
         const auto baseVertex = static_cast<std::uint32_t>(m_vertices.size());
         for (cgltf_size i = 0; i < position->data->count; ++i) {
             SkinnedVertex vertex;
             float values[4]{};
             if (cgltf_accessor_read_float(position->data, i, values, 3) == 0) {
-                continue;
+                error = "Could not read glTF POSITION";
+                return false;
             }
             vertex.position = {values[0], values[1], values[2]};
 
@@ -336,13 +462,24 @@ bool SkinnedModel::BuildMesh(const void* opaque, std::string& error) {
                 vertex.normal = {values[0], values[1], values[2]};
             }
 
-            glm::vec3 colorValue{1.0F};
             if (color != nullptr && color->data != nullptr) {
-                if (cgltf_accessor_read_float(color->data, i, values, 3) != 0) {
-                    colorValue = {values[0], values[1], values[2]};
+                const auto components = cgltf_num_components(color->data->type);
+                if ((components == 3 || components == 4) &&
+                    cgltf_accessor_read_float(color->data, i, values, components) != 0) {
+                    vertex.color = {values[0], values[1], values[2]};
+                    vertex.alpha = components == 4 ? values[3] : 1.0F;
                 }
             }
-            vertex.color = baseColor * colorValue;
+            const auto base = uvs[BaseColor].Read(i);
+            const auto mr = uvs[MetallicRoughness].Read(i);
+            const auto normalUv = uvs[NormalMap].Read(i);
+            const auto ao = uvs[Occlusion].Read(i);
+            vertex.baseMrUv = {base.x, base.y, mr.x, mr.y};
+            vertex.normalAoUv = {normalUv.x, normalUv.y, ao.x, ao.y};
+            vertex.emissiveUv = uvs[Emissive].Read(i);
+            if (keepTangent && cgltf_accessor_read_float(tangent, i, values, 4) != 0) {
+                vertex.tangent = glm::make_vec4(values);
+            }
 
             cgltf_uint jointValues[4]{};
             if (joints != nullptr && joints->data != nullptr) {
@@ -376,14 +513,24 @@ bool SkinnedModel::BuildMesh(const void* opaque, std::string& error) {
 
         if (primitive.indices != nullptr) {
             for (cgltf_size i = 0; i < primitive.indices->count; ++i) {
-                m_indices.push_back(
-                    baseVertex + static_cast<std::uint32_t>(
-                                     cgltf_accessor_read_index(primitive.indices, i)));
+                const auto index = cgltf_accessor_read_index(primitive.indices, i);
+                if (index >= position->data->count) {
+                    error = "glTF primitive index exceeds its vertex count";
+                    return false;
+                }
+                m_indices.push_back(baseVertex + static_cast<std::uint32_t>(index));
             }
         } else {
             for (cgltf_size i = 0; i < position->data->count; ++i) {
                 m_indices.push_back(baseVertex + static_cast<std::uint32_t>(i));
             }
+        }
+        part.indexCount = m_indices.size() - part.firstIndex;
+        if (!keepTangent) {
+            GenerateTangents(m_vertices, m_indices, baseVertex, part.firstIndex);
+        }
+        if (part.indexCount) {
+            m_parts.push_back(part);
         }
     }
 

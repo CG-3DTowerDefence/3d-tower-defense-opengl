@@ -1,10 +1,39 @@
 #include "SkinnedMesh.h"
 
 #include <cstddef>
+#include <iostream>
+#include <map>
+#include <tuple>
 #include <utility>
 
-SkinnedMesh::SkinnedMesh(const SkinnedModel& model)
+SkinnedMesh::SkinnedMesh(const SkinnedModel& model, const std::filesystem::path& imageDirectory)
     : m_indexCount(static_cast<GLsizei>(model.Indices().size())) {
+    std::map<std::tuple<int, bool, int, int, int, int>, GLuint> cached;
+    for (const auto& part : model.Parts()) {
+        DrawPart draw{{part.factors}, part.firstIndex, static_cast<GLsizei>(part.indexCount)};
+        for (std::size_t channel = 0; channel < MaterialChannels; ++channel) {
+            const auto& ref = part.textures[channel];
+            if (ref.image < 0 || static_cast<std::size_t>(ref.image) >= model.Images().size()) {
+                continue;
+            }
+            const bool srgb = channel == BaseColor || channel == Emissive;
+            const auto key = std::make_tuple(ref.image, srgb, ref.minFilter, ref.magFilter, ref.wrapS, ref.wrapT);
+            auto [entry, inserted] = cached.try_emplace(key, 0);
+            if (inserted) {
+                auto image = DecodeMaterialImage(model.Images()[ref.image], imageDirectory);
+                auto texture = UploadMaterialTexture(image, srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8, ref);
+                if (texture) {
+                    entry->second = texture->Id();
+                    m_textures.push_back(std::move(texture));
+                } else {
+                    std::cerr << "Could not decode glTF image " << ref.image << ". Using material defaults.\n";
+                }
+            }
+            draw.material.maps[channel] = entry->second;
+        }
+        m_parts.push_back(draw);
+    }
+
     glCreateVertexArrays(1, &m_vertexArray);
     glCreateBuffers(1, &m_vertexBuffer);
     glCreateBuffers(1, &m_indexBuffer);
@@ -19,7 +48,12 @@ SkinnedMesh::SkinnedMesh(const SkinnedModel& model)
     glVertexArrayAttribFormat(m_vertexArray, 2, 3, GL_FLOAT, GL_FALSE, offsetof(SkinnedVertex, normal));
     glVertexArrayAttribIFormat(m_vertexArray, 3, 4, GL_UNSIGNED_INT, offsetof(SkinnedVertex, joints));
     glVertexArrayAttribFormat(m_vertexArray, 4, 4, GL_FLOAT, GL_FALSE, offsetof(SkinnedVertex, weights));
-    for (GLuint attribute = 0; attribute < 5; ++attribute) {
+    glVertexArrayAttribFormat(m_vertexArray, 5, 4, GL_FLOAT, GL_FALSE, offsetof(SkinnedVertex, baseMrUv));
+    glVertexArrayAttribFormat(m_vertexArray, 6, 4, GL_FLOAT, GL_FALSE, offsetof(SkinnedVertex, normalAoUv));
+    glVertexArrayAttribFormat(m_vertexArray, 7, 2, GL_FLOAT, GL_FALSE, offsetof(SkinnedVertex, emissiveUv));
+    glVertexArrayAttribFormat(m_vertexArray, 8, 4, GL_FLOAT, GL_FALSE, offsetof(SkinnedVertex, tangent));
+    glVertexArrayAttribFormat(m_vertexArray, 9, 1, GL_FLOAT, GL_FALSE, offsetof(SkinnedVertex, alpha));
+    for (GLuint attribute = 0; attribute < 10; ++attribute) {
         glVertexArrayAttribBinding(m_vertexArray, attribute, 0);
         glEnableVertexArrayAttrib(m_vertexArray, attribute);
     }
@@ -33,7 +67,8 @@ SkinnedMesh::SkinnedMesh(SkinnedMesh&& other) noexcept
     : m_vertexArray(std::exchange(other.m_vertexArray, 0)),
       m_vertexBuffer(std::exchange(other.m_vertexBuffer, 0)),
       m_indexBuffer(std::exchange(other.m_indexBuffer, 0)),
-      m_indexCount(std::exchange(other.m_indexCount, 0)) {}
+      m_indexCount(std::exchange(other.m_indexCount, 0)),
+      m_parts(std::move(other.m_parts)), m_textures(std::move(other.m_textures)) {}
 
 SkinnedMesh& SkinnedMesh::operator=(SkinnedMesh&& other) noexcept {
     if (this != &other) {
@@ -42,6 +77,8 @@ SkinnedMesh& SkinnedMesh::operator=(SkinnedMesh&& other) noexcept {
         m_vertexBuffer = std::exchange(other.m_vertexBuffer, 0);
         m_indexBuffer = std::exchange(other.m_indexBuffer, 0);
         m_indexCount = std::exchange(other.m_indexCount, 0);
+        m_parts = std::move(other.m_parts);
+        m_textures = std::move(other.m_textures);
     }
     return *this;
 }
@@ -64,5 +101,19 @@ void SkinnedMesh::Release() {
 void SkinnedMesh::Draw() const {
     glBindVertexArray(m_vertexArray);
     glDrawElements(GL_TRIANGLES, m_indexCount, GL_UNSIGNED_INT, nullptr);
+    glBindVertexArray(0);
+}
+
+void SkinnedMesh::DrawMaterials(const Shader& shader, const MaterialLibrary& library, bool pbr) const {
+    glBindVertexArray(m_vertexArray);
+    for (const auto& part : m_parts) {
+        if (pbr) {
+            library.Bind(shader, part.material);
+        } else {
+            shader.SetVec4("uBaseColorFactor", part.material.factors.baseColor);
+        }
+        glDrawElements(GL_TRIANGLES, part.indexCount, GL_UNSIGNED_INT,
+                       reinterpret_cast<const void*>(part.firstIndex * sizeof(std::uint32_t)));
+    }
     glBindVertexArray(0);
 }
