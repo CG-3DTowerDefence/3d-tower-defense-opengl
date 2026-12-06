@@ -53,37 +53,10 @@ SelectionCorners::~SelectionCorners() {
 }
 
 void SelectionCorners::Draw(const glm::mat4& transform, bool flat) const {
-    const GLboolean depthTest = glIsEnabled(GL_DEPTH_TEST);
-    const GLboolean blending = glIsEnabled(GL_BLEND);
-    GLboolean depthWrite = GL_TRUE;
-    GLint program = 0, vao = 0;
-    GLint srcRGB = 0, dstRGB = 0, srcAlpha = 0, dstAlpha = 0;
-    GLint equationRGB = 0, equationAlpha = 0;
-    glGetBooleanv(GL_DEPTH_WRITEMASK, &depthWrite);
-    glGetIntegerv(GL_CURRENT_PROGRAM, &program);
-    glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao);
-    glGetIntegerv(GL_BLEND_SRC_RGB, &srcRGB);
-    glGetIntegerv(GL_BLEND_DST_RGB, &dstRGB);
-    glGetIntegerv(GL_BLEND_SRC_ALPHA, &srcAlpha);
-    glGetIntegerv(GL_BLEND_DST_ALPHA, &dstAlpha);
-    glGetIntegerv(GL_BLEND_EQUATION_RGB, &equationRGB);
-    glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &equationAlpha);
-
-    glDisable(GL_DEPTH_TEST);
-    glDepthMask(GL_FALSE);
-    glEnable(GL_BLEND);
-    glBlendEquation(GL_FUNC_ADD);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     m_shader.Use();
     m_shader.SetMat4("uTransform", transform);
     glBindVertexArray(m_vao);
     glDrawArrays(GL_LINES, flat ? kBoxVertices : 0, flat ? kFlatVertices : kBoxVertices);
 
-    glBindVertexArray(static_cast<GLuint>(vao));
-    glUseProgram(static_cast<GLuint>(program));
-    glBlendEquationSeparate(equationRGB, equationAlpha);
-    glBlendFuncSeparate(srcRGB, dstRGB, srcAlpha, dstAlpha);
-    if (!blending) glDisable(GL_BLEND);
-    glDepthMask(depthWrite);
-    if (depthTest) glEnable(GL_DEPTH_TEST);
+    glBindVertexArray(0);
 }

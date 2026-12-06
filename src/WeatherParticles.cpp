@@ -83,13 +83,8 @@ void WeatherParticles::Draw(const Environment& environment, const MapGrid& grid,
     m_shader.SetInt("uStorm", storm);
     m_shader.SetFloat("uViewportScale", static_cast<float>(framebufferHeight) / 720.0F);
     glEnable(GL_PROGRAM_POINT_SIZE);
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glDepthMask(GL_FALSE);
     glBindVertexArray(m_vertexArray);
     glDrawArrays(GL_POINTS, 0, static_cast<GLsizei>(m_particles.size()));
     glBindVertexArray(0);
-    glDepthMask(GL_TRUE);
-    glDisable(GL_BLEND);
     glDisable(GL_PROGRAM_POINT_SIZE);
 }

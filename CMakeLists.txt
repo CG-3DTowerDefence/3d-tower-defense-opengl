@@ -13,8 +13,10 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 find_package(OpenGL REQUIRED)
 find_package(glfw3 CONFIG REQUIRED)
 find_package(glad CONFIG REQUIRED)
+find_package(imgui CONFIG REQUIRED)
 find_package(glm CONFIG REQUIRED)
 find_path(CGLTF_INCLUDE_DIR cgltf.h REQUIRED)
+find_path(STB_INCLUDE_DIR stb_image.h REQUIRED PATH_SUFFIXES stb)
 
 function(td_set_warnings target)
     if(MSVC)
@@ -46,19 +48,30 @@ add_executable(tower_defense
     src/main.cpp
     ${TD_CORE_SOURCES}
     src/Mesh.cpp
+    src/GpuTimer.cpp
     src/HudRenderer.cpp
+    src/IblEnvironment.cpp
+    src/ImageDecode.cpp
     src/PartyMode.cpp
+    src/PbrMaterial.cpp
+    src/PbrRenderer.cpp
     src/Primitives.cpp
+    src/RenderDebugPanel.cpp
+    src/RenderPipeline.cpp
+    src/RenderTargets.cpp
     src/SceneRenderer.cpp
     src/SceneEnvironment.cpp
     src/SelectionCorners.cpp
     src/Shader.cpp
+    src/ShadowMap.cpp
+    src/ShadowProjection.cpp
     src/SkinnedMesh.cpp
     src/SkinnedModel.cpp
     src/WeatherParticles.cpp
 )
 
 target_include_directories(tower_defense PRIVATE src ${CGLTF_INCLUDE_DIR})
+target_include_directories(tower_defense SYSTEM PRIVATE ${STB_INCLUDE_DIR})
 target_compile_definitions(tower_defense PRIVATE
     GLFW_INCLUDE_NONE
     TD_SHADER_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders"
@@ -66,6 +79,7 @@ target_compile_definitions(tower_defense PRIVATE
 target_link_libraries(tower_defense PRIVATE
     glfw
     glad::glad
+    imgui::imgui
     glm::glm
     OpenGL::GL
     gdi32
@@ -78,6 +92,9 @@ set(TD_RUNTIME_ASSETS "$<TARGET_FILE_DIR:tower_defense>/assets")
 set(TD_RUNTIME_SHADER_FILES
     mesh.vert mesh.frag skinned.vert hud.vert hud.frag selection.vert selection.frag
     water.vert water.frag weather.vert weather.frag
+    fullscreen.vert present.frag depth_preview.frag display_encode.frag shadow_depth.frag
+    pbr.glsl ibl_sampling.glsl tone_mapping.glsl ibl_environment.frag ibl_irradiance.frag
+    ibl_prefilter.frag ibl_brdf.frag skybox.vert skybox.frag calibration.frag
 )
 list(TRANSFORM TD_RUNTIME_SHADER_FILES PREPEND "${TD_ASSETS}/shaders/")
 add_custom_target(tower_defense_assets

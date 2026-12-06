@@ -10,15 +10,31 @@
 
 namespace {
 
-std::string ReadFile(const std::filesystem::path& path) {
+std::string ReadFile(const std::filesystem::path& path, int depth = 0) {
+    if (depth > 12) {
+        throw std::runtime_error("着色器 include 嵌套过深: " + path.u8string());
+    }
     std::ifstream file(path, std::ios::binary);
     if (!file) {
         throw std::runtime_error("无法打开着色器文件: " + path.u8string());
     }
 
-    std::ostringstream content;
-    content << file.rdbuf();
-    return content.str();
+    std::string content;
+    std::string line;
+    while (std::getline(file, line)) {
+        const auto start = line.find_first_not_of(" \t");
+        if (start != std::string::npos && line.compare(start, 8, "#include") == 0) {
+            const auto quote = line.find('"', start + 8);
+            const auto end = quote == std::string::npos ? quote : line.find('"', quote + 1);
+            if (end == std::string::npos) {
+                throw std::runtime_error("无效的着色器 include: " + path.u8string());
+            }
+            content += ReadFile(path.parent_path() / line.substr(quote + 1, end - quote - 1), depth + 1);
+        } else {
+            content += line + '\n';
+        }
+    }
+    return content;
 }
 
 std::string GetShaderLog(GLuint shader) {
@@ -148,6 +164,10 @@ void Shader::SetVec3(const char* name, const glm::vec3& value) const {
 
 void Shader::SetVec4(const char* name, const glm::vec4& value) const {
     glUniform4fv(Location(name), 1, glm::value_ptr(value));
+}
+
+void Shader::SetVec4Array(const char* name, const glm::vec4* values, int count) const {
+    glUniform4fv(Location(name), count, glm::value_ptr(values[0]));
 }
 
 void Shader::SetMat4(const char* name, const glm::mat4& value) const {

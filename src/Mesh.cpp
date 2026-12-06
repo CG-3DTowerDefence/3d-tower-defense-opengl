@@ -18,7 +18,9 @@ Mesh::Mesh(std::vector<Vertex> vertices, std::vector<std::uint32_t> indices,
     glVertexArrayAttribFormat(m_vertexArray, 0, 3, GL_FLOAT, GL_FALSE, offsetof(Vertex, position));
     glVertexArrayAttribFormat(m_vertexArray, 1, 3, GL_FLOAT, GL_FALSE, offsetof(Vertex, color));
     glVertexArrayAttribFormat(m_vertexArray, 2, 3, GL_FLOAT, GL_FALSE, offsetof(Vertex, normal));
-    for (GLuint attribute = 0; attribute < 3; ++attribute) {
+    glVertexArrayAttribFormat(m_vertexArray, 5, 2, GL_FLOAT, GL_FALSE, offsetof(Vertex, uv));
+    glVertexArrayAttribFormat(m_vertexArray, 8, 4, GL_FLOAT, GL_FALSE, offsetof(Vertex, tangent));
+    for (const GLuint attribute : {0U, 1U, 2U, 5U, 8U}) {
         glVertexArrayAttribBinding(m_vertexArray, attribute, 0);
         glEnableVertexArrayAttrib(m_vertexArray, attribute);
     }

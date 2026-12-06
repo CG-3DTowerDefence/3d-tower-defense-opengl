@@ -5,11 +5,12 @@
 #include <cstdint>
 #include <vector>
 
-// 交错顶点布局：位置 3 个 float + 颜色 3 个 float。
 struct Vertex {
     float position[3];
     float color[3];
     float normal[3];
+    float uv[2]{0.0F, 0.0F};
+    float tangent[4]{1.0F, 0.0F, 0.0F, 1.0F};
 };
 
 // 拥有 VAO/VBO/EBO 的索引网格。

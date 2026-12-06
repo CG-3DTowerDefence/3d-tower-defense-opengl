@@ -5,6 +5,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/matrix_inverse.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <string>
@@ -93,11 +94,16 @@ glm::vec3 PresetColor(TowerPreset preset) {
 
 } // namespace
 
-SceneRenderer::SceneRenderer(const std::filesystem::path& shaderDir, const MapGrid& grid)
-    : m_shader(shaderDir / "mesh.vert", shaderDir / "mesh.frag"),
+SceneRenderer::SceneRenderer(const std::filesystem::path& shaderDir, const std::filesystem::path& hdrPath,
+                             const MapGrid& grid)
+    : m_pipeline(shaderDir),
+      m_pbr(shaderDir, hdrPath),
+      m_shadowMap(shaderDir, grid),
+      m_shader(shaderDir / "mesh.vert", shaderDir / "mesh.frag"),
       m_skinnedShader(shaderDir / "skinned.vert", shaderDir / "mesh.frag"),
       m_waterShader(shaderDir / "water.vert", shaderDir / "water.frag"),
       m_map(CreateTileMapMesh(grid)),
+      m_boxMarkers(CreateBoxMarkersMesh(grid)),
       m_floorMarkers(CreateFloorMarkersMesh(grid)),
       m_cube(CreateCubeMesh(0.5F)),
       m_quad(CreateCellHighlightMesh(1.0F)),
@@ -128,7 +134,7 @@ SceneRenderer::SceneRenderer(const std::filesystem::path& shaderDir, const MapGr
         m_walkClip = model->FindClip("Walk");
         m_attackClip = model->FindClip("Attack");
         m_monsterModel = std::move(model);
-        m_monsterMesh = std::make_unique<SkinnedMesh>(*m_monsterModel);
+        m_monsterMesh = std::make_unique<SkinnedMesh>(*m_monsterModel, modelPath.parent_path());
     } else {
         std::cerr << "Monster model disabled: " << error << '\n';
     }
@@ -141,7 +147,7 @@ SceneRenderer::SceneRenderer(const std::filesystem::path& shaderDir, const MapGr
         m_furWalkClip = fur->FindClip("Walk");
         m_furAttackClip = fur->FindClip("Attack");
         m_furModel = std::move(fur);
-        m_furMesh = std::make_unique<SkinnedMesh>(*m_furModel);
+        m_furMesh = std::make_unique<SkinnedMesh>(*m_furModel, furPath.parent_path());
     } else {
         std::cerr << "Fur monster model disabled: " << error << '\n';
     }
@@ -161,54 +167,60 @@ SceneRenderer::~SceneRenderer() {
 }
 
 void SceneRenderer::DrawMesh(const Mesh& mesh, const glm::mat4& model,
-                             const glm::vec4& tint) const {
-    m_shader.SetMat4("uModel", model);
-    m_shader.SetMat3("uNormalMatrix", glm::inverseTranspose(glm::mat3(model)));
-    m_shader.SetVec4("uTint", tint);
+                             const glm::vec4& tint, const Shader* depth) const {
+    const auto& shader = depth ? *depth : m_shader;
+    shader.SetMat4("uModel", model);
+    if (!depth) {
+        shader.SetMat3("uNormalMatrix", glm::inverseTranspose(glm::mat3(model)));
+        shader.SetVec4("uTint", tint);
+    }
     mesh.Draw();
 }
 
 void SceneRenderer::DrawBox(const glm::vec3& center, const glm::vec3& size,
-                            const glm::vec4& color) const {
+                            const glm::vec4& color, const Shader* depth) const {
     const glm::mat4 model = glm::scale(glm::translate(glm::mat4{1.0F}, center), size);
-    DrawMesh(m_cube, model, color);
+    DrawMesh(m_cube, model, color, depth);
 }
 
-void SceneRenderer::DrawCrate(glm::vec3 base, float alpha) const {
+void SceneRenderer::DrawCrate(glm::vec3 base, float alpha, const Shader* depth) const {
     constexpr float width = Game::kBoxHalfWidth * 2.0F;
     DrawBox(base + glm::vec3{0.0F, Game::kBoxHeight * 0.5F, 0.0F},
-            {width, Game::kBoxHeight, width}, {0.23F, 0.51F, 0.50F, alpha});
+            {width, Game::kBoxHeight, width}, {0.23F, 0.51F, 0.50F, alpha}, depth);
     if (alpha >= 1.0F) {
         for (const float x : {-0.22F, 0.22F}) {
             DrawBox(base + glm::vec3{x, 0.515F, 0.0F},
-                    {0.095F, 0.052F, width + 0.008F}, {0.81F, 0.73F, 0.43F, alpha});
+                    {0.095F, 0.052F, width + 0.008F}, {0.81F, 0.73F, 0.43F, alpha}, depth);
         }
     }
 }
 
 void SceneRenderer::DrawTower(const glm::mat4& model, TowerPreset preset, float alpha,
-                              float brightness) const {
+                              float brightness, const Shader* depth) const {
     const glm::vec3 tint = PresetColor(preset) * brightness;
     const std::array colors{tint * 0.64F, tint, glm::mix(tint, glm::vec3{brightness}, 0.56F), tint};
     for (std::size_t i = 0; i < kTowerParts.size(); ++i) {
         const auto& part = kTowerParts[i];
-        DrawMesh(m_cube, glm::scale(glm::translate(model, part.center), part.size), {colors[i], alpha});
+        DrawMesh(m_cube, glm::scale(glm::translate(model, part.center), part.size), {colors[i], alpha}, depth);
     }
 }
 
-void SceneRenderer::DrawEnemyModel(const Game& game, const Game::Enemy& enemy, const BeatFrame& beat) {
+void SceneRenderer::PrepareEnemyPose(EnemyPose& pose, const Game& game, const Game::Enemy& enemy,
+                                     const BeatFrame& beat) const {
     const Environment& environment = game.GetEnvironment();
     const bool fur = UsesFurModel(enemy);
-    SkinnedModel* skinnedModel = fur ? m_furModel.get() : m_monsterModel.get();
-    SkinnedMesh* skinnedMesh = fur ? m_furMesh.get() : m_monsterMesh.get();
-    std::vector<glm::mat4>* joints = fur ? &m_furJoints : &m_monsterJoints;
+    const auto* skinnedModel = fur ? m_furModel.get() : m_monsterModel.get();
+    pose.mesh = fur ? m_furMesh.get() : m_monsterMesh.get();
+    pose.lift = LightenLift(game, enemy);
+    if (!pose.mesh) {
+        pose.model = glm::scale(glm::translate(EnemyFrame(game, enemy, beat, false),
+                                   {0.0F, Game::kEnemyCenterHeight, 0.0F}), kEnemySize);
+        return;
+    }
     const int idleClip = fur ? m_furIdleClip : m_idleClip;
     const int walkClip = fur ? m_furWalkClip : m_walkClip;
     const int attackClip = fur ? m_furAttackClip : m_attackClip;
     const float scale = fur ? kFurMonsterScale : kMonsterScale;
-    if (skinnedModel == nullptr || skinnedMesh == nullptr || joints == nullptr) {
-        return;
-    }
 
     const bool blocked = enemy.blockedBy.has_value();
     const bool moving = enemy.forced.has_value() || enemy.movementTarget.has_value();
@@ -235,38 +247,109 @@ void SceneRenderer::DrawEnemyModel(const Game& game, const Game::Enemy& enemy, c
             time = blocked ? std::min(time, duration) : std::fmod(time, duration);
         }
     }
-    skinnedModel->ComputeJointMatrices(clip, time, *joints);
+    skinnedModel->ComputeJointMatrices(clip, time, pose.joints);
+    pose.model = glm::scale(EnemyFrame(game, enemy, beat, true), glm::vec3{scale});
+}
 
-    const auto model = glm::scale(EnemyFrame(game, enemy, beat, true), glm::vec3{scale});
-
-    const bool empowered = game.IsEmpowered(enemy);
-    const bool originium = game.EnemyAttack(enemy) > 1;
-    glm::vec4 tint{1.0F};
-    if (empowered) {
-        tint = {0.86F, 0.35F, 1.0F, 1.0F};
-    } else if (originium) {
-        tint = {1.0F, 0.65F, 0.45F, 1.0F};
-    }
-    const float lift = LightenLift(game, enemy);
-
-    m_skinnedShader.SetMat4("uModel", model);
-    m_skinnedShader.SetMat3("uNormalMatrix", glm::inverseTranspose(glm::mat3(model)));
-    m_skinnedShader.SetMat4Array(
-        "uJoints", joints->data(),
-        static_cast<int>(std::min<std::size_t>(joints->size(),
-                                               SkinnedModel::kMaxBones)));
-    m_skinnedShader.SetVec4("uTint", tint);
-    m_skinnedShader.SetFloat("uEmission", empowered ? 0.32F : 0.0F);
-    m_skinnedShader.SetFloat("uHitFlash", HitFlash(enemy.hitFlashRemaining));
-    m_skinnedShader.SetFloat("uLighten", lift > 0.0F ? 1.0F : 0.0F);
-    m_skinnedShader.SetFloat("uLightenLift", lift);
-    skinnedMesh->Draw();
+void SceneRenderer::SetEnemyPose(const EnemyPose& pose, const Shader& shader) const {
+    shader.SetMat4("uModel", pose.model);
+    shader.SetFloat("uLightenLift", pose.lift);
+    shader.SetMat4Array("uJoints", pose.joints.data(),
+                        static_cast<int>(std::min<std::size_t>(pose.joints.size(), SkinnedModel::kMaxBones)));
 }
 
 void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deployment& deployment,
                          std::optional<TileCoord> hoveredCell, const HudLayout& hud, glm::vec2 cursor,
-                         int windowWidth, int windowHeight, int framebufferHeight, bool showFields,
-                         const BeatFrame& beat) {
+                         int windowWidth, int windowHeight, glm::ivec2 framebufferSize, bool showFields,
+                         const BeatFrame& beat, const RenderSettings& settings, bool previewDepth,
+                         float deltaSeconds, GpuTimer& timer) {
+    const glm::mat4 view = camera.View();
+    const glm::mat4 projection = camera.Projection();
+    const glm::mat4 viewProjection = projection * view;
+    const float depthRange = glm::length(camera.Position()) + 12.0F;
+
+    if (m_enemyPoses.size() < game.Enemies().size()) {
+        m_enemyPoses.resize(game.Enemies().size());
+    }
+    for (std::size_t i = 0; i < game.Enemies().size(); ++i) {
+        PrepareEnemyPose(m_enemyPoses[i], game, game.Enemies()[i], beat);
+    }
+    m_shadowMap.SetLight(settings.shadows, view, projection);
+    m_pbr.Update(game.GetEnvironment().State(), deltaSeconds);
+
+    timer.Begin(settings.offscreen, settings.shadows.enabled ? m_shadowMap.PassCount() : 0);
+    if (settings.shadows.enabled) {
+        DrawShadow(game, beat);
+    }
+    timer.Mark(GpuTimer::ShadowEnd);
+    m_pipeline.BeginScene(framebufferSize.x, framebufferSize.y, settings);
+    DrawOpaque(game, camera, viewProjection, beat, settings);
+    if (settings.pbr.enabled && settings.pbr.skybox && settings.pbr.debugView == 0) {
+        m_pbr.DrawSky(viewProjection, camera.Position());
+        m_shader.Use();
+    }
+    timer.Mark(GpuTimer::OpaqueEnd);
+
+    m_pipeline.BeginTransparency();
+    DrawTransparent(game, camera, viewProjection, beat, framebufferSize.y, settings.pbr);
+    timer.Mark(GpuTimer::TransparentEnd);
+
+    auto present = settings;
+    if (settings.pbr.enabled && settings.pbr.debugView != 0) {
+        present.exposure = 1.0F;
+        present.aces = false;
+    }
+    m_pipeline.Present(present, projection, depthRange, previewDepth);
+    timer.Mark(GpuTimer::PresentEnd);
+
+    m_pipeline.BeginOverlay();
+    glBindTextureUnit(0, m_terrainTexture);
+    DrawWorldOverlay(game, deployment, hoveredCell, view, viewProjection, showFields, beat);
+    m_pipeline.EncodeDisplay();
+    m_hud.Draw(game, deployment, hud, cursor, windowWidth, windowHeight, beat.Status());
+    if (settings.pbr.calibration && previewDepth) {
+        m_pbr.DrawCalibration(settings.pbr, m_shadowMap.LightDirection(), settings.aces, settings.exposure, framebufferSize);
+    }
+}
+
+void SceneRenderer::DrawShadow(const Game& game, const BeatFrame& beat) {
+    m_shadowMap.Begin();
+    for (int layer = 0; layer < m_shadowMap.PassCount(); ++layer) {
+        m_shadowMap.BeginLayer(layer);
+        DrawShadowCasters(game, beat);
+    }
+    m_shadowMap.End();
+}
+
+void SceneRenderer::DrawShadowCasters(const Game& game, const BeatFrame& beat) {
+    const auto& depth = m_shadowMap.StaticShader();
+    DrawMesh(m_map, glm::mat4{1.0F}, glm::vec4{1.0F}, &depth);
+    DrawStructures(game, beat, &depth);
+    DrawFallingEnemies(game, &depth);
+    DrawBeacon(game, &depth);
+
+    for (std::size_t i = 0; i < game.Enemies().size(); ++i) {
+        const auto& pose = m_enemyPoses[i];
+        if (!pose.mesh) {
+            depth.SetFloat("uLightenLift", pose.lift);
+            DrawMesh(m_cube, pose.model, glm::vec4{1.0F}, &depth);
+        }
+    }
+    depth.SetFloat("uLightenLift", 0.0F);
+
+    const auto& skinnedDepth = m_shadowMap.SkinnedShader();
+    skinnedDepth.Use();
+    for (std::size_t i = 0; i < game.Enemies().size(); ++i) {
+        const auto& pose = m_enemyPoses[i];
+        if (pose.mesh) {
+            SetEnemyPose(pose, skinnedDepth);
+            pose.mesh->Draw();
+        }
+    }
+}
+
+void SceneRenderer::DrawOpaque(const Game& game, const Camera& camera, const glm::mat4& viewProjection,
+                               const BeatFrame& beat, const RenderSettings& settings) {
     const Environment& environment = game.GetEnvironment();
     const bool dark = environment.State() == EnvironmentState::Darkness;
     const bool frost = environment.State() == EnvironmentState::Freeze;
@@ -288,9 +371,9 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     }
     glBindTextureUnit(0, m_terrainTexture);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    const glm::mat4 view = camera.View();
-    const glm::mat4 viewProjection = camera.Projection() * view;
     m_shader.Use();
+    m_shadowMap.ConfigureLighting(m_shader, settings.shadows);
+    m_pbr.Configure(m_shader, settings.pbr);
     m_shader.SetMat4("uViewProjection", viewProjection);
     m_shader.SetVec3("uGrid", m_gridTransform);
     m_shader.SetInt("uDarkness", dark);
@@ -298,28 +381,25 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     m_shader.SetInt("uFrostSurface", frost);
     m_shader.SetVec3("uEye", camera.Position());
     m_shader.SetInt("uLit", 1);
+    if (settings.pbr.enabled) {
+        m_pbr.Materials().Bind(m_shader, Surface::Earth);
+    }
     DrawMesh(m_map, glm::mat4{1.0F}, glm::vec4{1.0F});
-    DrawResonance(game);
+    m_shader.SetInt("uPbr", 0);
+    DrawMesh(m_boxMarkers, glm::mat4{1.0F}, glm::vec4{1.0F});
     m_shader.SetInt("uFrostSurface", 0);
     m_shader.SetInt("uLit", dark ? 0 : 1);
     DrawMesh(m_floorMarkers, glm::mat4{1.0F}, glm::vec4{dark ? 0.82F : 1.0F, dark ? 0.82F : 1.0F,
                                                        dark ? 0.82F : 1.0F, 1.0F});
     m_shader.SetInt("uLit", 1);
 
-    for (const Game::Tower& tower : game.Towers()) {
-        const bool flooded = !tower.onPad && game.IsFlooded(tower.placement.cell);
-        m_shader.SetFloat("uHitFlash", HitFlash(tower.hitFlashRemaining));
-        const float brightness = flooded ? 0.42F : ((tower.IsFrozen() || tower.IsStunned()) ? 0.68F : 1.0F);
-        DrawTower(PlacedTowerFrame(game, tower.placement, beat), tower.placement.preset, 1.0F, brightness);
-    }
-    m_shader.SetFloat("uHitFlash", 0.0F);
-    for (const auto cell : game.Boxes()) {
-        DrawCrate(game.Grid().CellCenter(cell), 1.0F);
-    }
-    DrawTerrain(game);
+    m_shader.SetInt("uPbr", settings.pbr.enabled);
+    DrawStructures(game, beat, nullptr, settings.pbr.enabled);
     const bool useMonster = HasSkinnedEnemy();
     if (useMonster) {
         m_skinnedShader.Use();
+        m_shadowMap.ConfigureLighting(m_skinnedShader, settings.shadows);
+        m_pbr.Configure(m_skinnedShader, settings.pbr);
         m_skinnedShader.SetMat4("uViewProjection", viewProjection);
         m_skinnedShader.SetVec3("uGrid", m_gridTransform);
         m_skinnedShader.SetInt("uDarkness", dark);
@@ -329,44 +409,79 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
         m_skinnedShader.SetInt("uLit", 1);
         m_skinnedShader.SetVec4("uResonance", glm::vec4{0.0F});
     }
-    for (const Game::Enemy& enemy : game.Enemies()) {
-        if (useMonster) {
-            DrawEnemyModel(game, enemy, beat);
-            continue;
-        }
-
+    for (std::size_t i = 0; i < game.Enemies().size(); ++i) {
+        const auto& enemy = game.Enemies()[i];
+        const auto& pose = m_enemyPoses[i];
+        const auto& shader = pose.mesh ? m_skinnedShader : m_shader;
+        shader.Use();
         const bool empowered = game.IsEmpowered(enemy);
-        m_shader.SetFloat("uEmission", empowered ? 0.32F : 0.0F);
-        m_shader.SetFloat("uHitFlash", HitFlash(enemy.hitFlashRemaining));
-        const float lift = LightenLift(game, enemy);
-        m_shader.SetFloat("uLighten", lift > 0.0F ? 1.0F : 0.0F);
-        m_shader.SetFloat("uLightenLift", lift);
         const bool originium = game.EnemyAttack(enemy) > 1;
-        const auto model = glm::scale(glm::translate(EnemyFrame(game, enemy, beat, false),
-                                            {0.0F, Game::kEnemyCenterHeight, 0.0F}), kEnemySize);
-        DrawMesh(m_cube, model, empowered ? glm::vec4{0.86F, 0.35F, 1.0F, 1.0F}
-                                          : (originium ? glm::vec4{0.99F, 0.57F, 0.38F, 1.0F}
-                                                       : glm::vec4{0.91F, 0.27F, 0.22F, 1.0F}));
+        shader.SetFloat("uEmission", empowered ? 0.32F : 0.0F);
+        shader.SetFloat("uHitFlash", HitFlash(enemy.hitFlashRemaining));
+        shader.SetFloat("uLighten", pose.lift > 0.0F ? 1.0F : 0.0F);
+        if (pose.mesh) {
+            const auto tint = empowered ? glm::vec4{0.86F, 0.35F, 1.0F, 1.0F}
+                            : originium ? glm::vec4{1.0F, 0.65F, 0.45F, 1.0F}
+                                        : glm::vec4{1.0F};
+            shader.SetVec4("uTint", tint);
+            shader.SetMat3("uNormalMatrix", glm::inverseTranspose(glm::mat3(pose.model)));
+            SetEnemyPose(pose, shader);
+            pose.mesh->DrawMaterials(shader, m_pbr.Materials(), settings.pbr.enabled);
+        } else {
+            if (settings.pbr.enabled) {
+                m_pbr.Materials().Bind(shader, Surface::Stone);
+            }
+            shader.SetFloat("uLightenLift", pose.lift);
+            const auto tint = empowered ? glm::vec4{0.86F, 0.35F, 1.0F, 1.0F}
+                            : originium ? glm::vec4{0.99F, 0.57F, 0.38F, 1.0F}
+                                        : glm::vec4{0.91F, 0.27F, 0.22F, 1.0F};
+            DrawMesh(m_cube, pose.model, tint);
+        }
     }
-    if (useMonster) {
-        m_shader.Use();
-    }
+    m_shader.Use();
     m_shader.SetFloat("uHitFlash", 0.0F);
     m_shader.SetFloat("uLighten", 0.0F);
     m_shader.SetFloat("uLightenLift", 0.0F);
     m_shader.SetFloat("uEmission", 0.0F);
+    if (settings.pbr.enabled) {
+        m_pbr.Materials().Bind(m_shader, Surface::Stone);
+    }
+    DrawFallingEnemies(game);
+    m_shader.SetInt("uPbr", 0);
+    m_shader.SetInt("uLit", 0);
+    DrawBeacon(game);
+    for (const Game::Projectile& projectile : game.Projectiles()) {
+        DrawBox(projectile.position, glm::vec3{0.16F}, {1.0F, 0.85F, 0.25F, 1.0F});
+    }
+}
+
+void SceneRenderer::DrawFallingEnemies(const Game& game, const Shader* depth) const {
     for (const auto& falling : game.FallingEnemies()) {
         const float t = glm::clamp(falling.elapsed / Game::kPitFallSeconds, 0.0F, 1.0F);
         const glm::vec3 point = glm::mix(falling.start, falling.bottom, glm::vec3{t, t * t, t});
         const float shrink = 1.0F - 0.55F * t;
         DrawBox(point + glm::vec3{0.0F, Game::kEnemyCenterHeight * shrink, 0.0F},
                 glm::vec3{Game::kEnemyHalfWidth * 2.0F, 0.60F, Game::kEnemyHalfWidth * 2.0F} * shrink,
-                {0.97F, 0.45F, 0.26F, 1.0F});
+                {0.97F, 0.45F, 0.26F, 1.0F}, depth);
     }
-    m_shader.SetInt("uLit", 0);
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glDepthMask(GL_FALSE);
+}
+
+void SceneRenderer::DrawBeacon(const Game& game, const Shader* depth) const {
+    const auto& environment = game.GetEnvironment();
+    if (environment.State() == EnvironmentState::Darkness) {
+        const auto base = game.Grid().CellCenter(environment.Beacon()) +
+                          glm::vec3{-0.33F, 0.0F, 0.0F};
+        DrawBox(base + glm::vec3{0.0F, 0.26F, 0.0F},
+                {0.08F, 0.52F, 0.08F}, {0.30F, 0.33F, 0.32F, 1.0F}, depth);
+        DrawBox(base + glm::vec3{0.0F, 0.58F, 0.0F},
+                {0.23F, 0.17F, 0.23F}, {1.0F, 0.91F, 0.54F, 1.0F}, depth);
+    }
+}
+
+void SceneRenderer::DrawTransparent(const Game& game, const Camera& camera, const glm::mat4& viewProjection,
+                                    const BeatFrame& beat, int framebufferHeight, const PbrSettings& pbr) {
+    const auto& environment = game.GetEnvironment();
+    DrawResonance(game);
     for (const auto& tower : game.Towers()) {
         if (game.TowerFloor(tower) == TileEffect::Heal) {
             const float alpha = 0.20F + 0.07F * std::sin(environment.AnimationTime() * 3.0F);
@@ -374,33 +489,36 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
             DrawTileOverlay(top, game.Grid().TileHalfWidth() * 2.0F, {0.49F, 1.0F, 0.64F, alpha});
         }
     }
-    glDepthMask(GL_TRUE);
-    glDisable(GL_BLEND);
-    if (dark) {
-        const auto base = game.Grid().CellCenter(environment.Beacon()) +
-                          glm::vec3{-0.33F, 0.0F, 0.0F};
-        DrawBox(base + glm::vec3{0.0F, 0.26F, 0.0F},
-                {0.08F, 0.52F, 0.08F}, {0.30F, 0.33F, 0.32F, 1.0F});
-        DrawBox(base + glm::vec3{0.0F, 0.58F, 0.0F},
-                {0.23F, 0.17F, 0.23F}, {1.0F, 0.91F, 0.54F, 1.0F});
-    }
-    for (const Game::Projectile& projectile : game.Projectiles()) {
-        DrawBox(projectile.position, glm::vec3{0.16F}, {1.0F, 0.85F, 0.25F, 1.0F});
-    }
     if (environment.State() == EnvironmentState::Tide &&
         environment.WaterHeight() + Environment::kMaxWaveHeight > 0.0F) {
         DrawWater(environment, camera, viewProjection);
         m_shader.Use();
     }
+    const bool pbrIce = pbr.enabled && pbr.debugView == 0;
+    if (pbrIce) {
+        m_pbr.Configure(m_shader, pbr);
+        m_pbr.Materials().Bind(m_shader, Surface::Ice);
+        m_shader.SetInt("uLit", 1);
+    }
+    DrawIceShells(game, beat);
+    if (pbrIce) {
+        m_shader.SetInt("uLit", 0);
+        m_shader.SetInt("uPbr", 0);
+    }
+    m_particles.Draw(environment, game.Grid(), viewProjection, framebufferHeight);
+}
+
+void SceneRenderer::DrawWorldOverlay(const Game& game, const Deployment& deployment,
+                                     std::optional<TileCoord> hoveredCell, const glm::mat4& view,
+                                     const glm::mat4& viewProjection, bool showFields, const BeatFrame& beat) {
+    const auto& environment = game.GetEnvironment();
+    m_shader.Use();
     if (showFields) {
-        if (storm) {
+        if (environment.State() == EnvironmentState::OriginiumStorm) {
             DrawWindField(environment, game.Grid());
         }
         DrawRoutes(game);
     }
-    DrawIceShells(game, beat);
-    m_particles.Draw(environment, game.Grid(), viewProjection, framebufferHeight);
-    m_shader.Use();
     for (const Game::Tower& tower : game.Towers()) {
         if (tower.IsStunned()) {
             const auto center = glm::vec3(PlacedTowerFrame(game, tower.placement, beat) *
@@ -428,28 +546,53 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
         DrawDeployment(game, deployment, hoveredCell);
     }
     DrawSelection(game, deployment, viewProjection, beat);
-    m_hud.Draw(game, deployment, hud, cursor, windowWidth, windowHeight, beat.Status());
 }
 
-void SceneRenderer::DrawPad(glm::vec3 top, float alpha) const {
+void SceneRenderer::DrawPad(glm::vec3 top, float alpha, const Shader* depth) const {
     constexpr float width = Game::kPadHalfWidth * 2.0F;
     DrawBox(top - glm::vec3{0.0F, kPadThickness * 0.5F, 0.0F}, {width, kPadThickness, width},
-            {0.38F, 0.63F, 0.77F, alpha});
+            {0.38F, 0.63F, 0.77F, alpha}, depth);
     if (alpha >= 1.0F) {
         for (const float x : {-0.24F, 0.0F, 0.24F}) {
             DrawBox(top + glm::vec3{x, -0.006F, 0.0F}, {0.09F, 0.024F, width * 0.93F},
-                    {0.63F, 0.93F, 0.96F, 1.0F});
+                    {0.63F, 0.93F, 0.96F, 1.0F}, depth);
         }
     }
 }
 
-void SceneRenderer::DrawTerrain(const Game& game) const {
+void SceneRenderer::DrawStructures(const Game& game, const BeatFrame& beat, const Shader* depth, bool pbr) const {
+    if (pbr) {
+        m_pbr.Materials().Bind(m_shader, Surface::Metal);
+    }
+    for (const auto& tower : game.Towers()) {
+        const bool flooded = !tower.onPad && game.IsFlooded(tower.placement.cell);
+        const float brightness = flooded ? 0.42F : ((tower.IsFrozen() || tower.IsStunned()) ? 0.68F : 1.0F);
+        if (!depth) {
+            m_shader.SetFloat("uHitFlash", HitFlash(tower.hitFlashRemaining));
+        }
+        DrawTower(PlacedTowerFrame(game, tower.placement, beat), tower.placement.preset, 1.0F, brightness, depth);
+    }
+    if (!depth) {
+        m_shader.SetFloat("uHitFlash", 0.0F);
+    }
+    if (pbr && !game.Boxes().empty()) {
+        m_pbr.Materials().Bind(m_shader, Surface::Box);
+    }
+    for (const auto cell : game.Boxes()) {
+        DrawCrate(game.Grid().CellCenter(cell), 1.0F, depth);
+    }
+    if (pbr && !game.Pads().empty()) {
+        m_pbr.Materials().Bind(m_shader, Surface::Metal);
+    }
     for (const auto cell : game.Pads()) {
-        DrawPad(game.TowerBase(cell), 1.0F);
+        DrawPad(game.TowerBase(cell), 1.0F, depth);
+    }
+    if (pbr) {
+        m_pbr.Materials().Bind(m_shader, Surface::Stone);
     }
     for (const auto cell : game.Rocks()) {
         DrawMesh(m_cube, glm::scale(RockTransform(game.Grid().CellCenter(cell)), kRockSize),
-                 {0.61F, 0.48F, 0.37F, 1.0F});
+                 {0.61F, 0.48F, 0.37F, 1.0F}, depth);
     }
     for (const auto& pillar : game.Pillars()) {
         if (pillar.collapsed) {
@@ -457,17 +600,21 @@ void SceneRenderer::DrawTerrain(const Game& game) const {
         }
         const auto model = PillarTransform(game.Grid().CellCenter(pillar.cell), pillar);
         constexpr float width = kPillarWidth;
-        m_shader.SetFloat("uHitFlash", HitFlash(pillar.hitFlashRemaining));
+        if (!depth) {
+            m_shader.SetFloat("uHitFlash", HitFlash(pillar.hitFlashRemaining));
+        }
         const auto shaft = glm::translate(model, {0.0F, Game::kPillarHeight * 0.5F, 0.0F});
         DrawMesh(m_cube, glm::scale(shaft, {width * 0.76F, Game::kPillarHeight, width * 0.76F}),
                  pillar.health == 0 ? glm::vec4{0.84F, 0.54F, 0.29F, 1.0F}
-                                    : glm::vec4{0.62F, 0.54F, 0.45F, 1.0F});
+                                    : glm::vec4{0.62F, 0.54F, 0.45F, 1.0F}, depth);
         for (const float y : {0.12F, 1.67F}) {
             DrawMesh(m_cube, glm::scale(glm::translate(model, {0.0F, y, 0.0F}), {width, 0.23F, width}),
-                     {0.47F, 0.42F, 0.36F, 1.0F});
+                     {0.47F, 0.42F, 0.36F, 1.0F}, depth);
         }
     }
-    m_shader.SetFloat("uHitFlash", 0.0F);
+    if (!depth) {
+        m_shader.SetFloat("uHitFlash", 0.0F);
+    }
 }
 
 void SceneRenderer::DrawObjectPreview(const Game& game, const Deployment& deployment,
@@ -480,9 +627,6 @@ void SceneRenderer::DrawObjectPreview(const Game& game, const Deployment& deploy
     const bool pad = deployment.Stage() == DeploymentStage::PadHover;
     const bool allowed = (pad ? game.CheckPadPlacement(*cell) : game.CheckBoxPlacement(*cell)) ==
                          Game::Placement::Allowed;
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glDepthMask(GL_FALSE);
     DrawTileOverlay(base + glm::vec3{0.0F, 0.022F, 0.0F}, grid.TileHalfWidth() * 2.0F,
                     allowed ? glm::vec4{0.35F, 1.0F, 0.75F, 0.64F}
                             : glm::vec4{1.0F, 0.22F, 0.23F, 0.72F});
@@ -497,24 +641,17 @@ void SceneRenderer::DrawObjectPreview(const Game& game, const Deployment& deploy
         m_shader.SetInt("uLit", 0);
         glDisable(GL_CULL_FACE);
     }
-    glDepthMask(GL_TRUE);
-    glDisable(GL_BLEND);
 }
 
 void SceneRenderer::DrawIceShells(const Game& game, const BeatFrame& beat) const {
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glEnable(GL_CULL_FACE);
-    glDepthMask(GL_FALSE);
     for (const Game::Tower& tower : game.Towers()) {
         if (tower.IsFrozen()) {
             DrawMesh(m_iceShell, PlacedTowerFrame(game, tower.placement, beat),
                      {0.53F, 0.89F, 1.0F, 0.55F});
         }
     }
-    glDepthMask(GL_TRUE);
     glDisable(GL_CULL_FACE);
-    glDisable(GL_BLEND);
 }
 
 void SceneRenderer::DrawTileOverlay(const glm::vec3& top, float width, const glm::vec4& color) const {
@@ -536,9 +673,6 @@ void SceneRenderer::DrawDeployment(const Game& game, const Deployment& deploymen
     const glm::vec3 tileTop = game.TowerBase(preview.cell);
     const float width = 2.0F * grid.TileHalfWidth();
 
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glDepthMask(GL_FALSE);
     DrawTileOverlay(tileTop + glm::vec3{0.0F, 0.015F, 0.0F}, width,
                     legal ? glm::vec4{0.38F, 0.96F, 0.81F, 0.40F}
                           : glm::vec4{1.0F, 0.20F, 0.22F, 0.68F});
@@ -568,8 +702,6 @@ void SceneRenderer::DrawDeployment(const Game& game, const Deployment& deploymen
         glDisable(GL_CULL_FACE);
         m_shader.SetInt("uLit", 0);
     }
-    glDepthMask(GL_TRUE);
-    glDisable(GL_BLEND);
 }
 
 void SceneRenderer::DrawInspection(const Game& game, TileCoord selected) const {
@@ -582,9 +714,6 @@ void SceneRenderer::DrawInspection(const Game& game, TileCoord selected) const {
     const bool dark = game.GetEnvironment().State() == EnvironmentState::Darkness;
     const float width = 2.0F * grid.TileHalfWidth();
     const glm::vec3 tint = PresetColor(placement.preset);
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glDepthMask(GL_FALSE);
     for (int z = 0; z < grid.CellsZ(); ++z) {
         for (int x = 0; x < grid.CellsX(); ++x) {
             const TileCoord cell{x, z};
@@ -597,8 +726,6 @@ void SceneRenderer::DrawInspection(const Game& game, TileCoord selected) const {
             }
         }
     }
-    glDepthMask(GL_TRUE);
-    glDisable(GL_BLEND);
 }
 
 void SceneRenderer::DrawSelection(const Game& game, const Deployment& deployment,

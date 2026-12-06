@@ -5,16 +5,27 @@ layout (location = 1) in vec3 aColor;
 layout (location = 2) in vec3 aNormal;
 layout (location = 3) in uvec4 aJoints;
 layout (location = 4) in vec4 aWeights;
+layout (location = 5) in vec4 aBaseMrUv;
+layout (location = 6) in vec4 aNormalAoUv;
+layout (location = 7) in vec2 aEmissiveUv;
+layout (location = 8) in vec4 aTangent;
+layout (location = 9) in float aAlpha;
 
 uniform mat4 uViewProjection;
 uniform mat4 uModel;
 uniform mat3 uNormalMatrix;
 uniform mat4 uJoints[64];
 uniform float uLightenLift;
+uniform bool uPbr;
 
 out vec3 vColor;
 out vec3 vNormal;
 out vec3 vWorldPosition;
+out vec4 vTangent;
+out vec4 vBaseMrUv;
+out vec4 vNormalAoUv;
+out vec2 vEmissiveUv;
+out float vAlpha;
 
 void main() {
     mat4 skin =
@@ -30,5 +41,14 @@ void main() {
     gl_Position = uViewProjection * world;
     vWorldPosition = world.xyz;
     vColor = aColor;
-    vNormal = uNormalMatrix * (mat3(skin) * aNormal);
+    mat3 linearSkin = mat3(skin);
+    float skinDet = determinant(linearSkin);
+    mat3 skinNormal = uPbr && abs(skinDet) > 0.00001 ? transpose(inverse(linearSkin)) : linearSkin;
+    vNormal = uNormalMatrix * (skinNormal * aNormal);
+    mat3 combined = mat3(uModel) * linearSkin;
+    vTangent = vec4(combined * aTangent.xyz, aTangent.w * (determinant(combined) < 0.0 ? -1.0 : 1.0));
+    vBaseMrUv = aBaseMrUv;
+    vNormalAoUv = aNormalAoUv;
+    vEmissiveUv = aEmissiveUv;
+    vAlpha = aAlpha;
 }
