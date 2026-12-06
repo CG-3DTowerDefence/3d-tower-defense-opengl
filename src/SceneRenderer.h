@@ -52,6 +52,10 @@ private:
     void DrawStatusBar(const glm::mat3& cameraAxes, glm::vec3 anchor, float fraction,
                        const glm::vec4& color) const;
     void DrawEnemyModel(const Game& game, const Game::Enemy& enemy, const BeatFrame& beat);
+    bool HasSkinnedEnemy() const {
+        return m_monsterMesh != nullptr || m_furMesh != nullptr;
+    }
+    bool UsesFurModel(const Game::Enemy& enemy) const;
 
     Shader m_shader;
     Shader m_skinnedShader;
@@ -62,6 +66,12 @@ private:
     int m_idleClip = -1;
     int m_walkClip = -1;
     int m_attackClip = -1;
+    std::unique_ptr<SkinnedModel> m_furModel;
+    std::unique_ptr<SkinnedMesh> m_furMesh;
+    std::vector<glm::mat4> m_furJoints;
+    int m_furIdleClip = -1;
+    int m_furWalkClip = -1;
+    int m_furAttackClip = -1;
     Mesh m_map;
     Mesh m_floorMarkers;
     Mesh m_cube;

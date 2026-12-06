@@ -150,17 +150,35 @@ python -I tools/inspect_glb.py assets/models/monster.glb
 - 被推/拉时面向位移方向；
 - 正常移动时面向 `movementTarget`。
 
-模型通过 `glm::translate × rotateY(yaw) × scale(kMonsterScale)` 放到 `EnemyDisplayPosition`。
+模型通过 `glm::translate × rotateY(yaw) × scale(...)` 放到 `EnemyDisplayPosition`。
+
+### 第二种模型
+
+`SceneRenderer` 现在同时加载两个模型：
+
+- `monster.glb`：红色角怪，`kMonsterScale = 0.90`；
+- `furmonster.glb`：黄色长毛怪，`kFurMonsterScale = 0.80`，1876 顶点、9 根骨骼，预览见 [`furmonster_preview.png`](../assets/models/furmonster_preview.png)。
+
+选择规则由 `SceneRenderer::UsesFurModel` 决定：
+
+```text
+baseWeight == 2  -> 黄色长毛怪
+其他             -> 红色角怪
+红色模型缺失     -> 长毛怪兜底
+```
+
+长毛怪的原始包围盒约为 0.9×0.9×0.9，渲染时缩到 0.80 倍，视觉包围盒约 0.72×0.72，仍然控制在一格范围内；血条高度和选中角标也按长毛怪单独调整。拾取仍使用 `Game` 的敌人 AABB，因此最外圈毛发尖端不参与拾取，但身体主体可以正常选中。当前它只是**视觉变体**，生命、重量、速度等规则仍沿用原来的重量系统。
 
 ## 可调整参数
 
 | 位置 | 参数 | 作用 |
 |---|---|---|
-| [SceneRenderer.cpp](src/SceneRenderer.cpp) | `kMonsterScale` | 模型缩放，默认 0.90 |
+| [SceneRenderer.cpp](src/SceneRenderer.cpp) | `kMonsterScale` / `kFurMonsterScale` | 两种模型的渲染缩放，默认 0.90 / 0.50 |
 | [SkinnedModel.h](src/SkinnedModel.h) | `kMaxBones` | shader 骨骼上限，默认 64 |
 | [skinned.vert](assets/shaders/skinned.vert) | `uJoints[64]` | 骨骼矩阵数组 |
-| [make_monster.py](tools/blender/make_monster.py) | 各部件尺寸、骨骼位置、关键帧 | 重新生成模型 |
-| [SceneRenderer.cpp](src/SceneRenderer.cpp) | `DrawEnemyModel` 的 clip 选择 | 改动画状态逻辑 |
+| [make_monster.py](tools/blender/make_monster.py) | 各部件尺寸、骨骼位置、关键帧 | 重新生成红色角怪 |
+| [make_furmonster.py](tools/blender/make_furmonster.py) | 毛发、骨骼、动作 | 重新生成黄色长毛怪 |
+| [SceneRenderer.cpp](src/SceneRenderer.cpp) | `UsesFurModel` / `DrawEnemyModel` | 改第二模型的分配和动画状态 |
 
 ## 测试与验收
 
@@ -191,8 +209,8 @@ ctest --test-dir build/windows-ninja-debug --output-on-failure
 - 目前只有走路/攻击/受击的硬切换，没有动画混合；
 - 落坑仍使用原来的方块下坠表现；
 - 还没有死亡动作和尸体消失动画；
-- 三种重量共用同一模型，只靠血条上的重量点区分；
-- 如果要做 Fast/Armored 变体，建议复用同一骨架，做颜色/尺寸/附件差异，而不是三套独立动画；
+- 三种重量目前共用两套视觉模型（红怪/长毛怪），属性仍沿用重量系统；
+- 如果要做 Fast/Armored 的独立属性，建议复用已有骨架，做颜色/尺寸/附件差异，并在 `Game::Enemy` 增加类型字段，而不是只改渲染层；
 - 以后可以加 0.15 秒的 clip 交叉淡入淡出，避免状态切换时动作瞬变。
 
 ## 自检问题
@@ -204,3 +222,4 @@ ctest --test-dir build/windows-ninja-debug --output-on-failure
 5. 为什么 `Game` 不应该知道模型或 OpenGL？
 6. 如果新增一种怪物，应该复用哪些数据，改哪些状态？
 7. 如果模型加载失败，程序如何回退？这层 fallback 应该放在渲染层还是模拟层？
+8. 第二模型为什么要缩放到 0.50？如果直接使用原始大小，拾取、血条和相邻格子会出现什么问题？

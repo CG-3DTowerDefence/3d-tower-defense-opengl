@@ -29,15 +29,16 @@ inline glm::mat4 BeatDeformation(const BeatFrame& frame, float phaseOffset) {
     const double beats = (frame.songSeconds - frame.offsetSeconds) * frame.bpm / 60.0 + phaseOffset;
     const double angle = turn * std::fmod(beats, 1.0);
     const float pulse = static_cast<float>(std::cos(angle));
-    const float amplitude = pulse >= 0.0F ? 0.22F : 0.14F;
+
+    // Squash and stretch in place: the body gets shorter/wider on the beat and
+    // taller/narrower between beats. The base stays on the ground and there is
+    // no sideways lean or horizontal translation.
+    const float amplitude = pulse >= 0.0F ? 0.45F : 0.30F;
     const float height = 1.0F - frame.strength * amplitude * pulse;
     const float width = 1.0F / std::sqrt(height);
-    const float lean = frame.strength * 0.085F * static_cast<float>(std::sin(angle));
 
-    // Only positive local height contributes to the lean. Every bottom vertex stays at y = 0.
     glm::mat4 pose{1.0F};
     pose[0][0] = width;
-    pose[1][0] = lean;
     pose[1][1] = height;
     pose[2][2] = width;
     return pose;

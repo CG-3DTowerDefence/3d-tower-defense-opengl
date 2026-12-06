@@ -87,10 +87,41 @@ int main() {
         Expect(changed, "walk animation changes joint matrices over time");
     }
 
+    SkinnedModel fur;
+    std::string furError;
+    const std::string furPath = std::string(TD_ASSET_DIR) + "/models/furmonster.glb";
+    if (!fur.Load(furPath, furError)) {
+        std::cerr << furError << '\n';
+        ++g_failures;
+    } else {
+        Expect(!fur.Vertices().empty(), "fur model has vertices");
+        Expect(!fur.Indices().empty(), "fur model has indices");
+        Expect(!fur.Bones().empty(), "fur model has bones");
+        Expect(fur.FindClip("Idle") >= 0, "fur Idle clip exists");
+        Expect(fur.FindClip("Walk") >= 0, "fur Walk clip exists");
+        Expect(fur.FindClip("Attack") >= 0, "fur Attack clip exists");
+        std::vector<glm::mat4> furJoints;
+        for (const char* name : {"Idle", "Walk", "Attack"}) {
+            const int clip = fur.FindClip(name);
+            if (clip < 0) {
+                continue;
+            }
+            fur.ComputeJointMatrices(clip, 0.37F, furJoints);
+            Expect(furJoints.size() == fur.Bones().size(),
+                   "fur joint matrix count matches bones");
+            for (const glm::mat4& matrix : furJoints) {
+                Expect(MatrixFinite(matrix), "fur joint matrix is finite");
+            }
+        }
+    }
+
     if (g_failures == 0) {
-        std::cout << "model_test: OK (" << model.Vertices().size()
-                  << " vertices, " << model.Bones().size() << " bones, "
-                  << model.Clips().size() << " clips)\n";
+        std::cout << "model_test: OK (red " << model.Vertices().size()
+                  << " vertices, fur " << fur.Vertices().size()
+                  << " vertices, " << model.Bones().size() << " + "
+                  << fur.Bones().size() << " bones, "
+                  << model.Clips().size() << " + " << fur.Clips().size()
+                  << " clips)\n";
         return 0;
     }
 

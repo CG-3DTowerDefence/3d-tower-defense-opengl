@@ -167,15 +167,22 @@ int main() {
     beat.songSeconds = beat.offsetSeconds;
     const auto compressed = BeatDeformation(beat, 0.0F);
     const auto stretched = BeatDeformation(beat, 0.5F);
-    const auto swaying = BeatDeformation(beat, 0.25F);
-    Expect(compressed[1][1] < 0.85F && stretched[1][1] > 1.1F && swaying[1][0] > 0.05F,
-           "beat timing, phase offset and lean apply to the local pose");
-    for (const auto& pose : {compressed, stretched, swaying}) {
+    const auto middle = BeatDeformation(beat, 0.25F);
+    Expect(compressed[1][1] < 0.60F && stretched[1][1] > 1.26F &&
+           middle[1][1] > 0.99F && middle[1][1] < 1.01F,
+           "beat timing and phase offset very strongly squash and stretch the body");
+    for (const auto& pose : {compressed, stretched, middle}) {
+        Expect(pose[1][0] == 0.0F && pose[0][1] == 0.0F &&
+               pose[0][2] == 0.0F && pose[1][2] == 0.0F &&
+               pose[2][0] == 0.0F && pose[2][1] == 0.0F,
+               "beat pose does not lean or shear sideways");
+        Expect(pose[3][0] == 0.0F && pose[3][1] == 0.0F && pose[3][2] == 0.0F,
+               "beat pose stays in place instead of translating");
         Expect(std::abs(glm::determinant(pose) - 1.0F) < 0.0001F,
                "each beat pose preserves volume");
         Expect((pose * glm::vec4{0.35F, 0.0F, -0.35F, 1.0F}).y == 0.0F &&
                pose * glm::vec4{0.0F, 0.0F, 0.0F, 1.0F} == glm::vec4{0.0F, 0.0F, 0.0F, 1.0F},
-               "the base center and edge stay at the surface");
+               "the base center and edge stay on the ground");
     }
     beat.strength = 0.0F;
     Expect(BeatDeformation(beat, 0.37F) == glm::mat4{1.0F}, "zero blend restores the exact original model");

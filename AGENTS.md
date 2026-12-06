@@ -1,6 +1,6 @@
 # 项目背景
 
-我们是四人小组，正在做计算机图形学期末项目：基于 C++17 和 OpenGL 4.5 的 3D 塔防游戏。玩法受《明日方舟》启发，但使用原创名称、角色和素材。
+我们是四人小组，正在做计算机图形学期末项目：基于 C++17 和 OpenGL 4.5 的 3D 塔防游戏。玩法受《明日方舟》启发。
 
 ## 已确定的玩法方向
 
@@ -19,7 +19,7 @@
 - GLFW、GLAD、GLM、Assimp、stb_image、Dear ImGui。
 - 计划实现高度图地形、splat 多纹理混合、法线贴图、方向光阴影与 PCF、PBR、实例化渲染、GPU 粒子和 HDR 后处理。
 - 图形效果要分阶段实现，先保证玩法闭环和稳定运行，再做高级渲染。
-- 敌人模型使用 glTF 2.0 骨骼蒙皮动画：运行时用 cgltf 加载，Blender 4.5 LTS 生成 `assets/models/monster.glb`；生成脚本在 `tools/blender/`。
+- 敌人模型使用 glTF 2.0 骨骼蒙皮动画：运行时用 cgltf 加载，Blender 4.5 LTS 生成 `assets/models/monster.glb`；第二种中重量敌人使用 `assets/models/furmonster.glb`，生成脚本在 `tools/blender/`。
 
 ## 四人分工草案
 
