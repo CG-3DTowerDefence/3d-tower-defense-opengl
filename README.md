@@ -109,7 +109,7 @@ git merge origin/main
 
 ## Phase 10 节拍动作彩蛋
 
-- 按 **F8** 开关。开启时，已部署的塔和存活敌人随节拍压低、拉长并轻微摇摆。选中角标和血条跟随模型，鼠标命中继续按原来的包围盒判定。关闭时音乐立即停止，模型在约 0.15 秒内恢复。
+- 按 **F8** 开关。开启时，已部署的塔和存活敌人的**身体随节拍垂直压扁/回弹**：重拍压扁约 45%、反拍拉高约 30%，脚底保持贴地，身体变矮变宽，再拉高变窄；不再横向摇摆或倾斜。选中角标和血条跟随模型，鼠标命中继续按原来的包围盒判定。关闭时音乐立即停止，模型在约 0.15 秒内恢复。
 - 游戏自带获授权的《朋友的酒》DJ 版。构建会把音乐、节拍配置和其他运行资源复制到可执行文件旁的 `assets/`，下载后即可按 F8 播放。将可执行文件与旁边的 `assets/` 一起移动即可保留这些资源。
 - 本机如需换曲，可在运行目录的 `assets/audio/` 放入 `pengyoudejiu.mp3` 或 `pengyoudejiu.wav` 及对应节拍配置。程序优先读取这些本机文件。所有音频都无法播放时，右上角显示静音预览。
 - `assets/audio/party-beat.txt` 首行依次为 BPM 和重拍偏移秒数。后续可选行依次为曲内时间（秒）和该段的新偏移（秒）。当前配置为本地 DJ 版校准，换曲时可改首行并移除原曲的分段偏移。播放器每次循环都从头对拍。
@@ -117,22 +117,30 @@ git merge origin/main
 
 ## 怪物模型与蒙皮动画
 
-敌人使用带骨骼动画的低模怪物，不再是一个方块：
+敌人使用带骨骼动画的低模怪物，不再是一个方块。目前有两种视觉变体：
 
-- 资源：[`assets/models/monster.glb`](assets/models/monster.glb)，1 个蒙皮网格、4 个材质、8 根骨骼，包含 `Idle` / `Walk` / `Attack` 三个动作；
-- Blender 源文件：[`assets/models/monster.blend`](assets/models/monster.blend)；
-- 生成脚本：[`tools/blender/make_monster.py`](tools/blender/make_monster.py)，用 Blender 4.5 LTS 无界面重建模型；
+| 模型 | 用于 | 资源 |
+|---|---|---|
+| 红色角怪 | 大部分敌人 | [`assets/models/monster.glb`](assets/models/monster.glb)，312 顶点、8 根骨骼 |
+| 黄色长毛怪 | `baseWeight == 2` 的中重量敌人 | [`assets/models/furmonster.glb`](assets/models/furmonster.glb)，1876 顶点、9 根骨骼，预览见 [`furmonster_preview.png`](assets/models/furmonster_preview.png) |
+
+- Blender 源文件：[`monster.blend`](assets/models/monster.blend)、[`furmonster.blend`](assets/models/furmonster.blend)；
+- 生成脚本：[`make_monster.py`](tools/blender/make_monster.py)、[`make_furmonster.py`](tools/blender/make_furmonster.py)，用 Blender 4.5 LTS 无界面重建；
 - 运行时：cgltf 加载 glTF → `SkinnedModel` 采样骨骼动画 → `SkinnedMesh` + [`skinned.vert`](assets/shaders/skinned.vert) 蒙皮绘制；
-- 动画状态：移动时 `Walk`，被阻挡/近战时 `Attack`，其他情况 `Idle`；受击闪白、减重浮动、强化/源石染色继续复用现有 shader；
-- 模型加载失败时自动回退到原来的方块敌人，不影响游戏启动。
+- 动画状态：移动时 `Walk`，被阻挡/近战时 `Attack`，其他情况 `Idle`；受击闪白、减重浮动、强化/源石染色和节拍形变继续复用现有 shader；
+- 黄色长毛怪按 `kFurMonsterScale = 0.80` 渲染，体型比红色角怪更壮，视觉包围盒约 0.72 宽、0.72 高，仍在一格范围内；
+- 模型加载失败时自动回退到红色角怪，再失败则回退方块敌人，不影响游戏启动。
+
+目前“第二种敌人”只是**视觉变体**，生命、重量、速度和技能规则仍沿用原来的重量系统；如果要让它有独立属性，需要后续给 `Game::Enemy` 增加类型字段。
 
 重新生成模型：
 
 ```powershell
 blender --background --factory-startup --python tools/blender/make_monster.py -- assets/models/monster.glb
+blender --background --factory-startup --python tools/blender/make_furmonster.py -- assets/models/furmonster.glb
 ```
 
-模型约定：1 格 = 1 世界单位，原点在脚底中心，+Y 向上，+Z 朝前，动画全部原地播放。渲染缩放由 `SceneRenderer.cpp` 的 `kMonsterScale` 控制。
+模型约定：1 格 = 1 世界单位，原点在脚底中心，+Y 向上，+Z 朝前，动画全部原地播放。渲染缩放由 `SceneRenderer.cpp` 的 `kMonsterScale` 和 `kFurMonsterScale` 控制。
 
 ## Phase 9 共鸣地板
 
@@ -303,7 +311,7 @@ Enter 开波后，自动时间轴在第 5 秒涨潮、第 11 秒落潮、第 16 
 .\build\windows-ninja-debug\model_test.exe
 ```
 
-`model_test` 会加载 `assets/models/monster.glb`，检查网格、8 根骨骼、三个动画 clip 和关节矩阵是否有效。
+`model_test` 会加载 `monster.glb` 和 `furmonster.glb`，检查两个模型的网格、骨骼、三个动画 clip 和关节矩阵是否有效。
 
 或者用 CTest：
 
@@ -376,8 +384,11 @@ cmake --build --preset windows-ninja-debug
 ├── run.bat              # 双击构建并启动（自动准备环境）
 ├── assets/
 │   ├── models/
-│   │   ├── monster.glb  # 蒙皮怪物资源
-│   │   └── monster.blend
+│   │   ├── monster.glb  # 红色角怪
+│   │   ├── monster.blend
+│   │   ├── furmonster.glb  # 黄色长毛怪
+│   │   ├── furmonster.blend
+│   │   └── furmonster_preview.png
 │   └── shaders/
 │       ├── mesh.vert    # 3D 网格顶点着色器（MVP 变换）
 │       ├── mesh.frag
@@ -416,7 +427,8 @@ cmake --build --preset windows-ninja-debug
 │   ├── deployment_test.cpp       # 卡面、部署状态和屏幕朝向
 │   └── model_test.cpp            # 蒙皮模型与动画采样
 ├── tools/
-│   ├── blender/make_monster.py   # Blender 无界面生成脚本
+│   ├── blender/make_monster.py   # 红色角怪生成脚本
+│   ├── blender/make_furmonster.py # 黄色长毛怪生成脚本
 │   └── inspect_glb.py            # GLB 内容检查
 └── AGENTS.md            # 项目协作约定与待决定事项
 ```

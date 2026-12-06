@@ -80,6 +80,8 @@ add_custom_target(tower_defense_assets
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${TD_ASSETS}/models/monster.glb" "${TD_RUNTIME_ASSETS}/models/monster.glb"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${TD_ASSETS}/models/furmonster.glb" "${TD_RUNTIME_ASSETS}/models/furmonster.glb"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${TD_ASSETS}/audio/party-dj.mp3" "${TD_ASSETS}/audio/party-beat.txt" "${TD_ASSETS}/audio/README.md"
         "${TD_RUNTIME_ASSETS}/audio"
     VERBATIM

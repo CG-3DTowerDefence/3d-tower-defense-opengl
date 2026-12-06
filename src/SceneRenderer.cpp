@@ -12,6 +12,7 @@ namespace {
 
 constexpr glm::vec3 kEnemySize{Game::kEnemyHalfWidth * 2.0F, 0.60F, Game::kEnemyHalfWidth * 2.0F};
 constexpr float kMonsterScale = 0.90F;
+constexpr float kFurMonsterScale = 0.80F;
 constexpr glm::vec3 kRockSize{0.62F, 0.44F, 0.54F};
 constexpr float kPadThickness = 0.13F;
 constexpr float kPillarWidth = Game::kPillarRadius * 2.0F;
@@ -129,6 +130,28 @@ SceneRenderer::SceneRenderer(const std::filesystem::path& shaderDir, const MapGr
     } else {
         std::cerr << "Monster model disabled: " << error << '\n';
     }
+
+    auto fur = std::make_unique<SkinnedModel>();
+    error.clear();
+    const auto furPath = shaderDir.parent_path() / "models" / "furmonster.glb";
+    if (fur->Load(furPath, error)) {
+        m_furIdleClip = fur->FindClip("Idle");
+        m_furWalkClip = fur->FindClip("Walk");
+        m_furAttackClip = fur->FindClip("Attack");
+        m_furModel = std::move(fur);
+        m_furMesh = std::make_unique<SkinnedMesh>(*m_furModel);
+    } else {
+        std::cerr << "Fur monster model disabled: " << error << '\n';
+    }
+}
+
+bool SceneRenderer::UsesFurModel(const Game::Enemy& enemy) const {
+    if (m_furModel == nullptr || m_furMesh == nullptr) {
+        return false;
+    }
+    // The second visual type is the medium-weight enemy; if the red model is
+    // missing, the fur model stands in for everyone.
+    return enemy.baseWeight == 2 || m_monsterMesh == nullptr;
 }
 
 SceneRenderer::~SceneRenderer() {
@@ -172,14 +195,26 @@ void SceneRenderer::DrawTower(const glm::mat4& model, TowerPreset preset, float 
 
 void SceneRenderer::DrawEnemyModel(const Game& game, const Game::Enemy& enemy, const BeatFrame& beat) {
     const Environment& environment = game.GetEnvironment();
+    const bool fur = UsesFurModel(enemy);
+    SkinnedModel* skinnedModel = fur ? m_furModel.get() : m_monsterModel.get();
+    SkinnedMesh* skinnedMesh = fur ? m_furMesh.get() : m_monsterMesh.get();
+    std::vector<glm::mat4>* joints = fur ? &m_furJoints : &m_monsterJoints;
+    const int idleClip = fur ? m_furIdleClip : m_idleClip;
+    const int walkClip = fur ? m_furWalkClip : m_walkClip;
+    const int attackClip = fur ? m_furAttackClip : m_attackClip;
+    const float scale = fur ? kFurMonsterScale : kMonsterScale;
+    if (skinnedModel == nullptr || skinnedMesh == nullptr || joints == nullptr) {
+        return;
+    }
+
     const bool blocked = enemy.blockedBy.has_value();
     const bool moving = enemy.forced.has_value() || enemy.movementTarget.has_value();
 
-    int clip = m_idleClip;
-    if (blocked && m_attackClip >= 0) {
-        clip = m_attackClip;
-    } else if (moving && m_walkClip >= 0) {
-        clip = m_walkClip;
+    int clip = idleClip;
+    if (blocked && attackClip >= 0) {
+        clip = attackClip;
+    } else if (moving && walkClip >= 0) {
+        clip = walkClip;
     }
     if (clip < 0) {
         clip = 0;
@@ -190,16 +225,16 @@ void SceneRenderer::DrawEnemyModel(const Game& game, const Game::Enemy& enemy, c
     if (blocked) {
         time = static_cast<float>(enemy.meleeProgress);
     }
-    if (static_cast<std::size_t>(clip) < m_monsterModel->Clips().size()) {
+    if (static_cast<std::size_t>(clip) < skinnedModel->Clips().size()) {
         const float duration =
-            m_monsterModel->Clips()[static_cast<std::size_t>(clip)].duration;
+            skinnedModel->Clips()[static_cast<std::size_t>(clip)].duration;
         if (duration > 0.0F) {
             time = blocked ? std::min(time, duration) : std::fmod(time, duration);
         }
     }
-    m_monsterModel->ComputeJointMatrices(clip, time, m_monsterJoints);
+    skinnedModel->ComputeJointMatrices(clip, time, *joints);
 
-    const auto model = glm::scale(EnemyFrame(game, enemy, beat, true), glm::vec3{kMonsterScale});
+    const auto model = glm::scale(EnemyFrame(game, enemy, beat, true), glm::vec3{scale});
 
     const bool empowered = game.IsEmpowered(enemy);
     const bool originium = game.EnemyAttack(enemy) > 1;
@@ -213,15 +248,15 @@ void SceneRenderer::DrawEnemyModel(const Game& game, const Game::Enemy& enemy, c
 
     m_skinnedShader.SetMat4("uModel", model);
     m_skinnedShader.SetMat4Array(
-        "uJoints", m_monsterJoints.data(),
-        static_cast<int>(std::min<std::size_t>(m_monsterJoints.size(),
+        "uJoints", joints->data(),
+        static_cast<int>(std::min<std::size_t>(joints->size(),
                                                SkinnedModel::kMaxBones)));
     m_skinnedShader.SetVec4("uTint", tint);
     m_skinnedShader.SetFloat("uEmission", empowered ? 0.32F : 0.0F);
     m_skinnedShader.SetFloat("uHitFlash", HitFlash(enemy.hitFlashRemaining));
     m_skinnedShader.SetFloat("uLighten", lift > 0.0F ? 1.0F : 0.0F);
     m_skinnedShader.SetFloat("uLightenLift", lift);
-    m_monsterMesh->Draw();
+    skinnedMesh->Draw();
 }
 
 void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deployment& deployment,
@@ -278,7 +313,7 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
         DrawCrate(game.Grid().CellCenter(cell), 1.0F);
     }
     DrawTerrain(game);
-    const bool useMonster = m_monsterMesh != nullptr && m_monsterModel != nullptr;
+    const bool useMonster = HasSkinnedEnemy();
     if (useMonster) {
         m_skinnedShader.Use();
         m_skinnedShader.SetMat4("uViewProjection", viewProjection);
@@ -662,9 +697,11 @@ void SceneRenderer::DrawSelection(const Game& game, const Deployment& deployment
     constexpr glm::mat4 identity{1.0F};
     if (const auto id = deployment.InspectedEnemy()) {
         if (const auto* enemy = game.FindEnemy(*id)) {
-            auto frame = EnemyFrame(game, *enemy, beat, m_monsterMesh != nullptr);
+            const bool fur = UsesFurModel(*enemy);
+            auto frame = EnemyFrame(game, *enemy, beat, HasSkinnedEnemy());
             frame[3].y += LightenLift(game, *enemy);
-            draw(frame, {0.0F, Game::kEnemyCenterHeight, 0.0F}, kEnemySize);
+            draw(frame, {0.0F, fur ? 0.36F : Game::kEnemyCenterHeight, 0.0F},
+                 fur ? glm::vec3{0.76F} : kEnemySize);
         }
         return;
     }
@@ -731,8 +768,9 @@ void SceneRenderer::DrawHealthBars(const Game& game, const glm::mat4& view, cons
         }
     }
     for (const Game::Enemy& enemy : game.Enemies()) {
-        const auto model = EnemyFrame(game, enemy, beat, m_monsterMesh != nullptr);
-        auto anchor = glm::vec3(model * glm::vec4{0.0F, 0.83F, 0.0F, 1.0F});
+        const bool fur = UsesFurModel(enemy);
+        const auto model = EnemyFrame(game, enemy, beat, HasSkinnedEnemy());
+        auto anchor = glm::vec3(model * glm::vec4{0.0F, fur ? 0.84F : 0.83F, 0.0F, 1.0F});
         anchor.y += LightenLift(game, enemy);
         DrawStatusBar(cameraAxes, anchor, static_cast<float>(enemy.health) / Game::kEnemyHealth,
                       game.IsEmpowered(enemy) ? glm::vec4{0.89F, 0.53F, 1.0F, 1.0F}
