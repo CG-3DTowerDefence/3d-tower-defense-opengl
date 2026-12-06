@@ -23,6 +23,7 @@ public:
 
     void Force(EnvironmentState state, TideDirection tide = TideDirection::Rising);
     void ResumeAutomatic();
+    void BeginWave();
     void Update(float deltaSeconds, bool waveRunning);
     void AddTowerLight(const TowerPlacement& tower);
     void ResetLights();

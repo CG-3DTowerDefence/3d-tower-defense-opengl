@@ -4,6 +4,8 @@
 #include <glm/glm.hpp>
 
 #include <filesystem>
+#include <map>
+#include <string>
 
 // 管理一对顶点/片元着色器的编译、链接和 uniform 设置。
 // 构造失败会抛出 std::runtime_error，并把驱动的编译日志带在异常信息里。
@@ -26,10 +28,13 @@ public:
     void SetVec3(const char* name, const glm::vec3& value) const;
     void SetVec4(const char* name, const glm::vec4& value) const;
     void SetMat4(const char* name, const glm::mat4& value) const;
+    void SetMat3(const char* name, const glm::mat3& value) const;
     void SetMat4Array(const char* name, const glm::mat4* values, int count) const;
 
     GLuint Id() const { return m_program; }
 
 private:
+    GLint Location(const char* name) const;
     GLuint m_program = 0;
+    mutable std::map<std::string, GLint, std::less<>> m_uniformLocations;
 };

@@ -56,8 +56,8 @@ gl_Position = vec4(aPosition.x / uAspect, aPosition.y, aPosition.z, 1.0);
 |---|---|
 | [`src/main.cpp`](../src/main.cpp) | 窗口、OpenGL context、顶点上传、每帧绘制与清理 |
 | [`src/Shader.h`](../src/Shader.h) / [`src/Shader.cpp`](../src/Shader.cpp) | 着色器文件的读取、编译、链接、uniform 设置，RAII 释放 |
-| [`assets/shaders/triangle.vert`](../assets/shaders/triangle.vert) | 顶点着色器：NDC 变换与颜色传递 |
-| [`assets/shaders/triangle.frag`](../assets/shaders/triangle.frag) | 片元着色器：输出插值后的颜色 |
+| [`docs/examples/triangle/triangle.vert`](examples/triangle/triangle.vert) | 顶点着色器：NDC 变换与颜色传递 |
+| [`docs/examples/triangle/triangle.frag`](examples/triangle/triangle.frag) | 片元着色器：输出插值后的颜色 |
 | [`CMakeLists.txt`](../CMakeLists.txt) | 增加 GLM 依赖、`TD_SHADER_DIR` 编译宏、`/utf-8` |
 
 ## main.cpp 分块讲解
@@ -192,7 +192,7 @@ cmake --build --preset windows-ninja-debug
 ## 可调整的旋钮
 
 - [`src/main.cpp`](../src/main.cpp) 第 27–31 行：改顶点位置，观察三角形形状；改颜色，观察渐变。
-- [`assets/shaders/triangle.vert`](../assets/shaders/triangle.vert) 第 14 行：把 `/ uAspect` 去掉，重新构建，把窗口拉宽，观察三角形被拉宽——这能直观说明投影矩阵为什么必要。
+- [`docs/examples/triangle/triangle.vert`](examples/triangle/triangle.vert) 第 14 行：把 `/ uAspect` 去掉，重新构建，把窗口拉宽，观察三角形被拉宽——这能直观说明投影矩阵为什么必要。
 - [`src/main.cpp`](../src/main.cpp) 第 108 行：改背景色。
 - 第 107 行：注释掉 `glEnable(GL_DEPTH_TEST)`，当前画面不变；等画多个重叠物体时才会出现前后穿插。
 - [`src/main.cpp`](../src/main.cpp) 第 17–18 行：改窗口初始尺寸。

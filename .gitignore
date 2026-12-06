@@ -12,3 +12,4 @@ CMakeUserPresets.json
 *.blend2
 /assets/audio/pengyoudejiu.mp3
 /assets/audio/pengyoudejiu.wav
+/debug.log

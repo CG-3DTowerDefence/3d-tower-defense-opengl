@@ -1,4 +1,5 @@
 #include "Deployment.h"
+#include "LevelMap.h"
 
 #include <cmath>
 #include <iostream>
@@ -60,8 +61,8 @@ void TestTide() {
     for (int i = 0; i < 80; ++i) {
         game.Update(kStep);
     }
-    Expect(game.Projectiles().empty() && game.Towers().front().cooldown == 0.0F,
-           "a flooded tower cannot shoot while an enemy passes directly in front");
+    Expect(game.FindEnemy(1) && game.FindEnemy(1)->health < Game::kEnemyHealth,
+           "a flooded tower can shoot and damage a passing enemy");
     if (!game.Enemies().empty()) {
         const float travelled = game.Enemies().front().position.x - game.Grid().CellCenter({0, 5}).x;
         Expect(std::abs(travelled - 0.80F) < 0.001F, "low ground halves enemy speed");
@@ -80,7 +81,7 @@ void TestTide() {
     for (int i = 0; i < 400 && game.Projectiles().empty(); ++i) {
         game.Update(kStep);
     }
-    Expect(!game.Projectiles().empty(), "the ground tower resumes firing after ebb");
+    Expect(!game.Projectiles().empty(), "the ground tower keeps firing after ebb");
 
     game.Reset();
     game.ForceEnvironment(State::Tide);
@@ -89,6 +90,42 @@ void TestTide() {
     game.StartWave();
     game.Update(kStep);
     Expect(!game.Projectiles().empty(), "high-platform towers still fire during high tide");
+}
+
+void TestTideFireRate() {
+    const auto measureShotInterval = [](State state, bool onPad) {
+        Game game(Game::kMaxCost);
+        game.ForceEnvironment(state);
+        game.Update(2.5F);
+        if (onPad) {
+            Expect(game.PlacePad(kPillarAttackCell) == Placement::Allowed, "the firing tile accepts a pad");
+        }
+        Expect(game.PlaceTower({kPillarAttackCell, kLine, Facing::North}) == Placement::Allowed,
+               "a tower can aim at the same stationary pillar in all conditions");
+        game.StartWave();
+        game.Update(kStep);
+        Expect(!game.Projectiles().empty(), "a ready tower fires its first shot immediately");
+        for (int frame = 1; frame <= 160; ++frame) {
+            const auto* tower = game.FindTower(kPillarAttackCell);
+            if (!tower) {
+                break;
+            }
+            const float previousCooldown = tower->cooldown;
+            game.Update(kStep);
+            tower = game.FindTower(kPillarAttackCell);
+            if (tower && tower->cooldown > previousCooldown) {
+                return frame * kStep;
+            }
+        }
+        return 0.0F;
+    };
+
+    const float dry = measureShotInterval(State::Normal, false);
+    const float submerged = measureShotInterval(State::Tide, false);
+    const float afloat = measureShotInterval(State::Tide, true);
+    Expect(dry > 0.0F && submerged > 0.0F && std::abs(submerged - 2.0F * dry) <= 2.0F * kStep,
+           "submerged shots take twice as long to recharge");
+    Expect(dry > 0.0F && std::abs(afloat - dry) < kStep, "pads preserve the dry firing rate");
 }
 
 void TestDarkness() {
@@ -214,6 +251,7 @@ void TestStorm() {
 int main() {
     TestSchedule();
     TestTide();
+    TestTideFireRate();
     TestDarkness();
     TestFreeze();
     TestStorm();

@@ -1,0 +1,36 @@
+name: Windows PR
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Configure, build and test
+        shell: cmd
+        run: |
+          @echo off
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "TD_VS=%%i"
+          if not defined TD_VS exit /b 1
+          call "%TD_VS%\VC\Auxiliary\Build\vcvars64.bat" >nul
+          if errorlevel 1 exit /b 1
+          chcp 65001 >nul
+          set "VCPKG_ROOT=%VCPKG_INSTALLATION_ROOT%"
+          cmake --preset windows-ninja-debug
+          if errorlevel 1 exit /b 1
+          cmake --build --preset windows-ninja-debug
+          if errorlevel 1 exit /b 1
+          ctest --test-dir build/windows-ninja-debug --output-on-failure
+          if errorlevel 1 exit /b 1
+          for %%f in (models\monster.glb models\furmonster.glb audio\party-dj.mp3 audio\party-beat.txt) do (
+            if not exist "build\windows-ninja-debug\assets\%%f" exit /b 1
+          )

@@ -8,9 +8,8 @@
 
 namespace {
 
-constexpr float kSpawnInterval = 1.35F;
-constexpr float kEnemySpeed = 2.0F;
 constexpr float kFloodedSpeed = 0.50F;
+constexpr float kSubmergedFireRate = 0.50F;
 constexpr float kFrozenEnemySpeed = 0.60F;
 constexpr float kDarkSpeed = 1.45F;
 constexpr float kHasteEnemySpeed = 1.40F;
@@ -19,6 +18,9 @@ constexpr double kStormTickSeconds = 1.0;
 constexpr int kStormMinHealth = 1;
 constexpr float kShotInterval = 0.72F;
 constexpr float kProjectileSpeed = 10.0F;
+constexpr float kSlowSeconds = 1.5F;
+constexpr float kSlowSpeed = 0.62F;
+constexpr float kSplashRadius = 0.90F;
 
 } // namespace
 
@@ -54,13 +56,11 @@ Game::Placement Game::CheckPlacement(TileCoord cell, TowerPreset preset) const {
         return Placement::OutsideMap;
     }
     const Tile& tile = m_grid.At(cell);
-    if (HasBox(cell) || HasRock(cell) || FindPillar(cell)) {
+    const auto structures = StructuresAt(cell);
+    if (structures.blocksTower) {
         return Placement::Occupied;
     }
-    if (FindTower(cell)) {
-        return Placement::Occupied;
-    }
-    if (HasPad(cell)) {
+    if (structures.pad) {
         return CardAvailability(preset);
     }
     const bool road = tile.kind == TileKind::Path;
@@ -122,7 +122,7 @@ bool Game::RemoveTowerAt(TileCoord cell) {
     }
     ReleaseBlocks(cell);
     m_towers.erase(tower);
-    RestartResonance(cell);
+    m_resonance.Restart(m_grid, cell);
     m_projectiles.erase(std::remove_if(m_projectiles.begin(), m_projectiles.end(),
         [cell](const Projectile& shot) { return shot.source.cell == cell; }), m_projectiles.end());
     m_environment.ResetLights();
@@ -151,7 +151,7 @@ Game::Placement Game::EvaluateBoxPlacement(TileCoord cell, std::optional<RouteFi
     if (!m_grid.Contains(cell)) {
         return Placement::OutsideMap;
     }
-    if (FindTower(cell) || HasBox(cell) || HasRock(cell) || HasPad(cell)) {
+    if (StructuresAt(cell).Any()) {
         return Placement::Occupied;
     }
     const auto& tile = m_grid.At(cell);
@@ -206,7 +206,9 @@ void Game::ApplyRoutes(RouteField routes) {
 }
 
 void Game::StartWave() {
-    if (m_phase == Phase::Build) {
+    if (!m_paused && (m_phase == Phase::Build || m_phase == Phase::Intermission)) {
+        m_wave.Begin();
+        m_environment.BeginWave();
         m_phase = Phase::Wave;
     }
 }
@@ -273,6 +275,9 @@ void Game::Advance(float deltaSeconds) {
         [](const FallingEnemy& falling) { return falling.elapsed >= kPitFallSeconds; }),
         m_fallingEnemies.end());
     if (m_phase != Phase::Wave) {
+        if (m_phase == Phase::Intermission && m_wave.TickBuild(deltaSeconds)) {
+            StartWave();
+        }
         return;
     }
 
@@ -283,8 +288,8 @@ void Game::Advance(float deltaSeconds) {
     if (m_baseHealth == 0) {
         m_phase = Phase::Defeat;
         m_projectiles.clear();
-    } else if (m_spawned == kWaveSize && m_enemies.empty()) {
-        m_phase = Phase::Victory;
+    } else if (m_wave.Pending() == 0 && m_enemies.empty()) {
+        m_phase = m_wave.PrepareNext() ? Phase::Intermission : Phase::Victory;
         m_projectiles.clear();
     } else {
         FireTowers(deltaSeconds);
@@ -298,7 +303,7 @@ void Game::UpdateEconomy(float deltaSeconds) {
     for (float& cooldown : m_redeploy) {
         cooldown = std::max(0.0F, cooldown - deltaSeconds);
     }
-    if (m_phase == Phase::Wave && m_cost < kMaxCost) {
+    if ((m_phase == Phase::Wave || m_phase == Phase::Intermission) && m_cost < kMaxCost) {
         m_costProgress += deltaSeconds;
         const int earned = static_cast<int>(std::min(std::floor(m_costProgress),
                                                      static_cast<double>(kMaxCost - m_cost)));
@@ -308,8 +313,7 @@ void Game::UpdateEconomy(float deltaSeconds) {
 }
 
 void Game::UpdateTowerEffects(float deltaSeconds) {
-    const bool storm = m_environment.State() == EnvironmentState::OriginiumStorm &&
-                       (m_phase == Phase::Build || m_phase == Phase::Wave);
+    const bool storm = m_environment.State() == EnvironmentState::OriginiumStorm && IsPlaying();
     for (Tower& tower : m_towers) {
         auto& effects = tower.effects;
         effects.frozenRemaining = std::max(0.0F, effects.frozenRemaining - deltaSeconds);
@@ -317,7 +321,7 @@ void Game::UpdateTowerEffects(float deltaSeconds) {
             AdvanceHealingInStorm(tower, deltaSeconds);
             continue;
         }
-        if (m_phase == Phase::Build || m_phase == Phase::Wave) {
+        if (IsPlaying()) {
             AdvanceTowerFloor(tower, deltaSeconds);
         }
         if (storm && tower.health > kStormMinHealth) {
@@ -334,15 +338,14 @@ void Game::UpdateTowerEffects(float deltaSeconds) {
 }
 
 void Game::SpawnEnemies(float deltaSeconds) {
-    m_spawnTimer -= deltaSeconds;
-    while (m_spawned < kWaveSize && m_spawnTimer <= 0.0F) {
-        ++m_spawned;
-        Enemy enemy{static_cast<std::uint32_t>(m_spawned), m_grid.CellCenter(kEntryCell),
-                    m_routes.Next(kEntryCell)};
-        enemy.baseWeight = 1 + (m_spawned - 1) % 3;
-        enemy.pitImmune = m_spawned == 4;
+    m_wave.TickSpawns(deltaSeconds);
+    while (const auto* spawn = m_wave.TakeSpawn()) {
+        Enemy enemy{m_nextEnemyId++, m_grid.CellCenter(kEntryCell), m_routes.Next(kEntryCell)};
+        enemy.archetype = spawn->archetype;
+        enemy.health = enemy.MaxHealth();
+        enemy.baseWeight = spawn->weight;
+        enemy.pitImmune = spawn->pitImmune;
         m_enemies.push_back(enemy);
-        m_spawnTimer += kSpawnInterval;
     }
 }
 
@@ -350,6 +353,8 @@ void Game::MoveEnemies(float deltaSeconds) {
     int breachDamage = 0;
     for (Enemy& enemy : m_enemies) {
         enemy.blockedFeedback = std::max(0.0F, enemy.blockedFeedback - deltaSeconds);
+        const bool slowed = enemy.slowedRemaining > 0.0F;
+        enemy.slowedRemaining = std::max(0.0F, enemy.slowedRemaining - deltaSeconds);
         float remaining = enemy.forced ? AdvanceForcedMotion(enemy, deltaSeconds) : deltaSeconds;
         while (remaining > 0.0F && enemy.movementTarget && enemy.health > 0) {
             const TileCoord target = *enemy.movementTarget;
@@ -370,7 +375,7 @@ void Game::MoveEnemies(float deltaSeconds) {
                 break;
             }
             const auto effect = m_grid.At(cell).effect;
-            float speed = kEnemySpeed;
+            float speed = EnemyStatsOf(enemy.archetype).speed * (slowed ? kSlowSpeed : 1.0F);
             if (m_environment.State() == EnvironmentState::Freeze) {
                 speed *= kFrozenEnemySpeed;
             } else if (IsFlooded(cell)) {
@@ -439,8 +444,23 @@ void Game::MoveProjectiles(float deltaSeconds) {
             if (shot->pillar) {
                 HitPillar(*shot->pillar, *shot);
             } else {
-                enemy->health = std::max(0, enemy->health - shot->damage);
-                enemy->hitFlashRemaining = kHitFlashSeconds;
+                const auto hitEnemy = [](Enemy& target, int damage) {
+                    target.health = std::max(0, target.health -
+                        std::max(1, damage - EnemyStatsOf(target.archetype).armor));
+                    target.hitFlashRemaining = kHitFlashSeconds;
+                };
+                hitEnemy(*enemy, shot->damage);
+                if (shot->source.preset == TowerPreset::Fan) {
+                    for (auto& target : m_enemies) {
+                        const glm::vec3 delta = target.position - enemy->position;
+                        if (&target != &*enemy && target.health > 0 &&
+                            glm::dot(delta, delta) <= kSplashRadius * kSplashRadius) {
+                            hitEnemy(target, std::max(1, shot->damage / 2));
+                        }
+                    }
+                } else if (shot->source.preset == TowerPreset::Slow) {
+                    enemy->slowedRemaining = kSlowSeconds;
+                }
             }
             shot = m_projectiles.erase(shot);
         } else {
@@ -460,8 +480,12 @@ void Game::FireTowers(float deltaSeconds) {
         if (!CanTowerAct(tower)) {
             continue;
         }
-        TryTowerDisplacement(tower, deltaSeconds);
-        tower.cooldown = std::max(0.0F, tower.cooldown - deltaSeconds);
+        const bool submerged = IsTowerSubmerged(tower);
+        if (!submerged) {
+            TryTowerDisplacement(tower, deltaSeconds);
+        }
+        const float shotTime = deltaSeconds * (submerged ? kSubmergedFireRate : 1.0F);
+        tower.cooldown = std::max(0.0F, tower.cooldown - shotTime);
         if (tower.cooldown > 0.0F) {
             continue;
         }
@@ -518,8 +542,8 @@ void Game::Reset() {
     m_fallingEnemies.clear();
     m_projectiles.clear();
     m_phase = Phase::Build;
-    m_spawnTimer = 0.0F;
-    m_spawned = 0;
+    m_wave = {};
+    m_nextEnemyId = 1;
     m_baseHealth = kInitialBaseHealth;
     m_kills = 0;
     m_cost = m_initialCost;

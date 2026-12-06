@@ -39,14 +39,14 @@ void Game::ReleaseBlocks(TileCoord tower) {
 
 void Game::RefreshBlocks() {
     for (const auto& tower : m_towers) {
-        if (!CanTowerAct(tower) || tower.onPad || m_phase != Phase::Wave) {
+        if (!CanTowerAct(tower) || tower.onPad || IsTowerSubmerged(tower) || m_phase != Phase::Wave) {
             ReleaseBlocks(tower.placement.cell);
         }
     }
 }
 
 bool Game::TryAssignBlock(Enemy& enemy, const Tower& tower) {
-    if (enemy.health <= 0 || enemy.forced || tower.onPad || !CanTowerAct(tower)) {
+    if (enemy.health <= 0 || enemy.forced || tower.onPad || IsTowerSubmerged(tower) || !CanTowerAct(tower)) {
         return false;
     }
     const auto cell = tower.placement.cell;

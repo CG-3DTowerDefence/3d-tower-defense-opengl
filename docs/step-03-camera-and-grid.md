@@ -79,7 +79,7 @@ offsetY  = dot(p - center, up)
 | [`assets/shaders/mesh.vert`](../assets/shaders/mesh.vert) | 顶点着色器：`uViewProjection × uModel × position` |
 | [`assets/shaders/mesh.frag`](../assets/shaders/mesh.frag) | 片元着色器：输出插值颜色 |
 
-第 2 步的 `triangle.vert` / `triangle.frag` 仍然保留，用来对照当时的讲解；主程序已经改用 `mesh.*`。
+主程序使用 `mesh.*`，第 2 步的着色器保存在 [教学示例目录](examples/triangle/)。
 
 ## main.cpp 分块讲解
 

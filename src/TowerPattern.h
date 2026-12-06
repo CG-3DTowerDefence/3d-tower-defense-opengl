@@ -5,14 +5,14 @@
 #include <array>
 #include <cstdlib>
 
-enum class TowerPreset { Line, Fan, Push, Pull };
+enum class TowerPreset { Line, Fan, Push, Pull, Slow };
 enum class Facing { North, East, South, West };
 
 inline constexpr std::array<Facing, 4> kFacings{
     Facing::North, Facing::East, Facing::South, Facing::West
 };
-inline constexpr std::array<TowerPreset, 4> kTowerPresets{
-    TowerPreset::Line, TowerPreset::Fan, TowerPreset::Push, TowerPreset::Pull
+inline constexpr std::array<TowerPreset, 5> kTowerPresets{
+    TowerPreset::Line, TowerPreset::Fan, TowerPreset::Push, TowerPreset::Pull, TowerPreset::Slow
 };
 
 struct TowerStats {
@@ -28,10 +28,11 @@ struct TowerStats {
 
 inline constexpr TowerStats StatsOf(TowerPreset preset) {
     switch (preset) {
-        case TowerPreset::Fan: return {"Fan Tower", "High ground / single target", "Fan: 1 / 3 / 3 tiles", 12, 1};
+        case TowerPreset::Fan: return {"Fan Tower", "High ground / splash", "Fan: 1 / 3 / 3 tiles", 12, 1};
         case TowerPreset::Push: return {"Pusher", "Ground / displacement", "1st tile ahead", 10, 1, 1, 1, 1};
         case TowerPreset::Pull: return {"Puller", "Ground / displacement", "2nd tile ahead", 10, 1, -1, 2, 1};
         case TowerPreset::Line: return {"Line Tower", "Ground / single target", "Straight line: 4 tiles", 8, 1, 0, 0, 2};
+        case TowerPreset::Slow: return {"Frost Tower", "Ground / slows target", "Straight line: 3 tiles", 9, 1};
     }
     return {"Line Tower", "Ground / single target", "Straight line: 4 tiles", 8, 1, 0, 0, 2};
 }
@@ -87,8 +88,8 @@ inline bool CoversCell(const TowerPlacement& tower, TileCoord cell) {
     if (skillRange > 0) {
         return forward == skillRange && across == 0;
     }
-    if (tower.preset == TowerPreset::Line) {
-        return forward >= 1 && forward <= 4 && across == 0;
+    if (tower.preset == TowerPreset::Line || tower.preset == TowerPreset::Slow) {
+        return forward >= 1 && forward <= (tower.preset == TowerPreset::Line ? 4 : 3) && across == 0;
     }
     return forward >= 1 && forward <= 3 &&
            std::abs(across) <= (forward == 1 ? 0 : 1);

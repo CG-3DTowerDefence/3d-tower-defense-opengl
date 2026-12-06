@@ -4,7 +4,6 @@
 #include "HudLayout.h"
 #include "Shader.h"
 
-#include <array>
 #include <string_view>
 #include <vector>
 
@@ -28,6 +27,8 @@ private:
 
     void Quad(HudRect rect, glm::vec4 color, glm::vec4 uv = glm::vec4{-1.0F});
     void Text(glm::vec2 position, std::string_view text, float size, glm::vec4 color);
+    void Text(glm::vec2 position, std::wstring_view text, float size, glm::vec4 color);
+    void DrawGlyph(glm::vec2& position, wchar_t ch, float ratio, const glm::vec4& color);
     float TextWidth(std::string_view text, float size) const;
     void DrawCards(const Game& game, const Deployment& deployment, const HudLayout& layout,
                    glm::vec2 cursor);
@@ -43,6 +44,6 @@ private:
     GLuint m_font = 0;
     GLuint m_vao = 0;
     GLuint m_buffer = 0;
-    std::array<float, 95> m_advances{};
+    std::vector<float> m_advances;
     std::vector<Vertex> m_vertices;
 };

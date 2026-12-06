@@ -8,6 +8,7 @@ layout (location = 4) in vec4 aWeights;
 
 uniform mat4 uViewProjection;
 uniform mat4 uModel;
+uniform mat3 uNormalMatrix;
 uniform mat4 uJoints[64];
 uniform float uLightenLift;
 
@@ -29,5 +30,5 @@ void main() {
     gl_Position = uViewProjection * world;
     vWorldPosition = world.xyz;
     vColor = aColor;
-    vNormal = transpose(inverse(mat3(uModel))) * (mat3(skin) * aNormal);
+    vNormal = uNormalMatrix * (mat3(skin) * aNormal);
 }

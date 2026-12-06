@@ -168,6 +168,7 @@ const char* PhaseMessage(Game::Phase phase) {
     switch (phase) {
         case Game::Phase::Build: return "BUILD | Space / Enter start";
         case Game::Phase::Wave: return "WAVE";
+        case Game::Phase::Intermission: return "INTERMISSION";
         case Game::Phase::Victory: return "VICTORY | R restart";
         case Game::Phase::Defeat: return "DEFEAT | R restart";
     }
@@ -246,13 +247,7 @@ void UpdateTitle(GLFWwindow* window, const Game& game, const Deployment& deploym
     if (game.DemoLightening()) {
         title += " | L: weight 2 lightened";
     }
-    title += " | Base " + std::to_string(game.BaseHealth()) +
-             " | Kills " + std::to_string(game.Kills()) + " | Cost " + std::to_string(game.Cost()) +
-             " | Boxes " + std::to_string(game.AvailableBoxes()) + "/" + std::to_string(Game::kMaxBoxes);
     title += game.IsPaused() ? " | PAUSED" : (game.Speed() == 1 ? " | 1x" : " | 2x");
-    if (game.GetPhase() == Game::Phase::Wave) {
-        title += " | Remaining " + std::to_string(game.Remaining());
-    }
     if (notice != nullptr) {
         title += " | ";
         title += notice;
@@ -380,9 +375,11 @@ void Run(GLFWwindow* window) {
         const bool enterPressed = JustPressed(KeyDown(window, GLFW_KEY_ENTER) ||
                                                KeyDown(window, GLFW_KEY_KP_ENTER), input.startDown);
         const bool spacePressed = JustPressed(KeyDown(window, GLFW_KEY_SPACE), input.pauseDown);
-        if (game.GetPhase() == Game::Phase::Build && (enterPressed || spacePressed)) {
+        if ((game.GetPhase() == Game::Phase::Build && (enterPressed || spacePressed)) ||
+            (game.GetPhase() == Game::Phase::Intermission && enterPressed)) {
             game.StartWave();
-        } else if (spacePressed && game.GetPhase() == Game::Phase::Wave) {
+        } else if (spacePressed && (game.GetPhase() == Game::Phase::Wave ||
+                                   game.GetPhase() == Game::Phase::Intermission)) {
             game.TogglePause();
         }
         if (JustPressed(KeyDown(window, GLFW_KEY_F8), input.partyDown)) {
@@ -449,7 +446,6 @@ void Run(GLFWwindow* window) {
             retreat();
             input.leftClick.reset();
         }
-
         const HudLayout hud = MakeHudLayout(windowWidth, windowHeight);
         const auto onPanel = [&](glm::vec2 point) {
             return deployment.Stage() != DeploymentStage::Idle && hud.panel.Contains(point);
