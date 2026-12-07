@@ -1,0 +1,162 @@
+#version 450 core
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+struct FluidImpulse {
+    vec4 posRadiusStrength; // xy = world XZ, z = radius, w = height/ripple strength
+    vec4 velFoam;           // xz = world velocity, y = foam boost, w = unused
+};
+
+layout(std430, binding = 3) readonly buffer FluidImpulseBuffer {
+    FluidImpulse impulses[];
+};
+
+layout(binding = 0, rgba32f) uniform readonly image2D uTerrainHeight;
+layout(binding = 1, rgba32f) uniform readonly image2D uStateIn;
+layout(binding = 2, rgba32f) uniform readonly image2D uFluxCurr;
+layout(binding = 3, rgba32f) uniform writeonly image2D uStateOut;
+
+uniform vec2 uGridMin;
+uniform vec2 uGridSize;
+uniform float uSubDt;
+uniform int uImpulseCount;
+uniform float uRippleStrength;
+uniform int uSpringEnabled;
+uniform vec2 uSpringPosA;
+uniform vec2 uSpringPosB;
+uniform int uTideActive;
+uniform int uTideEbbing;
+uniform float uTideTarget;
+uniform float uPitDrainRate;
+
+float Sanitize(float v) {
+    return (isnan(v) || isinf(v)) ? 0.0 : v;
+}
+
+void main() {
+    ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dims = imageSize(uStateIn);
+    if (coord.x >= dims.x || coord.y >= dims.y) {
+        return;
+    }
+
+    float dx = uGridSize.x / float(dims.x);
+    float dz = uGridSize.y / float(dims.y);
+    float cellArea = dx * dz;
+    vec2 uv = (vec2(coord) + 0.5) / vec2(dims);
+    vec2 worldXZ = uGridMin + uv * uGridSize;
+
+    vec4 tC = imageLoad(uTerrainHeight, coord);
+    if (tC.g > 0.5) {
+        imageStore(uStateOut, coord, vec4(0.0));
+        return;
+    }
+    float bC = tC.r;
+    bool isPit = tC.b > 0.5;
+    vec4 prev = imageLoad(uStateIn, coord);
+    float hOld = max(0.0, Sanitize(prev.r));
+    float foam = clamp(Sanitize(prev.a), 0.0, 1.0);
+
+    vec4 fC = imageLoad(uFluxCurr, coord);
+    float inL = coord.x > 0 ? imageLoad(uFluxCurr, ivec2(coord.x - 1, coord.y)).y : 0.0;
+    float inR = coord.x < dims.x - 1 ? imageLoad(uFluxCurr, ivec2(coord.x + 1, coord.y)).x : 0.0;
+    float inT = coord.y > 0 ? imageLoad(uFluxCurr, ivec2(coord.x, coord.y - 1)).w : 0.0;
+    float inB = coord.y < dims.y - 1 ? imageLoad(uFluxCurr, ivec2(coord.x, coord.y + 1)).z : 0.0;
+
+    float netVol = uSubDt * ((inL + inR + inT + inB) - (fC.x + fC.y + fC.z + fC.w));
+    float hNew = clamp(Sanitize(hOld + netVol / cellArea), 0.0, 2.5);
+
+    // Physical horizontal velocity (ux, uz) from net flux.
+    float hAvg = max(0.5 * (hOld + hNew), 0.045);
+    float vx = 0.5 * ((inL - fC.x) + (fC.y - inR)) / (dz * hAvg);
+    float vz = 0.5 * ((inT - fC.z) + (fC.w - inB)) / (dx * hAvg);
+    vec2 vel = clamp(vec2(Sanitize(vx), Sanitize(vz)), vec2(-6.0), vec2(6.0));
+    if (hNew < 0.002) {
+        vel = vec2(0.0);
+    }
+
+    // High-Ground Spring: continuous gravity-fed water source cascading down steps.
+    if (uSpringEnabled != 0) {
+        float dA = length(worldXZ - uSpringPosA);
+        float dB = length(worldXZ - uSpringPosB);
+        if (dA < 0.36) {
+            float w = 1.0 - smoothstep(0.0, 0.36, dA);
+            hNew = min(1.8, hNew + 0.52 * w * uSubDt);
+            foam = min(1.0, foam + 0.80 * w * uSubDt);
+        }
+        if (dB < 0.36) {
+            float w = 1.0 - smoothstep(0.0, 0.36, dB);
+            hNew = min(1.8, hNew + 0.45 * w * uSubDt);
+            foam = min(1.0, foam + 0.72 * w * uSubDt);
+        }
+    }
+
+    // Progressive edge-inflow Tide: surge inward from map borders/lowlands, never spawning directly over pits.
+    if (uTideActive != 0) {
+        float targetDepth = isPit ? 0.0 : max(0.0, uTideTarget - bC);
+        if (uTideEbbing == 0) {
+            if (!isPit && targetDepth > 0.0) {
+                float distEdgeX = min(worldXZ.x - uGridMin.x, (uGridMin.x + uGridSize.x) - worldXZ.x);
+                float distEdgeZ = min(worldXZ.y - uGridMin.y, (uGridMin.y + uGridSize.y) - worldXZ.y);
+                float edgeDist = min(distEdgeX, distEdgeZ);
+                float edgeBand = 1.0 - smoothstep(0.35, 1.65, edgeDist);
+                // Strong supply at map perimeter + gentle interior replenishment once water arrives (away from pits).
+                float supplyRate = mix(hNew > 0.015 ? 0.55 : 0.0, 4.2, edgeBand);
+                if (targetDepth > hNew && supplyRate > 0.0) {
+                    hNew = mix(hNew, targetDepth, clamp(uSubDt * supplyRate, 0.0, 0.42));
+                }
+            }
+        } else {
+            // Snappy Ebb drainage: clear water crisply in ~2-3s with accelerated thin-film dry-out.
+            if (hNew > targetDepth) {
+                float drain = (hNew < 0.015 && targetDepth <= 0.002) ? 2.8 : 1.35;
+                hNew = max(targetDepth, hNew - drain * uSubDt);
+            }
+            if (hNew < 0.012 && targetDepth <= 0.002) {
+                hNew = max(0.0, hNew - 2.8 * uSubDt);
+            }
+        }
+    } else if (uSpringEnabled == 0 && hNew > 0.0) {
+        // Rapidly clear residual tide water when returning to Normal without Spring (no lingering thin film).
+        float evap = hNew < 0.015 ? 3.2 : 1.55;
+        hNew = max(0.0, hNew - evap * uSubDt);
+    }
+
+    // Smooth exponential Pit Drain on pit INTERIOR only (pit rim stays continuously wet, zero 0<->1 jitter).
+    if (isPit && hNew > 0.0) {
+        hNew *= exp(-max(uPitDrainRate, 0.5) * uSubDt);
+    }
+
+    // Interactive impulses (wading enemies, collapsing pillars, projectiles).
+    for (int i = 0; i < uImpulseCount; ++i) {
+        vec4 p = impulses[i].posRadiusStrength;
+        float dist = length(worldXZ - p.xy);
+        if (dist < p.z && hNew > 0.01) {
+            float normD = dist / max(p.z, 0.05);
+            // Ring-shaped wave displacement for crisp outward-propagating physical ripples.
+            float ring = cos(normD * 3.14159265) * (1.0 - normD);
+            hNew = clamp(hNew + ring * p.w * uRippleStrength * uSubDt * 8.0, 0.0, 2.5);
+            vec2 impVel = impulses[i].velFoam.xz;
+            vel = clamp(vel + impVel * (1.0 - normD) * 0.35, vec2(-6.0), vec2(6.0));
+            foam = min(1.0, foam + (1.0 - normD) * impulses[i].velFoam.y * uSubDt * 4.0);
+        }
+    }
+
+    // Cascade & waterfall foam with exponential moving average (EMA) temporal smoothing (zero flicker/jitter).
+    vec4 tL = imageLoad(uTerrainHeight, ivec2(max(coord.x - 1, 0), coord.y));
+    vec4 tR = imageLoad(uTerrainHeight, ivec2(min(coord.x + 1, dims.x - 1), coord.y));
+    vec4 tT = imageLoad(uTerrainHeight, ivec2(coord.x, max(coord.y - 1, 0)));
+    vec4 tB = imageLoad(uTerrainHeight, ivec2(coord.x, min(coord.y + 1, dims.y - 1)));
+    float bMinNb = min(min(tL.r, tR.r), min(tT.r, tB.r));
+    bool nearPit = isPit || (max(max(tL.b, tR.b), max(tT.b, tB.b)) > 0.5);
+    float slopeDrop = max(0.0, bC - bMinNb);
+    float speed = length(vel);
+    float cascadeGen = (hNew > 0.008 && slopeDrop > 0.14) ? clamp(slopeDrop * (nearPit ? 1.85 : 1.35), 0.0, 1.0) : 0.0;
+    float pitSplash = (isPit && hNew > 0.008 && speed > 0.18) ? clamp(speed * 0.55, 0.0, 0.85) : 0.0;
+    float rapidGen = (hNew > 0.015 && speed > 0.55) ? clamp((speed - 0.55) * 0.45, 0.0, 0.65) : 0.0;
+    float targetFoam = hNew < 0.004 ? 0.0 : clamp(max(max(cascadeGen, pitSplash), rapidGen), 0.0, 1.0);
+    float emaAlpha = 1.0 - exp(-5.0 * uSubDt);
+    foam = clamp(mix(foam, targetFoam, emaAlpha), 0.0, 1.0);
+
+    imageStore(uStateOut, coord, vec4(hNew, vel.x, vel.y, foam));
+}

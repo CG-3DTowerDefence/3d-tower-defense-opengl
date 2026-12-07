@@ -1,8 +1,11 @@
 #pragma once
 
+#include "Camera.h"
 #include "Environment.h"
+#include "RenderPipeline.h"
 #include "Shader.h"
 
+#include <cstdint>
 #include <random>
 #include <vector>
 
@@ -14,8 +17,10 @@ public:
     WeatherParticles(const WeatherParticles&) = delete;
     WeatherParticles& operator=(const WeatherParticles&) = delete;
 
-    void Draw(const Environment& environment, const MapGrid& grid,
-              const glm::mat4& viewProjection, int framebufferHeight);
+    void Simulate(const Environment& environment, const MapGrid& grid, const ParticleSettings& settings);
+    void Draw(const Environment& environment, const MapGrid& grid, const Camera& camera,
+              const glm::mat4& viewProjection, int framebufferHeight, const ParticleSettings& settings);
+    int ActiveCount() const { return m_activeCount; }
 
 private:
     struct Particle {
@@ -24,11 +29,28 @@ private:
         glm::vec3 velocity;
     };
 
-    Shader m_shader;
-    GLuint m_vertexArray = 0;
-    GLuint m_buffer = 0;
+    struct GpuParticle {
+        glm::vec4 posLife;
+        glm::vec4 velSize;
+        glm::vec4 colorSeed;
+    };
+
+    void UpdateCpu(const Environment& environment, const MapGrid& grid, int targetCount,
+                   float delta, bool changed);
+
+    Shader m_cpuShader;
+    Shader m_computeShader;
+    Shader m_gpuShader;
+    GLuint m_cpuVao = 0;
+    GLuint m_cpuBuffer = 0;
+    GLuint m_gpuVao = 0;
+    GLuint m_gpuBuffer = 0;
     std::vector<Particle> m_particles;
     std::mt19937 m_random{437};
     EnvironmentState m_previousState = EnvironmentState::Normal;
+    ParticleMode m_previousMode = ParticleMode::GpuCompute;
     float m_previousTime = 0.0F;
+    bool m_gpuInitialized = false;
+    int m_activeCount = 0;
+    std::uint32_t m_frameCounter = 1;
 };

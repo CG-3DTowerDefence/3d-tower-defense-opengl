@@ -7,5 +7,8 @@ out vec4 FragColor;
 
 void main() {
     vec3 linear = texelFetch(uLinearColor, ivec2(gl_FragCoord.xy), 0).rgb;
-    FragColor = vec4(LinearToSrgb(linear), 1.0);
+    vec3 srgb = LinearToSrgb(linear);
+    // Store perceptual sRGB luma in alpha for zero-overhead FXAA 3.11 reads.
+    float luma = dot(srgb, vec3(0.299, 0.587, 0.114));
+    FragColor = vec4(srgb, luma);
 }

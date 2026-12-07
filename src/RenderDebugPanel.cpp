@@ -1,5 +1,6 @@
 #include "RenderDebugPanel.h"
 #include "PbrRenderer.h"
+#include "SpotShadowAtlas.h"
 
 #include <imgui.h>
 #include <imgui_impl_glfw.h>
@@ -11,23 +12,39 @@
 
 namespace {
 
+void LoadDebugFont(ImGuiIO& io) {
+    constexpr float fontSize = 16.0F;
+    ImFontConfig config;
+    config.Flags |= ImFontFlags_NoLoadError;
+    const ImWchar* ranges = io.Fonts->GetGlyphRangesChineseSimplifiedCommon();
+    for (const char* path : {"C:/Windows/Fonts/msyh.ttc", "C:/Windows/Fonts/msyh.ttf",
+                            "C:/Windows/Fonts/simhei.ttf", "C:/Windows/Fonts/Deng.ttf"}) {
+        if (ImFont* font = io.Fonts->AddFontFromFileTTF(path, fontSize, &config, ranges)) {
+            io.FontDefault = font;
+            return;
+        }
+    }
+    config.SizePixels = fontSize;
+    io.FontDefault = io.Fonts->AddFontDefault(&config);
+}
+
 void DrawShadowPreview(const ShadowMap& shadowMap, bool renderedShadows, int& previewMode) {
     if (!renderedShadows) {
-        ImGui::TextDisabled("Shadow depth not rendered");
+        ImGui::TextDisabled("阴影深度图尚未生成");
         return;
     }
-    ImGui::Text("Shadow depth map (%d x %d per layer)", ShadowMap::kResolution, ShadowMap::kResolution);
+    ImGui::Text("阴影深度图（每层 %d x %d）", ShadowMap::kResolution, ShadowMap::kResolution);
     if (shadowMap.PassCount() == 1) {
         const float side = std::min(185.0F, ImGui::GetContentRegionAvail().x);
         ImGui::Image(static_cast<ImTextureID>(shadowMap.DepthTexture()), {side, side}, {0, 1}, {1, 0});
         return;
     }
 
-    ImGui::Combo("Layers", &previewMode, "All (2x2)\0Layer 0\0Layer 1\0Layer 2\0Layer 3\0");
+    ImGui::Combo("预览层", &previewMode, "全部（2 x 2）\0第 0 层\0第 1 层\0第 2 层\0第 3 层\0");
     const float width = ImGui::GetContentRegionAvail().x;
     const auto drawLayer = [&](int layer, float side) {
         ImGui::BeginGroup();
-        ImGui::Text("Layer %d   %.1f units", layer, shadowMap.CascadeSplits()[layer]);
+        ImGui::Text("第 %d 层 · %.1f 单位", layer, shadowMap.CascadeSplits()[layer]);
         ImGui::Image(static_cast<ImTextureID>(shadowMap.CascadePreview(layer)), {side, side}, {0, 1}, {1, 0});
         ImGui::EndGroup();
     };
@@ -45,56 +62,69 @@ void DrawShadowPreview(const ShadowMap& shadowMap, bool renderedShadows, int& pr
 }
 
 void DrawShadowControls(ShadowSettings& settings, const ShadowMap& shadowMap, int& previewMode) {
-    if (!ImGui::CollapsingHeader("Shadows (Step 2B)")) {
+    if (!ImGui::CollapsingHeader("阴影 (CSM / PCSS)")) {
         return;
     }
     ImGui::PushItemWidth(std::max(95.0F, ImGui::GetContentRegionAvail().x - 144.0F));
     const bool renderedShadows = settings.enabled;
-    ImGui::Checkbox("Enable Shadows", &settings.enabled);
+    ImGui::Checkbox("开启方向光阴影", &settings.enabled);
     int mode = settings.cascaded ? 1 : 0;
-    if (ImGui::Combo("Shadow Mode", &mode, "Single (2A)\0CSM (4 Cascades)\0")) {
+    if (ImGui::Combo("阴影模式", &mode, "单张阴影 (2A)\0四级阴影 (CSM)\0")) {
         settings.cascaded = mode == 1;
+    }
+    int resIdx = settings.resolution <= 1024 ? 0 : 1;
+    if (ImGui::Combo("阴影分辨率", &resIdx, "1024x1024\0" "2048x2048\0")) {
+        settings.resolution = resIdx == 0 ? 1024 : 2048;
     }
 
     if (ImGui::BeginTabBar("Shadow debug tabs")) {
-        if (ImGui::BeginTabItem("Light & Filter")) {
-            ImGui::SliderFloat("Light Azimuth", &settings.azimuth, -180.0F, 180.0F, "%.1f deg",
+        if (ImGui::BeginTabItem("光照与滤波")) {
+            ImGui::SliderFloat("光源方位角", &settings.azimuth, -180.0F, 180.0F, "%.1f 度",
                                ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat("Light Elevation", &settings.elevation, 10.0F, 85.0F, "%.1f deg",
+            ImGui::SliderFloat("光源仰角", &settings.elevation, 10.0F, 85.0F, "%.1f 度",
                                ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat("Bias", &settings.bias, 0.0F, 0.003F, "%.5f", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat("Slope Bias", &settings.slopeBias, 0.0F, 0.006F, "%.5f", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::Combo("Filter Mode", &settings.pcfMode, "Hard\0PCF 3x3\0PCF 5x5\0PCSS\0");
+            ImGui::SliderFloat("常量偏移", &settings.bias, 0.0F, 0.003F, "%.5f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("斜率偏移", &settings.slopeBias, 0.0F, 0.006F, "%.5f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::Combo("滤波模式", &settings.pcfMode, "硬阴影\0PCF 3x3\0PCF 5x5\0PCSS\0");
             if (settings.pcfMode == 3) {
-                ImGui::SliderFloat("Light Size", &settings.lightSize, 0.005F, 0.30F, "%.3f",
+                ImGui::SliderFloat("光源尺寸", &settings.lightSize, 0.005F, 0.30F, "%.3f",
                                    ImGuiSliderFlags_AlwaysClamp);
-                ImGui::SliderFloat("Max Filter Radius", &settings.maxFilterRadius, 0.04F, 1.20F, "%.2f units",
+                ImGui::SliderFloat("最大滤波半径", &settings.maxFilterRadius, 0.04F, 1.20F, "%.2f 单位",
                                    ImGuiSliderFlags_AlwaysClamp);
+                if (settings.cascaded) {
+                    ImGui::Checkbox("各级采用不同滤波", &settings.tieredFilter);
+                    ImGui::BeginDisabled(!settings.tieredFilter);
+                    int tierIdx = settings.pcssMaxCascade == 0 ? 0 : (settings.pcssMaxCascade == 1 ? 1 : 2);
+                    if (ImGui::Combo("PCSS 覆盖级数", &tierIdx, "仅第 0 层\0第 0 至 1 层\0全部四层\0")) {
+                        settings.pcssMaxCascade = tierIdx == 0 ? 0 : (tierIdx == 1 ? 1 : 3);
+                    }
+                    ImGui::EndDisabled();
+                }
             } else if (settings.pcfMode != 0) {
                 if (settings.cascaded) {
-                    ImGui::SliderFloat("PCF Radius", &settings.worldPcfRadius, 0.002F, 0.10F, "%.3f units",
+                    ImGui::SliderFloat("PCF 半径##worldPcfRadius", &settings.worldPcfRadius, 0.002F, 0.10F, "%.3f 单位",
                                        ImGuiSliderFlags_AlwaysClamp);
                 } else {
-                    ImGui::SliderFloat("PCF Radius", &settings.pcfRadius, 0.25F, 4.0F, "%.2f texels",
+                    ImGui::SliderFloat("PCF 半径##texelPcfRadius", &settings.pcfRadius, 0.25F, 4.0F, "%.2f 纹素",
                                        ImGuiSliderFlags_AlwaysClamp);
                 }
             }
             ImGui::EndTabItem();
         }
-        if (ImGui::BeginTabItem("Cascades")) {
+        if (ImGui::BeginTabItem("级联")) {
             ImGui::BeginDisabled(!settings.cascaded);
             auto& cascades = settings.cascades;
-            ImGui::SliderFloat("Cascade Lambda", &cascades.lambda, 0.0F, 1.0F, "%.2f",
+            ImGui::SliderFloat("级联分割权重", &cascades.lambda, 0.0F, 1.0F, "%.2f",
                                ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat("Shadow Max Distance", &cascades.maxDistance, 12.0F, 64.0F, "%.1f units",
+            ImGui::SliderFloat("阴影最远距离", &cascades.maxDistance, 12.0F, 64.0F, "%.1f 单位",
                                ImGuiSliderFlags_AlwaysClamp);
-            ImGui::Checkbox("Stabilize (Sphere + Texel Snap)", &cascades.stabilize);
-            ImGui::Checkbox("Cascade Blend", &cascades.blend);
-            ImGui::Checkbox("Visualize Cascades", &cascades.visualize);
+            ImGui::Checkbox("稳定阴影（包围球、纹素对齐）", &cascades.stabilize);
+            ImGui::Checkbox("混合级联交界", &cascades.blend);
+            ImGui::Checkbox("显示级联分区", &cascades.visualize);
             ImGui::EndDisabled();
             ImGui::EndTabItem();
         }
-        if (ImGui::BeginTabItem("Depth Preview")) {
+        if (ImGui::BeginTabItem("深度预览")) {
             DrawShadowPreview(shadowMap, renderedShadows, previewMode);
             ImGui::EndTabItem();
         }
@@ -104,34 +134,34 @@ void DrawShadowControls(ShadowSettings& settings, const ShadowMap& shadowMap, in
 }
 
 void DrawPbrControls(PbrSettings& settings, const IblEnvironment& ibl) {
-    if (!ImGui::CollapsingHeader("PBR & IBL (Step 3)")) {
+    if (!ImGui::CollapsingHeader("基于物理渲染 (PBR & IBL)")) {
         return;
     }
     ImGui::PushItemWidth(std::max(95.0F, ImGui::GetContentRegionAvail().x - 158.0F));
-    ImGui::Checkbox("Enable IBL Diffuse", &settings.diffuse);
-    ImGui::Checkbox("Enable IBL Specular", &settings.specular);
-    ImGui::Checkbox("Show Skybox", &settings.skybox);
-    ImGui::Checkbox("Show PBR Calibration Spheres", &settings.calibration);
-    ImGui::SliderFloat("Sun Intensity", &settings.sunIntensity, 0.0F, 8.0F, "%.2f",
+    ImGui::Checkbox("开启 IBL 漫反射", &settings.diffuse);
+    ImGui::Checkbox("开启 IBL 镜面反射", &settings.specular);
+    ImGui::Checkbox("显示天空盒", &settings.skybox);
+    ImGui::Checkbox("显示 PBR 校准球阵", &settings.calibration);
+    ImGui::SliderFloat("太阳光强度", &settings.sunIntensity, 0.0F, 8.0F, "%.2f",
                        ImGuiSliderFlags_AlwaysClamp);
-    ImGui::SliderFloat("IBL Intensity", &settings.iblIntensity, 0.0F, 3.0F, "%.2f",
+    ImGui::SliderFloat("IBL 强度", &settings.iblIntensity, 0.0F, 3.0F, "%.2f",
                        ImGuiSliderFlags_AlwaysClamp);
-    ImGui::SliderFloat("Normal Map Strength", &settings.normalStrength, 0.0F, 2.0F, "%.2f",
+    ImGui::SliderFloat("法线贴图强度", &settings.normalStrength, 0.0F, 2.0F, "%.2f",
                        ImGuiSliderFlags_AlwaysClamp);
-    ImGui::Combo("Debug View", &settings.debugView,
-                 "Final Lit\0Albedo\0World Normal\0Metallic\0Roughness\0AO\0Emissive\0");
-    ImGui::Text("Environment source: %s", ibl.ExternalHdr() ? "HDR file" : "Procedural HDR sky");
+    ImGui::Combo("材质调试视图", &settings.debugView,
+                 "最终画面\0基础色\0世界空间法线\0金属度\0粗糙度\0环境光遮蔽 (AO)\0自发光\0");
+    ImGui::Text("环境光来源：%s", ibl.ExternalHdr() ? "HDR 文件" : "程序生成的 HDR 天空");
     if (const auto elapsed = ibl.PrecomputeMilliseconds()) {
-        ImGui::Text("Startup IBL GPU time: %.1f ms", *elapsed);
+        ImGui::Text("IBL 预计算耗时 %.1f ms", *elapsed);
     } else {
-        ImGui::TextDisabled("Waiting for IBL GPU timestamp...");
+        ImGui::TextDisabled("等待 IBL 的 GPU 计时结果");
     }
-    ImGui::TextUnformatted("BRDF integration LUT (R/G)");
+    ImGui::TextUnformatted("BRDF 积分查找表（红/绿）");
     ImGui::Image(static_cast<ImTextureID>(ibl.BrdfTexture()), {136, 136}, {0, 1}, {1, 0});
     ImGui::PopItemWidth();
 }
 
-const char* PathLabel(RenderPath path, DeferredMode mode) {
+const char* CsvPathLabel(RenderPath path, DeferredMode mode) {
     switch (path) {
         case RenderPath::ForwardPbr: return "Forward PBR";
         case RenderPath::DeferredPbr:
@@ -140,94 +170,103 @@ const char* PathLabel(RenderPath path, DeferredMode mode) {
     }
 }
 
+const char* DisplayPathLabel(RenderPath path, DeferredMode mode) {
+    switch (path) {
+        case RenderPath::ForwardPbr: return "前向 PBR";
+        case RenderPath::DeferredPbr:
+            return mode == DeferredMode::Tiled ? "瓦片延迟渲染 (4B)" : "全屏延迟渲染 (4A)";
+        default: return "传统基线 (Legacy)";
+    }
+}
+
 void DrawDeferredControls(RenderSettings& settings, int activeLights, glm::ivec2 tiles) {
-    if (!ImGui::CollapsingHeader("Deferred & Lights (Step 4)")) {
+    if (!ImGui::CollapsingHeader("延迟渲染与瓦片裁剪 (Deferred & Tiled)")) {
         return;
     }
     ImGui::PushItemWidth(std::max(94.0F, ImGui::GetContentRegionAvail().x - 173.0F));
     int path = static_cast<int>(settings.path);
-    if (ImGui::Combo("Render Path", &path, "Legacy\0Forward PBR\0Deferred PBR\0")) {
+    if (ImGui::Combo("渲染路径", &path, "传统基线 (Legacy)\0前向 PBR\0延迟 PBR\0")) {
         settings.path = static_cast<RenderPath>(path);
     }
     ImGui::BeginDisabled(settings.path != RenderPath::DeferredPbr);
     int mode = static_cast<int>(settings.deferredMode);
-    if (ImGui::Combo("Deferred Mode", &mode, "Fullscreen (4A)\0Tiled Compute (4B)\0")) {
+    if (ImGui::Combo("延迟渲染模式", &mode, "全屏遍历 (4A)\0瓦片裁剪 (4B)\0")) {
         settings.deferredMode = static_cast<DeferredMode>(mode);
     }
     ImGui::EndDisabled();
     auto& lights = settings.lights;
     ImGui::BeginDisabled(settings.path == RenderPath::Legacy);
-    ImGui::Checkbox("Enable Dynamic Lights", &lights.enabled);
+    ImGui::Checkbox("开启动态光源", &lights.enabled);
     ImGui::BeginDisabled(!lights.enabled);
-    ImGui::Checkbox("Tower Spotlights", &lights.towers);
-    ImGui::SliderFloat("Tower Intensity", &lights.towerIntensity, 0.0F, 16.0F, "%.2f",
+    ImGui::Checkbox("塔的聚光灯", &lights.towers);
+    ImGui::SliderFloat("塔灯强度", &lights.towerIntensity, 0.0F, 16.0F, "%.2f",
                        ImGuiSliderFlags_AlwaysClamp);
-    ImGui::Checkbox("Projectile Lights", &lights.projectiles);
-    ImGui::SliderFloat("Projectile Intensity", &lights.projectileIntensity, 0.0F, 10.0F, "%.2f",
+    ImGui::Checkbox("投射物光源", &lights.projectiles);
+    ImGui::SliderFloat("投射物灯强度", &lights.projectileIntensity, 0.0F, 10.0F, "%.2f",
                        ImGuiSliderFlags_AlwaysClamp);
-    ImGui::Checkbox("Resonance Lights", &lights.resonance);
-    ImGui::SliderFloat("Resonance Intensity", &lights.resonanceIntensity, 0.0F, 6.0F, "%.2f",
+    ImGui::Checkbox("共鸣地板光源", &lights.resonance);
+    ImGui::SliderFloat("共鸣灯强度", &lights.resonanceIntensity, 0.0F, 6.0F, "%.2f",
                        ImGuiSliderFlags_AlwaysClamp);
-    ImGui::SliderInt("Extra Stress Lights", &lights.extra, 0, LightSettings::kMaxStressLights,
+    ImGui::SliderInt("额外压力测试灯", &lights.extra, 0, LightSettings::kMaxStressLights,
                      "%d", ImGuiSliderFlags_AlwaysClamp);
     ImGui::EndDisabled();
-    ImGui::Text("Active lights: %d", activeLights);
+    ImGui::Text("活跃光源 %d 盏", activeLights);
     ImGui::EndDisabled();
     ImGui::BeginDisabled(settings.path != RenderPath::DeferredPbr);
-    ImGui::Combo("G-Buffer View", &settings.gbufferView,
-                 "Final Lit\0Albedo\0World Normal\0Metallic\0Roughness\0AO\0Emissive\0GBuffer Depth\0");
-    ImGui::Checkbox("Show Tile Light Heatmap", &settings.tileHeatmap);
+    ImGui::Combo("G-Buffer 视图", &settings.gbufferView,
+                 "最终画面\0基础色\0世界空间法线\0金属度\0粗糙度\0环境光遮蔽 (AO)\0自发光\0几何缓冲深度\0");
+    ImGui::Checkbox("显示瓦片光源热力图", &settings.tileHeatmap);
     ImGui::BeginDisabled(!settings.tileHeatmap);
-    ImGui::SliderFloat("Heatmap Opacity", &settings.heatmapOpacity, 0.0F, 1.0F, "%.2f",
+    ImGui::SliderFloat("热力图不透明度", &settings.heatmapOpacity, 0.0F, 1.0F, "%.2f",
                        ImGuiSliderFlags_AlwaysClamp);
     ImGui::EndDisabled();
-    ImGui::Text("%d x %d tiles (%d x %d pixels)", tiles.x, tiles.y,
+    ImGui::Text("%d x %d 个瓦片（每块 %d x %d 像素）", tiles.x, tiles.y,
                 TileLights::kTileSize, TileLights::kTileSize);
     ImGui::EndDisabled();
     ImGui::PopItemWidth();
 }
 
 void DrawPostControls(RenderSettings& settings, const RenderPipeline& pipeline) {
-    if (!ImGui::CollapsingHeader("Post-Processing & SSAO (Step 5A)")) {
+    if (!ImGui::CollapsingHeader("后处理与环境光遮蔽 (SSAO)")) {
         return;
     }
     ImGui::PushItemWidth(std::max(94.0F, ImGui::GetContentRegionAvail().x - 152.0F));
     if (ImGui::BeginTabBar("Post effect controls")) {
-        if (ImGui::BeginTabItem("Bloom")) {
+        if (ImGui::BeginTabItem("泛光 (Bloom)")) {
             auto& bloom = settings.bloom;
             const bool available = settings.path != RenderPath::Legacy && settings.UsesHdr();
             ImGui::BeginDisabled(!available);
-            ImGui::Checkbox("Enable Bloom", &bloom.enabled);
+            ImGui::Checkbox("开启泛光", &bloom.enabled);
             ImGui::BeginDisabled(!bloom.enabled);
-            ImGui::Checkbox("View Bloom Only", &bloom.only);
-            ImGui::SliderFloat("Threshold", &bloom.threshold, 0.0F, 6.0F, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat("Soft Knee", &bloom.knee, 0.0F, 2.0F, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat("Intensity", &bloom.intensity, 0.0F, 0.6F, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat("Filter Radius", &bloom.radius, 0.25F, 3.0F, "%.2f texels",
+            ImGui::Checkbox("仅查看泛光", &bloom.only);
+            ImGui::SliderFloat("亮度阈值", &bloom.threshold, 0.0F, 6.0F, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("阈值过渡宽度", &bloom.knee, 0.0F, 2.0F, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("泛光强度", &bloom.intensity, 0.0F, 0.6F, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("滤波半径", &bloom.radius, 0.25F, 3.0F, "%.2f 纹素",
                                ImGuiSliderFlags_AlwaysClamp);
             ImGui::EndDisabled();
             ImGui::EndDisabled();
             if (!available) {
-                ImGui::TextDisabled("Bloom requires an HDR PBR path.");
+                ImGui::TextDisabled("泛光需要 HDR 和 PBR 渲染。");
             }
             ImGui::EndTabItem();
         }
-        if (ImGui::BeginTabItem("SSAO")) {
+        if (ImGui::BeginTabItem("环境光遮蔽 (SSAO)")) {
             auto& ao = settings.ssao;
             const bool available = settings.path == RenderPath::DeferredPbr;
             ImGui::BeginDisabled(!available);
-            ImGui::Checkbox("Enable SSAO", &ao.enabled);
+            ImGui::Checkbox("开启 SSAO", &ao.enabled);
             int view = static_cast<int>(ao.view);
-            if (ImGui::Combo("View SSAO Only", &view, "Final Lit\0Raw\0Bilateral\0")) {
+            if (ImGui::Combo("遮蔽调试视图", &view, "最终画面\0原始遮蔽\0双边滤波后\0")) {
                 ao.view = static_cast<SsaoView>(view);
             }
-            ImGui::SliderFloat("Radius", &ao.radius, 0.15F, 2.0F, "%.2f units",
+            ImGui::SliderFloat("采样半径", &ao.radius, 0.15F, 2.0F, "%.2f 单位",
                                ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat("Bias", &ao.bias, 0.0F, 0.18F, "%.3f units", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat("Power", &ao.power, 0.5F, 4.0F, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("遮蔽偏移", &ao.bias, 0.0F, 0.18F, "%.3f 单位", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("遮蔽指数", &ao.power, 0.5F, 4.0F, "%.2f", ImGuiSliderFlags_AlwaysClamp);
             ImGui::EndDisabled();
             if (!available) {
-                ImGui::TextDisabled("SSAO uses the deferred G-Buffer.");
+                ImGui::TextDisabled("SSAO 需要延迟渲染的几何缓冲。");
             } else if ((ao.enabled || ao.view != SsaoView::Final) && pipeline.SsaoPreviewTexture(true)) {
                 const auto extent = pipeline.Size();
                 const float side = std::min(144.0F, (ImGui::GetContentRegionAvail().x -
@@ -238,7 +277,7 @@ void DrawPostControls(RenderSettings& settings, const RenderPipeline& pipeline) 
                         ImGui::SameLine();
                     }
                     ImGui::BeginGroup();
-                    ImGui::TextUnformatted(raw ? "Raw AO" : "Bilateral AO");
+                    ImGui::TextUnformatted(raw ? "原始遮蔽" : "双边滤波后");
                     ImGui::Image(static_cast<ImTextureID>(pipeline.SsaoPreviewTexture(raw)), size, {0, 1}, {1, 0});
                     ImGui::EndGroup();
                 }
@@ -250,13 +289,212 @@ void DrawPostControls(RenderSettings& settings, const RenderPipeline& pipeline) 
     ImGui::PopItemWidth();
 }
 
+void DrawWaterAndParticlesControls(RenderSettings& settings, int activeParticles) {
+    if (!ImGui::CollapsingHeader("浅水流体与曲面细分 (SWE)")) {
+        return;
+    }
+    ImGui::PushItemWidth(std::max(94.0F, ImGui::GetContentRegionAvail().x - 160.0F));
+    if (ImGui::BeginTabBar("Water and particle controls")) {
+        if (ImGui::BeginTabItem("水面")) {
+            auto& water = settings.water;
+            int mode = static_cast<int>(water.mode);
+            if (ImGui::Combo("水面模式", &mode, "传统基线 (Legacy)\0深度水面 (5B)\0浅水流体与细分 (SWE)\0")) {
+                water.mode = static_cast<WaterMode>(mode);
+            }
+            const bool depthShader = water.mode != WaterMode::Legacy;
+            const bool sweMode = water.mode == WaterMode::ShallowWaterTess;
+            ImGui::BeginDisabled(!depthShader);
+            if (sweMode) {
+                ImGui::Checkbox("开启高台泉眼", &water.highGroundSpring);
+                if (ImGui::SmallButton("重置流体")) {
+                    ++water.resetFluidEpoch;
+                }
+                ImGui::Combo("流体调试视图", &water.fluidDebugView,
+                             "最终画面\0水深 (h)\0速度场 (u, v)\0湍流泡沫\0");
+                ImGui::Checkbox("动态曲面细分 (LOD)", &water.dynamicTess);
+                ImGui::SliderFloat("最大细分级别", &water.maxTessLevel, 2.0F, 16.0F, "%.0f",
+                                   ImGuiSliderFlags_AlwaysClamp);
+                ImGui::SliderFloat("重力 / 流速", &water.gravity, 2.0F, 24.0F, "%.1f",
+                                   ImGuiSliderFlags_AlwaysClamp);
+                ImGui::SliderFloat("风浪强度", &water.windWaveForce, 0.0F, 3.0F, "%.2f",
+                                   ImGuiSliderFlags_AlwaysClamp);
+                ImGui::SliderFloat("阻尼", &water.damping, 0.02F, 1.50F, "%.2f",
+                                   ImGuiSliderFlags_AlwaysClamp);
+                ImGui::SliderFloat("涟漪强度", &water.rippleStrength, 0.0F, 3.0F, "%.2f",
+                                   ImGuiSliderFlags_AlwaysClamp);
+                ImGui::SliderFloat("落水泡沫增幅", &water.cascadeFoamBoost, 0.0F, 2.5F, "%.2f",
+                                   ImGuiSliderFlags_AlwaysClamp);
+                ImGui::SliderFloat("水面高度倍率", &water.visualHeightScale, 0.20F, 1.20F, "%.2f",
+                                   ImGuiSliderFlags_AlwaysClamp);
+                ImGui::Separator();
+            }
+            ImGui::SliderFloat("折射强度", &water.refractionStrength, 0.00F, 1.50F, "%.2f",
+                               ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("焦散强度", &water.causticsIntensity, 0.00F, 1.20F, "%.2f",
+                               ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("波浪尺度", &water.waveScale, 0.25F, 3.0F, "%.2f",
+                               ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("波速", &water.waveSpeed, 0.0F, 3.0F, "%.2f",
+                               ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("泡沫宽度", &water.foamWidth, 0.02F, 0.80F, "%.2f",
+                               ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("泡沫亮度", &water.foamBrightness, 0.05F, 1.00F, "%.2f",
+                               ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("深水吸收", &water.depthAbsorption, 0.20F, 5.0F, "%.2f",
+                               ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("反射强度", &water.reflectionStrength, 0.0F, 2.0F, "%.2f",
+                               ImGuiSliderFlags_AlwaysClamp);
+            ImGui::ColorEdit3("浅水颜色", &water.shallowColor.x, ImGuiColorEditFlags_Float);
+            ImGui::ColorEdit3("深水颜色", &water.deepColor.x, ImGuiColorEditFlags_Float);
+            ImGui::Checkbox("查看水深", &water.viewDepth);
+            ImGui::EndDisabled();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("GPU 粒子")) {
+            auto& particles = settings.particles;
+            int mode = static_cast<int>(particles.mode);
+            if (ImGui::Combo("粒子模式", &mode, "传统 CPU 粒子\0GPU 计算粒子\0")) {
+                particles.mode = static_cast<ParticleMode>(mode);
+            }
+            ImGui::SliderInt("粒子数量", &particles.count,
+                             ParticleSettings::kMinCount, ParticleSettings::kMaxCount,
+                             "%d", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("粒子尺寸", &particles.size, 0.30F, 2.50F, "%.2f",
+                               ImGuiSliderFlags_AlwaysClamp);
+            ImGui::BeginDisabled(particles.mode != ParticleMode::GpuCompute);
+            ImGui::SliderFloat("自发光增幅", &particles.emissiveBoost, 0.50F, 4.0F, "%.2f",
+                               ImGuiSliderFlags_AlwaysClamp);
+            ImGui::EndDisabled();
+            ImGui::Text("活跃粒子 %d 个", activeParticles);
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+    }
+    ImGui::PopItemWidth();
+}
+
+void DrawPresetBar(RenderSettings& settings) {
+    const auto* rendererStr = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
+    const auto* vendorStr = reinterpret_cast<const char*>(glGetString(GL_VENDOR));
+    ImGui::TextWrapped("显卡：%s", rendererStr ? rendererStr : "未知");
+    ImGui::TextDisabled("厂商：%s", vendorStr ? vendorStr : "未知");
+    ImGui::SeparatorText("画质预设");
+    const QualityPreset current = DetectQualityPreset(settings);
+    int presetIdx = static_cast<int>(current);
+    ImGui::PushItemWidth(std::max(120.0F, ImGui::GetContentRegionAvail().x - 108.0F));
+    if (ImGui::Combo("当前预设", &presetIdx,
+                     "传统基线 (Legacy)\0高画质性能 (High)\0极致展示 (Ultra)\0自定义\0")) {
+        ApplyQualityPreset(settings, static_cast<QualityPreset>(presetIdx));
+    }
+    ImGui::PopItemWidth();
+    constexpr const char* labels[]{"传统基线 (Legacy)", "高画质性能 (High)", "极致展示 (Ultra)"};
+    const auto& style = ImGui::GetStyle();
+    const float width = ImGui::GetContentRegionAvail().x;
+    float rowWidth = 0.0F;
+    for (int i = 0; i < IM_ARRAYSIZE(labels); ++i) {
+        const float buttonWidth = ImGui::CalcTextSize(labels[i]).x + 2.0F * style.FramePadding.x;
+        if (rowWidth > 0.0F && rowWidth + style.ItemSpacing.x + buttonWidth <= width) {
+            ImGui::SameLine();
+            rowWidth += style.ItemSpacing.x + buttonWidth;
+        } else {
+            rowWidth = buttonWidth;
+        }
+        if (ImGui::SmallButton(labels[i])) {
+            ApplyQualityPreset(settings, static_cast<QualityPreset>(i));
+        }
+    }
+}
+
+void DrawAntiAliasingControls(RenderSettings& settings, const RenderPipeline& pipeline) {
+    if (!ImGui::CollapsingHeader("抗锯齿与渲染比例 (FXAA)")) {
+        return;
+    }
+    ImGui::PushItemWidth(std::max(94.0F, ImGui::GetContentRegionAvail().x - 160.0F));
+    ImGui::Checkbox("自动渲染比例 (2.5K / HiDPI)", &settings.autoRenderScale);
+    ImGui::BeginDisabled(settings.autoRenderScale);
+    ImGui::SliderFloat("渲染比例", &settings.renderScale, 0.50F, 1.00F, "%.2f",
+                       ImGuiSliderFlags_AlwaysClamp);
+    ImGui::EndDisabled();
+    const auto renderSize = pipeline.Size();
+    const auto displaySize = pipeline.DisplaySize();
+    ImGui::Text("内部 %d x %d → 显示 %d x %d", renderSize.x, renderSize.y, displaySize.x, displaySize.y);
+    ImGui::Separator();
+    auto& fxaa = settings.fxaa;
+    ImGui::Checkbox("开启 FXAA 抗锯齿", &fxaa.enabled);
+    ImGui::BeginDisabled(!fxaa.enabled);
+    ImGui::Checkbox("显示 FXAA 边缘", &fxaa.showEdges);
+    ImGui::SliderFloat("对比度阈值", &fxaa.contrastThreshold, 0.01F, 0.12F, "%.4f",
+                       ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderFloat("相对阈值", &fxaa.relativeThreshold, 0.03F, 0.35F, "%.3f",
+                       ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderFloat("亚像素混合", &fxaa.subpixelBlending, 0.0F, 1.0F, "%.2f",
+                       ImGuiSliderFlags_AlwaysClamp);
+    ImGui::EndDisabled();
+    ImGui::PopItemWidth();
+}
+
+void DrawSsrControls(RenderSettings& settings) {
+    if (!ImGui::CollapsingHeader("屏幕空间反射 (SSR)")) {
+        return;
+    }
+    ImGui::PushItemWidth(std::max(94.0F, ImGui::GetContentRegionAvail().x - 160.0F));
+    auto& ssr = settings.ssr;
+    const bool hdrReady = settings.UsesHdr();
+    ImGui::BeginDisabled(!hdrReady || settings.path != RenderPath::DeferredPbr);
+    ImGui::Checkbox("开启不透明物体反射", &ssr.opaqueEnabled);
+    ImGui::EndDisabled();
+    ImGui::BeginDisabled(!hdrReady || settings.water.mode != WaterMode::DepthShader);
+    ImGui::Checkbox("开启水面反射", &ssr.waterEnabled);
+    ImGui::EndDisabled();
+    ImGui::BeginDisabled(!hdrReady);
+    ImGui::Checkbox("仅查看 SSR", &ssr.viewOnly);
+    ImGui::SliderInt("最大步数", &ssr.maxSteps, 16, 96, "%d", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderFloat("最远距离", &ssr.maxDistance, 4.0F, 36.0F, "%.1f 单位",
+                       ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderFloat("深度厚度", &ssr.thickness, 0.05F, 1.20F, "%.2f 单位",
+                       ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderFloat("最大粗糙度", &ssr.maxRoughness, 0.05F, 0.95F, "%.2f",
+                       ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderFloat("SSR 强度", &ssr.intensity, 0.0F, 1.50F, "%.2f",
+                       ImGuiSliderFlags_AlwaysClamp);
+    ImGui::EndDisabled();
+    ImGui::PopItemWidth();
+}
+
+void DrawVolumetricControls(RenderSettings& settings) {
+    if (!ImGui::CollapsingHeader("体积聚光灯 (Volumetric)")) {
+        return;
+    }
+    ImGui::PushItemWidth(std::max(94.0F, ImGui::GetContentRegionAvail().x - 160.0F));
+    auto& vol = settings.volumetric;
+    const bool available = settings.UsesHdr() && settings.path != RenderPath::Legacy;
+    ImGui::BeginDisabled(!available);
+    ImGui::Checkbox("开启体积光", &vol.enabled);
+    ImGui::Checkbox("仅查看体积光", &vol.viewOnly);
+    ImGui::SliderInt("步进次数", &vol.steps, 16, 64, "%d", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderFloat("雾密度", &vol.density, 0.02F, 1.00F, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderFloat("各向异性 (g)", &vol.anisotropy, -0.50F, 0.90F, "%.2f",
+                       ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderFloat("体积光强度", &vol.intensity, 0.0F, 3.00F, "%.2f",
+                       ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderFloat("雾噪声强度", &vol.noiseStrength, 0.0F, 1.00F, "%.2f",
+                       ImGuiSliderFlags_AlwaysClamp);
+    ImGui::EndDisabled();
+    if (!available) {
+        ImGui::TextDisabled("体积光需要 HDR 和 PBR 渲染。");
+    }
+    ImGui::PopItemWidth();
+}
+
 void DrawCalibrationWindow(GLuint texture) {
-    ImGui::SetNextWindowPos({410, 66}, ImGuiCond_FirstUseEver);
-    const float initialSide = std::min(520.0F, ImGui::GetIO().DisplaySize.y * 0.70F);
+    const auto display = ImGui::GetIO().DisplaySize;
+    const float initialSide = std::clamp(std::min(display.x - 24.0F, display.y * 0.70F), 160.0F, 520.0F);
+    const float initialX = std::clamp(display.x - initialSide - 12.0F, 12.0F, 474.0F);
+    ImGui::SetNextWindowPos({initialX, 66}, ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize({initialSide, initialSide}, ImGuiCond_FirstUseEver);
-    if (ImGui::Begin("PBR Calibration Spheres")) {
-        ImGui::TextUnformatted("Roughness 0.05 (left) to 1.0 (right)");
-        ImGui::TextUnformatted("Metallic 0.0 (bottom) to 1.0 (top)");
+    if (ImGui::Begin("PBR 校准球阵###PbrCalibration")) {
+        ImGui::TextUnformatted("粗糙度从左到右 0.05 至 1.0");
+        ImGui::TextUnformatted("金属度从下到上 0.0 至 1.0");
         const auto available = ImGui::GetContentRegionAvail();
         const float side = std::max(1.0F, std::min(available.x, available.y));
         ImGui::Image(static_cast<ImTextureID>(texture), {side, side}, {0, 1}, {1, 0});
@@ -272,6 +510,7 @@ RenderDebugPanel::RenderDebugPanel(GLFWwindow* window) {
     auto& io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    LoadDebugFont(io);
     if (!ImGui_ImplGlfw_InitForOpenGL(window, true)) {
         ImGui::DestroyContext();
         throw std::runtime_error("Could not initialize the Dear ImGui GLFW backend.");
@@ -303,98 +542,208 @@ bool RenderDebugPanel::CapturesKeyboard() const {
     return m_visible && ImGui::GetIO().WantCaptureKeyboard;
 }
 
+void DrawSpotShadowAndDofControls(RenderSettings& settings, const SpotShadowAtlas& spotShadows) {
+    if (!ImGui::CollapsingHeader("聚光灯阴影与移轴景深 (DoF)")) {
+        return;
+    }
+    ImGui::PushItemWidth(std::max(94.0F, ImGui::GetContentRegionAvail().x - 165.0F));
+    if (ImGui::BeginTabBar("Step8BControls")) {
+        if (ImGui::BeginTabItem("聚光灯阴影")) {
+            auto& spot = settings.spotShadows;
+            const bool available = settings.path != RenderPath::Legacy;
+            ImGui::BeginDisabled(!available);
+            ImGui::Checkbox("开启聚光灯阴影", &spot.enabled);
+            ImGui::Checkbox("开启体积光阴影", &spot.volumetricShadows);
+            ImGui::SliderFloat("聚光灯阴影偏移", &spot.bias, 0.0002F, 0.0100F, "%.4f",
+                               ImGuiSliderFlags_AlwaysClamp);
+            ImGui::Text("图集占用 %d / %d（2048 x 2048）",
+                        spotShadows.ActiveSlotCount(), SpotShadowAtlas::kMaxSlots);
+            if (spot.enabled && spotShadows.ActiveSlotCount() > 0) {
+                const float side = std::min(220.0F, ImGui::GetContentRegionAvail().x);
+                ImGui::TextUnformatted("4 x 4 聚光灯阴影图集");
+                ImGui::Image(static_cast<ImTextureID>(spotShadows.UpdatePreview()), {side, side}, {0, 1}, {1, 0});
+                const auto origin = ImGui::GetItemRectMin();
+                auto* draw = ImGui::GetWindowDrawList();
+                for (int i = 1; i < SpotShadowAtlas::kGridSize; ++i) {
+                    const float offset = side * static_cast<float>(i) / SpotShadowAtlas::kGridSize;
+                    constexpr ImU32 lineColor = IM_COL32(73, 132, 181, 180);
+                    draw->AddLine({origin.x + offset, origin.y}, {origin.x + offset, origin.y + side}, lineColor);
+                    draw->AddLine({origin.x, origin.y + offset}, {origin.x + side, origin.y + offset}, lineColor);
+                }
+            }
+            ImGui::EndDisabled();
+            if (!available) {
+                ImGui::TextDisabled("聚光灯阴影需要 PBR 渲染。");
+            }
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("移轴景深 (DoF)")) {
+            auto& dof = settings.dof;
+            const bool available = settings.UsesHdr() && settings.path != RenderPath::Legacy;
+            ImGui::BeginDisabled(!available);
+            ImGui::Checkbox("开启景深", &dof.enabled);
+            ImGui::Checkbox("查看弥散圆 (CoC)", &dof.viewCoC);
+            if (dof.viewCoC) {
+                ImGui::TextUnformatted("绿：合焦  红：近景  蓝：远景");
+            }
+            int mode = static_cast<int>(dof.mode);
+            if (ImGui::Combo("对焦模式", &mode, "点塔自动对焦\0全景移轴\0手动对焦\0")) {
+                dof.mode = static_cast<DofMode>(mode);
+            }
+            ImGui::SliderFloat("光圈", &dof.aperture, 0.10F, 2.50F, "%.2f",
+                               ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("最大模糊半径", &dof.maxBlurPx, 2.0F, 20.0F, "%.1f 像素",
+                               ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("合焦范围", &dof.focusRange, 0.5F, 8.0F, "%.1f 单位",
+                               ImGuiSliderFlags_AlwaysClamp);
+            ImGui::BeginDisabled(dof.mode != DofMode::Manual);
+            ImGui::SliderFloat("手动对焦距离", &dof.manualFocusDistance, 3.0F, 40.0F, "%.1f 单位",
+                               ImGuiSliderFlags_AlwaysClamp);
+            ImGui::EndDisabled();
+            ImGui::SliderInt("Vogel 采样数", &dof.sampleCount, 8, 32, "%d",
+                             ImGuiSliderFlags_AlwaysClamp);
+            ImGui::EndDisabled();
+            if (!available) {
+                ImGui::TextDisabled("景深需要 HDR 和 PBR 渲染。");
+            }
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+    }
+    ImGui::PopItemWidth();
+}
+
 void RenderDebugPanel::Draw(RenderSettings& settings, const RenderPipeline& pipeline, const GpuTimer& timer,
-                            const ShadowMap& shadowMap, const PbrRenderer& pbr, int activeLights) {
+                            const ShadowMap& shadowMap, const SpotShadowAtlas& spotShadows,
+                            const PbrRenderer& pbr, int activeLights, int activeParticles) {
     if (m_visible) {
-        const float maxHeight = std::clamp(ImGui::GetIO().DisplaySize.y - 72.0F, 160.0F, 700.0F);
+        const auto display = ImGui::GetIO().DisplaySize;
+        const float maxHeight = std::clamp(display.y - 72.0F, 160.0F, 700.0F);
+        const float maxWidth = std::clamp(display.x - 24.0F, 360.0F, 900.0F);
         ImGui::SetNextWindowPos({12, 60}, ImGuiCond_FirstUseEver);
-        ImGui::SetNextWindowSize({376, std::min(432.0F, maxHeight)}, ImGuiCond_FirstUseEver);
-        ImGui::SetNextWindowSizeConstraints({270, 160}, {900, maxHeight});
-        m_expanded = ImGui::Begin("Rendering Debug (F1)");
+        ImGui::SetNextWindowSize({std::min(450.0F, maxWidth), std::min(510.0F, maxHeight)}, ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSizeConstraints({360, 160}, {maxWidth, maxHeight});
+        m_expanded = ImGui::Begin("渲染调试台 (F1)###RenderingDebug");
         if (m_expanded) {
+            DrawPresetBar(settings);
+            ImGui::Separator();
             const bool renderedOffscreen = settings.UsesHdr();
             bool hdr = renderedOffscreen;
             ImGui::BeginDisabled(settings.path == RenderPath::DeferredPbr);
-            if (ImGui::Checkbox("Use Offscreen HDR", &hdr)) {
+            if (ImGui::Checkbox("使用离屏 HDR", &hdr)) {
                 settings.offscreen = hdr;
             }
             ImGui::EndDisabled();
             ImGui::BeginDisabled(!settings.UsesHdr());
             int toneMapping = settings.aces ? 1 : 0;
-            if (ImGui::Combo("Tone Mapping", &toneMapping, "None\0ACES Filmic\0")) {
+            if (ImGui::Combo("色调映射", &toneMapping, "关闭\0电影色调 (ACES Filmic)\0")) {
                 settings.aces = toneMapping == 1;
             }
-            ImGui::SliderFloat("Exposure", &settings.exposure, 0.10F, 4.0F, "%.2f",
+            ImGui::SliderFloat("曝光", &settings.exposure, 0.10F, 4.0F, "%.2f",
                                ImGuiSliderFlags_AlwaysClamp);
             ImGui::EndDisabled();
-            ImGui::Checkbox("Wireframe (opaque)", &settings.wireframe);
+            ImGui::Checkbox("不透明物体线框", &settings.wireframe);
+            ImGui::Checkbox("使用静态 glTF 模型", &settings.useStaticModels);
             DrawShadowControls(settings.shadows, shadowMap, m_previewMode);
             DrawPbrControls(settings.pbr, pbr.Ibl());
             DrawDeferredControls(settings, activeLights, pipeline.TileGrid());
             DrawPostControls(settings, pipeline);
+            DrawWaterAndParticlesControls(settings, activeParticles);
+            DrawAntiAliasingControls(settings, pipeline);
+            DrawSsrControls(settings);
+            DrawVolumetricControls(settings);
+            DrawSpotShadowAndDofControls(settings, spotShadows);
 
-            ImGui::SeparatorText("Buffers");
+            ImGui::SeparatorText("缓冲预览");
             const glm::ivec2 extent = pipeline.Size();
             if (renderedOffscreen && pipeline.ColorTexture() && pipeline.DepthPreviewTexture()) {
-                ImGui::Text("%d x %d framebuffer pixels", extent.x, extent.y);
+                ImGui::Text("帧缓冲尺寸 %d x %d 像素", extent.x, extent.y);
                 const float available = 0.5F * (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x);
                 const float aspect = static_cast<float>(extent.x) / extent.y;
                 const float width = std::clamp(155.0F * aspect, 1.0F, std::max(1.0F, available));
                 const ImVec2 size{width, width / aspect};
                 ImGui::BeginGroup();
-                ImGui::TextUnformatted("Color (linear HDR)");
+                ImGui::TextUnformatted("颜色（线性 HDR）");
                 ImGui::Image(static_cast<ImTextureID>(pipeline.ColorTexture()), size, {0, 1}, {1, 0});
                 ImGui::EndGroup();
                 ImGui::SameLine();
                 ImGui::BeginGroup();
-                ImGui::TextUnformatted("Depth (linear distance)");
+                ImGui::TextUnformatted("深度（线性距离）");
                 ImGui::Image(static_cast<ImTextureID>(pipeline.DepthPreviewTexture()), size, {0, 1}, {1, 0});
                 ImGui::EndGroup();
             } else {
-                ImGui::TextDisabled(renderedOffscreen ? "Waiting for offscreen buffers..." : "Direct mode");
+                ImGui::TextDisabled(renderedOffscreen ? "等待离屏缓冲" : "当前为直出模式");
             }
 
-            ImGui::SeparatorText("GPU timing");
-            ImGui::Text("%.1f FPS", ImGui::GetIO().Framerate);
+            ImGui::SeparatorText("GPU 耗时");
+            ImGui::Text("帧率 %.1f FPS", ImGui::GetIO().Framerate);
             if (const auto& sample = timer.Latest()) {
-                ImGui::SameLine();
+                ImGui::Text("%s · %d 盏灯", DisplayPathLabel(sample->path, sample->deferredMode), sample->lightCount);
                 if (sample->shadowLayers > 0) {
-                    ImGui::Text("ShadowPass %.3f ms (%d layer%s)", sample->shadow, sample->shadowLayers,
-                                sample->shadowLayers == 1 ? "" : "s");
+                    ImGui::TextDisabled("方向光阴影层数 %d", sample->shadowLayers);
                 } else {
-                    ImGui::TextDisabled("ShadowPass off");
+                    ImGui::TextDisabled("方向光阴影已关闭");
                 }
-                ImGui::Text("%s  |  %d lights", PathLabel(sample->path, sample->deferredMode), sample->lightCount);
-                if (sample->path == RenderPath::DeferredPbr) {
-                    ImGui::Text("Geometry %.3f ms    Tile Cull %.3f ms", sample->opaque, sample->tileCull);
-                    ImGui::Text("Deferred Light %.3f ms", sample->deferredLight);
-                } else {
-                    ImGui::Text("Opaque %.3f ms", sample->opaque);
-                }
-                ImGui::Text("Skybox %.3f ms    Transparent %.3f ms", sample->skybox, sample->transparent);
-                ImGui::Text("SSAO %.3f ms    Bloom %.3f ms", sample->ssao, sample->bloom);
-                if (sample->offscreen) {
-                    ImGui::Text("Present %.3f ms    Overlay/HUD %.3f ms", sample->present, sample->overlay);
-                } else {
-                    ImGui::Text("Present n/a    Overlay/HUD %.3f ms", sample->overlay);
-                }
-                ImGui::Text("Total GPU %.3f ms", sample->total);
-                ImGui::SameLine();
-                if (ImGui::SmallButton("Copy CSV")) {
-                    char csv[420];
+                if (ImGui::SmallButton("复制性能数据 (CSV)##copyGpuCsv")) {
+                    const auto* rendererStr = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
+                    char csv[960];
                     std::snprintf(csv, sizeof(csv),
-                                  "Path,Lights,Shadow,Opaque or Geometry,Tile Cull,SSAO,Deferred Light,Skybox,Transparent,Bloom,Present,Overlay/HUD,Total GPU\n"
-                                  "%s,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f",
-                                  PathLabel(sample->path, sample->deferredMode), sample->lightCount, sample->shadow,
-                                  sample->opaque, sample->path == RenderPath::DeferredPbr ? sample->tileCull : 0.0,
+                                  "GPU,Path,Lights,Shadow,SpotShadow,Opaque or Geometry,Tile Cull,SSAO,Deferred Light,Skybox,SSR,Fluid Sim,Water,Transparent,Particle Compute,Particle Draw,Volumetric,Bokeh DoF,Bloom,Present,FXAA,Overlay/HUD,Total GPU\n"
+                                  "\"%s\",%s,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f",
+                                  rendererStr ? rendererStr : "Unknown",
+                                  CsvPathLabel(sample->path, sample->deferredMode), sample->lightCount, sample->shadow,
+                                  sample->spotShadow, sample->opaque,
+                                  sample->path == RenderPath::DeferredPbr ? sample->tileCull : 0.0,
                                   sample->ssao, sample->path == RenderPath::DeferredPbr ? sample->deferredLight : 0.0,
-                                  sample->skybox, sample->transparent, sample->bloom,
-                                  sample->offscreen ? sample->present : 0.0,
-                                  sample->overlay, sample->total);
+                                  sample->skybox, sample->ssr, sample->fluidSim, sample->water, sample->transparent,
+                                  sample->particleCompute, sample->particleDraw, sample->volumetric, sample->dof,
+                                  sample->bloom, sample->offscreen ? sample->present : 0.0,
+                                  sample->fxaa, sample->overlay, sample->total);
                     ImGui::SetClipboardText(csv);
                 }
+                if (ImGui::BeginTable("gpuPassTimings", 2, ImGuiTableFlags_RowBg)) {
+                    ImGui::TableSetupColumn("渲染阶段", ImGuiTableColumnFlags_WidthStretch);
+                    ImGui::TableSetupColumn("耗时 (ms)", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 6.0F);
+                    ImGui::TableHeadersRow();
+                    const auto row = [](const char* label, double milliseconds, bool measured = true) {
+                        ImGui::TableNextRow();
+                        ImGui::TableNextColumn();
+                        ImGui::TextUnformatted(label);
+                        ImGui::TableNextColumn();
+                        if (measured) {
+                            ImGui::Text("%.3f", milliseconds);
+                        } else {
+                            ImGui::TextDisabled("未执行");
+                        }
+                    };
+                    row("方向光阴影", sample->shadow, sample->shadowLayers > 0);
+                    row("聚光灯阴影", sample->spotShadow);
+                    if (sample->path == RenderPath::DeferredPbr) {
+                        row("几何缓冲", sample->opaque);
+                        row("瓦片光源裁剪", sample->tileCull);
+                        row("延迟光照", sample->deferredLight);
+                    } else {
+                        row("不透明物体", sample->opaque);
+                    }
+                    row("天空盒", sample->skybox);
+                    row("屏幕空间反射 (SSR)", sample->ssr);
+                    row("浅水流体模拟 (SWE)", sample->fluidSim);
+                    row("水面", sample->water);
+                    row("半透明物体", sample->transparent);
+                    row("粒子计算", sample->particleCompute);
+                    row("粒子绘制", sample->particleDraw);
+                    row("体积光", sample->volumetric);
+                    row("移轴景深 (DoF)", sample->dof);
+                    row("环境光遮蔽 (SSAO)", sample->ssao);
+                    row("泛光 (Bloom)", sample->bloom);
+                    row("画面输出", sample->present, sample->offscreen);
+                    row("抗锯齿 (FXAA)", sample->fxaa);
+                    row("覆盖物与界面 (HUD)", sample->overlay);
+                    row("GPU 总耗时", sample->total);
+                    ImGui::EndTable();
+                }
             } else {
-                ImGui::TextDisabled("Waiting for GPU timestamps...");
+                ImGui::TextDisabled("等待 GPU 计时结果");
             }
         }
         ImGui::End();

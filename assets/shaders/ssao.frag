@@ -9,6 +9,7 @@ uniform mat4 uProjection;
 uniform mat4 uInvProj;
 uniform mat3 uViewRotation;
 uniform vec4 uKernel[24];
+uniform int uSampleCount;
 uniform vec3 uDepthAndRadius;
 uniform vec3 uSizeAndBias;
 out float OutAo;
@@ -39,7 +40,8 @@ void main() {
                       bitangent * angle.x - tangent * angle.y, normal);
     float radius = uDepthAndRadius.z;
     float occlusion = 0.0;
-    for (int i = 0; i < uKernel.length(); ++i) {
+    int samples = clamp(uSampleCount, 8, uKernel.length());
+    for (int i = 0; i < samples; ++i) {
         vec3 probe = position + basis * uKernel[i].xyz * radius;
         vec4 clip = uProjection * vec4(probe, 1.0);
         if (clip.w <= 0.0) {
@@ -59,5 +61,5 @@ void main() {
         rangeWeight *= 1.0 - smoothstep(radius, 1.5 * radius, separation);
         occlusion += step(probe.z + uSizeAndBias.z, sampleZ) * rangeWeight;
     }
-    OutAo = clamp(1.0 - occlusion / float(uKernel.length()), 0.0, 1.0);
+    OutAo = clamp(1.0 - occlusion / float(samples), 0.0, 1.0);
 }

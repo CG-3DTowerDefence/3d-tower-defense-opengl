@@ -22,23 +22,26 @@ struct LightSettings {
 
 class DynamicLights {
 public:
-    DynamicLights();
-    ~DynamicLights();
-    DynamicLights(const DynamicLights&) = delete;
-    DynamicLights& operator=(const DynamicLights&) = delete;
-    void Update(const Game& game, const LightSettings& settings);
-    void Configure(const Shader& shader) const;
-    int Count() const { return static_cast<int>(m_lights.size()); }
-
-private:
     // Four vec4 fields match GLSL std430, including the array stride.
     struct alignas(16) Light {
         glm::vec4 positionRadius;
         glm::vec4 colorIntensity;
         glm::vec4 directionOuter;
-        glm::vec4 coneType;
+        glm::vec4 coneType; // x = innerCos, y = isSpot, z = spotShadowSlot (-1 if none), w = unused
     };
     static_assert(sizeof(Light) == 64);
+
+    DynamicLights();
+    ~DynamicLights();
+    DynamicLights(const DynamicLights&) = delete;
+    DynamicLights& operator=(const DynamicLights&) = delete;
+    void Update(const Game& game, const LightSettings& settings);
+    void Upload();
+    void Configure(const Shader& shader) const;
+    int Count() const { return static_cast<int>(m_lights.size()); }
+    std::vector<Light>& MutableLights() { return m_lights; }
+
+private:
     void AddPoint(glm::vec3 position, float radius, glm::vec3 color, float intensity);
     std::vector<Light> m_lights;
     std::size_t m_capacity = 0;

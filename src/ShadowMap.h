@@ -5,14 +5,19 @@
 #include "Shader.h"
 #include "ShadowProjection.h"
 
+#include <memory>
+
 struct ShadowSettings {
     bool enabled = true;
     bool cascaded = true;
+    int resolution = 2048;
     float azimuth = 125.54F;
     float elevation = 49.30F;
     float bias = 0.00035F;
     float slopeBias = 0.0012F;
     int pcfMode = 1;
+    bool tieredFilter = false;
+    int pcssMaxCascade = 1; // 0: Layer 0 Only, 1: Layer 0-1, 3: All 4 Layers
     float pcfRadius = 1.25F;
     float worldPcfRadius = 0.014F;
     float lightSize = 0.12F;
@@ -29,21 +34,29 @@ public:
     void SetLight(const ShadowSettings& settings, const glm::mat4& view, const glm::mat4& projection);
     void Begin() const;
     int PassCount() const { return m_cascaded ? kCascadeCount : 1; }
+    int Resolution() const { return m_resolution; }
     void BeginLayer(int layer) const;
     void End() const;
     void ConfigureLighting(const Shader& shader, const ShadowSettings& settings) const;
     const Shader& StaticShader() const { return m_staticShader; }
     const Shader& SkinnedShader() const { return m_skinnedShader; }
-    GLuint DepthTexture() const { return m_depth.Id(); }
+    GLuint DepthTexture() const { return m_targets ? m_targets->depth.Id() : 0; }
     GLuint CascadePreview(int layer) const { return m_layerViews[layer]; }
     const glm::vec4& CascadeSplits() const { return m_layout.splits; }
     glm::vec3 LightDirection() const { return m_lightDirection; }
 
 private:
-    Texture2D m_depth;
-    Framebuffer m_framebuffer;
-    Texture2DArray m_cascadeDepth;
-    Framebuffer m_cascadeFramebuffer;
+    struct Targets {
+        explicit Targets(int resolution);
+        Texture2D depth;
+        Framebuffer framebuffer;
+        Texture2DArray cascadeDepth;
+        Framebuffer cascadeFramebuffer;
+    };
+    void EnsureResolution(int resolution);
+
+    std::unique_ptr<Targets> m_targets;
+    int m_resolution = 0;
     Shader m_staticShader;
     Shader m_skinnedShader;
     glm::vec3 m_min;

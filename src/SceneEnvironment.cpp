@@ -79,14 +79,89 @@ void SceneRenderer::DrawWindField(const Environment& environment, const MapGrid&
     }
 }
 
-void SceneRenderer::DrawWater(const Environment& environment, const Camera& camera,
-                              const glm::mat4& viewProjection) const {
-    m_waterShader.Use();
-    m_waterShader.SetMat4("uViewProjection", viewProjection);
-    m_waterShader.SetVec3("uGrid", m_gridTransform);
-    m_waterShader.SetVec3("uEye", camera.Position());
-    m_waterShader.SetFloat("uTime", environment.AnimationTime());
-    m_waterShader.SetFloat("uWaterHeight", environment.WaterHeight());
-    m_waterShader.SetFloat("uWaveHeight", Environment::kMaxWaveHeight);
-    m_water.Draw();
+void SceneRenderer::DrawWater(const Environment& environment, const Camera& camera, const glm::mat4& view,
+                              const glm::mat4& projection, const glm::mat4& viewProjection,
+                              const RenderSettings& settings, GLuint sceneColorTexture,
+                              GLuint sceneDepthTexture) const {
+    const bool sweMode = settings.water.mode == WaterMode::ShallowWaterTess && sceneDepthTexture != 0;
+    const bool depthMode = (settings.water.mode == WaterMode::DepthShader || sweMode) && sceneDepthTexture != 0;
+    const bool waterSsr = depthMode && sceneColorTexture != 0 &&
+                          (settings.ssr.waterEnabled || settings.ssr.viewOnly);
+    const Shader& shader = sweMode ? m_waterTessShader : m_waterShader;
+    shader.Use();
+    shader.SetMat4("uViewProjection", viewProjection);
+    shader.SetVec3("uGrid", m_gridTransform);
+    shader.SetVec3("uEye", camera.Position());
+    shader.SetFloat("uTime", environment.AnimationTime());
+    shader.SetFloat("uWaterHeight", environment.WaterHeight() * settings.water.visualHeightScale);
+    shader.SetFloat("uWaveHeight", Environment::kMaxWaveHeight);
+    shader.SetFloat("uWaveScale", settings.water.waveScale);
+    shader.SetFloat("uWaveSpeed", settings.water.waveSpeed);
+    shader.SetInt("uDepthMode", sweMode ? 2 : (depthMode ? 1 : 0));
+    if (depthMode) {
+        shader.SetMat4("uView", view);
+        shader.SetMat4("uViewProj", viewProjection);
+        shader.SetMat4("uInvViewProj", glm::inverse(viewProjection));
+        shader.SetVec3("uLightDirection", m_shadowMap.LightDirection());
+        shader.SetVec3("uSunRadiance", m_pbr.SunRadiance(settings.pbr));
+        shader.SetVec3("uEnvironmentRadiance", m_pbr.EnvironmentRadiance(settings.pbr));
+        shader.SetFloat("uFoamWidth", settings.water.foamWidth);
+        shader.SetFloat("uFoamBrightness", settings.water.foamBrightness);
+        shader.SetFloat("uCascadeFoamBoost", settings.water.cascadeFoamBoost);
+        shader.SetFloat("uDepthAbsorption", settings.water.depthAbsorption);
+        shader.SetFloat("uReflectionStrength", settings.water.reflectionStrength);
+        shader.SetVec3("uShallowColor", settings.water.shallowColor);
+        shader.SetVec3("uDeepColor", settings.water.deepColor);
+        shader.SetInt("uViewDepth", settings.water.viewDepth);
+        shader.SetInt("uFluidDebugView", sweMode ? settings.water.fluidDebugView : 0);
+        shader.SetInt("uUseIbl", settings.pbr.specular);
+        shader.SetInt("uWaterSsr", waterSsr);
+        shader.SetInt("uSsrViewOnly", settings.ssr.viewOnly);
+        shader.SetInt("uHasSceneColor", sceneColorTexture != 0);
+        shader.SetFloat("uRefractionStrength", settings.water.refractionStrength);
+        shader.SetFloat("uCausticsIntensity", settings.water.causticsIntensity);
+        if (sceneColorTexture != 0) {
+            glBindTextureUnit(10, sceneColorTexture);
+        }
+        if (waterSsr) {
+            shader.SetMat4("uSsrProjection", projection);
+            glUniform2f(glGetUniformLocation(shader.Id(), "uSsrProjZ"),
+                        projection[2][2], projection[3][2]);
+            shader.SetInt("uSsrMaxSteps", settings.ssr.maxSteps);
+            shader.SetFloat("uSsrMaxDistance", settings.ssr.maxDistance);
+            shader.SetFloat("uSsrThickness", settings.ssr.thickness);
+            shader.SetFloat("uSsrIntensity", settings.ssr.intensity);
+        }
+        m_pbr.Ibl().BindLighting();
+        glBindTextureUnit(15, sceneDepthTexture);
+    }
+    if (sweMode) {
+        const glm::vec2 gMin = m_fluidSim.GridMin();
+        const glm::vec2 gSize = m_fluidSim.GridSize();
+        glUniform2f(glGetUniformLocation(shader.Id(), "uGridMin"), gMin.x, gMin.y);
+        glUniform2f(glGetUniformLocation(shader.Id(), "uGridSize"), gSize.x, gSize.y);
+        shader.SetFloat("uMaxTessLevel", settings.water.maxTessLevel);
+        shader.SetInt("uDynamicTess", settings.water.dynamicTess);
+        shader.SetFloat("uWindForce", settings.water.windWaveForce);
+        shader.SetInt("uStorm", environment.State() == EnvironmentState::OriginiumStorm);
+        glBindTextureUnit(7, m_fluidSim.TerrainTexture());
+        glBindTextureUnit(8, m_fluidSim.StateTexture());
+        if (settings.wireframe) {
+            glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+        }
+        m_fluidSim.DrawPatches();
+        if (settings.wireframe) {
+            glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+        }
+        glBindTextureUnit(7, 0);
+        glBindTextureUnit(8, 0);
+    } else {
+        m_water.Draw();
+    }
+    if (depthMode) {
+        if (sceneColorTexture != 0) {
+            glBindTextureUnit(10, 0);
+        }
+        glBindTextureUnit(15, 0);
+    }
 }

@@ -1,0 +1,147 @@
+#version 450 core
+
+layout(local_size_x = 256) in;
+
+struct GpuParticle {
+    vec4 posLife;   // xyz = world position, w = remaining life (0..1)
+    vec4 velSize;   // xyz = world velocity, w = size multiplier
+    vec4 colorSeed; // rgb = base color, w = random seed (0..1)
+};
+
+layout(std430, binding = 2) buffer WeatherParticleBuffer {
+    GpuParticle particles[];
+};
+
+uniform vec3 uBoundsMin;
+uniform vec3 uBoundsMax;
+uniform float uTime;
+uniform float uDelta;
+uniform int uCount;
+uniform int uStorm;
+uniform int uReset;
+uniform uint uFrameSeed;
+
+uint Hash(uint x) {
+    x ^= x >> 16;
+    x *= 0x7feb352du;
+    x ^= x >> 15;
+    x *= 0x846ca68bu;
+    x ^= x >> 16;
+    return x;
+}
+
+float Rand01(inout uint state) {
+    state = Hash(state);
+    return float(state & 0x00ffffffu) / 16777216.0;
+}
+
+// Exact port of Environment::WindAt(glm::vec2 worldXZ) from src/Environment.cpp.
+vec2 WindAt(vec2 worldXZ, float t) {
+    float gust = sin(0.40 * worldXZ.y - 1.7 * t);
+    float bend = sin(0.32 * worldXZ.x + 0.55 * t);
+    return vec2(8.0 + 2.3 * gust, 2.8 + 2.3 * bend);
+}
+
+vec3 BaseColor(float seed, int storm) {
+    if (storm != 0) {
+        vec3 violet = vec3(0.77, 0.37, 0.98);
+        vec3 ember = vec3(1.00, 0.56, 0.27);
+        return mix(violet, ember, smoothstep(0.22, 0.78, seed));
+    }
+    return mix(vec3(0.78, 0.90, 1.00), vec3(0.95, 0.98, 1.00), seed);
+}
+
+void Respawn(uint idx, inout uint rng, bool initialSpawn) {
+    float rx = Rand01(rng);
+    float ry = Rand01(rng);
+    float rz = Rand01(rng);
+    float seed = Rand01(rng);
+
+    vec3 pos;
+    if (initialSpawn) {
+        pos = mix(uBoundsMin, uBoundsMax, vec3(rx, ry, rz));
+    } else if (uStorm != 0) {
+        // Respawn along upwind (-X / -Z) edges or top so storm stream stays dense across the 16x8 map.
+        float edge = Rand01(rng);
+        if (edge < 0.62) {
+            pos = vec3(uBoundsMin.x + rx * 0.6,
+                       mix(uBoundsMin.y + 0.2, uBoundsMax.y, ry),
+                       mix(uBoundsMin.z, uBoundsMax.z, rz));
+        } else if (edge < 0.84) {
+            pos = vec3(mix(uBoundsMin.x, uBoundsMax.x, rx),
+                       mix(uBoundsMin.y + 0.2, uBoundsMax.y, ry),
+                       uBoundsMin.z + rz * 0.6);
+        } else {
+            pos = vec3(mix(uBoundsMin.x, uBoundsMax.x, rx),
+                       uBoundsMax.y - ry * 0.35,
+                       mix(uBoundsMin.z, uBoundsMax.z, rz));
+        }
+    } else {
+        // Snow respawns near the top canopy.
+        pos = vec3(mix(uBoundsMin.x, uBoundsMax.x, rx),
+                   uBoundsMax.y - ry * 0.45,
+                   mix(uBoundsMin.z, uBoundsMax.z, rz));
+    }
+
+    vec3 vel;
+    if (uStorm != 0) {
+        vec2 wind = WindAt(pos.xz, uTime);
+        vel = vec3(wind.x, -1.2 - seed * 1.1, wind.y);
+    } else {
+        vel = vec3(0.32 + 0.35 * sin(uTime * 1.35 + seed * 12.0 + pos.y * 0.8),
+                   -0.65 - seed * 0.65,
+                   0.17 + 0.22 * cos(uTime * 1.10 + seed * 9.0 + pos.x * 0.6));
+    }
+
+    float life = initialSpawn ? mix(0.15, 1.0, Rand01(rng)) : 1.0;
+    float size = uStorm != 0 ? mix(0.70, 1.55, seed) : mix(0.60, 1.35, seed);
+    particles[idx].posLife = vec4(pos, life);
+    particles[idx].velSize = vec4(vel, size);
+    particles[idx].colorSeed = vec4(BaseColor(seed, uStorm), seed);
+}
+
+void main() {
+    uint idx = gl_GlobalInvocationID.x;
+    if (int(idx) >= uCount) {
+        return;
+    }
+
+    uint rng = Hash(idx * 747796405u + uFrameSeed * 2891336453u + 17u);
+    if (uReset != 0) {
+        Respawn(idx, rng, true);
+        return;
+    }
+
+    GpuParticle p = particles[idx];
+    vec3 pos = p.posLife.xyz;
+    float life = p.posLife.w;
+    float seed = p.colorSeed.w;
+
+    if (uDelta <= 0.0) {
+        return;
+    }
+
+    vec3 vel;
+    if (uStorm != 0) {
+        vec2 wind = WindAt(pos.xz, uTime);
+        float swirl = sin(uTime * 2.4 + seed * 19.0 + pos.x * 0.5) * 0.45;
+        vel = vec3(wind.x, -1.2 - seed * 1.1 + swirl * 0.25, wind.y + swirl);
+    } else {
+        float swayX = 0.35 * sin(uTime * 1.35 + seed * 12.0 + pos.y * 0.85);
+        float swayZ = 0.24 * cos(uTime * 1.10 + seed * 9.5 + pos.x * 0.65);
+        vel = vec3(0.32 + swayX, -0.65 - seed * 0.65, 0.17 + swayZ);
+    }
+
+    pos += vel * uDelta;
+    float decay = uStorm != 0 ? mix(0.28, 0.52, seed) : mix(0.14, 0.28, seed);
+    life -= uDelta * decay;
+
+    bool outOfBounds = any(lessThan(pos, uBoundsMin)) || any(greaterThan(pos, uBoundsMax));
+    if (life <= 0.0 || outOfBounds) {
+        Respawn(idx, rng, false);
+        return;
+    }
+
+    particles[idx].posLife = vec4(pos, life);
+    particles[idx].velSize = vec4(vel, p.velSize.w);
+}

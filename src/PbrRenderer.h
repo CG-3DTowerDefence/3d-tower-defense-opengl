@@ -11,13 +11,17 @@ class RenderPipeline;
 class PbrRenderer {
 public:
     PbrRenderer(const std::filesystem::path& shaderDir, const std::filesystem::path& hdrPath);
-    void Update(EnvironmentState state, float deltaSeconds);
+    void Update(EnvironmentState state, float deltaSeconds, bool paused);
     void Configure(const Shader& shader, const PbrSettings& settings) const;
     void DrawSky(const glm::mat4& viewProjection, const glm::vec3& eye) const;
     void DrawCalibration(const PbrSettings& settings, glm::vec3 light, bool aces, float exposure,
                          glm::ivec2 windowPixels, bool deferred, const RenderPipeline& pipeline);
     const MaterialLibrary& Materials() const { return m_materials; }
     const IblEnvironment& Ibl() const { return m_ibl; }
+    glm::vec3 SunRadiance(const PbrSettings& settings) const { return m_profile.sun * settings.sunIntensity; }
+    glm::vec3 EnvironmentRadiance(const PbrSettings& settings) const {
+        return m_profile.ambient * settings.iblIntensity;
+    }
     GLuint CalibrationTexture() const { return m_calibration ? m_calibration->display.Id() : 0; }
 
 private:
@@ -45,5 +49,6 @@ private:
     Shader m_calibrationOutput;
     Mesh m_sphere;
     std::unique_ptr<CalibrationTarget> m_calibration;
+    EnvironmentState m_state = EnvironmentState::Normal;
     Profile m_profile = ProfileFor(EnvironmentState::Normal);
 };

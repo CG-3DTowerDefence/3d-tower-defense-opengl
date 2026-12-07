@@ -24,34 +24,55 @@ void ConfigureDepthTexture(GLuint texture) {
 
 } // namespace
 
+ShadowMap::Targets::Targets(int resolution)
+    : depth(resolution, resolution, kDepthFormat, GL_NEAREST),
+      framebuffer(&depth),
+      cascadeDepth(resolution, resolution, kCascadeCount, kDepthFormat),
+      cascadeFramebuffer(cascadeDepth) {
+    ConfigureDepthTexture(depth.Id());
+    ConfigureDepthTexture(cascadeDepth.Id());
+}
+
 ShadowMap::ShadowMap(const std::filesystem::path& shaderDir, const MapGrid& grid)
-    : m_depth(kResolution, kResolution, kDepthFormat, GL_NEAREST),
-      m_framebuffer(&m_depth),
-      m_cascadeDepth(kResolution, kResolution, kCascadeCount, kDepthFormat),
-      m_cascadeFramebuffer(m_cascadeDepth),
-      m_staticShader(shaderDir / "mesh.vert", shaderDir / "shadow_depth.frag"),
+    : m_staticShader(shaderDir / "mesh.vert", shaderDir / "shadow_depth.frag"),
       m_skinnedShader(shaderDir / "skinned.vert", shaderDir / "shadow_depth.frag"),
       m_min(grid.Min() - glm::vec3{grid.TileSize(), 0.0F, grid.TileSize()}),
       m_max(grid.Max() + glm::vec3{grid.TileSize(), 3.0F, grid.TileSize()}) {
     m_min.y = MapGrid::kPitDepth - kPitMargin;
-    ConfigureDepthTexture(m_depth.Id());
-    ConfigureDepthTexture(m_cascadeDepth.Id());
-
-    // ImGui's OpenGL renderer samples 2D textures. Each view aliases one array
-    // layer in-place and needs an unused texture name, as required by glTextureView.
-    glGenTextures(kCascadeCount, m_layerViews.data());
-    for (GLuint layer = 0; layer < m_layerViews.size(); ++layer) {
-        glTextureView(m_layerViews[layer], GL_TEXTURE_2D, m_cascadeDepth.Id(), kDepthFormat,
-                      0, 1, layer, 1);
-        ConfigureDepthTexture(m_layerViews[layer]);
-    }
+    EnsureResolution(kResolution);
 }
 
 ShadowMap::~ShadowMap() {
     glDeleteTextures(kCascadeCount, m_layerViews.data());
 }
 
+void ShadowMap::EnsureResolution(int resolution) {
+    const int clamped = resolution <= 1024 ? 1024 : 2048;
+    if (m_targets && m_resolution == clamped) {
+        return;
+    }
+    glBindTextureUnit(kShadowTextureUnit, 0);
+    glBindTextureUnit(kCascadeTextureUnit, 0);
+    if (m_layerViews[0] != 0) {
+        glDeleteTextures(kCascadeCount, m_layerViews.data());
+        m_layerViews.fill(0);
+    }
+    m_targets.reset();
+    m_targets = std::make_unique<Targets>(clamped);
+    m_resolution = clamped;
+
+    // ImGui's OpenGL renderer samples 2D textures. Each view aliases one array
+    // layer in-place and needs an unused texture name, as required by glTextureView.
+    glGenTextures(kCascadeCount, m_layerViews.data());
+    for (GLuint layer = 0; layer < m_layerViews.size(); ++layer) {
+        glTextureView(m_layerViews[layer], GL_TEXTURE_2D, m_targets->cascadeDepth.Id(), kDepthFormat,
+                      0, 1, layer, 1);
+        ConfigureDepthTexture(m_layerViews[layer]);
+    }
+}
+
 void ShadowMap::SetLight(const ShadowSettings& settings, const glm::mat4& view, const glm::mat4& projection) {
+    EnsureResolution(settings.resolution);
     const float azimuth = glm::radians(settings.azimuth);
     const float elevation = glm::radians(settings.elevation);
     m_lightDirection = {std::cos(elevation) * std::cos(azimuth),
@@ -63,15 +84,15 @@ void ShadowMap::SetLight(const ShadowSettings& settings, const glm::mat4& view, 
         // Keep the same guard band when comparing filters at a fixed camera pose.
         const float margin = std::max(settings.worldPcfRadius, settings.maxFilterRadius);
         m_layout = FitShadows(m_min, m_max, m_lightDirection, view, projection,
-                              settings.cascades, m_cascaded, kResolution, margin);
+                              settings.cascades, m_cascaded, m_resolution, margin);
     }
 }
 
 void ShadowMap::Begin() const {
     glBindTextureUnit(kShadowTextureUnit, 0);
     glBindTextureUnit(kCascadeTextureUnit, 0);
-    glBindFramebuffer(GL_FRAMEBUFFER, m_cascaded ? m_cascadeFramebuffer.Id() : m_framebuffer.Id());
-    glViewport(0, 0, kResolution, kResolution);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_cascaded ? m_targets->cascadeFramebuffer.Id() : m_targets->framebuffer.Id());
+    glViewport(0, 0, m_resolution, m_resolution);
     glDisable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LESS);
@@ -83,7 +104,7 @@ void ShadowMap::Begin() const {
 
 void ShadowMap::BeginLayer(int layer) const {
     if (m_cascaded) {
-        m_cascadeFramebuffer.AttachDepthLayer(m_cascadeDepth, layer);
+        m_targets->cascadeFramebuffer.AttachDepthLayer(m_targets->cascadeDepth, layer);
     }
     const auto& volume = m_cascaded ? m_layout.cascades[layer] : m_layout.single;
     glClear(GL_DEPTH_BUFFER_BIT);
@@ -107,10 +128,14 @@ void ShadowMap::ConfigureLighting(const Shader& shader, const ShadowSettings& se
         return;
     }
 
-    glBindTextureUnit(kShadowTextureUnit, m_cascaded ? 0 : m_depth.Id());
-    glBindTextureUnit(kCascadeTextureUnit, m_cascaded ? m_cascadeDepth.Id() : 0);
+    glBindTextureUnit(kShadowTextureUnit, m_cascaded ? 0 : m_targets->depth.Id());
+    glBindTextureUnit(kCascadeTextureUnit, m_cascaded ? m_targets->cascadeDepth.Id() : 0);
     shader.SetInt("uFilterMode", settings.pcfMode);
-    shader.SetFloat("uShadowResolution", kResolution);
+    shader.SetInt("uPcssMaxCascade",
+                  (m_cascaded && settings.pcfMode == 3 && settings.tieredFilter)
+                      ? std::clamp(settings.pcssMaxCascade, 0, kCascadeCount - 1)
+                      : kCascadeCount - 1);
+    shader.SetFloat("uShadowResolution", static_cast<float>(m_resolution));
     shader.SetFloat("uCascadeBlend", settings.cascades.blend ? kCascadeBlendFraction : 0.0F);
     shader.SetFloat("uShadowNear", m_layout.cameraNear);
     shader.SetVec4("uCascadeSplits", m_layout.splits);

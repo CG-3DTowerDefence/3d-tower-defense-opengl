@@ -10,19 +10,29 @@
 
 class GpuTimer {
 public:
-    enum Stamp { Start, ShadowEnd, OpaqueEnd, TileCullEnd, SsaoEnd, DeferredEnd, SkyboxEnd,
-                 TransparentEnd, BloomEnd, PresentEnd, OverlayEnd, StampCount };
+    enum Stamp { Start, ShadowEnd, SpotShadowEnd, OpaqueEnd, TileCullEnd, SsaoEnd, DeferredEnd, SkyboxEnd,
+                 SsrEnd, FluidSimEnd, WaterEnd, TransparentEnd, ParticleComputeEnd, ParticleDrawEnd,
+                 VolumetricEnd, DofEnd, BloomEnd, PresentEnd, PreFxaaEnd, FxaaEnd, OverlayEnd, StampCount };
 
     struct Sample {
         double shadow;
+        double spotShadow;
         double opaque;
         double tileCull;
         double ssao;
         double deferredLight;
         double skybox;
+        double ssr;
+        double fluidSim;
+        double water;
         double transparent;
+        double particleCompute;
+        double particleDraw;
+        double volumetric;
+        double dof;
         double bloom;
         double present;
+        double fxaa;
         double overlay;
         double total;
         bool offscreen;
@@ -38,7 +48,8 @@ public:
     GpuTimer& operator=(const GpuTimer&) = delete;
 
     void Poll();
-    void Begin(bool offscreen, int shadowLayers, RenderPath path, DeferredMode deferredMode, int lightCount);
+    void Begin(bool offscreen, int shadowLayers, RenderPath path, DeferredMode deferredMode, int lightCount,
+               int spotSlots);
     void Mark(Stamp stamp);
     void End();
     const std::optional<Sample>& Latest() const { return m_latest; }
@@ -51,6 +62,7 @@ private:
         RenderPath path = RenderPath::Legacy;
         DeferredMode deferredMode = DeferredMode::Fullscreen;
         int lightCount = 0;
+        int spotSlots = 0;
     };
     std::array<Frame, 4> m_frames;
     std::size_t m_read = 0;

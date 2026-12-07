@@ -14,6 +14,7 @@ layout(binding = 15) uniform sampler2D uGBufferDepth;
 uniform mat4 uInvViewProj;
 uniform vec3 uProjectionAndRange;
 uniform int uSsaoMode; // 0 off, 1 lighting, 2 inspect raw, 3 inspect filtered.
+uniform int uFastSsaoUpsample;
 uniform float uSsaoRadius;
 uniform float uSsaoPower;
 out vec4 FragColor;
@@ -24,6 +25,10 @@ float ReadSsao(ivec2 pixel, float centerDepth) {
     vec2 halfPosition = (vec2(pixel) + 0.5) * vec2(halfExtent) / vec2(fullExtent);
     if (uSsaoMode == 2) {
         return pow(texelFetch(uSsao, ivec2(halfPosition), 0).r, uSsaoPower);
+    }
+    if (uSsaoMode == 1 && uFastSsaoUpsample != 0) {
+        vec2 uv = (vec2(pixel) + 0.5) / vec2(fullExtent);
+        return pow(clamp(texture(uSsao, uv).r, 0.0, 1.0), uSsaoPower);
     }
     // Joint bilateral upsampling avoids bleeding across a silhouette when
     // the output surface lies between two half-resolution guides.
