@@ -1,0 +1,15 @@
+#version 450 core
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform sampler3D uVolume;
+layout(rgba8, binding = 0) writeonly uniform image2D uSlice;
+uniform int uLayer;
+uniform int uMip;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    ivec3 extent = textureSize(uVolume, uMip);
+    ivec2 xz = p * extent.xz / imageSize(uSlice);
+    vec4 v = texelFetch(uVolume, ivec3(xz.x, uLayer >> uMip, xz.y), uMip);
+    vec3 rgb = vec3(1) - exp(-v.rgb * 2.0);
+    imageStore(uSlice, p, vec4(max(rgb, vec3(0.16, 0.19, 0.22) * v.a), 1));
+}

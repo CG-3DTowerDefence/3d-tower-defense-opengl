@@ -76,7 +76,11 @@ float GridPcf(ShadowReceiver receiver, vec2 radiusUv, int radiusTaps) {
 float Pcss(ShadowReceiver receiver) {
     // Interleaved Gradient Noise (Jorge Jimenez, SIGGRAPH 2014).
     // No frame index here, so a stationary pixel does not flicker.
+#ifdef TD_VOXEL_INJECTION
+    float noise = 0.0;
+#else
     float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+#endif
     float angle = 6.28318530718 * noise;
     mat2 rotation = mat2(cos(angle), sin(angle), -sin(angle), cos(angle));
 

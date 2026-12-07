@@ -101,9 +101,14 @@ void DynamicLights::Upload() {
     if (!m_lights.empty()) {
         glNamedBufferSubData(m_buffer, 0, static_cast<GLsizeiptr>(m_lights.size() * sizeof(Light)), m_lights.data());
     }
+    Bind();
+}
+
+void DynamicLights::Bind() const {
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, kLightBufferBinding, m_buffer);
 }
 
 void DynamicLights::Configure(const Shader& shader) const {
+    Bind();
     shader.SetInt("uLightCount", Count());
 }

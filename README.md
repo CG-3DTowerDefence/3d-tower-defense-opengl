@@ -3,6 +3,11 @@
 四人小组的计算机图形学期末项目：使用 C++17 和 OpenGL 4.5 Core 制作 3D 塔防游戏。
 项目协作约定和待决定事项见 [AGENTS.md](AGENTS.md)。
 
+当前版本完成 **Phase 2–10 两波试玩**及 **Step 1–14C 渲染管线**。在 16×8 立体关卡中按朝向部署五种塔，利用箱子、浮板、推拉、功能地板和五种动态环境守住基地。
+
+- [Windows 启动与构建](#双击运行windows) · [操作与玩法](#两波试玩) · [渲染调试台](#渲染调试step-1) · [测试](#测试)
+- 最新渲染功能见 [Step 13A–14C](#自然湿润地形step-13a)。下方较早阶段的章节保留各阶段实现说明，当前默认设置以 F1 预设为准。
+
 ## 提交与分支规则
 
 所有改动都走 **功能分支 → Pull Request → `main`**，不直接往 `main` 提交，也不对共享分支强推。
@@ -113,13 +118,25 @@ git merge origin/main
 
 高台扇形塔命中时会伤及旁边敌人，冰霜塔会降低目标移速。各塔使用固定数值。撤退按原部署费的 50% 向下取整，波次和间歇期间每秒回复 1 费。
 
+| 操作 | 效果 |
+|---|---|
+| 左键卡牌 → 格子 → 朝向 | 部署塔。箱子和浮板只需选格 |
+| 左键已部署单位 / X 或 Delete | 查看单位 / 撤退已选单位 |
+| WASD / Q、E 或滚轮 | 平移 / 缩放 |
+| 右键或中键拖动 / F | 旋转 / 回全景 |
+| 空格 / Enter / R / T | 开波或暂停继续 / 开波 / 重开 / 切换倍速 |
+| 0 / 1 / 2 / 3 / 4 / 5 / 6 | 自动环境 / 常态 / 涨潮 / 退潮 / 黑暗 / 低温 / 源石风暴 |
+| V / F8 / F1 | 路线与风场 / 节拍彩蛋 / 中文渲染调试台 |
+
 测试通关路线可先按 1 固定常态，在第 2 列、第 5 行放朝南的推力塔，利用入口旁的坑。开波后攒费，先在第 2 列、第 8 行放朝北的拉力塔，再在第 3 列、第 5 行放朝南的扇形塔，在第 4 列、第 5 行放朝南的直线塔，在第 6 列、第 6 行和第 13 列、第 6 行放朝西的直线塔。坐标从 1 开始计数。
 
 生成顺序、敌人属性和波次间隔见 `WaveManager.h`，塔的数值见 `TowerPattern.h`。Windows PR 工作流会编译、执行 CTest，并确认发布目录包含双方怪物模型和节拍音轨。
 
 ## 渲染调试（Step 1）
 
-按 **F1** 打开或收起中文渲染调试台。游戏默认以 **高画质性能 (High)** 预设启动（开启离屏 HDR、Tiled Deferred PBR、ACES Filmic、CSM/PCSS、SSAO、接触阴影、延迟贴花、SSGI、POM、SWE 曲面细分水体、GPU 软粒子、SSR、Hillaire 2020 物理大气散射与动态 IBL、Froxel 3D 体积雾与聚光灯阴影、聚焦景深、TAA、动态模糊、256-bin 自动曝光、3D LUT 调色、Bloom 与 GPU-Driven MDI 间接绘制）；在 **F1** 面板顶部可一键切换 **传统兼容 (Legacy)**、**高画质性能 (High)** 或 **极致画质 (Showcase Ultra)**。暂停游戏并保持机位，切到 **Legacy** 或切换 **离屏 HDR 渲染** 可对照不同路径。**不透明线框** 只影响不透明物体。Color 预览显示未经曝光处理的线性 HDR 颜色，Depth 预览显示线性视距，近处较亮。GPU 计时使用延迟读取的硬件时间戳，总时间不含交换缓冲与垂直同步等待。
+按 **F1** 打开或收起中文渲染调试台。默认 **高画质性能 (High)** 使用自动渲染缩放，**极致画质 (Showcase Ultra)** 使用原生分辨率。两档均开启 HDR、瓦片延迟 PBR、CSM/PCSS、Hi-Z 遮挡剔除与 SSR、自然湿润地形、VXGI、3D 体积云与云影、LTC 面光源，以及水体、体积雾和后处理。**传统兼容 (Legacy)** 提供基线对照，**Forward PBR** 也可在面板里独立选择。
+
+暂停并固定机位后切换某项效果，可以直接对比画面和 GPU 耗时。缓冲预览提供线性 HDR 颜色与线性视距。**复制性能数据 (CSV)** 导出一条异步 GPU 时间戳样本，表头使用 ASCII，GPU 总耗时不含交换缓冲与垂直同步等待。
 
 HDR 颜色和深度分别使用 RGBA16F 与 DEPTH_COMPONENT24。HDR 路径把呈现后的颜色和对应深度写到线性 RGBA8 合成目标。直出对照直接绘制到该合成目标，跳过 HDR 和曝光处理。世界空间提示继续对场景深度测试，然后两种模式共用一次着色器 sRGB 编码输出到窗口，再绘制 2D HUD 和 ImGui。
 
@@ -160,7 +177,7 @@ HDR 颜色和深度分别使用 RGBA16F 与 DEPTH_COMPONENT24。HDR 路径把呈
 
 ## HDR Bloom 与 SSAO（Step 5A）
 
-在 **F1 → Post-Processing & SSAO (Step 5A)** 分别调整两项效果。默认均关闭，便于同机位对照。
+在 **F1 → 后处理与环境光遮蔽 (SSAO)** 分别调整两项效果。High 和 Ultra 默认开启 Bloom 与 SSAO。
 
 - **Bloom** 支持 HDR 下的 Forward PBR 和两条 Deferred 路径。建议使用 **ACES Filmic**。Threshold 和 Soft Knee 控制哪些亮部进入六级 HDR 链，Filter Radius 控制每级升采样的扩散距离。亮部先经过 13-tap 降采样和首级 Karis 加权，再经过 9-tap Tent 升采样。合成在曝光与色调映射前，覆盖物和 HUD 随后绘制。用 **View Bloom Only** 观察光晕。
 - **SSAO** 在延迟路径以半分辨率取 24 个半球样本。Radius 控制采样范围，Bias 减少表面自遮蔽，Power 调整暗部深度。双边滤波使用深度与法线保边，合成时再按深度上采样。**View SSAO Only** 可切换原始与滤波检视，Final Lit 中只有 IBL 环境光受 AO 调制。
@@ -276,6 +293,51 @@ python tools/blender/make_static_assets.py -- assets/models
 set "TD_STEP12B_BENCH=%CD%\profile-step12b.csv"
 build\windows-ninja-release\tower_defense.exe
 set "TD_STEP12B_BENCH="
+```
+
+## 自然湿润地形（Step 13A）
+
+四层 `256×256` 程序化 PBR 材质使用 Height-Lerp 混合。当前色板涵盖暖灰褐石板、细砂土、哑光清水混凝土和深色板岩，保留浅格缝和功能格标识。低频世界空间色调变化打散重复纹样。SWE 湿润图控制退潮后地面的压暗、粗糙度与法线平滑，湿区可继续接收 SSR。在 **F1 → 地形材质与潮汐湿润** 检查湿区。
+
+## Hi-Z 深度金字塔（Step 13B）
+
+- **GPU 驱动渲染与 Hi-Z 遮挡剔除** 提供传统 CPU 与 GPU MDI 对照、冻结剔除视锥、0–2048 外围实例和 Hi-Z Mip 预览。三帧统计环异步回读计数。
+- `GL_RG32F` 金字塔同时归约 Min 与 Max 深度。两遍遮挡剔除用上一帧 Max 拒绝候选，以本帧深度当帧重测补画。级联阴影和聚光灯阴影仍使用全量投射体。
+- **屏幕空间反射 (SSR)** 提供 7A 指数步进与 13B Hi-Z 层次追踪对照。层次追踪使用当前帧 Min 深度，也用于湿石板和水面。
+
+## 世界空间全局光照（Step 14A）
+
+在 **F1 → 全局光照 (SSGI / VXGI)** 切换 **关闭 / 屏幕空间 SSGI / 世界空间 VXGI**。VXGI 将地形、功能格和物件代理注入 `128×32×64` 辐射体素，生成六级 Mip，再以六根漫反射锥和可选镜面锥追踪。将发光塔移出画面时，VXGI 仍能从体素取到间接光。面板可查看单独的间接光以及不同 Y 高度、Mip 的体素切片。
+
+## 体积云与动态云影（Step 14B）
+
+启动时用 Compute Shader 生成可平铺 Perlin-Worley 3D 云形与细节噪声。物理天空的体积云采用半分辨率 `4×4` Bayer 分帧和历史重投影。五种环境各有不同云层参数，云随游戏风场漂移并随暂停冻结。**F1 → 3D 体积云与动态云影** 可调整覆盖率、密度与银边，或单独检视 `256×256` 云影图。云影作用于 PBR 直射光、水体、Froxel 和 VXGI 的太阳项。
+
+## LTC 面光源与石柱、浮板换肤（Step 14C）
+
+在 **F1 → 多边形面光源 (LTC)** 开启演示大光板与 PBR 校准球阵。球阵从左到右的粗糙度为 `0.05–1.0`，可看到锐利矩形高光逐步展宽。塔身能源板、活跃共鸣格、入口与终点信标共用最多 32 盏矩形面光源。面板支持双面发光、仅查看 LTC 和水面反射对照。GPU 耗时计入延迟光照或前向绘制与水面阶段。
+
+两张 LTC 查找表来自 [Heitz 等人的参考实现](https://github.com/selfshadow/ltc_code/tree/31e5e96b54f98f33098f8503003119ba2231a1c6)，以原始半浮点数据内嵌，见 [LTC 许可证与论文引用](assets/LTC-LICENSE.txt)。石柱与浮板采用低对比哑光材质，可用原生成脚本单独重建：
+
+```powershell
+python tools/blender/make_static_assets.py assets/models pillar.glb float_pad.glb
+```
+
+### 运行渲染基准
+
+Release 构建支持下列环境变量。值为输出 CSV 路径，每次设置一项。程序运行预设场景、记录 GPU 时间戳并自动退出。窗口大小取决于本机最大化后的客户区，CSV 同时记录窗口和实际渲染分辨率。
+
+| 环境变量 | 对照场景 |
+|---|---|
+| `TD_STEP13B_BENCH` | 俯视与低仰角、0/2048 外围实例、指数步进与 Hi-Z SSR |
+| `TD_STEP14A_BENCH` | High 与 Ultra 的 SSGI / VXGI |
+| `TD_STEP14B_BENCH` | High 与 Ultra 的正午、8° 日落、源石风暴 |
+| `TD_STEP14C_BENCH` | High 与 Ultra 涨潮场景下的 LTC 开关 |
+
+```powershell
+$env:TD_STEP14C_BENCH = Join-Path (Get-Location).Path 'build\profile-step14c.csv'
+.\build\windows-ninja-release\tower_defense.exe
+Remove-Item Env:TD_STEP14C_BENCH
 ```
 
 ## Phase 10 节拍动作彩蛋
@@ -455,7 +517,7 @@ Enter 开波后，自动时间轴在第 5 秒涨潮、第 11 秒落潮、第 16 
 | `TowerPattern` / `Game` | 保存塔型、位置和朝向。范围预览、索敌和命中复用同一格子判定 |
 | `SceneRenderer` | 绘制关卡、虚影、范围地砖和卡面。卡面位置和命中检测共用窗口逻辑坐标 |
 
-试玩关卡的路径、刷怪数量和攻速在 `Game` 中调整，两个塔型的覆盖格在 `TowerPattern.h` 调整。学习文档记录前几个开发步骤，当前操作以本节为准。
+本节记录早期两塔原型。当前操作见 [两波试玩](#两波试玩)，波次配置见 `src/WaveManager.h`，塔型覆盖格见 `src/TowerPattern.h`。
 
 ## 学习文档
 
@@ -482,16 +544,13 @@ Enter 开波后，自动时间轴在第 5 秒涨潮、第 11 秒落潮、第 16 
 .\build\windows-ninja-debug\model_test.exe
 ```
 
-<<<<<<< HEAD
 `model_test` 会加载 2 个骨骼蒙皮怪物模型（`monster.glb`、`furmonster.glb`）和全部 8 个硬表面静态 PBR 模型（`tower_linear.glb`、`tower_fan.glb`、`tower_pusher.glb`、`tower_puller.glb`、`route_box.glb`、`pillar.glb`、`rubble.glb`、`float_pad.glb`），校验网格、骨骼/动画采样、正交单位切线帧（`|w| == 1`）、严格接地（`|minY| < 1e-3`，浮板顶面 `Y = 0.13`）以及 79 张内嵌 `256×256` PBR PNG 贴图（含 `BaseColor` 不透明校验）。
-=======
-`model_test` 会加载 `monster.glb`、`furmonster.glb` 以及 Step 6B 的 8 个静态 `.glb` 资产，检查网格、骨骼、动画 clip、关节矩阵与 PBR 材质加载是否有效。
->>>>>>> origin/main
 
 或者用 CTest：
 
 ```powershell
 ctest --test-dir build/windows-ninja-debug --output-on-failure
+ctest --test-dir build/windows-ninja-release --output-on-failure
 ```
 
 ## 工具链
@@ -528,7 +587,7 @@ cmake --build --preset windows-ninja-debug
 >
 > 如果项目路径包含中文，vcpkg 必须放在纯英文路径（例如 `%USERPROFILE%\vcpkg`）；否则 vcpkg 构建端口时会失败。可以用环境变量 `TD_VCPKG_DIR` 指向它。
 
-当前切片需要 GLFW、GLAD 4.5 和 GLM，所以 [vcpkg.json](vcpkg.json) 声明这三个依赖。开始模型导入、贴图或 ImGui 调试界面时，再加入 Assimp、stb 和 ImGui。首次配置时，vcpkg 会根据 manifest 安装当前需要的依赖；安装需要网络，耗时取决于缓存和机器。如果 vcpkg 下载 GitHub 归档失败，可以手动下载对应版本的 tar 包放进 vcpkg 的 `downloads` 目录，文件名和哈希必须与对应 portfile 一致。
+依赖由 [vcpkg.json](vcpkg.json) 声明，包括 GLFW、GLAD 4.5、GLM、cgltf、stb 和带 GLFW/OpenGL3 后端的 Dear ImGui。首次配置需要网络安装依赖，耗时取决于缓存和机器。如果 vcpkg 下载 GitHub 归档失败，可以手动下载对应版本的 tar 包放进 vcpkg 的 `downloads` 目录，文件名和哈希必须与对应 portfile 一致。
 
 如果本机旧构建目录出现修改头文件后游戏没有重编译的情况，先切换到 UTF-8 代码页，再选新目录配置，例如 `cmake --preset windows-ninja-debug -B build/windows-ninja-debug-utf8`，随后用 `cmake --build build/windows-ninja-debug-utf8` 编译。旧目录已缓存的依赖前缀需要重新配置。
 
@@ -563,7 +622,8 @@ cmake --build --preset windows-ninja-debug
 │   │   ├── monster.glb / furmonster.glb        # 骨骼蒙皮敌人模型
 │   │   ├── tower_{linear,fan,pusher,puller}.glb # 4 种硬表面 PBR 贴图防御塔
 │   │   └── route_box.glb / pillar.glb / rubble.glb / float_pad.glb # 场景静态 PBR 资产
-│   └── shaders/         # 完整现代延迟管线、PBR/IBL、SSAO/SSR/SSGI/POM、TAA/MB/AE/LUT、大气/Froxel、GPU-Driven MDI 着色器
+│   ├── LTC-LICENSE.txt   # LTC 拟合表许可证与论文引用
+│   └── shaders/         # PBR、延迟渲染、Hi-Z、VXGI、体积云、LTC 与后处理着色器
 ├── docs/
 │   ├── examples/triangle/ # 第 2 步的教学用着色器
 │   ├── step-01-window.md
@@ -584,6 +644,11 @@ cmake --build --preset windows-ninja-debug
 │   ├── PbrRenderer.cpp/.h      # PBR 材质、IBL 与天空渲染
 │   ├── SkyAtmosphere.cpp/.h    # Hillaire (2020) 三 LUT 物理大气散射
 │   ├── GpuDrivenRenderer.cpp/.h # 纯 GL 4.5 Core Mega-Buffer、Compute 剔除与 MDI Texture2DArray
+│   ├── HiZPyramid.cpp/.h       # Min/Max 深度金字塔与调试预览
+│   ├── TerrainMaterials.cpp/.h # 四层程序化自然地形材质
+│   ├── Vxgi.cpp/.h             # 体素辐射度注入、锥追踪与切片
+│   ├── VolumetricClouds.cpp/.h # 3D 云噪声、时域云层与动态云影
+│   ├── LtcAreaLights.cpp/.h    # 矩形面光源与 Heitz 拟合表上传
 │   ├── ShadowMap.cpp/.h / SpotShadowAtlas.cpp/.h # 4 级 CSM/PCSS 与 16 槽位聚光阴影图集
 │   ├── WaterFluidSim.cpp/.h    # Compute SWE 浅水波模拟与曲面细分水体
 │   ├── SkinnedModel.cpp/.h / SkinnedMesh.cpp/.h # glTF 骨骼蒙皮模型与绘制

@@ -1,0 +1,67 @@
+#version 450 core
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+layout(rgba8, binding = 0) writeonly uniform image3D uNoise;
+uniform bool uDetail;
+
+uint Hash(ivec3 c, uint seed) {
+    uint h = (uint(c.x) * 1597334677u + uint(c.y) * 3812015801u + uint(c.z) * 2798796415u) ^ seed;
+    h = (h ^ (h >> 16u)) * 2246822519u;
+    return (h ^ (h >> 13u)) * 3266489917u;
+}
+
+vec3 Random3(uint h) {
+    return vec3(h & 1023u, (h >> 10u) & 1023u, (h >> 20u) & 1023u) / 1023.0;
+}
+
+ivec3 Wrap(ivec3 cell, int period) {
+    return (cell + period) % period;
+}
+
+float Worley(vec3 p, int period) {
+    vec3 q = p * float(period);
+    ivec3 cell = ivec3(floor(q));
+    vec3 f = fract(q);
+    float best = 1.0;
+    for (int z = -1; z <= 1; ++z) {
+        for (int y = -1; y <= 1; ++y) {
+            for (int x = -1; x <= 1; ++x) {
+                ivec3 offset = ivec3(x, y, z);
+                vec3 center = 0.12 + 0.76 * Random3(Hash(Wrap(cell + offset, period), 7919u));
+                vec3 delta = vec3(offset) + center - f;
+                best = min(best, dot(delta, delta));
+            }
+        }
+    }
+    return 1.0 - sqrt(best);
+}
+
+float Perlin(vec3 p, int period) {
+    vec3 q = p * float(period);
+    ivec3 cell = ivec3(floor(q));
+    vec3 f = fract(q);
+    vec3 s = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    float value = 0.0;
+    for (int i = 0; i < 8; ++i) {
+        ivec3 offset = ivec3(i & 1, (i >> 1) & 1, i >> 2);
+        vec3 g = normalize(Random3(Hash(Wrap(cell + offset, period), 431u)) * 2.0 - 1.0);
+        vec3 w = mix(1.0 - s, s, vec3(offset));
+        value += dot(g, f - vec3(offset)) * w.x * w.y * w.z;
+    }
+    return value;
+}
+
+void main() {
+    ivec3 i = ivec3(gl_GlobalInvocationID);
+    vec3 p = (vec3(i) + 0.5) / vec3(imageSize(uNoise));
+    int frequency = uDetail ? 6 : 4;
+    float w0 = Worley(p, frequency);
+    float w1 = Worley(p, frequency * 2);
+    float w2 = Worley(p, frequency * 4);
+    if (uDetail) {
+        imageStore(uNoise, i, vec4(w0, w1, w2, 1));
+        return;
+    }
+    float perlin = clamp(0.50 + 0.88 * Perlin(p, 4) + 0.38 * Perlin(p, 8) + 0.16 * Perlin(p, 16), 0, 1);
+    float fbm = dot(vec3(w0, w1, w2), vec3(0.625, 0.25, 0.125));
+    imageStore(uNoise, i, vec4(mix(perlin, 1.0, fbm * 0.45), w0, w1, w2));
+}

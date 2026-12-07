@@ -23,11 +23,12 @@ public:
     WaterFluidSim& operator=(const WaterFluidSim&) = delete;
 
     void Reset();
-    void Update(const Game& game, const WaterSettings& settings);
+    void Update(const Game& game, const WaterSettings& settings, const TerrainPbrSettings& terrain);
     void DrawPatches() const;
 
     GLuint TerrainTexture() const { return m_terrainHeight.Id(); }
     GLuint StateTexture() const { return m_state[m_curr].Id(); }
+    GLuint WetnessTexture() const { return m_wetness[m_wetCurr].Id(); }
     glm::vec2 GridMin() const { return m_gridMin; }
     glm::vec2 GridSize() const { return m_gridSize; }
     bool ShouldRender(const Environment& env, const WaterSettings& settings) const;
@@ -42,9 +43,11 @@ private:
 
     Shader m_fluxShader;
     Shader m_integrateShader;
+    Shader m_wetnessShader;
     Texture2D m_terrainHeight;
     std::array<Texture2D, 2> m_state;
     std::array<Texture2D, 2> m_flux;
+    std::array<Texture2D, 2> m_wetness;
     GLuint m_impulseBuffer = 0;
     GLuint m_patchVao = 0;
     GLuint m_patchVbo = 0;
@@ -59,6 +62,7 @@ private:
     std::vector<FluidImpulse> m_impulses;
     std::uint64_t m_obstacleHash = 0;
     int m_curr = 0;
+    int m_wetCurr = 0;
     float m_previousTime = 0.0F;
     bool m_hasFluid = false;
 };

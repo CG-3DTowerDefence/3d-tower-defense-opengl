@@ -4,6 +4,7 @@
 #include "Camera.h"
 #include "Deployment.h"
 #include "GpuTimer.h"
+#include "HiZPyramid.h"
 #include "HudRenderer.h"
 #include "Mesh.h"
 #include "PbrRenderer.h"
@@ -14,6 +15,7 @@
 #include "SkinnedModel.h"
 #include "SpotShadowAtlas.h"
 #include "StaticMesh.h"
+#include "TerrainMaterials.h"
 #include "WaterFluidSim.h"
 #include "WeatherParticles.h"
 
@@ -39,6 +41,11 @@ public:
     const ShadowMap& Shadows() const { return m_shadowMap; }
     const SpotShadowAtlas& SpotShadows() const { return m_spotShadows; }
     const PbrRenderer& Pbr() const { return m_pbr; }
+    const HiZPyramid& HiZ() const { return m_hizPyramid; }
+    const Vxgi& Voxels() const { return m_vxgi; }
+    GLuint CloudShadowPreview() const { return m_clouds.ShadowPreview(); }
+    int ActiveLtcLights() const { return m_ltc.Count(); }
+    void ResetClouds() { m_clouds.Reset(); }
     int ActiveLightCount() const { return m_lights.Count(); }
     int ActiveParticleCount() const { return m_particles.ActiveCount(); }
     int ActiveDecalCount() const { return static_cast<int>(m_frameDecals.size()); }
@@ -79,6 +86,8 @@ private:
     void DrawShadowCasters(const Game& game, const BeatFrame& beat, const RenderSettings& settings,
                            bool useMdi, const glm::mat4& lightSpace);
     void UpdateGroundEffects(const Game& game);
+    void InjectVoxels(const Game& game, const BeatFrame& beat, const RenderSettings& settings);
+    void UpdateLtcLights(const Game& game, const BeatFrame& beat, const LtcSettings& settings);
     void DrawOpaque(const Game& game, const Camera& camera, const glm::mat4& viewProjection,
                     const glm::mat4& unjitteredViewProj, const glm::mat4& prevViewProj,
                     const BeatFrame& beat, const RenderSettings& settings, bool useMdi);
@@ -137,6 +146,7 @@ private:
     ShadowMap m_shadowMap;
     SpotShadowAtlas m_spotShadows;
     Shader m_shader;
+    Shader m_terrainShader;
     Shader m_skinnedShader;
     Shader m_waterShader;
     Shader m_waterTessShader;
@@ -146,6 +156,11 @@ private:
     std::unordered_map<std::uint32_t, glm::vec3> m_prevEnemyPositions;
     int m_prevKills = 0;
     GpuDrivenRenderer m_gpuDriven;
+    HiZPyramid m_hizPyramid;
+    Vxgi m_vxgi;
+    VolumetricClouds m_clouds;
+    LtcAreaLights m_ltc;
+    RenderPath m_cloudPath = RenderPath::Legacy;
     mutable int m_lastCpuStaticDrawCalls = 0;
     mutable int m_lastCpuStaticObjects = 0;
     mutable int m_lastCpuStaticSubmeshes = 0;
@@ -163,6 +178,7 @@ private:
     std::unordered_map<std::uint64_t, glm::mat4> m_towerPrevModels;
     std::unordered_map<std::uint64_t, glm::mat4> m_pillarPrevModels;
     glm::mat4 m_prevUnjitteredViewProj{1.0F};
+    glm::mat4 m_prevHiZViewProj{1.0F};
     glm::mat4 m_prevView{1.0F};
     glm::mat4 m_prevUnjitteredProj{1.0F};
     glm::vec3 m_prevCameraPos{0.0F};
@@ -203,7 +219,9 @@ private:
     WeatherParticles m_particles;
     SelectionCorners m_selection;
     HudRenderer m_hud;
+    TerrainMaterials m_terrainMaterials;
     GLuint m_terrainTexture = 0;
+    GLuint m_terrainWeightTexture = 0;
     Texture2D m_groundEffects;
     glm::vec3 m_gridTransform{};
     std::vector<glm::vec2> m_terrainData;

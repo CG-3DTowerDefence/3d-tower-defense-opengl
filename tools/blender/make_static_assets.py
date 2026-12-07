@@ -332,6 +332,31 @@ def _generate_material_textures(mat: MatSpec) -> dict:
                 r_col = g_col = b_col = shade
                 normal_strength = 2.2
 
+            elif surf in ("natural_stone", "matte_deck", "matte_trim", "satin_clamp"):
+                cloud = 0.80 * _sample_tile_noise(g4, 4, u, v) + 0.20 * n8
+                fine = n16 - 0.5
+                if surf == "natural_stone":
+                    bedding = math.sin(2.0 * math.pi * (u + 2.0 * v + 0.20 * cloud))
+                    shade = 0.94 + 0.08 * cloud + 0.018 * bedding
+                    h = 0.55 + 0.042 * cloud + 0.012 * bedding + 0.009 * fine
+                    rough = max(0.78, min(0.90, base_r + 0.08 * (cloud - 0.5)))
+                    normal_strength = 2.1
+                elif surf == "matte_deck":
+                    # Two shallow pressed drainage grooves, with rounded lips.
+                    d = min(abs(u - 0.28), abs(u - 0.72))
+                    lip = _clamp01(d / 0.04)
+                    groove = 1.0 - lip * lip * (3.0 - 2.0 * lip)
+                    shade = 0.94 + 0.06 * cloud - 0.045 * groove
+                    h = 0.55 + 0.035 * cloud + 0.008 * fine - 0.034 * groove
+                    rough = base_r + 0.07 * (cloud - 0.5) + 0.04 * groove
+                    normal_strength = 1.9
+                else:
+                    shade = 0.93 + 0.08 * cloud + 0.02 * fine
+                    h = 0.55 + 0.028 * cloud + 0.010 * fine
+                    rough = base_r + 0.06 * (cloud - 0.5)
+                    normal_strength = 1.6
+                r_col = g_col = b_col = shade
+
             elif surf == "carved_stone":
                 # Layered weathered sandstone / slate with carved relief bands & stone pores
                 n4 = _sample_tile_noise(g4, 4, u, v)
@@ -1237,12 +1262,12 @@ def build_route_box():
 
 def build_pillar():
     mats = [
-        MatSpec("WeatheredStone", (0.64, 0.57, 0.47), metallic=0.02, roughness=0.88,
-                surface="carved_stone", normal_scale=1.15, seed=61),
-        MatSpec("CarvedBand", (0.47, 0.42, 0.35), metallic=0.04, roughness=0.82,
-                surface="carved_stone", normal_scale=1.10, seed=62),
-        MatSpec("IronClamp", (0.32, 0.35, 0.39), metallic=0.84, roughness=0.34,
-                surface="brushed_metal", normal_scale=1.0, seed=63),
+        MatSpec("WeatheredStone", (0.46, 0.39, 0.32), metallic=0.0, roughness=0.86,
+                surface="natural_stone", seed=61),
+        MatSpec("CarvedBand", (0.27, 0.252, 0.230), metallic=0.0, roughness=0.83,
+                surface="natural_stone", seed=62),
+        MatSpec("IronClamp", (0.18, 0.19, 0.198), metallic=0.77, roughness=0.54,
+                surface="satin_clamp", seed=63),
     ]
     parts = [
         # Stepped beveled stone plinth base (Y=0..0.26)
@@ -1304,12 +1329,12 @@ def build_rubble():
 
 def build_float_pad():
     mats = [
-        MatSpec("PontoonTeal", (0.24, 0.56, 0.68), metallic=0.14, roughness=0.58,
-                surface="armor_plate", normal_scale=0.95, seed=81),
-        MatSpec("DeckGrate", (0.36, 0.42, 0.48), metallic=0.86, roughness=0.28,
-                surface="deck_grate", normal_scale=1.10, seed=82),
-        MatSpec("DeckStrip", (0.62, 0.94, 0.98), metallic=0.22, roughness=0.34,
-                surface="brushed_metal", normal_scale=0.70, seed=83),
+        MatSpec("PontoonTeal", (0.30, 0.355, 0.33), metallic=0.09, roughness=0.83,
+                surface="matte_trim", seed=81),
+        MatSpec("DeckGrate", (0.236, 0.23, 0.22), metallic=0.16, roughness=0.73,
+                surface="matte_deck", seed=82),
+        MatSpec("DeckStrip", (0.38, 0.43, 0.42), metallic=0.28, roughness=0.66,
+                surface="matte_trim", seed=83),
     ]
     # Strictly grounded at Y = 0.0, top deck alignment rails flush at Y = 0.13 (matches kPadThickness)
     parts = [
@@ -1323,9 +1348,9 @@ def build_float_pad():
         PartSpec("bevel_box", (0.0, 0.065, 0.34), (0.64, 0.08, 0.095), "PontoonTeal"),
         PartSpec("bevel_box", (-0.34, 0.065, 0.0), (0.095, 0.08, 0.64), "PontoonTeal"),
         PartSpec("bevel_box", (0.34, 0.065, 0.0), (0.095, 0.08, 0.64), "PontoonTeal"),
-        # Metallic non-slip diamond-plate grated deck (Y = 0.076 .. 0.124)
-        PartSpec("bevel_box", (0.0, 0.100, 0.0), (0.76, 0.048, 0.76), "DeckGrate", uv_scale=2.0),
-        # Three raised cyan alignment rails flush to Y = 0.130
+        # Matte deck with shallow drainage grooves (Y = 0.076 .. 0.124)
+        PartSpec("bevel_box", (0.0, 0.100, 0.0), (0.76, 0.048, 0.76), "DeckGrate"),
+        # Three raised alignment rails flush to Y = 0.130
         PartSpec("box", (-0.23, 0.122, 0.0), (0.075, 0.016, 0.70), "DeckStrip"),
         PartSpec("box", (0.0, 0.122, 0.0), (0.075, 0.016, 0.70), "DeckStrip"),
         PartSpec("box", (0.23, 0.122, 0.0), (0.075, 0.016, 0.70), "DeckStrip"),
@@ -1350,8 +1375,13 @@ def main():
     out_dir = args[0] if args else os.path.join("assets", "models")
     exporter = _export_glb_blender if HAS_BPY else _export_glb_standalone
     mode = "Blender bpy" if HAS_BPY else "standalone glTF 2.0"
-    print(f"Generating {len(ASSETS)} hard-surface PBR GLB assets (256x256 PNGs) into '{out_dir}' ({mode})...")
-    for filename, builder in ASSETS.items():
+    selected = args[1:] or list(ASSETS)
+    unknown = [filename for filename in selected if filename not in ASSETS]
+    if unknown:
+        raise SystemExit("Unknown asset(s): " + ", ".join(unknown))
+    print(f"Generating {len(selected)} hard-surface PBR GLB assets (256x256 PNGs) into '{out_dir}' ({mode})...")
+    for filename in selected:
+        builder = ASSETS[filename]
         mats, parts = builder()
         out_path = os.path.join(out_dir, filename)
         verts, tris, imgs, min_y, max_y = exporter(out_path, mats, parts)

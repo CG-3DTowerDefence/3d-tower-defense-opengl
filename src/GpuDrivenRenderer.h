@@ -1,5 +1,6 @@
 #pragma once
 
+#include "HiZPyramid.h"
 #include "Shader.h"
 #include "StaticModel.h"
 
@@ -26,14 +27,19 @@ enum class StaticAssetId : std::uint32_t {
 struct GpuDrivenSettings {
     bool enabled = false;
     bool frustumCulling = true;
+    bool occlusionCulling = true;
     bool freezeCullFrustum = false;
     int stressInstances = 0;
+    int hizPreviewMip = 0;
 };
 
 struct GpuDrivenStats {
     int totalObjectInstances = 0;
     int totalSubmeshInstances = 0;
+    int frustumCulledInstances = 0;
+    int occlusionCulledInstances = 0;
     int visibleSubmeshInstances = 0;
+    int pass2VisibleInstances = 0;
     int staticDrawCalls = 0;
     float cullRatioPercent = 0.0F;
 };
@@ -42,6 +48,7 @@ class GpuDrivenRenderer {
 public:
     static constexpr int kTexSize = 256;
     static constexpr int kTexMipLevels = 9; // log2(256) + 1
+    static constexpr int kStatsRingSize = 3;
 
     explicit GpuDrivenRenderer(const std::filesystem::path& shaderDir);
     ~GpuDrivenRenderer();
@@ -60,12 +67,25 @@ public:
                         const glm::vec3& emissiveOverride = glm::vec3{0.0F},
                         std::uint32_t flags = 0U);
 
-    // Uploads instance SSBO & runs Compute 6-plane Gribb-Hartmann frustum culling.
-    void UploadAndCull(const glm::mat4& unjitteredViewProj, const GpuDrivenSettings& settings);
+    // Pass 1: Async-reads previous frame stats, uploads instance SSBO, runs Frustum + Prev-Frame Hi-Z culling.
+    void UploadAndCullPass1(const glm::mat4& unjitteredViewProj, const glm::mat4& prevUnjitteredViewProj,
+                            const HiZPyramid& prevHiZ, const GpuDrivenSettings& settings);
 
-    // Issues ONE single glMultiDrawElementsIndirect call for all visible static objects in G-Buffer pass.
-    void DrawGeometry(const glm::mat4& viewProjection, const glm::mat4& unjitteredViewProj,
-                      const glm::mat4& prevViewProj, float normalStrength = 1.0F) const;
+    // Issues ONE single glMultiDrawElementsIndirect call for Pass 1 visible static objects in G-Buffer pass.
+    void DrawGeometryPass1(const glm::mat4& viewProjection, const glm::mat4& unjitteredViewProj,
+                           const glm::mat4& prevViewProj, float normalStrength = 1.0F) const;
+
+    // Pass 2: Retests Pass-1 Hi-Z occluded candidates against freshly built current-frame Hi-Z to prevent 1-frame pop.
+    void CullPass2(const glm::mat4& viewProj, const HiZPyramid& currHiZ);
+
+    // Issues ONE lightweight glMultiDrawElementsIndirect call for any Pass 2 newly revealed static objects.
+    void DrawGeometryPass2(const glm::mat4& viewProjection, const glm::mat4& unjitteredViewProj,
+                           const glm::mat4& prevViewProj, float normalStrength = 1.0F) const;
+
+    // Enqueues non-blocking copy of GPU cull stats into the 3-frame persistent ring buffer.
+    void CommitStatsReadback();
+    bool NeedsRetest() const { return m_needsRetest; }
+    GLuint RetestStatsForRefresh() const { return m_pass2Dispatched ? m_statsBuffer : 0; }
 
     // Issues ONE single glMultiDrawElementsIndirect call for all (unculled) static shadow casters.
     void DrawShadow(const glm::mat4& lightViewProj) const;
@@ -78,7 +98,8 @@ private:
         std::uint32_t firstIndex = 0;
         std::int32_t baseVertex = 0;
         std::uint32_t materialId = 0;
-        glm::vec4 localSphere{0.0F, 0.0F, 0.0F, 1.0F};
+        glm::vec3 localCenter{0.0F};
+        glm::vec3 localHalfExtent{0.0F};
     };
 
     struct AssetRange {
@@ -99,6 +120,7 @@ private:
         glm::mat4 model{1.0F};
         glm::mat4 prevModel{1.0F};
         glm::vec4 worldSphere{0.0F, 0.0F, 0.0F, 1.0F};
+        glm::vec4 worldHalfExtent{0.0F};
         glm::vec4 colorTint{1.0F, 1.0F, 1.0F, 0.0F};
         glm::vec4 emissiveOverride{0.0F};
         std::uint32_t submeshId = 0;
@@ -114,8 +136,20 @@ private:
         std::int32_t baseVertex = 0;
         std::uint32_t baseInstance = 0;
     };
+    static_assert(sizeof(GpuInstanceInput) == 208, "GPU instance layout must match std430");
+
+    struct CullStatsGpu {
+        std::uint32_t frustumCulled = 0;
+        std::uint32_t occludedPass1 = 0;
+        std::uint32_t visiblePass1 = 0;
+        std::uint32_t visiblePass2 = 0;
+    };
 
     void EnsureCapacity(std::size_t instanceCount);
+    void PollAsyncStats();
+    void DrawGeometryInternal(GLuint cmdBuffer, GLuint indexBuffer,
+                              const glm::mat4& viewProjection, const glm::mat4& unjitteredViewProj,
+                              const glm::mat4& prevViewProj, float normalStrength) const;
     static GLuint UploadTextureArray(const std::vector<std::vector<unsigned char>>& layers,
                                      GLenum internalFormat, std::array<unsigned char, 4> fallbackPixel);
     static std::array<glm::vec4, 6> ExtractFrustumPlanes(const glm::mat4& vp);
@@ -142,9 +176,28 @@ private:
     GLuint m_instanceBuffer = 0;
     GLuint m_drawCmdBuffer = 0;
     GLuint m_visibleIndexBuffer = 0;
+    GLuint m_pass2CmdBuffer = 0;
+    GLuint m_pass2VisibleIndexBuffer = 0;
+    GLuint m_retestIndexBuffer = 0;
+    GLuint m_retestDispatchBuffer = 0;
     GLuint m_shadowCmdBuffer = 0;
     GLuint m_shadowIndexBuffer = 0;
     GLuint m_statsBuffer = 0;
+    std::array<GLuint, kStatsRingSize> m_statsReadback{};
+    std::array<const CullStatsGpu*, kStatsRingSize> m_statsMapped{};
+    std::array<GLsync, kStatsRingSize> m_statsFences{};
+    struct StatsFrame {
+        std::uint64_t frame = 0;
+        int objects = 0;
+        int submeshes = 0;
+        int drawCalls = 0;
+    };
+    std::array<StatsFrame, kStatsRingSize> m_statsFrames{};
+    std::uint64_t m_frameSerial = 0;
+    std::uint64_t m_lastStatsSerial = 0;
+    int m_statsWriteSlot = 0;
+    int m_currentDrawCalls = 0;
+
     GLuint m_baseColorArray = 0;
     GLuint m_normalArray = 0;
     GLuint m_mrArray = 0;
@@ -159,6 +212,11 @@ private:
 
     std::array<glm::vec4, 6> m_frozenPlanes{};
     bool m_hasFrozenPlanes = false;
+    bool m_hasFrozenCull = false;
+    std::size_t m_frozenInstanceCount = 0;
+    bool m_pass2Dispatched = false;
+    bool m_needsRetest = false;
+    bool m_statsDirty = false;
     bool m_ready = false;
     int m_frameObjectCount = 0;
     GpuDrivenStats m_stats{};

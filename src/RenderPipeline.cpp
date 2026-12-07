@@ -37,6 +37,9 @@ void ApplyQualityPreset(RenderSettings& settings, QualityPreset preset) {
     settings.bloom.only = false;
     settings.ssao.view = SsaoView::Final;
     settings.ssgi.viewOnly = false;
+    settings.vxgi.viewOnly = false;
+    settings.clouds = {};
+    settings.ltc = {};
     settings.water.viewDepth = false;
     settings.water.fluidDebugView = 0;
     settings.fxaa.showEdges = false;
@@ -46,6 +49,7 @@ void ApplyQualityPreset(RenderSettings& settings, QualityPreset preset) {
     settings.motionBlur.viewTileVelocity = false;
     settings.contactShadows.viewOnly = false;
     settings.decals.showBounds = false;
+    settings.terrain.viewWetness = false;
     settings.gpuDriven.freezeCullFrustum = false;
 
     if (preset == QualityPreset::Legacy) {
@@ -55,6 +59,7 @@ void ApplyQualityPreset(RenderSettings& settings, QualityPreset preset) {
         settings.atmosphere.dynamicIbl = false;
         settings.atmosphere.sunTransmittance = false;
         settings.gpuDriven.enabled = false;
+        settings.gpuDriven.occlusionCulling = false;
         settings.autoRenderScale = false;
         settings.renderScale = 1.0F;
         settings.shadows.enabled = true;
@@ -64,8 +69,10 @@ void ApplyQualityPreset(RenderSettings& settings, QualityPreset preset) {
         settings.shadows.tieredFilter = false;
         settings.bloom.enabled = false;
         settings.ssao.enabled = false;
-        settings.ssgi.enabled = false;
+        settings.giMode = GiMode::Off;
         settings.pom.enabled = false;
+        settings.terrain.enabled = false;
+        settings.terrain.dynamicWetness = false;
         settings.contactShadows.enabled = false;
         settings.decals.enabled = false;
         settings.water.mode = WaterMode::Legacy;
@@ -81,6 +88,7 @@ void ApplyQualityPreset(RenderSettings& settings, QualityPreset preset) {
         settings.colorGrading.vignetteIntensity = 0.0F;
         settings.ssr.opaqueEnabled = false;
         settings.ssr.waterEnabled = false;
+        settings.ssr.traceMode = SsrTraceMode::Exponential7A;
         settings.volumetric.mode = VolumetricMode::Off;
         settings.volumetric.enabled = false;
         settings.spotShadows.enabled = false;
@@ -99,15 +107,22 @@ void ApplyQualityPreset(RenderSettings& settings, QualityPreset preset) {
     settings.atmosphere.sunTransmittance = true;
     settings.gpuDriven.enabled = true;
     settings.gpuDriven.frustumCulling = true;
+    settings.gpuDriven.occlusionCulling = true;
     settings.shadows.enabled = true;
     settings.shadows.cascaded = true;
     settings.shadows.pcfMode = 3;
     settings.shadows.cascades.stabilize = true;
     settings.shadows.cascades.blend = true;
     settings.ssao.enabled = true;
-    settings.ssgi.enabled = true;
+    settings.giMode = GiMode::Vxgi;
+    settings.clouds.enabled = true;
+    settings.ltc.enabled = true;
+    settings.clouds.shadows = true;
+    settings.clouds.steps = preset == QualityPreset::ShowcaseUltra ? 32 : 24;
     settings.pom.enabled = true;
     settings.pom.selfShadow = true;
+    settings.terrain.enabled = true;
+    settings.terrain.dynamicWetness = true;
     settings.contactShadows.enabled = true;
     settings.decals.enabled = true;
     settings.decals.resonance = true;
@@ -131,6 +146,7 @@ void ApplyQualityPreset(RenderSettings& settings, QualityPreset preset) {
     settings.colorGrading.vignetteIntensity = 0.15F;
     settings.ssr.opaqueEnabled = true;
     settings.ssr.waterEnabled = true;
+    settings.ssr.traceMode = SsrTraceMode::HiZ13B;
     settings.volumetric.mode = VolumetricMode::Froxel3D;
     settings.volumetric.enabled = true;
     settings.volumetric.sunGodRays = true;
@@ -155,6 +171,7 @@ void ApplyQualityPreset(RenderSettings& settings, QualityPreset preset) {
         settings.ssao.sampleCount = 16;
         settings.ssao.fastUpsample = true;
         settings.ssr.maxSteps = 32;
+        settings.ssr.hierarchySteps = 20;
         settings.volumetric.steps = 24;
         settings.dof.sampleCount = 16;
         settings.motionBlur.sampleCount = 7;
@@ -172,6 +189,7 @@ void ApplyQualityPreset(RenderSettings& settings, QualityPreset preset) {
         settings.ssao.sampleCount = 24;
         settings.ssao.fastUpsample = false;
         settings.ssr.maxSteps = 64;
+        settings.ssr.hierarchySteps = 28;
         settings.volumetric.steps = 48;
         settings.dof.sampleCount = 28;
         settings.motionBlur.sampleCount = 13;
@@ -183,10 +201,13 @@ QualityPreset DetectQualityPreset(const RenderSettings& settings) {
     if (settings.path == RenderPath::Legacy &&
         !settings.aces &&
         settings.atmosphere.mode == SkyMode::LegacyHdri &&
+        !settings.clouds.enabled && !settings.clouds.shadows &&
+        !settings.ltc.enabled &&
         !settings.gpuDriven.enabled &&
         !settings.shadows.cascaded &&
         !settings.bloom.enabled &&
-        !settings.ssao.enabled && !settings.ssgi.enabled && !settings.pom.enabled &&
+        !settings.ssao.enabled && settings.giMode == GiMode::Off && !settings.pom.enabled &&
+        !settings.terrain.enabled && !settings.terrain.dynamicWetness &&
         !settings.contactShadows.enabled && !settings.decals.enabled &&
         settings.aaMode == AaMode::Off &&
         !settings.motionBlur.enabled &&
@@ -204,11 +225,16 @@ QualityPreset DetectQualityPreset(const RenderSettings& settings) {
         settings.pbr.specular &&
         settings.atmosphere.mode == SkyMode::Hillaire2020 &&
         settings.atmosphere.dynamicIbl &&
+        settings.clouds.enabled && settings.clouds.shadows &&
+        settings.ltc.enabled &&
         settings.gpuDriven.enabled &&
+        settings.gpuDriven.occlusionCulling &&
+        settings.ssr.traceMode == SsrTraceMode::HiZ13B &&
         settings.shadows.enabled &&
         settings.shadows.cascaded &&
         settings.shadows.pcfMode == 3 &&
-        settings.ssao.enabled && settings.ssgi.enabled && settings.pom.enabled && settings.pom.selfShadow &&
+        settings.ssao.enabled && settings.giMode == GiMode::Vxgi && settings.pom.enabled && settings.pom.selfShadow &&
+        settings.terrain.enabled && settings.terrain.dynamicWetness &&
         settings.contactShadows.enabled && settings.decals.enabled &&
         settings.bloom.enabled &&
         settings.aaMode == AaMode::Taa &&
@@ -525,7 +551,8 @@ GLuint RenderPipeline::CopySceneDepth(bool usesHdr) {
 
 void RenderPipeline::DrawOpaqueSsr(const glm::mat4& view, const glm::mat4& projection, const glm::vec3& eye,
                                    const PbrSettings& pbr, const glm::vec3& envRadiance, const SsrSettings& ssr,
-                                   GLuint sceneColorCopy, GLuint sceneDepthCopy) {
+                                   GLuint sceneColorCopy, GLuint sceneDepthCopy,
+                                   GLuint hizPyramid, int hizMipCount) {
     if (m_size.x <= 0 || m_size.y <= 0 || !m_scene || !m_scene->colorOnly || !m_geometry ||
         sceneColorCopy == 0 || sceneDepthCopy == 0) {
         return;
@@ -536,12 +563,15 @@ void RenderPipeline::DrawOpaqueSsr(const glm::mat4& view, const glm::mat4& proje
     glDisable(GL_BLEND);
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
 
+    const bool useHiZ = ssr.traceMode == SsrTraceMode::HiZ13B && hizPyramid != 0 && hizMipCount > 1;
     m_ssrShader.Use();
     m_ssrShader.SetMat4("uSsrProjection", projection);
     glUniform2f(glGetUniformLocation(m_ssrShader.Id(), "uSsrProjZ"), projection[2][2], projection[3][2]);
-    m_ssrShader.SetInt("uSsrMaxSteps", ssr.maxSteps);
+    m_ssrShader.SetInt("uSsrMaxSteps", useHiZ ? ssr.hierarchySteps : ssr.maxSteps);
     m_ssrShader.SetFloat("uSsrMaxDistance", ssr.maxDistance);
     m_ssrShader.SetFloat("uSsrThickness", ssr.thickness);
+    m_ssrShader.SetInt("uSsrHiZEnabled", useHiZ ? 1 : 0);
+    m_ssrShader.SetInt("uSsrHiZMaxMip", useHiZ ? (hizMipCount - 1) : 0);
     m_ssrShader.SetMat4("uInvProj", glm::inverse(projection));
     m_ssrShader.SetMat4("uView", view);
     m_ssrShader.SetMat4("uInvView", glm::inverse(view));
@@ -554,9 +584,15 @@ void RenderPipeline::DrawOpaqueSsr(const glm::mat4& view, const glm::mat4& proje
 
     m_geometry->BindSamples();
     glBindTextureUnit(10, sceneColorCopy);
+    if (useHiZ) {
+        glBindTextureUnit(11, hizPyramid);
+    }
     glBindTextureUnit(15, sceneDepthCopy);
     DrawTriangle();
     glBindTextureUnit(10, 0);
+    if (useHiZ) {
+        glBindTextureUnit(11, 0);
+    }
     glBindTextureUnit(15, 0);
     m_geometry->UnbindSamples();
 
@@ -579,6 +615,17 @@ void RenderPipeline::DrawSsgi(const glm::mat4& view, const glm::mat4& projection
     }
     m_screenEffects.DrawSsgi(m_fullscreenVao, m_scene->colorOnly->Id(), sceneColorCopy, sceneDepthCopy,
                              *m_geometry, view, projection, settings, useSsao);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_scene->framebuffer.Id());
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_TRUE);
+}
+
+void RenderPipeline::DrawVxgi(Vxgi& vxgi, const glm::mat4& viewProjection, glm::vec3 eye,
+                             const VxgiSettings& settings) {
+    if (!m_scene || !m_scene->colorOnly || !m_geometry || m_size.x <= 0 || m_size.y <= 0) {
+        return;
+    }
+    vxgi.Trace(m_fullscreenVao, m_scene->colorOnly->Id(), *m_geometry, m_size, viewProjection, eye, settings);
     glBindFramebuffer(GL_FRAMEBUFFER, m_scene->framebuffer.Id());
     glEnable(GL_DEPTH_TEST);
     glDepthMask(GL_TRUE);
