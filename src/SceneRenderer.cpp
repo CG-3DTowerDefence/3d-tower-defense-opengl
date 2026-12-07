@@ -113,7 +113,9 @@ SceneRenderer::SceneRenderer(const std::filesystem::path& shaderDir, const std::
       m_particles(shaderDir),
       m_selection(shaderDir),
       m_hud(shaderDir),
-      m_gridTransform(grid.Min().x, grid.Min().z, 1.0F / grid.TileSize()) {
+      m_groundEffects(grid.CellsX(), grid.CellsZ(), GL_RGBA16F, GL_NEAREST),
+      m_gridTransform(grid.Min().x, grid.Min().z, 1.0F / grid.TileSize()),
+      m_groundData(static_cast<std::size_t>(grid.CellsX()) * grid.CellsZ()) {
     for (int z = 0; z < grid.CellsZ(); ++z) {
         for (int x = 0; x < grid.CellsX(); ++x) {
             m_terrainData.emplace_back(grid.At({x, z}).height, 0.0F);
@@ -261,8 +263,24 @@ void SceneRenderer::SetEnemyPose(const EnemyPose& pose, const Shader& shader) co
 void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deployment& deployment,
                          std::optional<TileCoord> hoveredCell, const HudLayout& hud, glm::vec2 cursor,
                          int windowWidth, int windowHeight, glm::ivec2 framebufferSize, bool showFields,
-                         const BeatFrame& beat, const RenderSettings& settings, bool previewDepth,
+                         const BeatFrame& beat, const RenderSettings& controls, bool previewDepth,
                          float deltaSeconds, GpuTimer& timer) {
+    if (framebufferSize.x <= 0 || framebufferSize.y <= 0) {
+        return;
+    }
+    auto settings = controls;
+    settings.pbr.enabled = settings.path != RenderPath::Legacy;
+    const bool deferred = settings.path == RenderPath::DeferredPbr;
+    const bool tiled = deferred && settings.deferredMode == DeferredMode::Tiled;
+    const bool heatmap = deferred && settings.tileHeatmap;
+    if (deferred && settings.gbufferView != 0) {
+        settings.pbr.debugView = settings.gbufferView;
+    }
+    const bool inspectSsao = deferred && settings.ssao.view != SsaoView::Final;
+    const bool ao = deferred && (inspectSsao || (settings.ssao.enabled && settings.pbr.debugView == 0));
+    const bool bloom = settings.pbr.enabled && settings.UsesHdr() && settings.bloom.enabled &&
+                       settings.pbr.debugView == 0 && !inspectSsao;
+    const bool inspectPostEffect = inspectSsao || (bloom && settings.bloom.only);
     const glm::mat4 view = camera.View();
     const glm::mat4 projection = camera.Projection();
     const glm::mat4 viewProjection = projection * view;
@@ -276,39 +294,84 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     }
     m_shadowMap.SetLight(settings.shadows, view, projection);
     m_pbr.Update(game.GetEnvironment().State(), deltaSeconds);
+    if (settings.pbr.enabled) {
+        UpdateGroundEffects(game);
+        m_lights.Update(game, settings.lights);
+    } else {
+        LightSettings disabled;
+        disabled.enabled = false;
+        m_lights.Update(game, disabled);
+    }
 
-    timer.Begin(settings.offscreen, settings.shadows.enabled ? m_shadowMap.PassCount() : 0);
+    timer.Begin(settings.UsesHdr(), settings.shadows.enabled ? m_shadowMap.PassCount() : 0,
+                settings.path, settings.deferredMode, m_lights.Count());
     if (settings.shadows.enabled) {
         DrawShadow(game, beat);
     }
     timer.Mark(GpuTimer::ShadowEnd);
-    m_pipeline.BeginScene(framebufferSize.x, framebufferSize.y, settings);
+    m_pipeline.BeginScene(framebufferSize.x, framebufferSize.y, settings, bloom);
     DrawOpaque(game, camera, viewProjection, beat, settings);
-    if (settings.pbr.enabled && settings.pbr.skybox && settings.pbr.debugView == 0) {
-        m_pbr.DrawSky(viewProjection, camera.Position());
-        m_shader.Use();
-    }
     timer.Mark(GpuTimer::OpaqueEnd);
+    if (tiled || heatmap) {
+        m_pipeline.CullScene(view, projection, m_lights.Count());
+    }
+    timer.Mark(GpuTimer::TileCullEnd);
+    if (ao) {
+        m_pipeline.DrawSsao(view, projection, settings.ssao);
+    }
+    timer.Mark(GpuTimer::SsaoEnd);
+    if (deferred) {
+        const auto& lighting = m_pipeline.DeferredShader(tiled);
+        lighting.Use();
+        m_pbr.Configure(lighting, settings.pbr);
+        m_lights.Configure(lighting);
+        m_shadowMap.ConfigureLighting(lighting, settings.shadows);
+        lighting.SetVec3("uEye", camera.Position());
+        lighting.SetInt("uStormAtmosphere", game.GetEnvironment().State() == EnvironmentState::OriginiumStorm);
+        if (settings.pbr.debugView != 0) {
+            glClearColor(0.024F, 0.030F, 0.042F, 1.0F);
+        }
+        m_pipeline.ResolveScene(viewProjection, projection, depthRange, tiled, ao ? &settings.ssao : nullptr);
+    }
+    timer.Mark(GpuTimer::DeferredEnd);
+    if (settings.pbr.enabled && settings.pbr.skybox && settings.pbr.debugView == 0 && !inspectSsao) {
+        m_pbr.DrawSky(viewProjection, camera.Position());
+    }
+    timer.Mark(GpuTimer::SkyboxEnd);
 
     m_pipeline.BeginTransparency();
-    DrawTransparent(game, camera, viewProjection, beat, framebufferSize.y, settings.pbr);
+    m_shader.Use();
+    m_shader.SetInt("uWriteGBuffer", 0);
+    if ((!deferred || settings.gbufferView == 0) && !inspectSsao) {
+        DrawTransparent(game, camera, viewProjection, beat, framebufferSize.y, settings.pbr);
+    }
     timer.Mark(GpuTimer::TransparentEnd);
+    if (bloom) {
+        m_pipeline.DrawBloom(settings.bloom);
+    }
+    timer.Mark(GpuTimer::BloomEnd);
 
     auto present = settings;
-    if (settings.pbr.enabled && settings.pbr.debugView != 0) {
+    if (settings.pbr.enabled && (settings.pbr.debugView != 0 || inspectSsao)) {
         present.exposure = 1.0F;
         present.aces = false;
     }
-    m_pipeline.Present(present, projection, depthRange, previewDepth);
+    m_pipeline.Present(present, projection, depthRange, previewDepth, bloom);
     timer.Mark(GpuTimer::PresentEnd);
 
     m_pipeline.BeginOverlay();
     glBindTextureUnit(0, m_terrainTexture);
-    DrawWorldOverlay(game, deployment, hoveredCell, view, viewProjection, showFields, beat);
+    if ((!deferred || settings.gbufferView == 0) && !inspectPostEffect) {
+        DrawWorldOverlay(game, deployment, hoveredCell, view, viewProjection, showFields, beat);
+    }
     m_pipeline.EncodeDisplay();
+    if (heatmap && settings.heatmapOpacity > 0.0F && !inspectPostEffect) {
+        m_pipeline.DrawTileHeatmap(settings.heatmapOpacity);
+    }
     m_hud.Draw(game, deployment, hud, cursor, windowWidth, windowHeight, beat.Status());
     if (settings.pbr.calibration && previewDepth) {
-        m_pbr.DrawCalibration(settings.pbr, m_shadowMap.LightDirection(), settings.aces, settings.exposure, framebufferSize);
+        m_pbr.DrawCalibration(controls.pbr, m_shadowMap.LightDirection(), settings.aces, settings.exposure,
+                              framebufferSize, deferred, m_pipeline);
     }
 }
 
@@ -370,10 +433,16 @@ void SceneRenderer::DrawOpaque(const Game& game, const Camera& camera, const glm
         glClearColor(0.065F, 0.09F, 0.13F, 1.0F);
     }
     glBindTextureUnit(0, m_terrainTexture);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    const bool deferred = settings.path == RenderPath::DeferredPbr;
+    if (!deferred) {
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    }
     m_shader.Use();
+    m_shader.SetInt("uWriteGBuffer", deferred);
+    // The static shader also handles forward ice and overlays after geometry.
     m_shadowMap.ConfigureLighting(m_shader, settings.shadows);
     m_pbr.Configure(m_shader, settings.pbr);
+    m_lights.Configure(m_shader);
     m_shader.SetMat4("uViewProjection", viewProjection);
     m_shader.SetVec3("uGrid", m_gridTransform);
     m_shader.SetInt("uDarkness", dark);
@@ -383,23 +452,32 @@ void SceneRenderer::DrawOpaque(const Game& game, const Camera& camera, const glm
     m_shader.SetInt("uLit", 1);
     if (settings.pbr.enabled) {
         m_pbr.Materials().Bind(m_shader, Surface::Earth);
+        m_shader.SetFloat("uAnimationTime", environment.AnimationTime());
+        m_shader.SetInt("uGround", 1);
     }
     DrawMesh(m_map, glm::mat4{1.0F}, glm::vec4{1.0F});
-    m_shader.SetInt("uPbr", 0);
+    m_shader.SetInt("uGround", 0);
+    if (settings.pbr.enabled) {
+        m_shader.SetInt("uFrostSurface", 0);
+        m_pbr.Materials().Bind(m_shader, Surface::Stone);
+    }
     DrawMesh(m_boxMarkers, glm::mat4{1.0F}, glm::vec4{1.0F});
     m_shader.SetInt("uFrostSurface", 0);
-    m_shader.SetInt("uLit", dark ? 0 : 1);
+    m_shader.SetInt("uLit", dark && !settings.pbr.enabled ? 0 : 1);
     DrawMesh(m_floorMarkers, glm::mat4{1.0F}, glm::vec4{dark ? 0.82F : 1.0F, dark ? 0.82F : 1.0F,
                                                        dark ? 0.82F : 1.0F, 1.0F});
     m_shader.SetInt("uLit", 1);
 
-    m_shader.SetInt("uPbr", settings.pbr.enabled);
     DrawStructures(game, beat, nullptr, settings.pbr.enabled);
     const bool useMonster = HasSkinnedEnemy();
     if (useMonster) {
         m_skinnedShader.Use();
-        m_shadowMap.ConfigureLighting(m_skinnedShader, settings.shadows);
+        if (!deferred) {
+            m_shadowMap.ConfigureLighting(m_skinnedShader, settings.shadows);
+        }
         m_pbr.Configure(m_skinnedShader, settings.pbr);
+        m_lights.Configure(m_skinnedShader);
+        m_skinnedShader.SetInt("uWriteGBuffer", deferred);
         m_skinnedShader.SetMat4("uViewProjection", viewProjection);
         m_skinnedShader.SetVec3("uGrid", m_gridTransform);
         m_skinnedShader.SetInt("uDarkness", dark);
@@ -447,12 +525,15 @@ void SceneRenderer::DrawOpaque(const Game& game, const Camera& camera, const glm
         m_pbr.Materials().Bind(m_shader, Surface::Stone);
     }
     DrawFallingEnemies(game);
-    m_shader.SetInt("uPbr", 0);
-    m_shader.SetInt("uLit", 0);
+    m_shader.SetInt("uGlowObject", settings.pbr.enabled);
+    m_shader.SetInt("uLit", settings.pbr.enabled);
     DrawBeacon(game);
     for (const Game::Projectile& projectile : game.Projectiles()) {
         DrawBox(projectile.position, glm::vec3{0.16F}, {1.0F, 0.85F, 0.25F, 1.0F});
     }
+    m_shader.SetInt("uGlowObject", 0);
+    m_shader.SetInt("uPbr", 0);
+    m_shader.SetInt("uLit", 0);
 }
 
 void SceneRenderer::DrawFallingEnemies(const Game& game, const Shader* depth) const {
@@ -481,7 +562,9 @@ void SceneRenderer::DrawBeacon(const Game& game, const Shader* depth) const {
 void SceneRenderer::DrawTransparent(const Game& game, const Camera& camera, const glm::mat4& viewProjection,
                                     const BeatFrame& beat, int framebufferHeight, const PbrSettings& pbr) {
     const auto& environment = game.GetEnvironment();
-    DrawResonance(game);
+    if (!pbr.enabled) {
+        DrawResonance(game);
+    }
     for (const auto& tower : game.Towers()) {
         if (game.TowerFloor(tower) == TileEffect::Heal) {
             const float alpha = 0.20F + 0.07F * std::sin(environment.AnimationTime() * 3.0F);

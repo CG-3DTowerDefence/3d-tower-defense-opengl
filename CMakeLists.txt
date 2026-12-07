@@ -48,6 +48,7 @@ add_executable(tower_defense
     src/main.cpp
     ${TD_CORE_SOURCES}
     src/Mesh.cpp
+    src/DynamicLights.cpp
     src/GpuTimer.cpp
     src/HudRenderer.cpp
     src/IblEnvironment.cpp
@@ -61,12 +62,14 @@ add_executable(tower_defense
     src/RenderTargets.cpp
     src/SceneRenderer.cpp
     src/SceneEnvironment.cpp
+    src/ScreenEffects.cpp
     src/SelectionCorners.cpp
     src/Shader.cpp
     src/ShadowMap.cpp
     src/ShadowProjection.cpp
     src/SkinnedMesh.cpp
     src/SkinnedModel.cpp
+    src/TileLights.cpp
     src/WeatherParticles.cpp
 )
 
@@ -95,6 +98,9 @@ set(TD_RUNTIME_SHADER_FILES
     fullscreen.vert present.frag depth_preview.frag display_encode.frag shadow_depth.frag
     pbr.glsl ibl_sampling.glsl tone_mapping.glsl ibl_environment.frag ibl_irradiance.frag
     ibl_prefilter.frag ibl_brdf.frag skybox.vert skybox.frag calibration.frag
+    pbr_surface.glsl shadow_sampling.glsl scene_lighting.glsl deferred_light.frag
+    dynamic_lights.glsl tile_light_layout.glsl light_cull.comp tile_heatmap.frag
+    bloom_downsample.frag bloom_upsample.frag ssao_depth.glsl ssao.frag ssao_bilateral.frag
 )
 list(TRANSFORM TD_RUNTIME_SHADER_FILES PREPEND "${TD_ASSETS}/shaders/")
 add_custom_target(tower_defense_assets

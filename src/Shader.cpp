@@ -79,12 +79,34 @@ GLuint CompileStage(GLenum stage, const std::string& source,
     return shader;
 }
 
+GLuint LinkStages(GLuint first, GLuint second = 0) {
+    const GLuint program = glCreateProgram();
+    glAttachShader(program, first);
+    if (second != 0) {
+        glAttachShader(program, second);
+    }
+    glLinkProgram(program);
+    GLint success = GL_FALSE;
+    glGetProgramiv(program, GL_LINK_STATUS, &success);
+    if (success != GL_TRUE) {
+        const auto log = GetProgramLog(program);
+        glDeleteProgram(program);
+        throw std::runtime_error("着色器链接失败:\n" + log);
+    }
+    return program;
+}
+
 } // namespace
 
 Shader::Shader(const std::filesystem::path& vertexPath,
-               const std::filesystem::path& fragmentPath) {
+               const std::filesystem::path& fragmentPath,
+               const std::string& fragmentDefines) {
     const std::string vertexSource = ReadFile(vertexPath);
-    const std::string fragmentSource = ReadFile(fragmentPath);
+    std::string fragmentSource = ReadFile(fragmentPath);
+    if (!fragmentDefines.empty()) {
+        // GLSL requires #version before any injected variant defines.
+        fragmentSource.insert(fragmentSource.find('\n') + 1, fragmentDefines);
+    }
 
     const GLuint vertexShader = CompileStage(GL_VERTEX_SHADER, vertexSource, vertexPath);
     GLuint fragmentShader = 0;
@@ -92,30 +114,28 @@ Shader::Shader(const std::filesystem::path& vertexPath,
     try {
         fragmentShader = CompileStage(GL_FRAGMENT_SHADER, fragmentSource, fragmentPath);
 
-        m_program = glCreateProgram();
-        glAttachShader(m_program, vertexShader);
-        glAttachShader(m_program, fragmentShader);
-        glLinkProgram(m_program);
-
-        GLint success = GL_FALSE;
-        glGetProgramiv(m_program, GL_LINK_STATUS, &success);
-        if (success != GL_TRUE) {
-            throw std::runtime_error("着色器链接失败:\n" + GetProgramLog(m_program));
-        }
+        m_program = LinkStages(vertexShader, fragmentShader);
     } catch (...) {
         glDeleteShader(vertexShader);
         if (fragmentShader != 0) {
             glDeleteShader(fragmentShader);
-        }
-        if (m_program != 0) {
-            glDeleteProgram(m_program);
-            m_program = 0;
         }
         throw;
     }
 
     glDeleteShader(vertexShader);
     glDeleteShader(fragmentShader);
+}
+
+Shader::Shader(const std::filesystem::path& computePath) {
+    const GLuint compute = CompileStage(GL_COMPUTE_SHADER, ReadFile(computePath), computePath);
+    try {
+        m_program = LinkStages(compute);
+    } catch (...) {
+        glDeleteShader(compute);
+        throw;
+    }
+    glDeleteShader(compute);
 }
 
 Shader::~Shader() {

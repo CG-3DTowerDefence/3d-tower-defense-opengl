@@ -137,12 +137,34 @@ HDR 颜色和深度分别使用 RGBA16F 与 DEPTH_COMPONENT24。HDR 路径把呈
 
 ## 前向 PBR、IBL 与材质调试（Step 3）
 
-游戏默认从 **Legacy** 启动。按 **F1**，展开 **PBR & IBL (Step 3)**，切换 **Shading Mode**。建议打开 **Use Offscreen HDR**，选择 **ACES Filmic**，并保持 **Exposure = 1.0**。
+游戏默认从 **Legacy** 启动。按 **F1**，在 **Deferred & Lights (Step 4)** 的 **Render Path** 选择 **Forward PBR**，然后展开 **PBR & IBL (Step 3)** 调整材质和环境光。建议打开 **Use Offscreen HDR**，选择 **ACES Filmic**，并保持 **Exposure = 1.0**。
 
 - **Show PBR Calibration Spheres** 打开独立的 5×5 球阵。粗糙度从左到右递增，金属度从下到上递增。切换 **IBL Diffuse** 与 **IBL Specular** 可观察漫反射补光和镜面环境反射。
 - **Debug View** 可逐项检查材质。地形与石柱使用程序生成的法线和粗糙度贴图。glTF 的 Base Color 与 Emissive 贴图以 sRGB 上传，其余贴图以线性格式上传。材质视图以固定曝光呈现。
 - 启动时生成环境立方体贴图、漫反射辐照度图、五级镜面预滤波图和 BRDF LUT。要使用有授权的等距柱状 Radiance HDR，启动前将绝对路径写入环境变量 `TD_HDR_ENV`。缺少文件或解码失败时使用程序化天空。调试面板显示当前来源和 GPU 预计算耗时。
 - 阴影仅衰减太阳直射光。五种环境平滑调整太阳、天空和 IBL 色调，调试面板可继续切换 Single、CSM、PCF 和 PCSS。
+
+## 延迟渲染与动态光源（Step 4A）
+
+在 **F1 → Deferred & Lights (Step 4) → Render Path** 切换 **Legacy**、**Forward PBR** 或 **Deferred PBR**。两条 PBR 路径共用太阳阴影、IBL、动态光源和材质着色。延迟模式使用 HDR，保留原有 Present、3D 覆盖物以及 HUD 的绘制顺序。
+
+- Geometry Pass 将线性底色/AO、世界法线/粗糙度、自发光/金属度写入三张纹理。光照使用硬件深度逆投影还原世界坐标。光照帧缓冲仅挂 HDR 颜色，等深度采样解绑后才将深度复制给天空盒、水面、冰壳和覆盖物。
+- 黑暗模式的入口灯、按部署方向的塔灯、投射物和最多 24 盏共鸣点光源均从只读游戏状态生成。共鸣格的发光纹路独立于点光源开关。塔灯强度和曝光属于渲染设置，部署规则仍使用原有环境判定。
+- **G-Buffer View** 全屏检视七种通道，HUD 保持可见。**GPU timing** 的 **Copy CSV** 复制一条已完成的异步 GPU 样本，耗时单位为毫秒。
+
+## 瓦片延迟着色（Step 4B）
+
+选择 **Deferred PBR** 后，用 **Deferred Mode** 在 **Fullscreen (4A)** 和 **Tiled Compute (4B)** 间切换。Compute 工作组对应 16×16 个像素。它先排除天空并归约硬件深度，再对反投影所得的观察空间包围盒做光源球体相交测试。聚光灯也按完整影响球测试，以保留圆锥边缘。
+
+每瓦片最多存 128 个光源索引，按原始光源顺序累加。超限的瓦片回退到全光源遍历。开启 **Show Tile Light Heatmap** 可查看候选光源数量，冷蓝表示零，暖色表示高密度，亮品红表示达到列表容量。**Heatmap Opacity** 调整叠加透明度。关闭热力图后，暂停并固定机位，通过 **Extra Stress Lights** 设置 0、32、96、256，可用 **Copy CSV** 对比三条路径的 GPU 耗时。
+
+## HDR Bloom 与 SSAO（Step 5A）
+
+在 **F1 → Post-Processing & SSAO (Step 5A)** 分别调整两项效果。默认均关闭，便于同机位对照。
+
+- **Bloom** 支持 HDR 下的 Forward PBR 和两条 Deferred 路径。建议使用 **ACES Filmic**。Threshold 和 Soft Knee 控制哪些亮部进入六级 HDR 链，Filter Radius 控制每级升采样的扩散距离。亮部先经过 13-tap 降采样和首级 Karis 加权，再经过 9-tap Tent 升采样。合成在曝光与色调映射前，覆盖物和 HUD 随后绘制。用 **View Bloom Only** 观察光晕。
+- **SSAO** 在延迟路径以半分辨率取 24 个半球样本。Radius 控制采样范围，Bias 减少表面自遮蔽，Power 调整暗部深度。双边滤波使用深度与法线保边，合成时再按深度上采样。**View SSAO Only** 可切换原始与滤波检视，Final Lit 中只有 IBL 环境光受 AO 调制。
+- **GPU timing** 与 **Copy CSV** 分别报告 SSAO（采样加双边滤波）和 Bloom（降采样加升采样）。
 
 ## Phase 10 节拍动作彩蛋
 

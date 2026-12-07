@@ -1,6 +1,7 @@
 #include "PbrRenderer.h"
 
 #include "Primitives.h"
+#include "RenderPipeline.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -66,19 +67,27 @@ void PbrRenderer::DrawSky(const glm::mat4& viewProjection, const glm::vec3& eye)
 }
 
 void PbrRenderer::DrawCalibration(const PbrSettings& settings, glm::vec3 light, bool aces, float exposure,
-                                  glm::ivec2 windowPixels) {
+                                  glm::ivec2 windowPixels, bool deferred, const RenderPipeline& pipeline) {
     if (!m_calibration) {
         m_calibration = std::make_unique<CalibrationTarget>();
     }
-    const auto& target = *m_calibration;
-    glBindFramebuffer(GL_FRAMEBUFFER, target.scene.Id());
-    glViewport(0, 0, target.size, target.size);
-    glDisable(GL_BLEND);
-    glEnable(GL_DEPTH_TEST);
-    glDepthFunc(GL_LESS);
-    glDepthMask(GL_TRUE);
+    auto& target = *m_calibration;
     glClearColor(0.045F, 0.066F, 0.095F, 1.0F);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    if (deferred) {
+        if (!target.geometry) {
+            target.geometry = std::make_unique<GBuffer>(target.size, target.size);
+            target.colorOnly = std::make_unique<Framebuffer>(target.hdr);
+        }
+        target.geometry->Begin(false);
+    } else {
+        glBindFramebuffer(GL_FRAMEBUFFER, target.scene.Id());
+        glViewport(0, 0, target.size, target.size);
+        glDisable(GL_BLEND);
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_LESS);
+        glDepthMask(GL_TRUE);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    }
 
     constexpr glm::vec3 eye{0, 0, 16};
     const auto view = glm::lookAt(eye, glm::vec3{0}, glm::vec3{0, 1, 0});
@@ -87,6 +96,7 @@ void PbrRenderer::DrawCalibration(const PbrSettings& settings, glm::vec3 light, 
     calibrationSettings.enabled = true;
     m_sphereShader.Use();
     Configure(m_sphereShader, calibrationSettings);
+    m_sphereShader.SetInt("uWriteGBuffer", deferred);
     m_sphereShader.SetInt("uLit", 1);
     m_sphereShader.SetVec3("uLightDirection", light);
     m_sphereShader.SetVec3("uEye", eye);
@@ -104,6 +114,20 @@ void PbrRenderer::DrawCalibration(const PbrSettings& settings, glm::vec3 light, 
             m_sphereShader.SetMat4("uModel", glm::translate(glm::mat4{1.0F}, position));
             m_sphere.Draw();
         }
+    }
+
+    if (deferred) {
+        const auto& shader = pipeline.DeferredShader();
+        shader.Use();
+        Configure(shader, calibrationSettings);
+        shader.SetVec3("uLightDirection", light);
+        shader.SetVec3("uEye", eye);
+        shader.SetInt("uShadows", 0);
+        shader.SetInt("uUseCascades", 0);
+        shader.SetInt("uVisualizeCascades", 0);
+        shader.SetInt("uStormAtmosphere", 0);
+        shader.SetInt("uLightCount", 0);
+        pipeline.Resolve(*target.geometry, *target.colorOnly, target.scene, projection * view, {});
     }
 
     glBindFramebuffer(GL_FRAMEBUFFER, target.output.Id());

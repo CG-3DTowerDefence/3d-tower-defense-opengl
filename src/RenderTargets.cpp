@@ -57,6 +57,17 @@ Cubemap::~Cubemap() {
 
 Framebuffer::Framebuffer(const Texture2D& color, const Texture2D* depth) : Framebuffer(&color, depth) {}
 
+Framebuffer::Framebuffer(const std::array<GLuint, 3>& colors, const Texture2D& depth) : Framebuffer() {
+    constexpr std::array<GLenum, 3> attachments{GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2};
+    for (std::size_t i = 0; i < colors.size(); ++i) {
+        glNamedFramebufferTexture(m_id, attachments[i], colors[i], 0);
+    }
+    glNamedFramebufferTexture(m_id, GL_DEPTH_ATTACHMENT, depth.Id(), 0);
+    glNamedFramebufferDrawBuffers(m_id, static_cast<GLsizei>(attachments.size()), attachments.data());
+    glNamedFramebufferReadBuffer(m_id, GL_COLOR_ATTACHMENT0);
+    Validate();
+}
+
 Framebuffer::Framebuffer(const Texture2D* depth) : Framebuffer(nullptr, depth) {}
 
 Framebuffer::Framebuffer() {
@@ -110,4 +121,43 @@ void Framebuffer::Validate() const {
 
 Framebuffer::~Framebuffer() {
     glDeleteFramebuffers(1, &m_id);
+}
+
+GBuffer::GBuffer(int width, int height)
+    : m_width(width), m_height(height),
+      m_albedoAo(width, height, GL_RGBA8, GL_NEAREST),
+      m_normalRoughness(width, height, GL_RGBA16F, GL_NEAREST),
+      m_emissiveMetallic(width, height, GL_RGBA16F, GL_NEAREST),
+      m_depth(width, height, GL_DEPTH_COMPONENT24, GL_NEAREST),
+      m_framebuffer({m_albedoAo.Id(), m_normalRoughness.Id(), m_emissiveMetallic.Id()}, m_depth) {}
+
+void GBuffer::Begin(bool wireframe) const {
+    glBindFramebuffer(GL_FRAMEBUFFER, m_framebuffer.Id());
+    glViewport(0, 0, m_width, m_height);
+    glDisable(GL_FRAMEBUFFER_SRGB);
+    glDisable(GL_BLEND);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    glDepthMask(GL_TRUE);
+    glPolygonMode(GL_FRONT_AND_BACK, wireframe ? GL_LINE : GL_FILL);
+    constexpr GLfloat clear[4]{};
+    constexpr GLfloat farDepth = 1.0F;
+    for (GLint attachment = 0; attachment < 3; ++attachment) {
+        glClearNamedFramebufferfv(m_framebuffer.Id(), GL_COLOR, attachment, clear);
+    }
+    glClearNamedFramebufferfv(m_framebuffer.Id(), GL_DEPTH, 0, &farDepth);
+}
+
+void GBuffer::BindSamples() const {
+    const GLuint textures[]{m_albedoAo.Id(), m_normalRoughness.Id(), m_emissiveMetallic.Id(), m_depth.Id()};
+    glBindTextures(12, 4, textures);
+}
+
+void GBuffer::UnbindSamples() const {
+    glBindTextures(12, 4, nullptr);
+}
+
+void GBuffer::TransferDepth(const Framebuffer& target) const {
+    glBlitNamedFramebuffer(m_framebuffer.Id(), target.Id(), 0, 0, m_width, m_height,
+                           0, 0, m_width, m_height, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
 }

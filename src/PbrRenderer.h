@@ -6,6 +6,8 @@
 #include "PbrMaterial.h"
 #include "PbrSettings.h"
 
+class RenderPipeline;
+
 class PbrRenderer {
 public:
     PbrRenderer(const std::filesystem::path& shaderDir, const std::filesystem::path& hdrPath);
@@ -13,7 +15,7 @@ public:
     void Configure(const Shader& shader, const PbrSettings& settings) const;
     void DrawSky(const glm::mat4& viewProjection, const glm::vec3& eye) const;
     void DrawCalibration(const PbrSettings& settings, glm::vec3 light, bool aces, float exposure,
-                         glm::ivec2 windowPixels);
+                         glm::ivec2 windowPixels, bool deferred, const RenderPipeline& pipeline);
     const MaterialLibrary& Materials() const { return m_materials; }
     const IblEnvironment& Ibl() const { return m_ibl; }
     GLuint CalibrationTexture() const { return m_calibration ? m_calibration->display.Id() : 0; }
@@ -31,6 +33,8 @@ private:
         Texture2D hdr{size, size, GL_RGBA16F, GL_LINEAR};
         Texture2D depth{size, size, GL_DEPTH_COMPONENT24, GL_NEAREST};
         Framebuffer scene{hdr, &depth};
+        std::unique_ptr<GBuffer> geometry;
+        std::unique_ptr<Framebuffer> colorOnly;
         Texture2D display{size, size, GL_RGBA8, GL_LINEAR};
         Framebuffer output{display};
     };

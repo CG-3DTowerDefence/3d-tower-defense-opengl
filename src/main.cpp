@@ -588,7 +588,8 @@ void Run(GLFWwindow* window) {
         renderer.Draw(game, camera, deployment, hovered, hud, mouseCaptured ? glm::vec2{-1.0F} : input.cursor,
                       windowWidth, windowHeight, {framebufferWidth, framebufferHeight}, showFields,
                       party.Frame(), renderSettings, renderDebug.ShowsPreviews(), deltaSeconds, gpuTimer);
-        renderDebug.Draw(renderSettings, renderer.Pipeline(), gpuTimer, renderer.Shadows(), renderer.Pbr());
+        renderDebug.Draw(renderSettings, renderer.Pipeline(), gpuTimer, renderer.Shadows(), renderer.Pbr(),
+                         renderer.ActiveLightCount());
         gpuTimer.End();
         glfwSwapBuffers(window);
     }

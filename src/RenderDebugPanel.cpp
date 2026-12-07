@@ -6,6 +6,7 @@
 #include <imgui_impl_opengl3.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <stdexcept>
 
 namespace {
@@ -107,10 +108,6 @@ void DrawPbrControls(PbrSettings& settings, const IblEnvironment& ibl) {
         return;
     }
     ImGui::PushItemWidth(std::max(95.0F, ImGui::GetContentRegionAvail().x - 158.0F));
-    int shading = settings.enabled ? 1 : 0;
-    if (ImGui::Combo("Shading Mode", &shading, "Legacy\0PBR\0")) {
-        settings.enabled = shading == 1;
-    }
     ImGui::Checkbox("Enable IBL Diffuse", &settings.diffuse);
     ImGui::Checkbox("Enable IBL Specular", &settings.specular);
     ImGui::Checkbox("Show Skybox", &settings.skybox);
@@ -131,6 +128,125 @@ void DrawPbrControls(PbrSettings& settings, const IblEnvironment& ibl) {
     }
     ImGui::TextUnformatted("BRDF integration LUT (R/G)");
     ImGui::Image(static_cast<ImTextureID>(ibl.BrdfTexture()), {136, 136}, {0, 1}, {1, 0});
+    ImGui::PopItemWidth();
+}
+
+const char* PathLabel(RenderPath path, DeferredMode mode) {
+    switch (path) {
+        case RenderPath::ForwardPbr: return "Forward PBR";
+        case RenderPath::DeferredPbr:
+            return mode == DeferredMode::Tiled ? "Deferred Tiled (4B)" : "Deferred Fullscreen (4A)";
+        default: return "Legacy";
+    }
+}
+
+void DrawDeferredControls(RenderSettings& settings, int activeLights, glm::ivec2 tiles) {
+    if (!ImGui::CollapsingHeader("Deferred & Lights (Step 4)")) {
+        return;
+    }
+    ImGui::PushItemWidth(std::max(94.0F, ImGui::GetContentRegionAvail().x - 173.0F));
+    int path = static_cast<int>(settings.path);
+    if (ImGui::Combo("Render Path", &path, "Legacy\0Forward PBR\0Deferred PBR\0")) {
+        settings.path = static_cast<RenderPath>(path);
+    }
+    ImGui::BeginDisabled(settings.path != RenderPath::DeferredPbr);
+    int mode = static_cast<int>(settings.deferredMode);
+    if (ImGui::Combo("Deferred Mode", &mode, "Fullscreen (4A)\0Tiled Compute (4B)\0")) {
+        settings.deferredMode = static_cast<DeferredMode>(mode);
+    }
+    ImGui::EndDisabled();
+    auto& lights = settings.lights;
+    ImGui::BeginDisabled(settings.path == RenderPath::Legacy);
+    ImGui::Checkbox("Enable Dynamic Lights", &lights.enabled);
+    ImGui::BeginDisabled(!lights.enabled);
+    ImGui::Checkbox("Tower Spotlights", &lights.towers);
+    ImGui::SliderFloat("Tower Intensity", &lights.towerIntensity, 0.0F, 16.0F, "%.2f",
+                       ImGuiSliderFlags_AlwaysClamp);
+    ImGui::Checkbox("Projectile Lights", &lights.projectiles);
+    ImGui::SliderFloat("Projectile Intensity", &lights.projectileIntensity, 0.0F, 10.0F, "%.2f",
+                       ImGuiSliderFlags_AlwaysClamp);
+    ImGui::Checkbox("Resonance Lights", &lights.resonance);
+    ImGui::SliderFloat("Resonance Intensity", &lights.resonanceIntensity, 0.0F, 6.0F, "%.2f",
+                       ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderInt("Extra Stress Lights", &lights.extra, 0, LightSettings::kMaxStressLights,
+                     "%d", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::EndDisabled();
+    ImGui::Text("Active lights: %d", activeLights);
+    ImGui::EndDisabled();
+    ImGui::BeginDisabled(settings.path != RenderPath::DeferredPbr);
+    ImGui::Combo("G-Buffer View", &settings.gbufferView,
+                 "Final Lit\0Albedo\0World Normal\0Metallic\0Roughness\0AO\0Emissive\0GBuffer Depth\0");
+    ImGui::Checkbox("Show Tile Light Heatmap", &settings.tileHeatmap);
+    ImGui::BeginDisabled(!settings.tileHeatmap);
+    ImGui::SliderFloat("Heatmap Opacity", &settings.heatmapOpacity, 0.0F, 1.0F, "%.2f",
+                       ImGuiSliderFlags_AlwaysClamp);
+    ImGui::EndDisabled();
+    ImGui::Text("%d x %d tiles (%d x %d pixels)", tiles.x, tiles.y,
+                TileLights::kTileSize, TileLights::kTileSize);
+    ImGui::EndDisabled();
+    ImGui::PopItemWidth();
+}
+
+void DrawPostControls(RenderSettings& settings, const RenderPipeline& pipeline) {
+    if (!ImGui::CollapsingHeader("Post-Processing & SSAO (Step 5A)")) {
+        return;
+    }
+    ImGui::PushItemWidth(std::max(94.0F, ImGui::GetContentRegionAvail().x - 152.0F));
+    if (ImGui::BeginTabBar("Post effect controls")) {
+        if (ImGui::BeginTabItem("Bloom")) {
+            auto& bloom = settings.bloom;
+            const bool available = settings.path != RenderPath::Legacy && settings.UsesHdr();
+            ImGui::BeginDisabled(!available);
+            ImGui::Checkbox("Enable Bloom", &bloom.enabled);
+            ImGui::BeginDisabled(!bloom.enabled);
+            ImGui::Checkbox("View Bloom Only", &bloom.only);
+            ImGui::SliderFloat("Threshold", &bloom.threshold, 0.0F, 6.0F, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("Soft Knee", &bloom.knee, 0.0F, 2.0F, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("Intensity", &bloom.intensity, 0.0F, 0.6F, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("Filter Radius", &bloom.radius, 0.25F, 3.0F, "%.2f texels",
+                               ImGuiSliderFlags_AlwaysClamp);
+            ImGui::EndDisabled();
+            ImGui::EndDisabled();
+            if (!available) {
+                ImGui::TextDisabled("Bloom requires an HDR PBR path.");
+            }
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("SSAO")) {
+            auto& ao = settings.ssao;
+            const bool available = settings.path == RenderPath::DeferredPbr;
+            ImGui::BeginDisabled(!available);
+            ImGui::Checkbox("Enable SSAO", &ao.enabled);
+            int view = static_cast<int>(ao.view);
+            if (ImGui::Combo("View SSAO Only", &view, "Final Lit\0Raw\0Bilateral\0")) {
+                ao.view = static_cast<SsaoView>(view);
+            }
+            ImGui::SliderFloat("Radius", &ao.radius, 0.15F, 2.0F, "%.2f units",
+                               ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("Bias", &ao.bias, 0.0F, 0.18F, "%.3f units", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("Power", &ao.power, 0.5F, 4.0F, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::EndDisabled();
+            if (!available) {
+                ImGui::TextDisabled("SSAO uses the deferred G-Buffer.");
+            } else if ((ao.enabled || ao.view != SsaoView::Final) && pipeline.SsaoPreviewTexture(true)) {
+                const auto extent = pipeline.Size();
+                const float side = std::min(144.0F, (ImGui::GetContentRegionAvail().x -
+                                                    ImGui::GetStyle().ItemSpacing.x) * 0.5F);
+                const ImVec2 size{side, side * static_cast<float>(extent.y) / extent.x};
+                for (const bool raw : {true, false}) {
+                    if (!raw) {
+                        ImGui::SameLine();
+                    }
+                    ImGui::BeginGroup();
+                    ImGui::TextUnformatted(raw ? "Raw AO" : "Bilateral AO");
+                    ImGui::Image(static_cast<ImTextureID>(pipeline.SsaoPreviewTexture(raw)), size, {0, 1}, {1, 0});
+                    ImGui::EndGroup();
+                }
+            }
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+    }
     ImGui::PopItemWidth();
 }
 
@@ -188,7 +304,7 @@ bool RenderDebugPanel::CapturesKeyboard() const {
 }
 
 void RenderDebugPanel::Draw(RenderSettings& settings, const RenderPipeline& pipeline, const GpuTimer& timer,
-                            const ShadowMap& shadowMap, const PbrRenderer& pbr) {
+                            const ShadowMap& shadowMap, const PbrRenderer& pbr, int activeLights) {
     if (m_visible) {
         const float maxHeight = std::clamp(ImGui::GetIO().DisplaySize.y - 72.0F, 160.0F, 700.0F);
         ImGui::SetNextWindowPos({12, 60}, ImGuiCond_FirstUseEver);
@@ -196,9 +312,14 @@ void RenderDebugPanel::Draw(RenderSettings& settings, const RenderPipeline& pipe
         ImGui::SetNextWindowSizeConstraints({270, 160}, {900, maxHeight});
         m_expanded = ImGui::Begin("Rendering Debug (F1)");
         if (m_expanded) {
-            const bool renderedOffscreen = settings.offscreen;
-            ImGui::Checkbox("Use Offscreen HDR", &settings.offscreen);
-            ImGui::BeginDisabled(!settings.offscreen);
+            const bool renderedOffscreen = settings.UsesHdr();
+            bool hdr = renderedOffscreen;
+            ImGui::BeginDisabled(settings.path == RenderPath::DeferredPbr);
+            if (ImGui::Checkbox("Use Offscreen HDR", &hdr)) {
+                settings.offscreen = hdr;
+            }
+            ImGui::EndDisabled();
+            ImGui::BeginDisabled(!settings.UsesHdr());
             int toneMapping = settings.aces ? 1 : 0;
             if (ImGui::Combo("Tone Mapping", &toneMapping, "None\0ACES Filmic\0")) {
                 settings.aces = toneMapping == 1;
@@ -209,6 +330,8 @@ void RenderDebugPanel::Draw(RenderSettings& settings, const RenderPipeline& pipe
             ImGui::Checkbox("Wireframe (opaque)", &settings.wireframe);
             DrawShadowControls(settings.shadows, shadowMap, m_previewMode);
             DrawPbrControls(settings.pbr, pbr.Ibl());
+            DrawDeferredControls(settings, activeLights, pipeline.TileGrid());
+            DrawPostControls(settings, pipeline);
 
             ImGui::SeparatorText("Buffers");
             const glm::ivec2 extent = pipeline.Size();
@@ -241,13 +364,35 @@ void RenderDebugPanel::Draw(RenderSettings& settings, const RenderPipeline& pipe
                 } else {
                     ImGui::TextDisabled("ShadowPass off");
                 }
-                ImGui::Text("Opaque %.3f ms    Transparent %.3f ms", sample->opaque, sample->transparent);
+                ImGui::Text("%s  |  %d lights", PathLabel(sample->path, sample->deferredMode), sample->lightCount);
+                if (sample->path == RenderPath::DeferredPbr) {
+                    ImGui::Text("Geometry %.3f ms    Tile Cull %.3f ms", sample->opaque, sample->tileCull);
+                    ImGui::Text("Deferred Light %.3f ms", sample->deferredLight);
+                } else {
+                    ImGui::Text("Opaque %.3f ms", sample->opaque);
+                }
+                ImGui::Text("Skybox %.3f ms    Transparent %.3f ms", sample->skybox, sample->transparent);
+                ImGui::Text("SSAO %.3f ms    Bloom %.3f ms", sample->ssao, sample->bloom);
                 if (sample->offscreen) {
                     ImGui::Text("Present %.3f ms    Overlay/HUD %.3f ms", sample->present, sample->overlay);
                 } else {
                     ImGui::Text("Present n/a    Overlay/HUD %.3f ms", sample->overlay);
                 }
                 ImGui::Text("Total GPU %.3f ms", sample->total);
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Copy CSV")) {
+                    char csv[420];
+                    std::snprintf(csv, sizeof(csv),
+                                  "Path,Lights,Shadow,Opaque or Geometry,Tile Cull,SSAO,Deferred Light,Skybox,Transparent,Bloom,Present,Overlay/HUD,Total GPU\n"
+                                  "%s,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f",
+                                  PathLabel(sample->path, sample->deferredMode), sample->lightCount, sample->shadow,
+                                  sample->opaque, sample->path == RenderPath::DeferredPbr ? sample->tileCull : 0.0,
+                                  sample->ssao, sample->path == RenderPath::DeferredPbr ? sample->deferredLight : 0.0,
+                                  sample->skybox, sample->transparent, sample->bloom,
+                                  sample->offscreen ? sample->present : 0.0,
+                                  sample->overlay, sample->total);
+                    ImGui::SetClipboardText(csv);
+                }
             } else {
                 ImGui::TextDisabled("Waiting for GPU timestamps...");
             }

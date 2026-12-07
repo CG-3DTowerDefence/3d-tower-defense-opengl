@@ -4,6 +4,24 @@
 
 #include <cmath>
 
+void SceneRenderer::UpdateGroundEffects(const Game& game) {
+    const auto& grid = game.Grid();
+    std::size_t index = 0;
+    for (int z = 0; z < grid.CellsZ(); ++z) {
+        for (int x = 0; x < grid.CellsX(); ++x) {
+            const TileCoord cell{x, z};
+            const auto& tile = game.ResonanceAt(cell);
+            const float opacity = tile.nextSpread ? 1.0F : tile.washRemaining / Game::kResonanceWashSeconds;
+            const float suppressed = game.IsResonanceSuppressed(cell) ? 1.0F : 0.0F;
+            const float originium = grid.At(cell).effect == TileEffect::Originium ? 1.0F : 0.0F;
+            m_groundData[index++] = {opacity, suppressed, game.ResonanceSpreadProgress(cell), originium};
+        }
+    }
+    glTextureSubImage2D(m_groundEffects.Id(), 0, 0, 0, grid.CellsX(), grid.CellsZ(), GL_RGBA, GL_FLOAT,
+                        m_groundData.data());
+    glBindTextureUnit(1, m_groundEffects.Id());
+}
+
 void SceneRenderer::DrawResonance(const Game& game) const {
     const auto& grid = game.Grid();
     const float time = game.GetEnvironment().AnimationTime();
