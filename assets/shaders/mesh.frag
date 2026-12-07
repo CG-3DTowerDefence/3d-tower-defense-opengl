@@ -3,6 +3,7 @@
 #include "pbr_surface.glsl"
 #include "shadow_sampling.glsl"
 #include "scene_lighting.glsl"
+#include "tile_pom.glsl"
 
 in vec3 vColor;
 in vec3 vNormal;
@@ -12,6 +13,8 @@ in vec4 vBaseMrUv;
 in vec4 vNormalAoUv;
 in vec2 vEmissiveUv;
 in float vAlpha;
+in vec4 vCurrClip;
+in vec4 vPrevClip;
 
 uniform vec4 uTint;
 uniform int uLit;
@@ -46,18 +49,19 @@ layout(binding = 1) uniform sampler2D uGroundEffects;
 layout(location = 0) out vec4 FragColor;
 layout(location = 1) out vec4 OutNormalRoughness;
 layout(location = 2) out vec4 OutEmissiveMetallic;
+layout(location = 3) out vec2 OutVelocity;
 
-PbrSample SampleMaterial(vec3 geometricNormal) {
+PbrSample SampleMaterial(vec3 geometricNormal, vec2 uvOffset) {
     PbrSample material;
-    material.base = texture(uBaseColor, vBaseMrUv.xy) * uBaseColorFactor * vec4(vColor, vAlpha);
+    material.base = texture(uBaseColor, vBaseMrUv.xy + uvOffset) * uBaseColorFactor * vec4(vColor, vAlpha);
     material.base.rgb *= uTint.rgb;
-    vec2 channels = texture(uMetallicRoughness, vBaseMrUv.zw).gb;
+    vec2 channels = texture(uMetallicRoughness, vBaseMrUv.zw + uvOffset).gb;
     material.roughness = clamp(channels.x * uMaterialFactors.y, 0.045, 1.0);
     material.metallic = clamp(channels.y * uMaterialFactors.x, 0.0, 1.0);
-    material.ao = mix(1.0, texture(uOcclusion, vNormalAoUv.zw).r, uMaterialFactors.w);
+    material.ao = mix(1.0, texture(uOcclusion, vNormalAoUv.zw + uvOffset).r, uMaterialFactors.w);
     material.emission = uEmissiveFactor;
     if (uHasEmissiveTexture) {
-        material.emission *= texture(uEmissive, vEmissiveUv).rgb;
+        material.emission *= texture(uEmissive, vEmissiveUv + uvOffset).rgb;
     }
     material.normal = geometricNormal;
     float normalScale = uMaterialFactors.z * uNormalStrength;
@@ -66,7 +70,7 @@ PbrSample SampleMaterial(vec3 geometricNormal) {
         vec3 axis = abs(geometricNormal.y) < 0.9 ? vec3(0, 1, 0) : vec3(1, 0, 0);
         tangent = SafeUnit(tangent, normalize(cross(axis, geometricNormal)));
         vec3 bitangent = cross(geometricNormal, tangent) * (vTangent.w < 0.0 ? -1.0 : 1.0);
-        vec3 tangentNormal = texture(uNormal, vNormalAoUv.xy).xyz * 2.0 - 1.0;
+        vec3 tangentNormal = texture(uNormal, vNormalAoUv.xy + uvOffset).xyz * 2.0 - 1.0;
         tangentNormal.xy *= normalScale;
         material.normal = SafeUnit(mat3(tangent, bitangent, geometricNormal) * tangentNormal, geometricNormal);
     }
@@ -78,8 +82,7 @@ PbrSample SampleMaterial(vec3 geometricNormal) {
     return material;
 }
 
-vec4 ResonancePattern(vec4 resonance) {
-    vec2 grid = (vWorldPosition.xz - uGrid.xy) * uGrid.z;
+vec4 ResonancePattern(vec4 resonance, vec2 grid) {
     vec2 edge = abs(fract(grid) - 0.5);
     float time = resonance.z;
     float waves = sin(dot(grid, vec2(21.0, -17.0)) + sin(grid.y * 21.0 + time) * 2.4);
@@ -94,20 +97,22 @@ vec4 ResonancePattern(vec4 resonance) {
     return vec4(color, opacity * (0.76 + 0.17 * rim));
 }
 
-void ApplySurfaceEffects(inout PbrSample m, vec3 geometricNormal) {
-    if (uGround && geometricNormal.y > 0.5) {
-        vec2 grid = (vWorldPosition.xz - uGrid.xy) * uGrid.z;
+void ApplySurfaceEffects(inout PbrSample m, bool tileTop, vec2 grid, vec4 effects, float reliefFade) {
+    if (tileTop) {
         // Subtle flat-painted tile gridlines (pure visual shading, zero geometric gaps).
         vec2 cellUv = fract(grid);
         float edgeDist = min(min(cellUv.x, 1.0 - cellUv.x), min(cellUv.y, 1.0 - cellUv.y));
         float seam = 1.0 - smoothstep(0.012, 0.026, edgeDist);
-        m.base.rgb *= mix(1.0, 0.72, seam);
+        float grooveShade = 1.0 - 0.28 * seam;
+        if (reliefFade > 0.0) {
+            float recessed = 1.0 - smoothstep(0.26, 0.82, TileHeight(grid, effects));
+            grooveShade *= 1.0 - 0.22 * recessed * reliefFade;
+        }
+        m.base.rgb *= grooveShade;
         m.roughness = mix(m.roughness, min(1.0, m.roughness + 0.10), seam);
 
-        ivec2 cell = clamp(ivec2(floor(grid)), ivec2(0), textureSize(uGroundEffects, 0) - 1);
-        vec4 effects = texelFetch(uGroundEffects, cell, 0);
         if (effects.x > 0.0) {
-            vec4 pattern = ResonancePattern(vec4(effects.xy, uAnimationTime, effects.z));
+            vec4 pattern = ResonancePattern(vec4(effects.xy, uAnimationTime, effects.z), grid);
             m.base.rgb *= 1.0 - 0.40 * pattern.a;
             m.emission += 3.2 * pattern.a * pattern.rgb;
         }
@@ -127,8 +132,9 @@ void ApplySurfaceEffects(inout PbrSample m, vec3 geometricNormal) {
 }
 
 void main() {
+    vec2 grid = (vWorldPosition.xz - uGrid.xy) * uGrid.z;
     if (uResonance.x > 0.0) {
-        FragColor = ResonancePattern(uResonance);
+        FragColor = ResonancePattern(uResonance, grid);
         return;
     }
     vec3 lightDirection = uLightDirection;
@@ -136,17 +142,47 @@ void main() {
     vec3 dxWorld = dFdx(vWorldPosition);
     vec3 dyWorld = dFdy(vWorldPosition);
     if (uPbr && uLit != 0) {
-        PbrSample m = SampleMaterial(normal);
+        bool top = uGround && normal.y > 0.5;
+        vec4 effects = vec4(0.0);
+        if (top) {
+            // Determine the special tile from real geometry, before shifting the material UV.
+            ivec2 cell = clamp(ivec2(floor(grid)), ivec2(0), textureSize(uGroundEffects, 0) - 1);
+            effects = texelFetch(uGroundEffects, cell, 0);
+        }
+        vec2 offset = vec2(0.0);
+        vec3 reliefNormal = vec3(0.0);
+        float reliefFade = 0.0;
+        float sunVisibility = 1.0;
+        if (top && uPomEnabled && uPomDepth > 0.0) {
+            vec3 toEye = uEye - vWorldPosition;
+            float distanceToEye = length(toEye);
+            vec3 viewTs = SafeUnit(toEye.xzy, vec3(0.0, 0.0, 1.0));
+            reliefFade = (1.0 - smoothstep(10.0, 22.0, distanceToEye)) * smoothstep(0.06, 0.28, viewTs.z);
+            float relief = uPomDepth * reliefFade;
+            if (relief > 0.0005) {
+                vec3 hit = TraceTilePom(grid, viewTs, relief, effects);
+                offset = hit.xy - grid;
+                grid = hit.xy;
+                reliefNormal = TileReliefNormal(grid, relief, effects).xzy;
+                sunVisibility = mix(1.0, TileSunVisibility(hit, uLightDirection.xzy, relief, effects), reliefFade);
+            }
+        }
+        PbrSample m = SampleMaterial(normal, offset);
         if (m.base.a < uAlphaCutoff) {
             discard;
         }
-        ApplySurfaceEffects(m, normal);
+        m.normal = SafeUnit(m.normal + reliefNormal, m.normal);
+        ApplySurfaceEffects(m, top, grid, effects, reliefFade);
         if (uWriteGBuffer) {
             FragColor = vec4(m.base.rgb, m.ao);
-            OutNormalRoughness = vec4(m.normal, m.roughness);
+            // The normal length carries sun visibility without growing the three-target G-Buffer.
+            OutNormalRoughness = vec4(m.normal * mix(0.5, 1.0, sunVisibility), m.roughness);
             OutEmissiveMetallic = vec4(m.emission, m.metallic);
+            vec2 currNdc = vCurrClip.xy / max(abs(vCurrClip.w), 1e-5) * (vCurrClip.w < 0.0 ? -1.0 : 1.0);
+            vec2 prevNdc = vPrevClip.xy / max(abs(vPrevClip.w), 1e-5) * (vPrevClip.w < 0.0 ? -1.0 : 1.0);
+            OutVelocity = (currNdc - prevNdc) * 0.5;
         } else {
-            FragColor = vec4(ShadeSurface(m, vWorldPosition, dxWorld, dyWorld, 1.0), uTint.a);
+            FragColor = vec4(ShadeSurface(m, vWorldPosition, dxWorld, dyWorld, 1.0, sunVisibility), uTint.a);
         }
         return;
     }

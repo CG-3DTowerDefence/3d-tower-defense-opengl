@@ -21,7 +21,8 @@ public:
     bool ShowsPreviews() const { return m_visible && m_expanded; }
     void Draw(RenderSettings& settings, const RenderPipeline& pipeline, const GpuTimer& timer,
               const ShadowMap& shadowMap, const SpotShadowAtlas& spotShadows, const PbrRenderer& pbr,
-              int activeLights, int activeParticles);
+              int activeLights, int activeParticles, int activeDecals = 0,
+              const GpuDrivenStats& gpuStats = {});
 
 private:
     bool m_visible = false;

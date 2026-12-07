@@ -119,7 +119,7 @@ git merge origin/main
 
 ## 渲染调试（Step 1）
 
-按 **F1** 打开或收起渲染调试台。默认使用离屏渲染，Tone Mapping 为 None，Exposure 为 1.0。暂停游戏并保持机位，切换 **Use Offscreen HDR** 对照两种画面。**Wireframe (opaque)** 只影响不透明物体。Color 预览显示未经曝光处理的线性 HDR 颜色，Depth 预览显示线性视距，近处较亮。GPU 计时使用延迟读取的硬件时间戳，覆盖不透明、透明、呈现和覆盖物/HUD；总时间不含交换缓冲与垂直同步等待。
+按 **F1** 打开或收起中文渲染调试台。游戏默认以 **高画质性能 (High)** 预设启动（开启离屏 HDR、Tiled Deferred PBR、ACES Filmic、CSM/PCSS、SSAO、接触阴影、延迟贴花、SSGI、POM、SWE 曲面细分水体、GPU 软粒子、SSR、Hillaire 2020 物理大气散射与动态 IBL、Froxel 3D 体积雾与聚光灯阴影、聚焦景深、TAA、动态模糊、256-bin 自动曝光、3D LUT 调色、Bloom 与 GPU-Driven MDI 间接绘制）；在 **F1** 面板顶部可一键切换 **传统兼容 (Legacy)**、**高画质性能 (High)** 或 **极致画质 (Showcase Ultra)**。暂停游戏并保持机位，切到 **Legacy** 或切换 **离屏 HDR 渲染** 可对照不同路径。**不透明线框** 只影响不透明物体。Color 预览显示未经曝光处理的线性 HDR 颜色，Depth 预览显示线性视距，近处较亮。GPU 计时使用延迟读取的硬件时间戳，总时间不含交换缓冲与垂直同步等待。
 
 HDR 颜色和深度分别使用 RGBA16F 与 DEPTH_COMPONENT24。HDR 路径把呈现后的颜色和对应深度写到线性 RGBA8 合成目标。直出对照直接绘制到该合成目标，跳过 HDR 和曝光处理。世界空间提示继续对场景深度测试，然后两种模式共用一次着色器 sRGB 编码输出到窗口，再绘制 2D HUD 和 ImGui。
 
@@ -137,7 +137,7 @@ HDR 颜色和深度分别使用 RGBA16F 与 DEPTH_COMPONENT24。HDR 路径把呈
 
 ## 前向 PBR、IBL 与材质调试（Step 3）
 
-游戏默认从 **Legacy** 启动。按 **F1**，在 **Deferred & Lights (Step 4)** 的 **Render Path** 选择 **Forward PBR**，然后展开 **PBR & IBL (Step 3)** 调整材质和环境光。建议打开 **Use Offscreen HDR**，选择 **ACES Filmic**，并保持 **Exposure = 1.0**。
+游戏默认以 **高画质性能 (High)**（即 **Deferred PBR**）启动。按 **F1**，在 **延迟渲染与动态光源 (Step 4)** 的 **渲染路径** 可随时切到 **Legacy**、**Forward PBR** 或 **Deferred PBR**，并展开 **PBR 与环境光 IBL (Step 3)** 调整材质和环境光。使用 Forward PBR 时建议保持开启 **离屏 HDR 渲染** 与 **ACES Filmic**（`Exposure = 1.0`）。
 
 - **Show PBR Calibration Spheres** 打开独立的 5×5 球阵。粗糙度从左到右递增，金属度从下到上递增。切换 **IBL Diffuse** 与 **IBL Specular** 可观察漫反射补光和镜面环境反射。
 - **Debug View** 可逐项检查材质。地形与石柱使用程序生成的法线和粗糙度贴图。glTF 的 Base Color 与 Emissive 贴图以 sRGB 上传，其余贴图以线性格式上传。材质视图以固定曝光呈现。
@@ -182,7 +182,7 @@ HDR 颜色和深度分别使用 RGBA16F 与 DEPTH_COMPONENT24。HDR 路径把呈
 ## 静态低模 PBR glTF 资产与双显卡自动识别（Step 6B）
 
 - **双显卡自动请求**：`src/main.cpp` 在 Windows 下导出 `NvOptimusEnablement` 与 `AmdPowerXpressRequestHighPerformance`，启动时自动请求高性能独立显卡，并在 **F1** 面板与 **Copy CSV** 中输出当前 `GL_RENDERER`。
-- **可复现静态 PBR 资产**：由 [`tools/blender/make_static_assets.py`](tools/blender/make_static_assets.py) 无界面生成 8 个风格统一的 `.glb` 模型（`tower_linear.glb`、`tower_fan.glb`、`tower_pusher.glb`、`tower_puller.glb`、`pillar.glb`、`route_box.glb`、`float_pad.glb`、`beacon.glb`），运行时继续完全复用 `cgltf`（不引入 Assimp），通过 `StaticModel` / `StaticMesh` 上传 PBR 材质并在 **F1** 中提供 **Use Static glTF Models (Step 6B)** 一键对照原有几何方块。
+- **可复现静态 PBR 资产**：由 [`tools/blender/make_static_assets.py`](tools/blender/make_static_assets.py) 无界面生成 8 个风格统一的 `.glb` 模型（`tower_linear.glb`、`tower_fan.glb`、`tower_pusher.glb`、`tower_puller.glb`、`pillar.glb`、`route_box.glb`、`rubble.glb`、`float_pad.glb`），运行时继续完全复用 `cgltf`（不引入 Assimp），通过 `StaticModel` / `StaticMesh` 上传 PBR 材质并在 **F1** 中提供 **使用静态 glTF 模型** 一键对照原有几何方块（已在 Step 12B 升级为倒角硬表面几何 + 内嵌 `256×256` PBR 贴图）。
 
 ## 屏幕空间反射（SSR）与深海水色调校（Step 7A）
 
@@ -209,17 +209,73 @@ HDR 颜色和深度分别使用 RGBA16F 与 DEPTH_COMPONENT24。HDR 路径把呈
 
 ## 聚光灯阴影图集与散景景深（Step 8B）
 
-在 **F1 → Spot Shadows & DoF (Step 8B)** 调整两项效果：
+在 **F1 → 聚光灯阴影与散景景深 (Step 8B)** 调整两项效果：
 
-- **Spot Shadow Atlas（`2048×2048` 4×4）**：`SpotShadowAtlas` 为最多 16 盏活跃聚光灯分配独立 `512×512` 深度槽位（含半纹素内缩防止邻格串色），在 `SpotShadowPass` 中同时绘制静态场景与蒙皮动画敌人（无活跃聚光灯时自动跳过，耗时 `0.000 ms`）。直接光照（`scene_lighting.glsl`）采用槽位内 4-tap PCF 投影，体积光（`volumetric_lights.frag`）采用 1-tap 深度比较，让石柱、高台与走过光束的怪物在雾气中切出随动作移动的立体黑色阴影通道。面板提供 **Enable Spot Shadows**、**Enable Volumetric Shadows**、**Spot Shadow Bias**、活跃槽位计数与 `4×4` 阴影图集实时缩略图。
-- **聚焦联动移轴散景景深（Bokeh DoF）**：`DofPass` 运行于线性 HDR 空间（`VolumetricPass` 之后、`BloomPass` / `Tone Mapping` 之前），采用 Vogel Disk 黄金角螺旋采集与前景防渗漏权重，3D 覆盖物、FXAA、2D HUD 与 ImGui 保持 100% 锐利。默认 **Auto Focus on Tower** 与 `Camera` 点塔聚焦状态平滑联动（全景清晰，点塔拉近自动虚化前景与背景，按 `F` 回全景平滑恢复）；另支持 **Tilt-Shift Overview**（微缩移轴模式）、**Manual**（手动焦距）与 **View CoC Debug**（绿 = 合焦，红 = 近景虚化，蓝 = 远景虚化）。`High` 与 `Showcase Ultra` 分别使用 16 和 28 采样。
+- **Spot Shadow Atlas（`2048×2048` 4×4）**：`SpotShadowAtlas` 为最多 16 盏活跃聚光灯分配独立 `512×512` 深度槽位（含半纹素内缩防止邻格串色），在 `SpotShadowPass` 中同时绘制静态场景与蒙皮动画敌人（无活跃聚光灯时自动跳过，耗时 `0.000 ms`）。直接光照（`scene_lighting.glsl`）采用槽位内 4-tap PCF 投影，体积光与 Froxel 3D 体积雾采用深度比较，让石柱、高台与走过光束的怪物在雾气中切出随动作移动的立体黑色阴影通道。面板提供 **启用聚光灯阴影**、**体积光阴影穿透**、偏置参数、活跃槽位计数与 `4×4` 阴影图集实时缩略图。
+- **聚焦联动移轴散景景深（Bokeh DoF）**：`DofPass` 运行于线性 HDR 空间（`VolumetricPass` 之后、`TaaPass` / `BloomPass` 之前），采用 Vogel Disk 黄金角螺旋采集与前景防渗漏权重，3D 覆盖物、2D HUD 与 ImGui 保持 100% 锐利。默认 **点塔自动聚焦 (Auto Focus)** 与 `Camera` 点塔聚焦状态平滑联动（全景清晰，点塔拉近自动虚化前景与背景，按 `F` 回全景平滑恢复）；另支持 **移轴全景 (Tilt-Shift)**、**手动对焦 (Manual)** 与 **仅查看散景圆 (View CoC)**（绿 = 合焦，红 = 近景虚化，蓝 = 远景虚化）。`High` 与 `Showcase Ultra` 分别使用 16 和 28 采样。
 - **GPU timing** 与 **Copy CSV** 新增独立 `SpotShadow` 与 `Bokeh DoF` 耗时列。
 
+## 屏幕空间全局光照、视差遮蔽贴图与中文调试台（Step 9A）
+
+按 **F1** 打开的渲染调试面板已全量中文化（加载 Windows 中文字体），并在 **SSGI 全局光照与视差贴图 POM (Step 9A)** 中提供以下控制：
+
+- **SSGI（屏幕空间全局光照）**：半分辨率 HDR 射线追踪 + 双边保边降噪，让高台、石柱、地板与亮部之间产生柔和的间接漫反射溢色（Color Bleeding）。High 预设使用 `4 rays × 12 steps`，Showcase Ultra 使用 `8 rays × 16 steps`，可勾选 **仅查看 SSGI** 单独检视间接光。
+- **POM（视差遮蔽贴图）**：在延迟几何阶段对地形砖面执行切线空间多层射线步进（High `8–12` 层，Ultra `12–20` 层）与自阴影，增强地砖接缝与石面的真实立体凹凸感。
+
+## 时间抗锯齿与运动矢量缓冲（Step 9B）
+
+在 **F1 → 抗锯齿与渲染比例 (FXAA / TAA)** 中支持三种抗锯齿模式实时切换：**关闭 (Off)**、**FXAA**、**时间抗锯齿 (TAA)**。**高画质性能 (High)** 与 **极致画质 (Showcase Ultra)** 默认开启 **TAA**，**Legacy** 默认关闭。
+
+- **Halton (2, 3) 亚像素抖动隔离**：16 帧周期亚像素抖动仅作用于开启 TAA 时的主场景绘制；鼠标格子拾取、阴影贴图、速度计算、3D 覆盖物与 2D HUD/ImGui 严格使用未抖动投影矩阵；`Space` 暂停且相机静止时自动冻结抖动序号。
+- **G-Buffer `RT3` 运动矢量（静态 + 蒙皮骨骼速度）**：新增 `GL_RG16F` 速度缓冲，静态与动态刚体通过未抖动 `uPrevModel` 计算速度，红/黄蒙皮怪物通过按 `enemy.id` 缓存的 `uPrevJoints[64]` 计算逐顶点骨骼速度，静止地面速度严格归零。勾选 **仅查看运动矢量 (View Velocity)** 可实时可视化速度场。
+- **TAA Resolve（线性 HDR）**：在 `DofPass` 之后、`MotionBlurPass` / `BloomPass` 之前执行，采用 3×3 最近深度速度扩张、Catmull-Rom 5-tap 历史采样、YCoCg 3×3 方差裁剪（防拖尾鬼影）、Karis/Reinhard 亮度加权融合与限幅 CAS 轻度锐化。切换抗锯齿模式、缩放/最小化恢复窗口或按 `R` 重开时自动安全重置历史缓冲。
+
+## 电影级后处理链与软粒子（Step 10A）
+
+在 **F1 → 电影级后处理与软粒子 (Step 10A)** 中统一调控：
+
+- **McGuire (2012) 逐物体与相机动态模糊 (`MotionBlurPass`)**：紧接在 `TaaPass` 之后的线性 HDR 空间执行，复用 `RT3` 运动矢量与 `SceneDepthCopy`，采用 `Tile-Max (16×16) → Neighbor-Max (3×3) → 深度加权收集` 经典三步法，避免前景物体拖尾污染背景，并支持 **仅查看瓦片速度** 调试。
+- **Compute 256-bin 对数亮度直方图自动曝光 (`AutoExposurePass`)**：两段 Compute Shader（`luminance_histogram.comp` + `luminance_adapt.comp`）按人眼明暗自适应曲线平滑调节曝光，暂停时冻结适应。
+- **程序化 3D LUT 电影调色与暗角**：为 5 种动态环境（常态、潮汐、黑暗、低温、源石风暴）分别生成 `32³` 3D LUT 并在环境切换时平滑插值混合，严格在 2D HUD 与 3D 部署提示格之前完成色调映射。
+- **深度软粒子（Soft Particles）**：GPU 天气粒子读取场景线性深度平滑淡出地面/建筑交界硬穿插。
+
+## 屏幕空间接触阴影与延迟贴花（Step 10B）
+
+- **屏幕空间接触阴影（Contact Shadows）**：在延迟光照阶段沿太阳方向执行短距屏幕空间光线步进，消除近景聚焦下怪物脚底、塔底座与石柱底部的阴影脱离（Peter-Panning），可勾选 **仅查看接触阴影** 单独检查。
+- **G-Buffer 延迟贴花（Deferred Decals）**：使用独立深度拷贝 `CopyGBufferDepth()`（零 FBO 读写反馈环），以 3D OBB 投影将共鸣裂纹、低温霜痕与战斗焦痕/石柱砸痕直接混合写入 G-Buffer（`RT0 / RT1 / RT2`），无缝享受后续阴影、SSAO、SSR 与 Bloom，支持 **显示贴花包围盒** 调试。
+
+## Hillaire (2020) 实时物理大气散射与动态 IBL（Step 11A）
+
+在 **F1 → 物理大气散射与天空 (Step 11A)** 可实时切换 **传统天空 / HDRI** 与 **Hillaire (2020) 物理大气**：
+
+- 基于 Compute Shader 实时计算三张 `GL_RGBA16F` 物理大气查找表：`Transmittance LUT (256×64)`、`Multi-Scattering LUT (32×32)` 与 `Sky-View LUT (192×108)`，融合 Rayleigh 瑞利散射、Mie 米氏散射与 25 km 臭氧吸收。
+- 太阳仰角/方位角变化时实时更新太阳透射率色温，并可联动触发动态 IBL 立方体贴图重烘焙（`ibl_skyview.frag`），与五种环境无缝过渡。
+
+## Froxel 3D 视锥体素体积雾（Step 11B）
+
+在 **F1 → 体积雾与聚光灯阴影** 中支持实时切换 **关闭 / 屏幕空间光束 (7B) / Froxel 3D 体积雾 (11B)**：
+
+- 使用三张 `160×90×64` 的 `GL_RGBA16F` 3D 纹理（双缓冲乒乓注入 + 时域重投影融合 + 前向深度切片积分），在三维视锥体素内统一计算太阳 CSM 丁达尔光束、塔灯聚光阴影通道与低温/黑暗/源石风暴环境雾。
+- 常态与涨潮保持画面通透，黑暗与源石风暴下立体光束与阴影通道显著增强，同时较屏幕空间 7B 路径在 Ultra 黑暗场景实现 **16.5×** 的 Pass 级加速。
+
+## GPU-Driven 间接绘制与硬表面 PBR 贴图资产（Step 12A / 12B）
+
+在 **F1 → GPU 驱动渲染 (Step 12A/B)** 中支持 **传统逐物体提交 (CPU)** 与 **GPU 驱动间接绘制 (MDI)** 实时切换，并内置 `0–2048` 外围静态实例压测滑块与 **冻结剔除视锥** 调试：
+
+- **100% 纯 OpenGL 4.5 Core AZDO 架构**：`GpuDrivenRenderer` 将全部 8 个静态 `.glb` 资产合并为单一 Mega-Buffer（单 VAO/VBO/EBO），经 Compute Shader 执行 6 平面 Gribb-Hartmann 视锥剔除并紧凑写入可见实例索引（通过 `divisor = 1` 顶点属性替代 GLSL 460 `gl_BaseInstance`），主几何与阴影阶段均以 **1 次 `glMultiDrawElementsIndirect`** 完成绘制。
+- **8 个升级版硬表面 PBR `.glb` 资产 + `GL_TEXTURE_2D_ARRAY` 贴图管线**：[`tools/blender/make_static_assets.py`](tools/blender/make_static_assets.py) 支持 Blender 4.5 无界面与纯 Python 标准库零依赖双模式，程序化生成倒角硬表面几何与严格 `256×256` 内嵌 PBR PNG（`BaseColor` 不透明 sRGB、`Normal` 切线空间法线、`MetallicRoughness` 线性 `G=粗糙度 / B=金属度`、`Emissive` 等离子电路自发光，含 `TANGENT.w` 手性且严格接地 `|minY| < 1e-3`）。
+- CPU 路径（`StaticModel` / `StaticMesh`）与 MDI 路径（64 字节 `std430` `MaterialSSBO` + 4 张 9 级 Mipmap 的 `256×256` `GL_TEXTURE_2D_ARRAY`）采用完全一致的 TBN 法线解包与 PBR 着色公式。在 RTX 5060 2.5K Release 2,048 带贴图实例压测下，MDI 将静态 Draw Call 从 **6,160 降至 1**，High 预设帧率由 **53.9 → 179.2 FPS（3.32×）**，Ultra 原生 2.5K 帧率由 **42.0 → 96.2 FPS（2.29×）**。
+
+重新生成 8 个静态 PBR `.glb` 资产或运行 8 组合 2.5K 性能基准：
+
 ```powershell
-# 运行本机 Release 2.5K 基准（Darkness + 多塔 Spot Shadows + 聚焦 DoF）
-$env:TD_STEP6A_BENCH = "build\rendering-step8b-release-evidence\profile-step8b.csv"
-.\build\rendering-step5b-release\tower_defense.exe
-Remove-Item Env:TD_STEP6A_BENCH
+python tools/blender/make_static_assets.py -- assets/models
+```
+
+```cmd
+set "TD_STEP12B_BENCH=%CD%\profile-step12b.csv"
+build\windows-ninja-release\tower_defense.exe
+set "TD_STEP12B_BENCH="
 ```
 
 ## Phase 10 节拍动作彩蛋
@@ -426,7 +482,11 @@ Enter 开波后，自动时间轴在第 5 秒涨潮、第 11 秒落潮、第 16 
 .\build\windows-ninja-debug\model_test.exe
 ```
 
+<<<<<<< HEAD
+`model_test` 会加载 2 个骨骼蒙皮怪物模型（`monster.glb`、`furmonster.glb`）和全部 8 个硬表面静态 PBR 模型（`tower_linear.glb`、`tower_fan.glb`、`tower_pusher.glb`、`tower_puller.glb`、`route_box.glb`、`pillar.glb`、`rubble.glb`、`float_pad.glb`），校验网格、骨骼/动画采样、正交单位切线帧（`|w| == 1`）、严格接地（`|minY| < 1e-3`，浮板顶面 `Y = 0.13`）以及 79 张内嵌 `256×256` PBR PNG 贴图（含 `BaseColor` 不透明校验）。
+=======
 `model_test` 会加载 `monster.glb`、`furmonster.glb` 以及 Step 6B 的 8 个静态 `.glb` 资产，检查网格、骨骼、动画 clip、关节矩阵与 PBR 材质加载是否有效。
+>>>>>>> origin/main
 
 或者用 CTest：
 
@@ -498,16 +558,12 @@ cmake --build --preset windows-ninja-debug
 ├── vcpkg.json           # 第三方依赖清单
 ├── run.bat              # 双击构建并启动（自动准备环境）
 ├── assets/
+│   ├── audio/           # F8 节拍彩蛋音轨与拍点配置
 │   ├── models/
-│   │   ├── monster.glb  # 红色角怪
-│   │   ├── monster.blend
-│   │   ├── furmonster.glb  # 黄色长毛怪
-│   │   ├── furmonster.blend
-│   │   └── furmonster_preview.png
-│   └── shaders/
-│       ├── mesh.vert    # 3D 网格顶点着色器（MVP 变换）
-│       ├── mesh.frag
-│       └── skinned.vert # 骨骼蒙皮顶点着色器
+│   │   ├── monster.glb / furmonster.glb        # 骨骼蒙皮敌人模型
+│   │   ├── tower_{linear,fan,pusher,puller}.glb # 4 种硬表面 PBR 贴图防御塔
+│   │   └── route_box.glb / pillar.glb / rubble.glb / float_pad.glb # 场景静态 PBR 资产
+│   └── shaders/         # 完整现代延迟管线、PBR/IBL、SSAO/SSR/SSGI/POM、TAA/MB/AE/LUT、大气/Froxel、GPU-Driven MDI 着色器
 ├── docs/
 │   ├── examples/triangle/ # 第 2 步的教学用着色器
 │   ├── step-01-window.md
@@ -516,35 +572,31 @@ cmake --build --preset windows-ninja-debug
 │   ├── step-04-focus-and-picking.md
 │   └── step-06-skinned-monster.md
 ├── src/
-│   ├── Camera.cpp       # 全景、手动操作与聚焦过渡
-│   ├── Camera.h
-│   ├── main.cpp         # 窗口、输入与主循环
-│   ├── MapGrid.cpp      # 格子类型、高度、范围与坐标换算
-│   ├── MapGrid.h
-│   ├── Mesh.cpp         # VAO/VBO/EBO 的封装
-│   ├── Mesh.h
-│   ├── Picking.cpp      # 屏幕射线与立体格子求交
-│   ├── Picking.h
-│   ├── SkinnedMesh.cpp/.h  # 蒙皮顶点缓冲与绘制
-│   ├── SkinnedModel.cpp/.h # glTF 加载、骨骼和动画采样
-│   ├── Primitives.cpp   # 格体、立方体、四边形与法线
-│   ├── Primitives.h
-│   ├── Shader.cpp       # 着色器编译、链接和 uniform 设置
-│   ├── Shader.h
-│   ├── Game.cpp/.h       # 关卡、放塔、战斗与胜负
-│   ├── Deployment.cpp/.h # 部署状态机、卡面布局和屏幕朝向
-│   ├── TowerPattern.h     # 塔型、朝向和覆盖格
-│   └── SceneRenderer.cpp/.h # 地图、单位和状态绘制
-├── tests/
-│   ├── camera_picking_test.cpp  # 相机与拾取测试
-│   ├── game_test.cpp             # 放塔和战斗胜负测试
-│   ├── deployment_test.cpp       # 卡面、部署状态和屏幕朝向
-│   └── model_test.cpp            # 蒙皮模型与动画采样
+│   ├── Camera.cpp/.h           # 全景、手动操作与聚焦过渡
+│   ├── main.cpp                # 窗口、输入、主循环与性能基准入口
+│   ├── MapGrid.cpp/.h          # 格子类型、高度、范围与坐标换算
+│   ├── Picking.cpp/.h          # 屏幕射线与立体格子求交
+│   ├── Game.cpp/.h             # 关卡、放塔、战斗、环境与胜负
+│   ├── Deployment.cpp/.h       # 部署状态机、卡面布局和屏幕朝向
+│   ├── TowerPattern.h          # 塔型、朝向和覆盖格
+│   ├── SceneRenderer.cpp/.h    # 完整场景调度、G-Buffer、延迟贴花与后处理编排
+│   ├── RenderPipeline.cpp/.h   # HDR/G-Buffer、SSAO、SSR、SSGI、Froxel、DoF、TAA、MB、AE、3D LUT、Bloom
+│   ├── PbrRenderer.cpp/.h      # PBR 材质、IBL 与天空渲染
+│   ├── SkyAtmosphere.cpp/.h    # Hillaire (2020) 三 LUT 物理大气散射
+│   ├── GpuDrivenRenderer.cpp/.h # 纯 GL 4.5 Core Mega-Buffer、Compute 剔除与 MDI Texture2DArray
+│   ├── ShadowMap.cpp/.h / SpotShadowAtlas.cpp/.h # 4 级 CSM/PCSS 与 16 槽位聚光阴影图集
+│   ├── WaterFluidSim.cpp/.h    # Compute SWE 浅水波模拟与曲面细分水体
+│   ├── SkinnedModel.cpp/.h / SkinnedMesh.cpp/.h # glTF 骨骼蒙皮模型与绘制
+│   ├── StaticModel.cpp/.h / StaticMesh.cpp/.h   # glTF 静态 PBR 模型与内嵌贴图绘制
+│   ├── RenderDebugPanel.cpp/.h # F1 全中文渲染调试台与实时 GPU 计时
+│   └── Shader.cpp/.h / Mesh.cpp/.h / Primitives.cpp/.h # 基础 GL 封装
+├── tests/                      # 10 个 CTest 单元测试（含 model_test 全资产校验）
 ├── tools/
-│   ├── blender/make_monster.py   # 红色角怪生成脚本
-│   ├── blender/make_furmonster.py # 黄色长毛怪生成脚本
-│   └── inspect_glb.py            # GLB 内容检查
-└── AGENTS.md            # 项目协作约定与待决定事项
+│   ├── blender/make_monster.py      # 红色角怪生成脚本
+│   ├── blender/make_furmonster.py   # 黄色长毛怪生成脚本
+│   ├── blender/make_static_assets.py # 8 个静态硬表面 PBR 贴图资产生成脚本
+│   └── inspect_glb.py               # GLB 内容检查
+└── AGENTS.md                   # 项目协作约定、最新状态与待决定事项
 ```
 
 后续需要模型、贴图或音频时，在 `assets/` 下新增对应子目录；头文件暂时和源文件一起放在 `src/`，等接口稳定后再考虑 `include/`。

@@ -49,6 +49,7 @@ add_executable(tower_defense
     ${TD_CORE_SOURCES}
     src/Mesh.cpp
     src/DynamicLights.cpp
+    src/GpuDrivenRenderer.cpp
     src/GpuTimer.cpp
     src/HudRenderer.cpp
     src/IblEnvironment.cpp
@@ -69,6 +70,7 @@ add_executable(tower_defense
     src/ShadowProjection.cpp
     src/SkinnedMesh.cpp
     src/SkinnedModel.cpp
+    src/SkyAtmosphere.cpp
     src/SpotShadowAtlas.cpp
     src/StaticMesh.cpp
     src/StaticModel.cpp
@@ -108,7 +110,13 @@ set(TD_RUNTIME_SHADER_FILES
     weather_particles.comp weather_gpu.vert weather_gpu.frag fxaa.frag ssr.glsl ssr_opaque.frag
     volumetric_lights.frag volumetric_bilateral.frag volumetric_composite.frag
     swe_flux.comp swe_integrate.comp water_tess.vert water.tesc water.tese
-    spot_shadow.glsl spot_shadow_preview.comp dof_bokeh.frag
+    spot_shadow.glsl spot_shadow_preview.comp dof_bokeh.frag ssgi.frag ssgi_filter.frag tile_pom.glsl
+    taa.frag motion_blur_tilemax.frag motion_blur_neighbormax.frag motion_blur.frag
+    luminance_histogram.comp luminance_adapt.comp decal.vert decal.frag
+    atmosphere_common.glsl atmosphere_transmittance.comp atmosphere_multiscat.comp
+    atmosphere_skyview.comp ibl_skyview.frag
+    froxel_inject.comp froxel_integrate.comp froxel_apply.frag
+    gpu_cull.comp mdi_mesh.vert mdi_mesh.frag mdi_shadow.vert
 )
 list(TRANSFORM TD_RUNTIME_SHADER_FILES PREPEND "${TD_ASSETS}/shaders/")
 add_custom_target(tower_defense_assets
@@ -194,8 +202,9 @@ target_link_libraries(blocking_test PRIVATE glm::glm)
 td_set_warnings(blocking_test)
 add_test(NAME blocking_test COMMAND blocking_test)
 
-add_executable(model_test tests/model_test.cpp src/SkinnedModel.cpp src/StaticModel.cpp)
+add_executable(model_test tests/model_test.cpp src/SkinnedModel.cpp src/StaticModel.cpp src/ImageDecode.cpp)
 target_include_directories(model_test PRIVATE src ${CGLTF_INCLUDE_DIR})
+target_include_directories(model_test SYSTEM PRIVATE ${STB_INCLUDE_DIR})
 target_compile_definitions(model_test PRIVATE
     TD_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
 )

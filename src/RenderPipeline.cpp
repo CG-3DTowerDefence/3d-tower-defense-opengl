@@ -36,16 +36,25 @@ void ApplyQualityPreset(RenderSettings& settings, QualityPreset preset) {
     settings.pbr.debugView = 0;
     settings.bloom.only = false;
     settings.ssao.view = SsaoView::Final;
+    settings.ssgi.viewOnly = false;
     settings.water.viewDepth = false;
     settings.water.fluidDebugView = 0;
     settings.fxaa.showEdges = false;
     settings.ssr.viewOnly = false;
     settings.volumetric.viewOnly = false;
     settings.dof.viewCoC = false;
+    settings.motionBlur.viewTileVelocity = false;
+    settings.contactShadows.viewOnly = false;
+    settings.decals.showBounds = false;
+    settings.gpuDriven.freezeCullFrustum = false;
 
     if (preset == QualityPreset::Legacy) {
         settings.path = RenderPath::Legacy;
         settings.aces = false;
+        settings.atmosphere.mode = SkyMode::LegacyHdri;
+        settings.atmosphere.dynamicIbl = false;
+        settings.atmosphere.sunTransmittance = false;
+        settings.gpuDriven.enabled = false;
         settings.autoRenderScale = false;
         settings.renderScale = 1.0F;
         settings.shadows.enabled = true;
@@ -55,12 +64,24 @@ void ApplyQualityPreset(RenderSettings& settings, QualityPreset preset) {
         settings.shadows.tieredFilter = false;
         settings.bloom.enabled = false;
         settings.ssao.enabled = false;
+        settings.ssgi.enabled = false;
+        settings.pom.enabled = false;
+        settings.contactShadows.enabled = false;
+        settings.decals.enabled = false;
         settings.water.mode = WaterMode::Legacy;
         settings.particles.mode = ParticleMode::CpuLegacy;
         settings.particles.count = ParticleSettings::kMinCount;
+        settings.particles.softParticles = false;
+        settings.aaMode = AaMode::Off;
         settings.fxaa.enabled = false;
+        settings.taa.viewVelocity = false;
+        settings.motionBlur.enabled = false;
+        settings.autoExposure.enabled = false;
+        settings.colorGrading.lutEnabled = false;
+        settings.colorGrading.vignetteIntensity = 0.0F;
         settings.ssr.opaqueEnabled = false;
         settings.ssr.waterEnabled = false;
+        settings.volumetric.mode = VolumetricMode::Off;
         settings.volumetric.enabled = false;
         settings.spotShadows.enabled = false;
         settings.dof.enabled = false;
@@ -73,26 +94,59 @@ void ApplyQualityPreset(RenderSettings& settings, QualityPreset preset) {
     settings.pbr.diffuse = true;
     settings.pbr.specular = true;
     settings.pbr.skybox = true;
+    settings.atmosphere.mode = SkyMode::Hillaire2020;
+    settings.atmosphere.dynamicIbl = true;
+    settings.atmosphere.sunTransmittance = true;
+    settings.gpuDriven.enabled = true;
+    settings.gpuDriven.frustumCulling = true;
     settings.shadows.enabled = true;
     settings.shadows.cascaded = true;
     settings.shadows.pcfMode = 3;
     settings.shadows.cascades.stabilize = true;
     settings.shadows.cascades.blend = true;
     settings.ssao.enabled = true;
+    settings.ssgi.enabled = true;
+    settings.pom.enabled = true;
+    settings.pom.selfShadow = true;
+    settings.contactShadows.enabled = true;
+    settings.decals.enabled = true;
+    settings.decals.resonance = true;
+    settings.decals.frost = true;
+    settings.decals.scorch = true;
     settings.bloom.enabled = true;
     settings.water.mode = WaterMode::ShallowWaterTess;
     settings.particles.mode = ParticleMode::GpuCompute;
     settings.particles.count = 3072;
-    settings.fxaa.enabled = true;
+    settings.particles.softParticles = true;
+    settings.particles.softParticleFade = 0.25F;
+    settings.aaMode = AaMode::Taa;
+    settings.fxaa.enabled = false;
+    settings.taa.viewVelocity = false;
+    settings.motionBlur.enabled = true;
+    settings.motionBlur.shutterStrength = 1.0F;
+    settings.motionBlur.maxBlurPx = 24.0F;
+    settings.autoExposure.enabled = true;
+    settings.colorGrading.lutEnabled = true;
+    settings.colorGrading.lutStrength = 0.65F;
+    settings.colorGrading.vignetteIntensity = 0.15F;
     settings.ssr.opaqueEnabled = true;
     settings.ssr.waterEnabled = true;
+    settings.volumetric.mode = VolumetricMode::Froxel3D;
     settings.volumetric.enabled = true;
+    settings.volumetric.sunGodRays = true;
+    settings.volumetric.spotShadowBeams = true;
+    settings.volumetric.temporalReprojection = true;
+    settings.volumetric.overrideEnvDensity = false;
     settings.spotShadows.enabled = true;
     settings.spotShadows.volumetricShadows = true;
     settings.dof.enabled = true;
     settings.dof.mode = DofMode::AutoFocusTower;
 
     if (preset == QualityPreset::HighPerformance) {
+        settings.ssgi.rays = 4;
+        settings.ssgi.steps = 12;
+        settings.pom.minLayers = 8;
+        settings.pom.maxLayers = 12;
         settings.autoRenderScale = true;
         settings.renderScale = 1.0F;
         settings.shadows.resolution = 1024;
@@ -103,7 +157,13 @@ void ApplyQualityPreset(RenderSettings& settings, QualityPreset preset) {
         settings.ssr.maxSteps = 32;
         settings.volumetric.steps = 24;
         settings.dof.sampleCount = 16;
+        settings.motionBlur.sampleCount = 7;
+        settings.contactShadows.steps = 8;
     } else {
+        settings.ssgi.rays = 8;
+        settings.ssgi.steps = 16;
+        settings.pom.minLayers = 12;
+        settings.pom.maxLayers = 20;
         settings.autoRenderScale = false;
         settings.renderScale = 1.0F;
         settings.shadows.resolution = 2048;
@@ -114,16 +174,24 @@ void ApplyQualityPreset(RenderSettings& settings, QualityPreset preset) {
         settings.ssr.maxSteps = 64;
         settings.volumetric.steps = 48;
         settings.dof.sampleCount = 28;
+        settings.motionBlur.sampleCount = 13;
+        settings.contactShadows.steps = 12;
     }
 }
 
 QualityPreset DetectQualityPreset(const RenderSettings& settings) {
     if (settings.path == RenderPath::Legacy &&
         !settings.aces &&
+        settings.atmosphere.mode == SkyMode::LegacyHdri &&
+        !settings.gpuDriven.enabled &&
         !settings.shadows.cascaded &&
         !settings.bloom.enabled &&
-        !settings.ssao.enabled &&
-        !settings.fxaa.enabled &&
+        !settings.ssao.enabled && !settings.ssgi.enabled && !settings.pom.enabled &&
+        !settings.contactShadows.enabled && !settings.decals.enabled &&
+        settings.aaMode == AaMode::Off &&
+        !settings.motionBlur.enabled &&
+        !settings.autoExposure.enabled &&
+        !settings.colorGrading.lutEnabled &&
         settings.water.mode == WaterMode::Legacy &&
         settings.particles.mode == ParticleMode::CpuLegacy) {
         return QualityPreset::Legacy;
@@ -134,12 +202,19 @@ QualityPreset DetectQualityPreset(const RenderSettings& settings) {
         settings.aces &&
         settings.pbr.diffuse &&
         settings.pbr.specular &&
+        settings.atmosphere.mode == SkyMode::Hillaire2020 &&
+        settings.atmosphere.dynamicIbl &&
+        settings.gpuDriven.enabled &&
         settings.shadows.enabled &&
         settings.shadows.cascaded &&
         settings.shadows.pcfMode == 3 &&
-        settings.ssao.enabled &&
+        settings.ssao.enabled && settings.ssgi.enabled && settings.pom.enabled && settings.pom.selfShadow &&
+        settings.contactShadows.enabled && settings.decals.enabled &&
         settings.bloom.enabled &&
-        settings.fxaa.enabled &&
+        settings.aaMode == AaMode::Taa &&
+        settings.motionBlur.enabled &&
+        settings.autoExposure.enabled &&
+        settings.colorGrading.lutEnabled &&
         settings.water.mode == WaterMode::ShallowWaterTess &&
         settings.particles.mode == ParticleMode::GpuCompute &&
         settings.particles.count == 3072;
@@ -147,13 +222,13 @@ QualityPreset DetectQualityPreset(const RenderSettings& settings) {
         if (settings.shadows.resolution == 1024 &&
             settings.shadows.tieredFilter &&
             settings.shadows.pcssMaxCascade == 0 &&
-            settings.autoRenderScale) {
+            settings.autoRenderScale && settings.ssgi.rays == 4 && settings.pom.maxLayers == 12) {
             return QualityPreset::HighPerformance;
         }
         if (settings.shadows.resolution == 2048 &&
             !settings.shadows.tieredFilter &&
             !settings.autoRenderScale &&
-            std::abs(settings.renderScale - 1.0F) < 0.01F) {
+            std::abs(settings.renderScale - 1.0F) < 0.01F && settings.ssgi.rays == 8 && settings.pom.maxLayers == 20) {
             return QualityPreset::ShowcaseUltra;
         }
     }
@@ -233,6 +308,31 @@ void RenderPipeline::BeginScene(int width, int height, const RenderSettings& set
     glPolygonMode(GL_FRONT_AND_BACK, settings.wireframe ? GL_LINE : GL_FILL);
 }
 
+GLuint RenderPipeline::CopyGBufferDepth() {
+    if (!m_geometry || m_size.x <= 0 || m_size.y <= 0) {
+        return 0;
+    }
+    if (!m_depthCopy) {
+        m_depthCopy = std::make_unique<Texture2D>(m_size.x, m_size.y, GL_DEPTH_COMPONENT24, GL_NEAREST);
+    }
+    glCopyImageSubData(m_geometry->DepthTexture(), GL_TEXTURE_2D, 0, 0, 0, 0,
+                       m_depthCopy->Id(), GL_TEXTURE_2D, 0, 0, 0, 0,
+                       m_size.x, m_size.y, 1);
+    return m_depthCopy->Id();
+}
+
+void RenderPipeline::BeginDecalPass() const {
+    if (m_geometry) {
+        m_geometry->BeginDecals();
+    }
+}
+
+void RenderPipeline::EndDecalPass() const {
+    if (m_geometry) {
+        m_geometry->EndDecals();
+    }
+}
+
 void RenderPipeline::CullScene(const glm::mat4& view, const glm::mat4& projection, int lightCount) {
     glBindFramebuffer(GL_FRAMEBUFFER, m_scene->colorOnly->Id());
     m_tiles.Cull(m_geometry->DepthTexture(), m_size, view, projection, lightCount);
@@ -242,15 +342,19 @@ void RenderPipeline::DrawSsao(const glm::mat4& view, const glm::mat4& projection
     m_screenEffects.DrawSsao(m_fullscreenVao, *m_geometry, view, projection, settings);
 }
 
-void RenderPipeline::ResolveScene(const glm::mat4& viewProjection, const glm::mat4& projection, float depthRange,
-                                  bool tiled, const SsaoSettings* ssao) {
-    Resolve(*m_geometry, *m_scene->colorOnly, m_scene->framebuffer, viewProjection,
-            {projection[2][2], projection[3][2], depthRange}, tiled, ssao);
+void RenderPipeline::ResolveScene(const glm::mat4& view, const glm::mat4& viewProjection,
+                                  const glm::mat4& projection, float depthRange,
+                                  bool tiled, const SsaoSettings* ssao,
+                                  const ContactShadowSettings* contact) {
+    Resolve(*m_geometry, *m_scene->colorOnly, m_scene->framebuffer, view, viewProjection, projection,
+            {projection[2][2], projection[3][2], depthRange}, tiled, ssao, contact);
 }
 
 void RenderPipeline::Resolve(const GBuffer& geometry, const Framebuffer& colorOnly, const Framebuffer& withDepth,
-                             const glm::mat4& viewProjection, glm::vec3 projectionAndRange, bool tiled,
-                             const SsaoSettings* ssao) const {
+                             const glm::mat4& view, const glm::mat4& viewProjection, const glm::mat4& projection,
+                             glm::vec3 projectionAndRange, bool tiled,
+                             const SsaoSettings* ssao,
+                             const ContactShadowSettings* contact) const {
     glBindFramebuffer(GL_FRAMEBUFFER, colorOnly.Id());
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);
@@ -259,6 +363,8 @@ void RenderPipeline::Resolve(const GBuffer& geometry, const Framebuffer& colorOn
     const auto& shader = DeferredShader(tiled);
     shader.Use();
     shader.SetMat4("uInvViewProj", glm::inverse(viewProjection));
+    shader.SetMat4("uContactView", view);
+    shader.SetMat4("uContactProj", projection);
     shader.SetVec3("uProjectionAndRange", projectionAndRange);
     shader.SetInt("uSsaoMode", ssao ? 1 + static_cast<int>(ssao->view) : 0);
     if (ssao) {
@@ -266,6 +372,16 @@ void RenderPipeline::Resolve(const GBuffer& geometry, const Framebuffer& colorOn
         shader.SetFloat("uSsaoRadius", ssao->radius);
         shader.SetFloat("uSsaoPower", ssao->power);
         glBindTextureUnit(11, m_screenEffects.SsaoTexture(ssao->view == SsaoView::Raw));
+    }
+    const bool enableContact = contact && contact->enabled;
+    const bool viewContact = contact && contact->viewOnly;
+    shader.SetInt("uEnableContactShadows", enableContact ? 1 : 0);
+    shader.SetInt("uViewContactShadows", viewContact ? 1 : 0);
+    if (enableContact || viewContact) {
+        shader.SetInt("uContactSteps", contact->steps);
+        shader.SetFloat("uContactMaxDistance", contact->maxDistance);
+        shader.SetFloat("uContactThickness", contact->thickness);
+        shader.SetFloat("uContactIntensity", contact->intensity);
     }
     if (tiled) {
         shader.SetInt("uTileColumns", m_tiles.Grid().x);
@@ -304,6 +420,22 @@ void RenderPipeline::DrawVolumetric(const glm::mat4& viewProjection, const glm::
     glDepthMask(GL_TRUE);
 }
 
+void RenderPipeline::DrawFroxelVolumetric(GLuint sceneDepthCopy, const FroxelParams& params,
+                                          const VolumetricSettings& settings) {
+    if (m_size.x <= 0 || m_size.y <= 0 || !m_scene || sceneDepthCopy == 0) {
+        return;
+    }
+    if (!m_scene->colorOnly) {
+        m_scene->colorOnly = std::make_unique<Framebuffer>(m_scene->color);
+    }
+    m_screenEffects.DrawFroxelVolumetric(m_fullscreenVao, m_scene->colorOnly->Id(), sceneDepthCopy,
+                                         params, settings);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_scene->framebuffer.Id());
+    glViewport(0, 0, m_size.x, m_size.y);
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_TRUE);
+}
+
 void RenderPipeline::DrawDof(const glm::mat4& projection, float focusDistance, float intensity,
                              GLuint sceneDepthCopy, const DofSettings& settings) {
     if (m_size.x <= 0 || m_size.y <= 0 || !m_scene || sceneDepthCopy == 0) {
@@ -316,6 +448,27 @@ void RenderPipeline::DrawDof(const glm::mat4& projection, float focusDistance, f
     const GLuint hdrColorCopy = CopySceneColor(false);
     m_screenEffects.DrawDof(m_fullscreenVao, m_scene->colorOnly->Id(), hdrColorCopy, sceneDepthCopy,
                             projection, focusDistance, intensity, settings);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_scene->framebuffer.Id());
+    glViewport(0, 0, m_size.x, m_size.y);
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_TRUE);
+}
+
+void RenderPipeline::DrawTaa(const glm::mat4& invCurrViewProj, const glm::mat4& prevViewProj,
+                             bool resetHistory, bool waterActive, GLuint sceneDepthCopy,
+                             const TaaSettings& settings) {
+    if (m_size.x <= 0 || m_size.y <= 0 || !m_scene || !m_geometry || sceneDepthCopy == 0) {
+        return;
+    }
+    const GLuint currentHdr = CopySceneColor(false);
+    const GLuint resolvedTex = m_screenEffects.DrawTaa(
+        m_fullscreenVao, currentHdr, m_geometry->VelocityTexture(), sceneDepthCopy,
+        invCurrViewProj, prevViewProj, resetHistory, waterActive, settings);
+    if (resolvedTex != 0) {
+        glCopyImageSubData(resolvedTex, GL_TEXTURE_2D, 0, 0, 0, 0,
+                           m_scene->color.Id(), GL_TEXTURE_2D, 0, 0, 0, 0,
+                           m_size.x, m_size.y, 1);
+    }
     glBindFramebuffer(GL_FRAMEBUFFER, m_scene->framebuffer.Id());
     glViewport(0, 0, m_size.x, m_size.y);
     glEnable(GL_DEPTH_TEST);
@@ -418,6 +571,19 @@ void RenderPipeline::DrawTriangle() const {
     glBindVertexArray(0);
 }
 
+void RenderPipeline::DrawSsgi(const glm::mat4& view, const glm::mat4& projection,
+                              GLuint sceneColorCopy, GLuint sceneDepthCopy, const SsgiSettings& settings,
+                              bool useSsao) {
+    if (!m_scene || !m_scene->colorOnly || !m_geometry || !sceneColorCopy || !sceneDepthCopy) {
+        return;
+    }
+    m_screenEffects.DrawSsgi(m_fullscreenVao, m_scene->colorOnly->Id(), sceneColorCopy, sceneDepthCopy,
+                             *m_geometry, view, projection, settings, useSsao);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_scene->framebuffer.Id());
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_TRUE);
+}
+
 void RenderPipeline::UpdateDepthPreview(const glm::mat4& projection, float depthRange) {
     const int width = std::min(m_size.x, 448);
     const glm::ivec2 size{width, std::max(1, static_cast<int>(width *
@@ -434,8 +600,34 @@ void RenderPipeline::UpdateDepthPreview(const glm::mat4& projection, float depth
     DrawTriangle();
 }
 
+void RenderPipeline::DrawMotionBlur(const glm::mat4& projection, const glm::mat4& invCurrViewProj,
+                                    const glm::mat4& prevViewProj, GLuint sceneDepthCopy,
+                                    const MotionBlurSettings& settings) {
+    if (!m_scene || !m_scene->colorOnly || !m_geometry || sceneDepthCopy == 0) {
+        return;
+    }
+    const GLuint colorCopy = CopySceneColor(false);
+    if (colorCopy == 0) {
+        return;
+    }
+    m_screenEffects.DrawMotionBlur(m_fullscreenVao, m_scene->colorOnly->Id(), colorCopy,
+                                   m_geometry->VelocityTexture(), sceneDepthCopy, projection,
+                                   invCurrViewProj, prevViewProj, settings);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_scene->framebuffer.Id());
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_TRUE);
+}
+
+void RenderPipeline::UpdateAutoExposure(float deltaSeconds, bool reset, const AutoExposureSettings& settings) {
+    if (!m_scene) {
+        return;
+    }
+    m_screenEffects.UpdateAutoExposure(m_scene->color.Id(), deltaSeconds, reset, settings);
+}
+
 void RenderPipeline::Present(const RenderSettings& settings, const glm::mat4& projection,
-                             float depthRange, bool previewDepth, bool bloom) {
+                             float depthRange, bool previewDepth, bool bloom,
+                             int lutEnvA, int lutEnvB, float lutBlend) {
     if (!settings.UsesHdr()) {
         return;
     }
@@ -451,19 +643,30 @@ void RenderPipeline::Present(const RenderSettings& settings, const glm::mat4& pr
     m_present.Use();
     m_present.SetInt("uAces", settings.aces);
     m_present.SetFloat("uExposure", settings.exposure);
+    m_present.SetInt("uUseAutoExposure", settings.autoExposure.enabled ? 1 : 0);
     m_present.SetFloat("uBloomIntensity", bloom ? settings.bloom.intensity : 0.0F);
     m_present.SetInt("uBloomOnly", bloom && settings.bloom.only);
+    m_present.SetInt("uLutEnabled", settings.colorGrading.lutEnabled ? 1 : 0);
+    m_present.SetFloat("uLutStrength", settings.colorGrading.lutStrength);
+    m_present.SetFloat("uLutBlend", lutBlend);
+    m_present.SetFloat("uVignetteIntensity", settings.colorGrading.vignetteIntensity);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, m_screenEffects.ExposureBuffer());
     glBindTextureUnit(0, m_scene->color.Id());
     glBindTextureUnit(1, m_scene->depth.Id());
     if (bloom) {
         glBindTextureUnit(12, m_screenEffects.BloomTexture());
     }
+    glBindTextureUnit(13, m_screenEffects.LutTexture(lutEnvA));
+    glBindTextureUnit(14, m_screenEffects.LutTexture(lutEnvB));
     DrawTriangle();
     glBindTextureUnit(0, 0);
     glBindTextureUnit(1, 0);
     if (bloom) {
         glBindTextureUnit(12, 0);
     }
+    glBindTextureUnit(13, 0);
+    glBindTextureUnit(14, 0);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, 0);
 }
 
 void RenderPipeline::BeginOverlay() {

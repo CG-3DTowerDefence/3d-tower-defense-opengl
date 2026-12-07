@@ -42,7 +42,9 @@ private:
 class Framebuffer {
 public:
     Framebuffer(const Texture2D& color, const Texture2D* depth = nullptr);
+    explicit Framebuffer(const std::array<GLuint, 3>& colors);
     Framebuffer(const std::array<GLuint, 3>& colors, const Texture2D& depth);
+    Framebuffer(const std::array<GLuint, 4>& colors, const Texture2D& depth);
     explicit Framebuffer(const Texture2D* depth);
     explicit Framebuffer(const Texture2DArray& depth);
     explicit Framebuffer(const Cubemap& color);
@@ -65,7 +67,10 @@ public:
     GBuffer(int width, int height);
     GLuint DepthTexture() const { return m_depth.Id(); }
     GLuint NormalTexture() const { return m_normalRoughness.Id(); }
+    GLuint VelocityTexture() const { return m_velocity.Id(); }
     void Begin(bool wireframe) const;
+    void BeginDecals() const;
+    void EndDecals() const;
     void BindSamples() const;
     void UnbindSamples() const;
     void TransferDepth(const Framebuffer& target) const;
@@ -76,6 +81,8 @@ private:
     Texture2D m_albedoAo;
     Texture2D m_normalRoughness;
     Texture2D m_emissiveMetallic;
+    Texture2D m_velocity;
     Texture2D m_depth;
     Framebuffer m_framebuffer;
+    Framebuffer m_decalFramebuffer;
 };

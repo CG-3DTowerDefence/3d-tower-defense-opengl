@@ -1,13 +1,22 @@
 #version 450 core
 
+layout(binding = 5) uniform sampler2D uSceneDepth;
+
 uniform int uStorm;
 uniform float uEmissiveBoost;
+uniform bool uSoftParticles;
+uniform float uSoftParticleFade;
+uniform vec2 uProjZ;
 
 in vec2 vLocal;
 in vec3 vColor;
 in float vAlpha;
 
 out vec4 FragColor;
+
+float LinearDepth(float d) {
+    return uProjZ.y / (d * 2.0 - 1.0 + uProjZ.x);
+}
 
 void main() {
     float shape;
@@ -24,10 +33,27 @@ void main() {
         discard;
     }
 
+    float softFade = 1.0;
+    if (uSoftParticles) {
+        ivec2 depthSize = textureSize(uSceneDepth, 0);
+        ivec2 px = clamp(ivec2(gl_FragCoord.xy), ivec2(0), depthSize - ivec2(1));
+        float sceneRaw = texelFetch(uSceneDepth, px, 0).r;
+        if (sceneRaw < 0.99999) {
+            float sceneZ = LinearDepth(sceneRaw);
+            float particleZ = LinearDepth(gl_FragCoord.z);
+            softFade = smoothstep(0.0, max(uSoftParticleFade, 0.01), sceneZ - particleZ);
+        }
+    }
+
+    float alpha = shape * vAlpha * softFade;
+    if (alpha <= 0.002) {
+        discard;
+    }
+
     vec3 color = vColor;
     if (uStorm != 0) {
         // HDR boost triggers soft Step 5A Bloom on Originium Storm dust.
         color *= max(uEmissiveBoost, 0.1) * (0.75 + 0.55 * shape);
     }
-    FragColor = vec4(color, shape * vAlpha);
+    FragColor = vec4(color, alpha);
 }

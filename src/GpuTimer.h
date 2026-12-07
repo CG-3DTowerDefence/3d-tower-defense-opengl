@@ -10,19 +10,24 @@
 
 class GpuTimer {
 public:
-    enum Stamp { Start, ShadowEnd, SpotShadowEnd, OpaqueEnd, TileCullEnd, SsaoEnd, DeferredEnd, SkyboxEnd,
-                 SsrEnd, FluidSimEnd, WaterEnd, TransparentEnd, ParticleComputeEnd, ParticleDrawEnd,
-                 VolumetricEnd, DofEnd, BloomEnd, PresentEnd, PreFxaaEnd, FxaaEnd, OverlayEnd, StampCount };
+    enum Stamp { Start, AtmosphereEnd, GpuCullEnd, ShadowEnd, SpotShadowEnd, OpaqueEnd, DecalEnd, TileCullEnd, SsaoEnd, DeferredEnd, SkyboxEnd,
+                 SsrEnd, SsgiEnd, FluidSimEnd, WaterEnd, TransparentEnd, ParticleComputeEnd, ParticleDrawEnd,
+                 VolumetricEnd, DofEnd, TaaEnd, MotionBlurEnd, AutoExposureEnd, BloomEnd,
+                 PresentEnd, PreFxaaEnd, FxaaEnd, OverlayEnd, StampCount };
 
     struct Sample {
+        double atmosphere;
+        double gpuCull;
         double shadow;
         double spotShadow;
         double opaque;
+        double decal;
         double tileCull;
         double ssao;
         double deferredLight;
         double skybox;
         double ssr;
+        double ssgi;
         double fluidSim;
         double water;
         double transparent;
@@ -30,6 +35,9 @@ public:
         double particleDraw;
         double volumetric;
         double dof;
+        double taa;
+        double motionBlur;
+        double autoExposure;
         double bloom;
         double present;
         double fxaa;
@@ -49,7 +57,7 @@ public:
 
     void Poll();
     void Begin(bool offscreen, int shadowLayers, RenderPath path, DeferredMode deferredMode, int lightCount,
-               int spotSlots);
+               int spotSlots, bool ssgi);
     void Mark(Stamp stamp);
     void End();
     const std::optional<Sample>& Latest() const { return m_latest; }
@@ -63,6 +71,7 @@ private:
         DeferredMode deferredMode = DeferredMode::Fullscreen;
         int lightCount = 0;
         int spotSlots = 0;
+        bool ssgi = false;
     };
     std::array<Frame, 4> m_frames;
     std::size_t m_read = 0;

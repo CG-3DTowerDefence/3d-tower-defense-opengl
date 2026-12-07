@@ -5,12 +5,14 @@
 
 #include <glad/glad.h>
 
+#include <filesystem>
+#include <memory>
 #include <vector>
 
-// OpenGL GPU buffers + multi-material draw helper for StaticModel.
+// OpenGL GPU buffers + multi-material textured draw helper for StaticModel.
 class StaticMesh {
 public:
-    explicit StaticMesh(const StaticModel& model);
+    explicit StaticMesh(const StaticModel& model, const std::filesystem::path& imageDirectory = {});
     ~StaticMesh();
 
     StaticMesh(const StaticMesh&) = delete;
@@ -20,6 +22,7 @@ public:
 
     void Draw() const;
     void DrawMaterials(const Shader& shader, const MaterialLibrary& library, bool pbr) const;
+    int PartCount() const { return static_cast<int>(m_parts.size()); }
 
 private:
     void Release();
@@ -35,4 +38,5 @@ private:
     GLuint m_indexBuffer = 0;
     GLsizei m_indexCount = 0;
     std::vector<DrawPart> m_parts;
+    std::vector<std::unique_ptr<Texture2D>> m_textures;
 };

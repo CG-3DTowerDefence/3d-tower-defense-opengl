@@ -12,10 +12,15 @@ layout (location = 8) in vec4 aTangent;
 layout (location = 9) in float aAlpha;
 
 uniform mat4 uViewProjection;
+uniform mat4 uUnjitteredViewProj;
+uniform mat4 uPrevViewProj;
 uniform mat4 uModel;
+uniform mat4 uPrevModel;
 uniform mat3 uNormalMatrix;
 uniform mat4 uJoints[64];
+uniform mat4 uPrevJoints[64];
 uniform float uLightenLift;
+uniform float uPrevLightenLift;
 uniform bool uPbr;
 
 out vec3 vColor;
@@ -26,6 +31,8 @@ out vec4 vBaseMrUv;
 out vec4 vNormalAoUv;
 out vec2 vEmissiveUv;
 out float vAlpha;
+out vec4 vCurrClip;
+out vec4 vPrevClip;
 
 void main() {
     mat4 skin =
@@ -34,11 +41,23 @@ void main() {
         uJoints[aJoints.z] * aWeights.z +
         uJoints[aJoints.w] * aWeights.w;
 
+    mat4 prevSkin =
+        uPrevJoints[aJoints.x] * aWeights.x +
+        uPrevJoints[aJoints.y] * aWeights.y +
+        uPrevJoints[aJoints.z] * aWeights.z +
+        uPrevJoints[aJoints.w] * aWeights.w;
+
     vec4 local = skin * vec4(aPosition, 1.0);
     vec4 world = uModel * local;
     world.y += uLightenLift;
 
+    vec4 prevLocal = prevSkin * vec4(aPosition, 1.0);
+    vec4 prevWorld = uPrevModel * prevLocal;
+    prevWorld.y += uPrevLightenLift;
+
     gl_Position = uViewProjection * world;
+    vCurrClip = uUnjitteredViewProj * world;
+    vPrevClip = uPrevViewProj * prevWorld;
     vWorldPosition = world.xyz;
     vColor = aColor;
     mat3 linearSkin = mat3(skin);

@@ -1,0 +1,165 @@
+#pragma once
+
+#include "Shader.h"
+#include "StaticModel.h"
+
+#include <glad/glad.h>
+#include <glm/glm.hpp>
+
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <vector>
+
+enum class StaticAssetId : std::uint32_t {
+    TowerLinear = 0,
+    TowerFan = 1,
+    TowerPusher = 2,
+    TowerPuller = 3,
+    RouteBox = 4,
+    Pillar = 5,
+    Rubble = 6,
+    FloatPad = 7,
+    Count = 8
+};
+
+struct GpuDrivenSettings {
+    bool enabled = false;
+    bool frustumCulling = true;
+    bool freezeCullFrustum = false;
+    int stressInstances = 0;
+};
+
+struct GpuDrivenStats {
+    int totalObjectInstances = 0;
+    int totalSubmeshInstances = 0;
+    int visibleSubmeshInstances = 0;
+    int staticDrawCalls = 0;
+    float cullRatioPercent = 0.0F;
+};
+
+class GpuDrivenRenderer {
+public:
+    static constexpr int kTexSize = 256;
+    static constexpr int kTexMipLevels = 9; // log2(256) + 1
+
+    explicit GpuDrivenRenderer(const std::filesystem::path& shaderDir);
+    ~GpuDrivenRenderer();
+    GpuDrivenRenderer(const GpuDrivenRenderer&) = delete;
+    GpuDrivenRenderer& operator=(const GpuDrivenRenderer&) = delete;
+
+    void RegisterAsset(StaticAssetId id, const StaticModel& model,
+                       const std::filesystem::path& imageDirectory = {});
+    void Finalize();
+    bool IsReady() const { return m_ready && !m_submeshes.empty(); }
+    bool HasAsset(StaticAssetId id) const;
+
+    void BeginFrame();
+    void SubmitInstance(StaticAssetId id, const glm::mat4& model, const glm::mat4& prevModel,
+                        const glm::vec3& colorTint, float hitFlash = 0.0F,
+                        const glm::vec3& emissiveOverride = glm::vec3{0.0F},
+                        std::uint32_t flags = 0U);
+
+    // Uploads instance SSBO & runs Compute 6-plane Gribb-Hartmann frustum culling.
+    void UploadAndCull(const glm::mat4& unjitteredViewProj, const GpuDrivenSettings& settings);
+
+    // Issues ONE single glMultiDrawElementsIndirect call for all visible static objects in G-Buffer pass.
+    void DrawGeometry(const glm::mat4& viewProjection, const glm::mat4& unjitteredViewProj,
+                      const glm::mat4& prevViewProj, float normalStrength = 1.0F) const;
+
+    // Issues ONE single glMultiDrawElementsIndirect call for all (unculled) static shadow casters.
+    void DrawShadow(const glm::mat4& lightViewProj) const;
+
+    const GpuDrivenStats& Stats() const { return m_stats; }
+
+private:
+    struct SubmeshInfo {
+        std::uint32_t indexCount = 0;
+        std::uint32_t firstIndex = 0;
+        std::int32_t baseVertex = 0;
+        std::uint32_t materialId = 0;
+        glm::vec4 localSphere{0.0F, 0.0F, 0.0F, 1.0F};
+    };
+
+    struct AssetRange {
+        std::uint32_t firstSubmesh = 0;
+        std::uint32_t submeshCount = 0;
+    };
+
+    // Strict 64-byte std430-aligned material table entry (Step 12B).
+    struct alignas(16) GpuMaterial {
+        glm::vec4 baseColorFactor{1.0F};
+        glm::vec4 emissiveAndStrength{0.0F, 0.0F, 0.0F, 1.0F}; // rgb = emissiveFactor, a = emissiveStrength
+        glm::vec4 pbrParams{0.0F, 0.5F, 1.0F, 1.0F};           // x = metallic, y = roughness, z = normalScale, w = aoStrength
+        glm::ivec4 texLayers{-1, -1, -1, -1};                  // x = baseColor, y = normal, z = mr, w = emissive
+    };
+    static_assert(sizeof(GpuMaterial) == 64, "GpuMaterial must be strictly 64 bytes std430-aligned");
+
+    struct alignas(16) GpuInstanceInput {
+        glm::mat4 model{1.0F};
+        glm::mat4 prevModel{1.0F};
+        glm::vec4 worldSphere{0.0F, 0.0F, 0.0F, 1.0F};
+        glm::vec4 colorTint{1.0F, 1.0F, 1.0F, 0.0F};
+        glm::vec4 emissiveOverride{0.0F};
+        std::uint32_t submeshId = 0;
+        std::uint32_t materialId = 0;
+        std::uint32_t flags = 0;
+        std::uint32_t pad = 0;
+    };
+
+    struct DrawElementsIndirectCommand {
+        std::uint32_t count = 0;
+        std::uint32_t instanceCount = 0;
+        std::uint32_t firstIndex = 0;
+        std::int32_t baseVertex = 0;
+        std::uint32_t baseInstance = 0;
+    };
+
+    void EnsureCapacity(std::size_t instanceCount);
+    static GLuint UploadTextureArray(const std::vector<std::vector<unsigned char>>& layers,
+                                     GLenum internalFormat, std::array<unsigned char, 4> fallbackPixel);
+    static std::array<glm::vec4, 6> ExtractFrustumPlanes(const glm::mat4& vp);
+
+    Shader m_cullShader;
+    Shader m_meshShader;
+    Shader m_shadowShader;
+
+    std::vector<StaticVertex> m_stagingVertices;
+    std::vector<std::uint32_t> m_stagingIndices;
+    std::vector<std::vector<unsigned char>> m_stagingBaseColor;
+    std::vector<std::vector<unsigned char>> m_stagingNormal;
+    std::vector<std::vector<unsigned char>> m_stagingMr;
+    std::vector<std::vector<unsigned char>> m_stagingEmissive;
+
+    std::vector<SubmeshInfo> m_submeshes;
+    std::vector<GpuMaterial> m_materials;
+    std::array<AssetRange, static_cast<std::size_t>(StaticAssetId::Count)> m_assets{};
+
+    GLuint m_vao = 0;
+    GLuint m_vbo = 0;
+    GLuint m_ebo = 0;
+    GLuint m_materialBuffer = 0;
+    GLuint m_instanceBuffer = 0;
+    GLuint m_drawCmdBuffer = 0;
+    GLuint m_visibleIndexBuffer = 0;
+    GLuint m_shadowCmdBuffer = 0;
+    GLuint m_shadowIndexBuffer = 0;
+    GLuint m_statsBuffer = 0;
+    GLuint m_baseColorArray = 0;
+    GLuint m_normalArray = 0;
+    GLuint m_mrArray = 0;
+    GLuint m_emissiveArray = 0;
+    std::size_t m_instanceCapacity = 0;
+
+    std::vector<GpuInstanceInput> m_frameInstances;
+    std::vector<std::uint32_t> m_submeshCounts;
+    std::vector<DrawElementsIndirectCommand> m_cpuCmds;
+    std::vector<DrawElementsIndirectCommand> m_cpuShadowCmds;
+    std::vector<std::uint32_t> m_cpuShadowIndices;
+
+    std::array<glm::vec4, 6> m_frozenPlanes{};
+    bool m_hasFrozenPlanes = false;
+    bool m_ready = false;
+    int m_frameObjectCount = 0;
+    GpuDrivenStats m_stats{};
+};

@@ -5,6 +5,7 @@
 #include "Mesh.h"
 #include "PbrMaterial.h"
 #include "PbrSettings.h"
+#include "SkyAtmosphere.h"
 
 class RenderPipeline;
 
@@ -12,13 +13,20 @@ class PbrRenderer {
 public:
     PbrRenderer(const std::filesystem::path& shaderDir, const std::filesystem::path& hdrPath);
     void Update(EnvironmentState state, float deltaSeconds, bool paused);
+    void UpdateAtmosphere(EnvironmentState state, float deltaSeconds, bool paused,
+                          const glm::vec3& sunDirection, const AtmosphereSettings& settings);
     void Configure(const Shader& shader, const PbrSettings& settings) const;
-    void DrawSky(const glm::mat4& viewProjection, const glm::vec3& eye) const;
+    void DrawSky(const glm::mat4& viewProjection, const glm::vec3& eye,
+                 const AtmosphereSettings& atmosphere) const;
     void DrawCalibration(const PbrSettings& settings, glm::vec3 light, bool aces, float exposure,
                          glm::ivec2 windowPixels, bool deferred, const RenderPipeline& pipeline);
     const MaterialLibrary& Materials() const { return m_materials; }
     const IblEnvironment& Ibl() const { return m_ibl; }
-    glm::vec3 SunRadiance(const PbrSettings& settings) const { return m_profile.sun * settings.sunIntensity; }
+    const SkyAtmosphere& Atmosphere() const { return m_atmosphere; }
+    bool UsesDynamicIbl() const { return m_useDynamicIbl; }
+    glm::vec3 SunRadiance(const PbrSettings& settings) const {
+        return m_profile.sun * m_sunTransmittance * settings.sunIntensity;
+    }
     glm::vec3 EnvironmentRadiance(const PbrSettings& settings) const {
         return m_profile.ambient * settings.iblIntensity;
     }
@@ -44,6 +52,7 @@ private:
     };
     MaterialLibrary m_materials;
     IblEnvironment m_ibl;
+    SkyAtmosphere m_atmosphere;
     Shader m_sky;
     Shader m_sphereShader;
     Shader m_calibrationOutput;
@@ -51,4 +60,8 @@ private:
     std::unique_ptr<CalibrationTarget> m_calibration;
     EnvironmentState m_state = EnvironmentState::Normal;
     Profile m_profile = ProfileFor(EnvironmentState::Normal);
+    glm::vec3 m_sunTransmittance{1.0F};
+    glm::vec3 m_lastSunDir{0.0F, 1.0F, 0.0F};
+    bool m_useDynamicIbl = false;
+    bool m_dynamicIblInitialized = false;
 };

@@ -333,7 +333,46 @@ void UpdateTitle(GLFWwindow* window, const Game& game, const Deployment& deploym
 
 void Run(GLFWwindow* window) {
     char profileEnv[1024]{};
-    DWORD profileLength = GetEnvironmentVariableA("TD_STEP8B_BENCH", profileEnv, sizeof(profileEnv));
+    DWORD profileLength = GetEnvironmentVariableA("TD_STEP12B_BENCH", profileEnv, sizeof(profileEnv));
+    const bool profileStep12b = profileLength > 0 && profileLength < sizeof(profileEnv);
+    bool profileStep12a = false;
+    bool profileStep11b = false;
+    bool profileStep11a = false;
+    bool profileStep10b = false;
+    bool profileStep10a = false;
+    bool profileStep9b = false;
+    bool profileStep9a = false;
+    if (!profileStep12b) {
+        profileLength = GetEnvironmentVariableA("TD_STEP12A_BENCH", profileEnv, sizeof(profileEnv));
+        profileStep12a = profileLength > 0 && profileLength < sizeof(profileEnv);
+    }
+    if (!profileStep12b && !profileStep12a) {
+        profileLength = GetEnvironmentVariableA("TD_STEP11B_BENCH", profileEnv, sizeof(profileEnv));
+        profileStep11b = profileLength > 0 && profileLength < sizeof(profileEnv);
+    }
+    if (!profileStep12b && !profileStep12a && !profileStep11b) {
+        profileLength = GetEnvironmentVariableA("TD_STEP11A_BENCH", profileEnv, sizeof(profileEnv));
+        profileStep11a = profileLength > 0 && profileLength < sizeof(profileEnv);
+    }
+    if (!profileStep12b && !profileStep12a && !profileStep11b && !profileStep11a) {
+        profileLength = GetEnvironmentVariableA("TD_STEP10B_BENCH", profileEnv, sizeof(profileEnv));
+        profileStep10b = profileLength > 0 && profileLength < sizeof(profileEnv);
+    }
+    if (!profileStep12b && !profileStep12a && !profileStep11b && !profileStep11a && !profileStep10b) {
+        profileLength = GetEnvironmentVariableA("TD_STEP10A_BENCH", profileEnv, sizeof(profileEnv));
+        profileStep10a = profileLength > 0 && profileLength < sizeof(profileEnv);
+    }
+    if (!profileStep12b && !profileStep12a && !profileStep11b && !profileStep11a && !profileStep10b && !profileStep10a) {
+        profileLength = GetEnvironmentVariableA("TD_STEP9B_BENCH", profileEnv, sizeof(profileEnv));
+        profileStep9b = profileLength > 0 && profileLength < sizeof(profileEnv);
+    }
+    if (!profileStep12b && !profileStep12a && !profileStep11b && !profileStep11a && !profileStep10b && !profileStep10a && !profileStep9b) {
+        profileLength = GetEnvironmentVariableA("TD_STEP9A_BENCH", profileEnv, sizeof(profileEnv));
+        profileStep9a = profileLength > 0 && profileLength < sizeof(profileEnv);
+    }
+    if (!profileStep12b && !profileStep12a && !profileStep11b && !profileStep11a && !profileStep10b && !profileStep10a && !profileStep9b && !profileStep9a) {
+        profileLength = GetEnvironmentVariableA("TD_STEP8B_BENCH", profileEnv, sizeof(profileEnv));
+    }
     if (profileLength == 0) {
         profileLength = GetEnvironmentVariableA("TD_STEP6A_BENCH", profileEnv, sizeof(profileEnv));
     }
@@ -359,6 +398,7 @@ void Run(GLFWwindow* window) {
     SceneRenderer renderer(shaderDir, hdr, grid);
     GpuTimer gpuTimer;
     RenderSettings renderSettings;
+    ApplyQualityPreset(renderSettings, QualityPreset::HighPerformance);
     Input input;
     InputCallbacks inputCallbacks(window, input);
     // Install the ImGui callbacks after the game callbacks so its GLFW backend can chain them.
@@ -385,39 +425,319 @@ void Run(GLFWwindow* window) {
         QualityPreset preset;
         EnvironmentState env;
         bool maximize;
+        bool dynamicSun = false;
+        VolumetricMode volOverride = VolumetricMode::Froxel3D;
+        bool useVolOverride = false;
+        bool useMdiOverride = false;
+        bool mdiEnabled = true;
+        int stressInstances = 0;
     };
-    const std::array<Bench6aCase, 2> bench6aCases{{
-        {"High (Perf) / Darkness + SpotShadows + Focus DoF / 2.5K", QualityPreset::HighPerformance, EnvironmentState::Darkness, true},
-        {"Showcase Ultra / Darkness + SpotShadows + Focus DoF / 2.5K", QualityPreset::ShowcaseUltra, EnvironmentState::Darkness, true},
-    }};
+    const std::vector<Bench6aCase> bench6aCases = profileStep12b
+        ? std::vector<Bench6aCase>{
+            {"High / CPU Textured / 0 Stress / 2.5K", QualityPreset::HighPerformance, EnvironmentState::Normal, true, false, VolumetricMode::Froxel3D, false, true, false, 0},
+            {"High / MDI TexArray / 0 Stress / 2.5K", QualityPreset::HighPerformance, EnvironmentState::Normal, true, false, VolumetricMode::Froxel3D, false, true, true, 0},
+            {"High / CPU Textured / 2048 Stress / 2.5K", QualityPreset::HighPerformance, EnvironmentState::Normal, true, false, VolumetricMode::Froxel3D, false, true, false, 2048},
+            {"High / MDI TexArray / 2048 Stress / 2.5K", QualityPreset::HighPerformance, EnvironmentState::Normal, true, false, VolumetricMode::Froxel3D, false, true, true, 2048},
+            {"Ultra / CPU Textured / 0 Stress / 2.5K", QualityPreset::ShowcaseUltra, EnvironmentState::Normal, true, false, VolumetricMode::Froxel3D, false, true, false, 0},
+            {"Ultra / MDI TexArray / 0 Stress / 2.5K", QualityPreset::ShowcaseUltra, EnvironmentState::Normal, true, false, VolumetricMode::Froxel3D, false, true, true, 0},
+            {"Ultra / CPU Textured / 2048 Stress / 2.5K", QualityPreset::ShowcaseUltra, EnvironmentState::Normal, true, false, VolumetricMode::Froxel3D, false, true, false, 2048},
+            {"Ultra / MDI TexArray / 2048 Stress / 2.5K", QualityPreset::ShowcaseUltra, EnvironmentState::Normal, true, false, VolumetricMode::Froxel3D, false, true, true, 2048},
+          }
+        : (profileStep12a
+        ? std::vector<Bench6aCase>{
+            {"High / CPU Per-Object / 0 Stress / 2.5K", QualityPreset::HighPerformance, EnvironmentState::Normal, true, false, VolumetricMode::Froxel3D, false, true, false, 0},
+            {"High / GPU-Driven MDI / 0 Stress / 2.5K", QualityPreset::HighPerformance, EnvironmentState::Normal, true, false, VolumetricMode::Froxel3D, false, true, true, 0},
+            {"High / CPU Per-Object / 2048 Stress / 2.5K", QualityPreset::HighPerformance, EnvironmentState::Normal, true, false, VolumetricMode::Froxel3D, false, true, false, 2048},
+            {"High / GPU-Driven MDI / 2048 Stress / 2.5K", QualityPreset::HighPerformance, EnvironmentState::Normal, true, false, VolumetricMode::Froxel3D, false, true, true, 2048},
+          }
+        : (profileStep11b
+        ? std::vector<Bench6aCase>{
+            {"High / Froxel 3D / Darkness / 2.5K", QualityPreset::HighPerformance, EnvironmentState::Darkness, true, false, VolumetricMode::Froxel3D, true},
+            {"High / ScreenSpace 7B / Darkness / 2.5K", QualityPreset::HighPerformance, EnvironmentState::Darkness, true, false, VolumetricMode::ScreenSpace7B, true},
+            {"High / Froxel 3D / Storm / 2.5K", QualityPreset::HighPerformance, EnvironmentState::OriginiumStorm, true, false, VolumetricMode::Froxel3D, true},
+            {"Showcase Ultra / Froxel 3D / Darkness / 2.5K", QualityPreset::ShowcaseUltra, EnvironmentState::Darkness, true, false, VolumetricMode::Froxel3D, true},
+            {"Showcase Ultra / ScreenSpace 7B / Darkness / 2.5K", QualityPreset::ShowcaseUltra, EnvironmentState::Darkness, true, false, VolumetricMode::ScreenSpace7B, true},
+            {"Showcase Ultra / Froxel 3D / Storm / 2.5K", QualityPreset::ShowcaseUltra, EnvironmentState::OriginiumStorm, true, false, VolumetricMode::Froxel3D, true},
+          }
+        : (profileStep11a
+        ? std::vector<Bench6aCase>{
+            {"High / Step 11A (Static Sun) / 2.5K", QualityPreset::HighPerformance, EnvironmentState::Normal, true, false},
+            {"High / Step 11A (Dynamic Sun Rebake) / 2.5K", QualityPreset::HighPerformance, EnvironmentState::Normal, true, true},
+            {"Showcase Ultra / Step 11A (Static Sun) / 2.5K", QualityPreset::ShowcaseUltra, EnvironmentState::Normal, true, false},
+            {"Showcase Ultra / Step 11A (Dynamic Sun Rebake) / 2.5K", QualityPreset::ShowcaseUltra, EnvironmentState::Normal, true, true},
+          }
+        : std::vector<Bench6aCase>{
+            {"High (Perf) / Darkness + SpotShadows + Focus DoF / 2.5K", QualityPreset::HighPerformance, EnvironmentState::Darkness, true, false},
+            {"Showcase Ultra / Darkness + SpotShadows + Focus DoF / 2.5K", QualityPreset::ShowcaseUltra, EnvironmentState::Darkness, true, false},
+          })));
     std::size_t bench6aIndex = 0;
     int bench6aFrame = 0;
     bool bench6aConfigured = false;
     bool benchTowersPlaced = false;
-    std::vector<double> b6Shadow, b6SpotShadow, b6Geom, b6Cull, b6Ssao, b6Def, b6Sky, b6Ssr, b6Fluid, b6Water, b6Vol, b6Dof, b6Bloom, b6Pres, b6Fxaa, b6Over, b6Total, b6Frame;
+    std::vector<double> b6Atmo, b6GpuCull, b6Shadow, b6SpotShadow, b6Geom, b6Decal, b6Cull, b6Ssao, b6Def, b6Sky, b6Ssr, b6Ssgi, b6Fluid,
+        b6Water, b6Vol, b6Dof, b6Taa, b6Mb, b6Ae, b6Bloom, b6Pres, b6Fxaa, b6Over, b6Total, b6Frame;
     std::ofstream bench6aOut;
     if (!bench6aCsvPath.empty()) {
         bench6aOut.open(bench6aCsvPath);
         if (!bench6aOut) {
-            throw std::runtime_error("Could not open the Step 8B profile output.");
+            throw std::runtime_error("Could not open the rendering profile output.");
         }
-        bench6aOut << "Scenario,Res,RenderRes,Towers,SpotSlots,Shadow,SpotShadow,Geometry,TileCull,SSAO,DeferredLight,Skybox,SSR,FluidSim,Water,Volumetric,Dof,Bloom,Present,FXAA,Overlay,TotalGPU,Frame_ms,FPS\n";
+        bench6aOut << "Scenario,Res,RenderRes,Towers,SpotSlots,Shadow,SpotShadow,Geometry,TileCull,SSAO,DeferredLight,Skybox,SSR,FluidSim,Water,Volumetric,Dof,Bloom,Present,FXAA,Overlay,TotalGPU,Frame_ms,FPS"
+                   << ((profileStep12a || profileStep12b) ? ",SsgiPass,TaaPass,MotionBlurPass,AutoExposurePass,DecalPass,AtmospherePass,GpuCullPass,StaticDrawCalls,TotalSubmeshInst,VisibleSubmeshInst\n"
+                                      : ((profileStep11a || profileStep11b) ? ",SsgiPass,TaaPass,MotionBlurPass,AutoExposurePass,DecalPass,AtmospherePass\n"
+                                      : (profileStep10b ? ",SsgiPass,TaaPass,MotionBlurPass,AutoExposurePass,DecalPass\n"
+                                      : (profileStep10a ? ",SsgiPass,TaaPass,MotionBlurPass,AutoExposurePass\n"
+                                      : (profileStep9b ? ",SsgiPass,TaaPass\n" : (profileStep9a ? ",SsgiPass\n" : "\n"))))));
     }
 
     char initPresetEnv[64]{};
     if (const DWORD len = GetEnvironmentVariableA("TD_INIT_PRESET", initPresetEnv, sizeof(initPresetEnv));
         len > 0 && len < sizeof(initPresetEnv)) {
         const std::string p(initPresetEnv, len);
-        if (p == "high") {
+        if (p == "legacy") {
+            ApplyQualityPreset(renderSettings, QualityPreset::Legacy);
+        } else if (p == "high") {
             ApplyQualityPreset(renderSettings, QualityPreset::HighPerformance);
         } else if (p == "ultra") {
             ApplyQualityPreset(renderSettings, QualityPreset::ShowcaseUltra);
         } else if (p == "fxaa_edges") {
             ApplyQualityPreset(renderSettings, QualityPreset::HighPerformance);
+            renderSettings.aaMode = AaMode::Fxaa;
+            renderSettings.fxaa.enabled = true;
             renderSettings.fxaa.showEdges = true;
         } else if (p == "fxaa_off") {
             ApplyQualityPreset(renderSettings, QualityPreset::HighPerformance);
+            renderSettings.aaMode = AaMode::Off;
             renderSettings.fxaa.enabled = false;
+        } else if (p == "taa_vel" || p == "taa_on" || p == "taa_fxaa" || p == "taa_off") {
+            ApplyQualityPreset(renderSettings, QualityPreset::ShowcaseUltra);
+            if (p == "taa_fxaa") {
+                renderSettings.aaMode = AaMode::Fxaa;
+                renderSettings.fxaa.enabled = true;
+            } else if (p == "taa_off") {
+                renderSettings.aaMode = AaMode::Off;
+                renderSettings.fxaa.enabled = false;
+            } else {
+                renderSettings.aaMode = AaMode::Taa;
+                renderSettings.taa.viewVelocity = (p == "taa_vel");
+            }
+            game.ForceEnvironment(EnvironmentState::Normal, TideDirection::Rising);
+            game.StartWave();
+            for (int step = 0; step < 50; ++step) {
+                game.Update(0.08F);
+            }
+        } else if (p == "step12b_closeup_mdi" || p == "step12b_closeup_cpu" ||
+                   p == "step12b_normal" || p == "step12b_metallic" ||
+                   p == "step12b_roughness" || p == "step12b_emissive" ||
+                   p == "step12b_stress_2048") {
+            ApplyQualityPreset(renderSettings, QualityPreset::ShowcaseUltra);
+            renderSettings.gpuDriven.enabled = (p != "step12b_closeup_cpu");
+            renderSettings.gpuDriven.frustumCulling = true;
+            renderSettings.gpuDriven.stressInstances = (p == "step12b_stress_2048") ? 2048 : 0;
+            renderSettings.dof.enabled = false; // Keep all close-up PBR micro-textures razor sharp
+            if (p == "step12b_normal") renderSettings.pbr.debugView = 2;
+            else if (p == "step12b_metallic") renderSettings.pbr.debugView = 3;
+            else if (p == "step12b_roughness") renderSettings.pbr.debugView = 4;
+            else if (p == "step12b_emissive") renderSettings.pbr.debugView = 6;
+            game.ForceEnvironment(EnvironmentState::Normal, TideDirection::Rising);
+            game.StartWave();
+            for (int step = 0; step < 300; ++step) {
+                game.Update(0.1F);
+            }
+            const std::array<std::pair<TowerPreset, Facing>, 4> wanted{{
+                {TowerPreset::Line, Facing::South},
+                {TowerPreset::Fan, Facing::South},
+                {TowerPreset::Push, Facing::South},
+                {TowerPreset::Pull, Facing::South},
+            }};
+            glm::vec3 focusTarget{0.0F, 0.35F, 0.0F};
+            std::size_t placed = 0;
+            for (int z = 1; z < grid.CellsZ() - 1 && placed < wanted.size(); ++z) {
+                for (int x = 3; x < grid.CellsX() - 2 && placed < wanted.size(); ++x) {
+                    const TileCoord cell{x, z};
+                    if (game.CheckPlacement(cell, wanted[placed].first) == Game::Placement::Allowed) {
+                        game.PlaceTower({cell, wanted[placed].first, wanted[placed].second});
+                        if (placed == 1) {
+                            focusTarget = game.TowerBase(cell) + glm::vec3{0.0F, 0.35F, 0.0F};
+                        }
+                        ++placed;
+                    }
+                }
+            }
+            // Place a route box and a float pad if valid tiles exist so all 8 assets appear.
+            bool boxPlaced = false;
+            bool padPlaced = false;
+            for (int z = 1; z < grid.CellsZ() - 1 && (!boxPlaced || !padPlaced); ++z) {
+                for (int x = 2; x < grid.CellsX() - 2 && (!boxPlaced || !padPlaced); ++x) {
+                    const TileCoord cell{x, z};
+                    if (!boxPlaced && game.CheckBoxPlacement(cell) == Game::Placement::Allowed) {
+                        game.PlaceBox(cell);
+                        boxPlaced = true;
+                    }
+                    if (!padPlaced && game.CheckPadPlacement(cell) == Game::Placement::Allowed) {
+                        game.PlacePad(cell);
+                        padPlaced = true;
+                    }
+                }
+            }
+            game.TogglePause();
+            if (p == "step12b_stress_2048") {
+                camera.Zoom(-0.85F);
+                camera.Update(1.0F);
+            } else {
+                camera.FocusOn(focusTarget);
+                camera.Update(1.0F);
+                camera.Zoom(0.35F);
+                camera.Update(1.0F);
+            }
+        } else if (p == "mdi_on" || p == "mdi_cpu" || p == "mdi_stress" || p == "mdi_freeze_cull") {
+            ApplyQualityPreset(renderSettings, QualityPreset::ShowcaseUltra);
+            renderSettings.gpuDriven.enabled = (p != "mdi_cpu");
+            renderSettings.gpuDriven.frustumCulling = true;
+            renderSettings.gpuDriven.stressInstances = (p == "mdi_stress" || p == "mdi_freeze_cull") ? 2048 : 0;
+            game.ForceEnvironment(EnvironmentState::Normal, TideDirection::Rising);
+            game.StartWave();
+            for (int step = 0; step < 50; ++step) {
+                game.Update(0.1F);
+            }
+            const std::array<std::pair<TowerPreset, Facing>, 4> wanted{{
+                {TowerPreset::Line, Facing::East},
+                {TowerPreset::Fan, Facing::South},
+                {TowerPreset::Push, Facing::West},
+                {TowerPreset::Pull, Facing::North},
+            }};
+            std::size_t placed = 0;
+            for (int z = 1; z < grid.CellsZ() - 1 && placed < wanted.size(); ++z) {
+                for (int x = 2; x < grid.CellsX() - 2 && placed < wanted.size(); x += 3) {
+                    const TileCoord cell{x, z};
+                    if (game.CheckPlacement(cell, wanted[placed].first) == Game::Placement::Allowed) {
+                        game.PlaceTower({cell, wanted[placed].first, wanted[placed].second});
+                        ++placed;
+                    }
+                }
+            }
+            game.TogglePause();
+            if (p == "mdi_stress") {
+                camera.Zoom(-0.85F);
+                camera.Update(1.0F);
+            } else if (p == "mdi_freeze_cull") {
+                camera.FocusOn(glm::vec3{-2.0F, 0.3F, 0.5F});
+                camera.Update(1.0F);
+            }
+        } else if (p == "froxel_normal" || p == "froxel_dark" || p == "froxel_dark_7b" ||
+                   p == "froxel_dark_only" || p == "froxel_storm_godrays" || p == "froxel_freeze") {
+            ApplyQualityPreset(renderSettings, QualityPreset::ShowcaseUltra);
+            renderSettings.volumetric.mode = (p == "froxel_dark_7b") ? VolumetricMode::ScreenSpace7B : VolumetricMode::Froxel3D;
+            renderSettings.volumetric.enabled = true;
+            renderSettings.volumetric.viewOnly = (p == "froxel_dark_only");
+            if (p == "froxel_normal") {
+                game.ForceEnvironment(EnvironmentState::Normal, TideDirection::Rising);
+            } else if (p == "froxel_freeze") {
+                game.ForceEnvironment(EnvironmentState::Freeze, TideDirection::Rising);
+            } else if (p == "froxel_storm_godrays") {
+                game.ForceEnvironment(EnvironmentState::OriginiumStorm, TideDirection::Rising);
+                renderSettings.shadows.azimuth = -90.0F;
+                renderSettings.shadows.elevation = 14.0F;
+                camera.Orbit(0.0F, -90.0F);
+                camera.Update(1.0F);
+            } else {
+                game.ForceEnvironment(EnvironmentState::Darkness, TideDirection::Rising);
+                game.StartWave();
+                for (int step = 0; step < 80; ++step) {
+                    game.Update(0.1F);
+                }
+                const std::array<std::pair<TowerPreset, Facing>, 4> wanted{{
+                    {TowerPreset::Line, Facing::East},
+                    {TowerPreset::Line, Facing::South},
+                    {TowerPreset::Line, Facing::West},
+                    {TowerPreset::Line, Facing::North},
+                }};
+                std::size_t placed = 0;
+                for (int z = 1; z < grid.CellsZ() - 1 && placed < wanted.size(); ++z) {
+                    for (int x = 2; x < grid.CellsX() - 2 && placed < wanted.size(); x += 3) {
+                        const TileCoord cell{x, z};
+                        if (game.CheckPlacement(cell, wanted[placed].first) == Game::Placement::Allowed) {
+                            game.PlaceTower({cell, wanted[placed].first, wanted[placed].second});
+                            ++placed;
+                        }
+                    }
+                }
+                game.TogglePause();
+            }
+        } else if (p == "atmo_noon" || p == "atmo_sunset" || p == "atmo_twilight" || p == "atmo_storm" || p == "atmo_legacy") {
+            ApplyQualityPreset(renderSettings, QualityPreset::ShowcaseUltra);
+            renderSettings.shadows.azimuth = -90.0F; // Place sun directly behind the map toward the horizon
+            if (p == "atmo_noon") {
+                renderSettings.shadows.elevation = 58.0F;
+                game.ForceEnvironment(EnvironmentState::Normal, TideDirection::Rising);
+            } else if (p == "atmo_sunset") {
+                renderSettings.shadows.elevation = 8.0F;
+                game.ForceEnvironment(EnvironmentState::Normal, TideDirection::Rising);
+            } else if (p == "atmo_twilight") {
+                renderSettings.shadows.elevation = -2.0F;
+                game.ForceEnvironment(EnvironmentState::Normal, TideDirection::Rising);
+            } else if (p == "atmo_storm") {
+                renderSettings.shadows.elevation = 24.0F;
+                game.ForceEnvironment(EnvironmentState::OriginiumStorm, TideDirection::Rising);
+            } else {
+                renderSettings.shadows.elevation = 8.0F;
+                renderSettings.atmosphere.mode = SkyMode::LegacyHdri;
+                renderSettings.atmosphere.dynamicIbl = false;
+                game.ForceEnvironment(EnvironmentState::Normal, TideDirection::Rising);
+            }
+            // Tilt camera lower so the horizon & sun disk are clearly visible above the map!
+            camera.Orbit(0.0F, -110.0F);
+            camera.Update(1.0F);
+        } else if (p == "contact_on" || p == "contact_off" || p == "contact_only") {
+            ApplyQualityPreset(renderSettings, QualityPreset::ShowcaseUltra);
+            renderSettings.contactShadows.enabled = (p != "contact_off");
+            renderSettings.contactShadows.viewOnly = (p == "contact_only");
+            game.ForceEnvironment(EnvironmentState::Normal, TideDirection::Rising);
+            game.StartWave();
+            for (int step = 0; step < 65; ++step) {
+                game.Update(0.08F);
+            }
+            game.TogglePause();
+            camera.FocusOn(glm::vec3{-2.5F, 0.35F, 0.5F});
+            camera.Update(1.0F);
+        } else if (p == "decal_res" || p == "decal_frost" || p == "decal_bounds") {
+            ApplyQualityPreset(renderSettings, QualityPreset::ShowcaseUltra);
+            renderSettings.decals.showBounds = (p == "decal_bounds");
+            if (p == "decal_frost") {
+                game.ForceEnvironment(EnvironmentState::Freeze, TideDirection::Rising);
+            } else {
+                game.ForceEnvironment(EnvironmentState::Normal, TideDirection::Rising);
+            }
+            camera.FocusOn(glm::vec3{-3.0F, 0.30F, 1.0F});
+            camera.Update(1.0F);
+        } else if (p == "mb_tile" || p == "mb_on" || p == "mb_off") {
+            ApplyQualityPreset(renderSettings, QualityPreset::ShowcaseUltra);
+            renderSettings.motionBlur.enabled = (p != "mb_off");
+            renderSettings.motionBlur.viewTileVelocity = (p == "mb_tile");
+            game.StartWave();
+            for (int step = 0; step < 65; ++step) {
+                game.Update(0.08F);
+            }
+        } else if (p == "lut_normal" || p == "lut_tide" || p == "lut_dark" || p == "lut_freeze" || p == "lut_storm" || p == "lut_off") {
+            ApplyQualityPreset(renderSettings, QualityPreset::ShowcaseUltra);
+            renderSettings.colorGrading.lutEnabled = (p != "lut_off");
+            if (p == "lut_tide") {
+                game.ForceEnvironment(EnvironmentState::Tide, TideDirection::Rising);
+            } else if (p == "lut_dark") {
+                game.ForceEnvironment(EnvironmentState::Darkness, TideDirection::Rising);
+            } else if (p == "lut_freeze") {
+                game.ForceEnvironment(EnvironmentState::Freeze, TideDirection::Rising);
+            } else if (p == "lut_storm") {
+                game.ForceEnvironment(EnvironmentState::OriginiumStorm, TideDirection::Rising);
+            } else {
+                game.ForceEnvironment(EnvironmentState::Normal, TideDirection::Rising);
+            }
+        } else if (p == "soft_on" || p == "soft_off") {
+            ApplyQualityPreset(renderSettings, QualityPreset::ShowcaseUltra);
+            renderSettings.particles.softParticles = (p == "soft_on");
+            game.ForceEnvironment(EnvironmentState::OriginiumStorm, TideDirection::Rising);
+            camera.FocusOn(glm::vec3{0.0F, 0.3F, 0.0F});
+            camera.Update(1.0F);
         } else if (p == "ssr_only") {
             ApplyQualityPreset(renderSettings, QualityPreset::ShowcaseUltra);
             renderSettings.ssr.viewOnly = true;
@@ -796,33 +1116,59 @@ void Run(GLFWwindow* window) {
                         glfwSetWindowSize(window, 1280, 880);
                     }
                     ApplyQualityPreset(renderSettings, c.preset);
+                    if (c.useVolOverride) {
+                        renderSettings.volumetric.mode = c.volOverride;
+                        renderSettings.volumetric.enabled = c.volOverride != VolumetricMode::Off;
+                    }
+                    if (c.useMdiOverride) {
+                        renderSettings.gpuDriven.enabled = c.mdiEnabled;
+                        renderSettings.gpuDriven.stressInstances = c.stressInstances;
+                    }
+                    if (!profileStep9a && !profileStep9b && !profileStep10a && !profileStep10b && !profileStep11a && !profileStep11b && !profileStep12a) {
+                        renderSettings.ssgi.enabled = false;
+                        renderSettings.pom.enabled = false;
+                    }
                     game.ForceEnvironment(c.env, TideDirection::Rising);
-                    if (!game.Towers().empty()) {
+                    if (!profileStep12a && !game.Towers().empty()) {
                         camera.FocusOn(game.TowerBase(game.Towers().front().placement.cell) + glm::vec3{0.0F, 0.42F, 0.0F});
+                        camera.Update(1.0F);
+                    } else if (profileStep12a) {
+                        camera.ReturnToOverview();
+                        camera.Zoom(-0.55F);
                         camera.Update(1.0F);
                     }
                     bench6aFrame = 0;
-                    b6Shadow.clear(); b6SpotShadow.clear(); b6Geom.clear(); b6Cull.clear(); b6Ssao.clear();
-                    b6Def.clear(); b6Sky.clear(); b6Ssr.clear(); b6Fluid.clear(); b6Water.clear();
-                    b6Vol.clear(); b6Dof.clear(); b6Bloom.clear();
+                    b6Atmo.clear(); b6GpuCull.clear(); b6Shadow.clear(); b6SpotShadow.clear(); b6Geom.clear(); b6Decal.clear(); b6Cull.clear(); b6Ssao.clear();
+                    b6Def.clear(); b6Sky.clear(); b6Ssr.clear(); b6Ssgi.clear(); b6Fluid.clear(); b6Water.clear();
+                    b6Vol.clear(); b6Dof.clear(); b6Taa.clear(); b6Mb.clear(); b6Ae.clear(); b6Bloom.clear();
                     b6Pres.clear(); b6Fxaa.clear(); b6Over.clear(); b6Total.clear(); b6Frame.clear();
                     bench6aConfigured = true;
+                }
+                if (c.dynamicSun) {
+                    renderSettings.shadows.elevation = 8.0F + 40.0F * (0.5F + 0.5F * std::sin(static_cast<float>(bench6aFrame) * 0.06F));
                 }
                 ++bench6aFrame;
                 if (bench6aFrame > 60 && gpuTimer.Latest()) {
                     const auto& s = *gpuTimer.Latest();
+                    b6Atmo.push_back(s.atmosphere);
+                    b6GpuCull.push_back(s.gpuCull);
                     b6Shadow.push_back(s.shadow);
                     b6SpotShadow.push_back(s.spotShadow);
                     b6Geom.push_back(s.opaque);
+                    b6Decal.push_back(s.decal);
                     b6Cull.push_back(s.tileCull);
                     b6Ssao.push_back(s.ssao);
                     b6Def.push_back(s.path == RenderPath::DeferredPbr ? s.deferredLight : 0.0);
                     b6Sky.push_back(s.skybox);
                     b6Ssr.push_back(s.ssr);
+                    b6Ssgi.push_back(s.ssgi);
                     b6Fluid.push_back(s.fluidSim);
                     b6Water.push_back(s.water);
                     b6Vol.push_back(s.volumetric);
                     b6Dof.push_back(s.dof);
+                    b6Taa.push_back(s.taa);
+                    b6Mb.push_back(s.motionBlur);
+                    b6Ae.push_back(s.autoExposure);
                     b6Bloom.push_back(s.bloom);
                     b6Pres.push_back(s.present);
                     b6Fxaa.push_back(s.fxaa);
@@ -839,17 +1185,51 @@ void Run(GLFWwindow* window) {
                     const double fps = fm > 0.001 ? 1000.0 / fm : 0.0;
                     const glm::ivec2 renderSize = renderer.Pipeline().Size();
                     char line[620];
+                    const char* label = (profileStep11a || profileStep11b || profileStep12a || profileStep12b) ? c.label :
+                        (profileStep10b ?
+                        (c.preset == QualityPreset::HighPerformance ? "High / Step 10B / 2.5K" :
+                                                                    "Showcase Ultra / Step 10B / 2.5K") :
+                        (profileStep10a ?
+                        (c.preset == QualityPreset::HighPerformance ? "High / Step 10A / 2.5K" :
+                                                                    "Showcase Ultra / Step 10A / 2.5K") :
+                        (profileStep9b ?
+                        (c.preset == QualityPreset::HighPerformance ? "High / TAA / 2.5K" :
+                                                                    "Showcase Ultra / TAA / 2.5K") :
+                        (profileStep9a ?
+                        (c.preset == QualityPreset::HighPerformance ? "High / SSGI + POM / 2.5K" :
+                                                                    "Showcase Ultra / SSGI + POM / 2.5K") : c.label))));
                     std::snprintf(line, sizeof(line),
-                                  "%s,%dx%d,%dx%d,%zu,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.1f\n",
-                                  c.label, framebufferWidth, framebufferHeight, renderSize.x, renderSize.y,
+                                  "%s,%dx%d,%dx%d,%zu,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.1f",
+                                  label, framebufferWidth, framebufferHeight, renderSize.x, renderSize.y,
                                   game.Towers().size(),
                                   renderer.SpotShadows().ActiveSlotCount(),
                                   median(b6Shadow), median(b6SpotShadow), median(b6Geom), median(b6Cull), median(b6Ssao),
                                   median(b6Def), median(b6Sky), median(b6Ssr), median(b6Fluid), median(b6Water),
                                   median(b6Vol), median(b6Dof), median(b6Bloom), median(b6Pres), median(b6Fxaa), median(b6Over),
                                   median(b6Total), fm, fps);
-                    bench6aOut << line << std::flush;
-                    std::cout << "[PROFILE] " << line;
+                    char extra[180]{};
+                    if (profileStep12a || profileStep12b) {
+                        const auto gStats = renderer.GpuDrivenStatsNow(renderSettings);
+                        std::snprintf(extra, sizeof(extra), ",%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%d,%d",
+                                      median(b6Ssgi), median(b6Taa), median(b6Mb), median(b6Ae), median(b6Decal),
+                                      median(b6Atmo), median(b6GpuCull),
+                                      gStats.staticDrawCalls, gStats.totalSubmeshInstances, gStats.visibleSubmeshInstances);
+                    } else if (profileStep11a || profileStep11b) {
+                        std::snprintf(extra, sizeof(extra), ",%.3f,%.3f,%.3f,%.3f,%.3f,%.3f",
+                                      median(b6Ssgi), median(b6Taa), median(b6Mb), median(b6Ae), median(b6Decal), median(b6Atmo));
+                    } else if (profileStep10b) {
+                        std::snprintf(extra, sizeof(extra), ",%.3f,%.3f,%.3f,%.3f,%.3f",
+                                      median(b6Ssgi), median(b6Taa), median(b6Mb), median(b6Ae), median(b6Decal));
+                    } else if (profileStep10a) {
+                        std::snprintf(extra, sizeof(extra), ",%.3f,%.3f,%.3f,%.3f",
+                                      median(b6Ssgi), median(b6Taa), median(b6Mb), median(b6Ae));
+                    } else if (profileStep9b) {
+                        std::snprintf(extra, sizeof(extra), ",%.3f,%.3f", median(b6Ssgi), median(b6Taa));
+                    } else if (profileStep9a) {
+                        std::snprintf(extra, sizeof(extra), ",%.3f", median(b6Ssgi));
+                    }
+                    bench6aOut << line << extra << '\n' << std::flush;
+                    std::cout << "[PROFILE] " << line << extra << '\n';
                     ++bench6aIndex;
                     bench6aConfigured = false;
                 }
@@ -921,7 +1301,8 @@ void Run(GLFWwindow* window) {
                       party.Frame(), renderSettings, renderDebug.ShowsPreviews(), deltaSeconds, gpuTimer);
         renderDebug.Draw(renderSettings, renderer.Pipeline(), gpuTimer, renderer.Shadows(),
                          renderer.SpotShadows(), renderer.Pbr(),
-                         renderer.ActiveLightCount(), renderer.ActiveParticleCount());
+                         renderer.ActiveLightCount(), renderer.ActiveParticleCount(),
+                         renderer.ActiveDecalCount(), renderer.GpuDrivenStatsNow(renderSettings));
         gpuTimer.End();
         glfwSwapBuffers(window);
     }
