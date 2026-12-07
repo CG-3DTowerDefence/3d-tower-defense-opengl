@@ -6,55 +6,60 @@
 
 namespace {
 
-constexpr int kSnowCount = 720;
-constexpr int kStormCount = 1000;
-
 float Wrap(float value, float low, float high) {
     const float extent = high - low;
     return low + (value - low) - extent * std::floor((value - low) / extent);
 }
 
+bool IsWeatherActive(EnvironmentState state) {
+    return state == EnvironmentState::Freeze || state == EnvironmentState::OriginiumStorm;
+}
+
 } // namespace
 
 WeatherParticles::WeatherParticles(const std::filesystem::path& shaderDir)
-    : m_shader(shaderDir / "weather.vert", shaderDir / "weather.frag") {
-    m_particles.reserve(kStormCount);
-    glCreateVertexArrays(1, &m_vertexArray);
-    glCreateBuffers(1, &m_buffer);
-    glNamedBufferStorage(m_buffer, kStormCount * sizeof(Particle), nullptr, GL_DYNAMIC_STORAGE_BIT);
-    glVertexArrayVertexBuffer(m_vertexArray, 0, m_buffer, 0, sizeof(Particle));
-    glVertexArrayAttribFormat(m_vertexArray, 0, 3, GL_FLOAT, GL_FALSE, offsetof(Particle, position));
-    glVertexArrayAttribFormat(m_vertexArray, 1, 1, GL_FLOAT, GL_FALSE, offsetof(Particle, seed));
-    glVertexArrayAttribFormat(m_vertexArray, 2, 3, GL_FLOAT, GL_FALSE, offsetof(Particle, velocity));
+    : m_cpuShader(shaderDir / "weather.vert", shaderDir / "weather.frag"),
+      m_computeShader(shaderDir / "weather_particles.comp"),
+      m_gpuShader(shaderDir / "weather_gpu.vert", shaderDir / "weather_gpu.frag") {
+    m_particles.reserve(ParticleSettings::kMaxCount);
+    glCreateVertexArrays(1, &m_cpuVao);
+    glCreateBuffers(1, &m_cpuBuffer);
+    glNamedBufferStorage(m_cpuBuffer,
+                         static_cast<GLsizeiptr>(ParticleSettings::kMaxCount) * sizeof(Particle),
+                         nullptr, GL_DYNAMIC_STORAGE_BIT);
+    glVertexArrayVertexBuffer(m_cpuVao, 0, m_cpuBuffer, 0, sizeof(Particle));
+    glVertexArrayAttribFormat(m_cpuVao, 0, 3, GL_FLOAT, GL_FALSE, offsetof(Particle, position));
+    glVertexArrayAttribFormat(m_cpuVao, 1, 1, GL_FLOAT, GL_FALSE, offsetof(Particle, seed));
+    glVertexArrayAttribFormat(m_cpuVao, 2, 3, GL_FLOAT, GL_FALSE, offsetof(Particle, velocity));
     for (GLuint attribute = 0; attribute < 3; ++attribute) {
-        glEnableVertexArrayAttrib(m_vertexArray, attribute);
-        glVertexArrayAttribBinding(m_vertexArray, attribute, 0);
+        glEnableVertexArrayAttrib(m_cpuVao, attribute);
+        glVertexArrayAttribBinding(m_cpuVao, attribute, 0);
     }
+
+    glCreateVertexArrays(1, &m_gpuVao);
+    glCreateBuffers(1, &m_gpuBuffer);
+    glNamedBufferStorage(m_gpuBuffer,
+                         static_cast<GLsizeiptr>(ParticleSettings::kMaxCount) * sizeof(GpuParticle),
+                         nullptr, 0);
 }
 
 WeatherParticles::~WeatherParticles() {
-    glDeleteBuffers(1, &m_buffer);
-    glDeleteVertexArrays(1, &m_vertexArray);
+    glDeleteBuffers(1, &m_gpuBuffer);
+    glDeleteVertexArrays(1, &m_gpuVao);
+    glDeleteBuffers(1, &m_cpuBuffer);
+    glDeleteVertexArrays(1, &m_cpuVao);
 }
 
-void WeatherParticles::Draw(const Environment& environment, const MapGrid& grid,
-                            const glm::mat4& viewProjection, int framebufferHeight) {
-    const EnvironmentState state = environment.State();
-    const bool storm = state == EnvironmentState::OriginiumStorm;
+void WeatherParticles::UpdateCpu(const Environment& environment, const MapGrid& grid, int targetCount,
+                                 float delta, bool changed) {
+    const bool storm = environment.State() == EnvironmentState::OriginiumStorm;
     const float now = environment.AnimationTime();
-    const float delta = std::clamp(now - m_previousTime, 0.0F, 0.05F);
-    const bool changed = state != m_previousState || now < m_previousTime;
-    m_previousTime = now;
-    m_previousState = state;
-    if (state != EnvironmentState::Freeze && !storm) {
-        m_particles.clear();
-        return;
-    }
-
-    glm::vec3 low = grid.Min() - glm::vec3{1.2F, 0.4F, 1.2F};
-    glm::vec3 high = grid.Max() + glm::vec3{1.2F, storm ? 2.5F : 4.4F, 1.2F};
-    if (changed || m_particles.empty()) {
-        m_particles.resize(storm ? kStormCount : kSnowCount);
+    const glm::vec3 low = grid.Min() - glm::vec3{1.2F, 0.4F, 1.2F};
+    const glm::vec3 high = grid.Max() + glm::vec3{1.2F, storm ? 2.5F : 4.4F, 1.2F};
+    const std::size_t count = static_cast<std::size_t>(
+        std::clamp(targetCount, ParticleSettings::kMinCount, ParticleSettings::kMaxCount));
+    if (changed || m_particles.size() != count) {
+        m_particles.resize(count);
         std::uniform_real_distribution<float> random(0.0F, 1.0F);
         for (Particle& particle : m_particles) {
             particle.position = {glm::mix(low.x, high.x, random(m_random)),
@@ -76,15 +81,103 @@ void WeatherParticles::Draw(const Environment& environment, const MapGrid& grid,
         particle.position = {Wrap(moved.x, low.x, high.x), Wrap(moved.y, low.y, high.y),
                              Wrap(moved.z, low.z, high.z)};
     }
+    glNamedBufferSubData(m_cpuBuffer, 0,
+                         static_cast<GLsizeiptr>(m_particles.size() * sizeof(Particle)),
+                         m_particles.data());
+}
 
-    glNamedBufferSubData(m_buffer, 0, m_particles.size() * sizeof(Particle), m_particles.data());
-    m_shader.Use();
-    m_shader.SetMat4("uViewProjection", viewProjection);
-    m_shader.SetInt("uStorm", storm);
-    m_shader.SetFloat("uViewportScale", static_cast<float>(framebufferHeight) / 720.0F);
-    glEnable(GL_PROGRAM_POINT_SIZE);
-    glBindVertexArray(m_vertexArray);
-    glDrawArrays(GL_POINTS, 0, static_cast<GLsizei>(m_particles.size()));
+void WeatherParticles::Simulate(const Environment& environment, const MapGrid& grid,
+                                const ParticleSettings& settings) {
+    const EnvironmentState state = environment.State();
+    const bool active = IsWeatherActive(state);
+    const float now = environment.AnimationTime();
+    const float delta = std::clamp(now - m_previousTime, 0.0F, 0.05F);
+    const bool reset = state != m_previousState || now < m_previousTime ||
+                       settings.mode != m_previousMode;
+    m_previousTime = now;
+    m_previousState = state;
+    m_previousMode = settings.mode;
+
+    if (!active) {
+        m_particles.clear();
+        m_gpuInitialized = false;
+        m_activeCount = 0;
+        return;
+    }
+
+    const int count = std::clamp(settings.count, ParticleSettings::kMinCount, ParticleSettings::kMaxCount);
+    m_activeCount = count;
+
+    if (settings.mode == ParticleMode::CpuLegacy) {
+        m_gpuInitialized = false;
+        UpdateCpu(environment, grid, count, delta, reset);
+        return;
+    }
+
+    const bool storm = state == EnvironmentState::OriginiumStorm;
+    const glm::vec3 low = grid.Min() - glm::vec3{1.2F, 0.4F, 1.2F};
+    const glm::vec3 high = grid.Max() + glm::vec3{1.2F, storm ? 2.5F : 4.4F, 1.2F};
+    const bool needInit = reset || !m_gpuInitialized;
+    const int dispatchCount = needInit ? ParticleSettings::kMaxCount : count;
+    const GLuint groups = static_cast<GLuint>((dispatchCount + 255) / 256);
+
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, m_gpuBuffer);
+    m_computeShader.Use();
+    m_computeShader.SetVec3("uBoundsMin", low);
+    m_computeShader.SetVec3("uBoundsMax", high);
+    m_computeShader.SetFloat("uTime", now);
+    m_computeShader.SetFloat("uDelta", delta);
+    m_computeShader.SetInt("uCount", dispatchCount);
+    m_computeShader.SetInt("uStorm", storm);
+    m_computeShader.SetInt("uReset", needInit);
+    glUniform1ui(glGetUniformLocation(m_computeShader.Id(), "uFrameSeed"), m_frameCounter++);
+    glDispatchCompute(groups, 1, 1);
+    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT);
+    m_gpuInitialized = true;
+}
+
+void WeatherParticles::Draw(const Environment& environment, const MapGrid& /*grid*/, const Camera& camera,
+                            const glm::mat4& viewProjection, int framebufferHeight,
+                            const ParticleSettings& settings) {
+    const EnvironmentState state = environment.State();
+    if (!IsWeatherActive(state) || m_activeCount <= 0) {
+        return;
+    }
+
+    const bool storm = state == EnvironmentState::OriginiumStorm;
+    if (settings.mode == ParticleMode::CpuLegacy) {
+        if (m_particles.empty()) {
+            return;
+        }
+        m_cpuShader.Use();
+        m_cpuShader.SetMat4("uViewProjection", viewProjection);
+        m_cpuShader.SetInt("uStorm", storm);
+        m_cpuShader.SetFloat("uViewportScale",
+                             static_cast<float>(framebufferHeight) / 720.0F * settings.size);
+        glEnable(GL_PROGRAM_POINT_SIZE);
+        glBindVertexArray(m_cpuVao);
+        glDrawArrays(GL_POINTS, 0, static_cast<GLsizei>(m_particles.size()));
+        glBindVertexArray(0);
+        glDisable(GL_PROGRAM_POINT_SIZE);
+        return;
+    }
+
+    const glm::mat4 view = camera.View();
+    const glm::vec3 right{view[0][0], view[1][0], view[2][0]};
+    const glm::vec3 up{view[0][1], view[1][1], view[2][1]};
+    const glm::vec3 forward{-view[0][2], -view[1][2], -view[2][2]};
+
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, m_gpuBuffer);
+    m_gpuShader.Use();
+    m_gpuShader.SetMat4("uViewProjection", viewProjection);
+    m_gpuShader.SetVec3("uCameraRight", right);
+    m_gpuShader.SetVec3("uCameraUp", up);
+    m_gpuShader.SetVec3("uCameraForward", forward);
+    m_gpuShader.SetFloat("uSizeScale", settings.size);
+    m_gpuShader.SetInt("uStorm", storm);
+    m_gpuShader.SetFloat("uEmissiveBoost", settings.emissiveBoost);
+    glBindVertexArray(m_gpuVao);
+    glDrawArraysInstanced(GL_TRIANGLES, 0, 6, m_activeCount);
     glBindVertexArray(0);
-    glDisable(GL_PROGRAM_POINT_SIZE);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, 0);
 }

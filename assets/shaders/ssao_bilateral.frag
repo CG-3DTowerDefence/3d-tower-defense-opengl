@@ -3,7 +3,6 @@
 #include "ssao_depth.glsl"
 
 layout(binding = 0) uniform sampler2D uSourceAo;
-layout(binding = 13) uniform sampler2D uWorldNormal;
 layout(binding = 15) uniform sampler2D uDepth;
 uniform vec3 uDepthAndRadius;
 uniform bool uVertical;
@@ -21,13 +20,12 @@ void main() {
     }
 
     float centerZ = SsaoViewZ(centerDepth, uDepthAndRadius.xy);
-    vec3 centerNormal = normalize(texelFetch(uWorldNormal, center, 0).xyz);
-    float sigma = 0.065 + 0.14 * uDepthAndRadius.z;
+    float sigma = 0.055 + 0.12 * uDepthAndRadius.z;
     ivec2 axis = uVertical ? ivec2(0, 1) : ivec2(1, 0);
-    const float spatial[4] = float[4](1.0, 0.80, 0.41, 0.14);
+    const float spatial[3] = float[3](1.0, 0.72, 0.30);
     float sum = texelFetch(uSourceAo, pixel, 0).r;
     float weights = 1.0;
-    for (int tap = -3; tap <= 3; ++tap) {
+    for (int tap = -2; tap <= 2; ++tap) {
         ivec2 pos = pixel + tap * axis;
         if (tap == 0 || any(lessThan(pos, ivec2(0))) || any(greaterThanEqual(pos, halfExtent))) {
             continue;
@@ -38,9 +36,7 @@ void main() {
             continue;
         }
         float dz = (SsaoViewZ(depth, uDepthAndRadius.xy) - centerZ) / sigma;
-        vec3 normal = normalize(texelFetch(uWorldNormal, neighbor, 0).xyz);
-        float aligned = max(dot(normal, centerNormal), 0.0);
-        float weight = spatial[abs(tap)] * exp(-0.5 * dz * dz) * aligned * aligned * aligned * aligned;
+        float weight = spatial[abs(tap)] * exp(-0.5 * dz * dz);
         sum += texelFetch(uSourceAo, pos, 0).r * weight;
         weights += weight;
     }

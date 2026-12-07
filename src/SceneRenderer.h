@@ -12,6 +12,9 @@
 #include "Shader.h"
 #include "SkinnedMesh.h"
 #include "SkinnedModel.h"
+#include "SpotShadowAtlas.h"
+#include "StaticMesh.h"
+#include "WaterFluidSim.h"
 #include "WeatherParticles.h"
 
 #include <filesystem>
@@ -33,8 +36,10 @@ public:
               GpuTimer& timer);
     const RenderPipeline& Pipeline() const { return m_pipeline; }
     const ShadowMap& Shadows() const { return m_shadowMap; }
+    const SpotShadowAtlas& SpotShadows() const { return m_spotShadows; }
     const PbrRenderer& Pbr() const { return m_pbr; }
     int ActiveLightCount() const { return m_lights.Count(); }
+    int ActiveParticleCount() const { return m_particles.ActiveCount(); }
 
 private:
     struct EnemyPose {
@@ -45,17 +50,23 @@ private:
     };
     void PrepareEnemyPose(EnemyPose& pose, const Game& game, const Game::Enemy& enemy, const BeatFrame& beat) const;
     void DrawShadow(const Game& game, const BeatFrame& beat);
+    void DrawSpotShadow(const Game& game, const BeatFrame& beat);
     void DrawShadowCasters(const Game& game, const BeatFrame& beat);
     void UpdateGroundEffects(const Game& game);
     void DrawOpaque(const Game& game, const Camera& camera, const glm::mat4& viewProjection,
                     const BeatFrame& beat, const RenderSettings& settings);
-    void DrawTransparent(const Game& game, const Camera& camera, const glm::mat4& viewProjection,
-                         const BeatFrame& beat, int framebufferHeight, const PbrSettings& pbr);
+    void DrawTransparent(const Game& game, const Camera& camera, const glm::mat4& view,
+                         const glm::mat4& projection, const glm::mat4& viewProjection,
+                         const BeatFrame& beat, int framebufferHeight, const RenderSettings& settings,
+                         GLuint sceneColorCopy, GLuint sceneDepthCopy, GpuTimer& timer);
     void DrawWorldOverlay(const Game& game, const Deployment& deployment,
                           std::optional<TileCoord> hoveredCell, const glm::mat4& view,
                           const glm::mat4& viewProjection, bool showFields, const BeatFrame& beat);
     void DrawMesh(const Mesh& mesh, const glm::mat4& model, const glm::vec4& tint,
                   const Shader* depth = nullptr) const;
+    void DrawStaticMesh(const StaticMesh& mesh, const glm::mat4& model, const glm::vec4& tint,
+                        const Shader* depth = nullptr, bool pbr = false) const;
+    const StaticMesh* TowerAsset(TowerPreset preset) const;
     void DrawBox(const glm::vec3& center, const glm::vec3& size, const glm::vec4& color,
                  const Shader* depth = nullptr) const;
     void DrawCrate(glm::vec3 base, float alpha, const Shader* depth = nullptr) const;
@@ -66,8 +77,10 @@ private:
     void DrawBeacon(const Game& game, const Shader* depth = nullptr) const;
     void DrawResonance(const Game& game) const;
     void DrawPad(glm::vec3 top, float alpha, const Shader* depth = nullptr) const;
-    void DrawWater(const Environment& environment, const Camera& camera,
-                   const glm::mat4& viewProjection) const;
+    void DrawWater(const Environment& environment, const Camera& camera, const glm::mat4& view,
+                   const glm::mat4& projection, const glm::mat4& viewProjection,
+                   const RenderSettings& settings, GLuint sceneColorTexture,
+                   GLuint sceneDepthTexture) const;
     void DrawIceShells(const Game& game, const BeatFrame& beat) const;
     void DrawWindField(const Environment& environment, const MapGrid& grid) const;
     void DrawRoutes(const Game& game) const;
@@ -92,9 +105,13 @@ private:
     DynamicLights m_lights;
     PbrRenderer m_pbr;
     ShadowMap m_shadowMap;
+    SpotShadowAtlas m_spotShadows;
     Shader m_shader;
     Shader m_skinnedShader;
     Shader m_waterShader;
+    Shader m_waterTessShader;
+    WaterFluidSim m_fluidSim;
+    int m_lastFluidResetEpoch = 0;
     std::unique_ptr<SkinnedModel> m_monsterModel;
     std::unique_ptr<SkinnedMesh> m_monsterMesh;
     int m_idleClip = -1;
@@ -106,6 +123,19 @@ private:
     int m_furIdleClip = -1;
     int m_furWalkClip = -1;
     int m_furAttackClip = -1;
+    struct StaticAssets {
+        std::unique_ptr<StaticMesh> towerLinear;
+        std::unique_ptr<StaticMesh> towerFan;
+        std::unique_ptr<StaticMesh> towerPusher;
+        std::unique_ptr<StaticMesh> towerPuller;
+        std::unique_ptr<StaticMesh> routeBox;
+        std::unique_ptr<StaticMesh> pillar;
+        std::unique_ptr<StaticMesh> rubble;
+        std::unique_ptr<StaticMesh> floatPad;
+    };
+    StaticAssets m_staticAssets;
+    bool m_useStaticModels = true;
+    bool m_pbrActive = false;
     Mesh m_map;
     Mesh m_boxMarkers;
     Mesh m_floorMarkers;

@@ -7,6 +7,7 @@ layout(std430, binding = 1) readonly buffer VisibleTileLights {
 };
 uniform int uTileColumns;
 uniform float uOpacity;
+uniform vec2 uPixelScale;
 out vec4 FragColor;
 
 vec3 HeatColor(uint count) {
@@ -22,7 +23,7 @@ vec3 HeatColor(uint count) {
 }
 
 void main() {
-    uvec2 pixel = uvec2(gl_FragCoord.xy);
+    uvec2 pixel = uvec2(gl_FragCoord.xy * uPixelScale);
     uvec2 cell = pixel / uint(TileSize);
     uint count = tileLists[TileIndex(cell, uint(uTileColumns))].count;
     uvec2 within = pixel % uint(TileSize);

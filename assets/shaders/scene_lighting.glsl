@@ -1,4 +1,5 @@
 #include "dynamic_lights.glsl"
+#include "spot_shadow.glsl"
 
 #ifdef TD_TILED_DEFERRED
 layout(std430, binding = 1) readonly buffer VisibleTileLights {
@@ -23,6 +24,13 @@ vec3 LightContribution(PbrSample material, vec3 world, vec3 viewDirection, uint 
                                   dot(-toLight, lights[index].directionOuter.xyz));
         if (attenuation <= 0.0) {
             return vec3(0.0);
+        }
+        int shadowSlot = int(floor(lights[index].coneType.z + 0.5));
+        if (shadowSlot >= 0) {
+            attenuation *= SampleSpotShadowPcf(shadowSlot, world, material.normal, toLight);
+            if (attenuation <= 0.0) {
+                return vec3(0.0);
+            }
         }
     }
     vec4 radiance = lights[index].colorIntensity;

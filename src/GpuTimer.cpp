@@ -27,12 +27,24 @@ void GpuTimer::Poll() {
         const auto milliseconds = [&timestamps](Stamp first, Stamp last) {
             return static_cast<double>(timestamps[last] - timestamps[first]) * 1.0e-6;
         };
-        m_latest = Sample{milliseconds(Start, ShadowEnd), milliseconds(ShadowEnd, OpaqueEnd),
+        m_latest = Sample{milliseconds(Start, ShadowEnd),
+                          frame.spotSlots > 0 ? milliseconds(ShadowEnd, SpotShadowEnd) : 0.0,
+                          milliseconds(SpotShadowEnd, OpaqueEnd),
                           milliseconds(OpaqueEnd, TileCullEnd), milliseconds(TileCullEnd, SsaoEnd),
                           milliseconds(SsaoEnd, DeferredEnd),
                           milliseconds(DeferredEnd, SkyboxEnd),
-                          milliseconds(SkyboxEnd, TransparentEnd), milliseconds(TransparentEnd, BloomEnd),
-                          milliseconds(BloomEnd, PresentEnd), milliseconds(PresentEnd, OverlayEnd),
+                          milliseconds(SkyboxEnd, SsrEnd),
+                          milliseconds(SsrEnd, FluidSimEnd),
+                          milliseconds(FluidSimEnd, WaterEnd),
+                          milliseconds(WaterEnd, TransparentEnd),
+                          milliseconds(TransparentEnd, ParticleComputeEnd),
+                          milliseconds(ParticleComputeEnd, ParticleDrawEnd),
+                          milliseconds(ParticleDrawEnd, VolumetricEnd),
+                          milliseconds(VolumetricEnd, DofEnd),
+                          milliseconds(DofEnd, BloomEnd),
+                          milliseconds(BloomEnd, PresentEnd),
+                          milliseconds(PreFxaaEnd, FxaaEnd),
+                          milliseconds(PresentEnd, PreFxaaEnd) + milliseconds(FxaaEnd, OverlayEnd),
                           milliseconds(Start, OverlayEnd), frame.offscreen, frame.shadowLayers,
                           frame.path, frame.deferredMode, frame.lightCount};
         m_read = (m_read + 1) % m_frames.size();
@@ -40,7 +52,8 @@ void GpuTimer::Poll() {
     }
 }
 
-void GpuTimer::Begin(bool offscreen, int shadowLayers, RenderPath path, DeferredMode deferredMode, int lightCount) {
+void GpuTimer::Begin(bool offscreen, int shadowLayers, RenderPath path, DeferredMode deferredMode, int lightCount,
+                     int spotSlots) {
     m_recording = m_pending < m_frames.size();
     if (m_recording) {
         m_frames[m_write].offscreen = offscreen;
@@ -48,6 +61,7 @@ void GpuTimer::Begin(bool offscreen, int shadowLayers, RenderPath path, Deferred
         m_frames[m_write].path = path;
         m_frames[m_write].deferredMode = deferredMode;
         m_frames[m_write].lightCount = lightCount;
+        m_frames[m_write].spotSlots = spotSlots;
         Mark(Start);
     }
 }

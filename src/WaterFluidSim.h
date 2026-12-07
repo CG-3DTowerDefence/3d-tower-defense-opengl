@@ -1,0 +1,64 @@
+#pragma once
+
+#include "Game.h"
+#include "RenderPipeline.h"
+#include "RenderTargets.h"
+#include "Shader.h"
+
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <vector>
+
+// Compute Shader Virtual-Pipe Shallow Water Equations (256x128) + OpenGL 4.5 Quad Patch Mesh.
+class WaterFluidSim {
+public:
+    static constexpr int kSimWidth = 256;
+    static constexpr int kSimHeight = 128;
+
+    WaterFluidSim(const std::filesystem::path& shaderDir, const MapGrid& grid);
+    ~WaterFluidSim();
+
+    WaterFluidSim(const WaterFluidSim&) = delete;
+    WaterFluidSim& operator=(const WaterFluidSim&) = delete;
+
+    void Reset();
+    void Update(const Game& game, const WaterSettings& settings);
+    void DrawPatches() const;
+
+    GLuint TerrainTexture() const { return m_terrainHeight.Id(); }
+    GLuint StateTexture() const { return m_state[m_curr].Id(); }
+    glm::vec2 GridMin() const { return m_gridMin; }
+    glm::vec2 GridSize() const { return m_gridSize; }
+    bool ShouldRender(const Environment& env, const WaterSettings& settings) const;
+
+private:
+    struct FluidImpulse {
+        glm::vec4 posRadiusStrength;
+        glm::vec4 velFoam;
+    };
+
+    void RefreshTerrainIfNeeded(const Game& game);
+
+    Shader m_fluxShader;
+    Shader m_integrateShader;
+    Texture2D m_terrainHeight;
+    std::array<Texture2D, 2> m_state;
+    std::array<Texture2D, 2> m_flux;
+    GLuint m_impulseBuffer = 0;
+    GLuint m_patchVao = 0;
+    GLuint m_patchVbo = 0;
+    GLuint m_patchEbo = 0;
+    GLsizei m_patchIndexCount = 0;
+
+    glm::vec2 m_gridMin{0.0F};
+    glm::vec2 m_gridSize{16.0F, 8.0F};
+    glm::vec2 m_springPosA{-4.5F, -2.5F};
+    glm::vec2 m_springPosB{4.5F, -2.5F};
+    std::vector<glm::vec4> m_terrainCpu;
+    std::vector<FluidImpulse> m_impulses;
+    std::uint64_t m_obstacleHash = 0;
+    int m_curr = 0;
+    float m_previousTime = 0.0F;
+    bool m_hasFluid = false;
+};

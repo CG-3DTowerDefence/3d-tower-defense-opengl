@@ -85,17 +85,32 @@ Mesh CreateTileMapMesh(const MapGrid& grid) {
     std::vector<std::uint32_t> indices;
     const auto tileCount = static_cast<std::size_t>(grid.CellsX()) *
                            static_cast<std::size_t>(grid.CellsZ());
-    vertices.reserve(tileCount * 24);
-    indices.reserve(tileCount * 36);
+    vertices.reserve((tileCount + 1) * 24);
+    indices.reserve((tileCount + 1) * 36);
 
+    // Fill every 1x1 tile seamlessly (full tileSize x tileSize) with zero physical gaps
+    // so SceneDepthCopy, SSAO, ShadowPass, and WaterPass never see void cracks between tiles.
+    const float fullHalf = grid.TileSize() * 0.5F;
     for (int z = 0; z < grid.CellsZ(); ++z) {
         for (int x = 0; x < grid.CellsX(); ++x) {
             const TileCoord cell{x, z};
             const TileBounds bounds = grid.BoundsOf(cell);
+            const glm::vec3 center = grid.CellCenter(cell);
             const Tile& tile = grid.At(cell);
-            AddBox(vertices, indices, bounds.min, bounds.max, TileColor(tile));
+            const glm::vec3 seamlessMin{center.x - fullHalf, bounds.min.y, center.z - fullHalf};
+            const glm::vec3 seamlessMax{center.x + fullHalf, bounds.max.y, center.z + fullHalf};
+            AddBox(vertices, indices, seamlessMin, seamlessMax, TileColor(tile));
         }
     }
+
+    // Continuous solid foundation slab beneath the 16x8 map to seal any sub-pixel seam.
+    const glm::vec3 mapMin = grid.Min();
+    const glm::vec3 mapMax = grid.Max();
+    AddBox(vertices, indices,
+           {mapMin.x, MapGrid::kBaseHeight - 0.14F, mapMin.z},
+           {mapMax.x, MapGrid::kBaseHeight - 0.002F, mapMax.z},
+           {0.08F, 0.11F, 0.16F});
+
     return Mesh(std::move(vertices), std::move(indices), GL_TRIANGLES);
 }
 

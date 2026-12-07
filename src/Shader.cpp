@@ -79,11 +79,12 @@ GLuint CompileStage(GLenum stage, const std::string& source,
     return shader;
 }
 
-GLuint LinkStages(GLuint first, GLuint second = 0) {
+GLuint LinkStages(std::initializer_list<GLuint> stages) {
     const GLuint program = glCreateProgram();
-    glAttachShader(program, first);
-    if (second != 0) {
-        glAttachShader(program, second);
+    for (const GLuint s : stages) {
+        if (s != 0) {
+            glAttachShader(program, s);
+        }
     }
     glLinkProgram(program);
     GLint success = GL_FALSE;
@@ -114,7 +115,7 @@ Shader::Shader(const std::filesystem::path& vertexPath,
     try {
         fragmentShader = CompileStage(GL_FRAGMENT_SHADER, fragmentSource, fragmentPath);
 
-        m_program = LinkStages(vertexShader, fragmentShader);
+        m_program = LinkStages({vertexShader, fragmentShader});
     } catch (...) {
         glDeleteShader(vertexShader);
         if (fragmentShader != 0) {
@@ -127,10 +128,36 @@ Shader::Shader(const std::filesystem::path& vertexPath,
     glDeleteShader(fragmentShader);
 }
 
+Shader::Shader(const std::filesystem::path& vertexPath,
+               const std::filesystem::path& tessControlPath,
+               const std::filesystem::path& tessEvalPath,
+               const std::filesystem::path& fragmentPath) {
+    const GLuint vs = CompileStage(GL_VERTEX_SHADER, ReadFile(vertexPath), vertexPath);
+    GLuint tcs = 0;
+    GLuint tes = 0;
+    GLuint fs = 0;
+    try {
+        tcs = CompileStage(GL_TESS_CONTROL_SHADER, ReadFile(tessControlPath), tessControlPath);
+        tes = CompileStage(GL_TESS_EVALUATION_SHADER, ReadFile(tessEvalPath), tessEvalPath);
+        fs = CompileStage(GL_FRAGMENT_SHADER, ReadFile(fragmentPath), fragmentPath);
+        m_program = LinkStages({vs, tcs, tes, fs});
+    } catch (...) {
+        glDeleteShader(vs);
+        if (tcs != 0) glDeleteShader(tcs);
+        if (tes != 0) glDeleteShader(tes);
+        if (fs != 0) glDeleteShader(fs);
+        throw;
+    }
+    glDeleteShader(vs);
+    glDeleteShader(tcs);
+    glDeleteShader(tes);
+    glDeleteShader(fs);
+}
+
 Shader::Shader(const std::filesystem::path& computePath) {
     const GLuint compute = CompileStage(GL_COMPUTE_SHADER, ReadFile(computePath), computePath);
     try {
-        m_program = LinkStages(compute);
+        m_program = LinkStages({compute});
     } catch (...) {
         glDeleteShader(compute);
         throw;

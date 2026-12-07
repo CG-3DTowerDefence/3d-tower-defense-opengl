@@ -30,8 +30,16 @@ PbrRenderer::Profile PbrRenderer::ProfileFor(EnvironmentState state) {
     return ProfileFor(EnvironmentState::Normal);
 }
 
-void PbrRenderer::Update(EnvironmentState state, float deltaSeconds) {
+void PbrRenderer::Update(EnvironmentState state, float deltaSeconds, bool paused) {
     const auto target = ProfileFor(state);
+    if (paused) {
+        if (state != m_state) {
+            m_profile = target;
+        }
+        m_state = state;
+        return;
+    }
+    m_state = state;
     const float t = 1.0F - std::exp(-3.5F * deltaSeconds);
     m_profile.sun = glm::mix(m_profile.sun, target.sun, t);
     m_profile.ambient = glm::mix(m_profile.ambient, target.ambient, t);

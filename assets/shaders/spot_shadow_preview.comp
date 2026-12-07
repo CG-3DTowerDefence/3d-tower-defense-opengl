@@ -1,0 +1,14 @@
+#version 450 core
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform sampler2D uAtlas;
+layout(rgba8, binding = 0) writeonly uniform image2D uPreview;
+
+void main() {
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    vec2 uv = (vec2(pixel) + 0.5) / vec2(imageSize(uPreview));
+    float depth = textureLod(uAtlas, uv, 0.0).r;
+    // Perspective depths cluster near one. Expand their contrast for inspection.
+    float shade = max(0.05, 1.0 - 6.0 * (1.0 - depth));
+    imageStore(uPreview, pixel, vec4(vec3(shade), 1.0));
+}

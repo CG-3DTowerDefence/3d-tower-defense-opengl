@@ -12,6 +12,7 @@ uniform float uShadowResolution;
 uniform vec4 uShadowFilter; // Constant bias, slope bias, PCF radius, tan(light angular radius).
 uniform float uMaxFilterRadius;
 uniform int uFilterMode; // Hard, PCF 3x3, PCF 5x5, PCSS.
+uniform int uPcssMaxCascade; // Highest cascade layer allowed to run PCSS when tiered filtering is active.
 layout(binding = 2) uniform sampler2D uShadowDepth;
 layout(binding = 3) uniform sampler2DArray uCascadeDepth;
 
@@ -60,15 +61,15 @@ float ShadowTap(ShadowReceiver receiver, vec2 uv) {
     return step(min(depth, 1.0), CasterDepth(uv, receiver.layer));
 }
 
-float GridPcf(ShadowReceiver receiver, vec2 radiusUv) {
-    vec2 spacing = radiusUv / float(uFilterMode);
+float GridPcf(ShadowReceiver receiver, vec2 radiusUv, int radiusTaps) {
+    vec2 spacing = radiusUv / float(radiusTaps);
     float lit = 0.0;
-    for (int y = -uFilterMode; y <= uFilterMode; ++y) {
-        for (int x = -uFilterMode; x <= uFilterMode; ++x) {
+    for (int y = -radiusTaps; y <= radiusTaps; ++y) {
+        for (int x = -radiusTaps; x <= radiusTaps; ++x) {
             lit += ShadowTap(receiver, receiver.coord.xy + vec2(x, y) * spacing);
         }
     }
-    float width = float(2 * uFilterMode + 1);
+    float width = float(2 * radiusTaps + 1);
     return lit / (width * width);
 }
 
@@ -134,12 +135,18 @@ float LayerVisibility(int layer, vec3 world, vec3 dxWorld, vec3 dyWorld, float w
         return ShadowTap(receiver, coord.xy);
     }
     if (uFilterMode == 3) {
-        return Pcss(receiver);
+        if (!uUseCascades || layer <= uPcssMaxCascade) {
+            return Pcss(receiver);
+        }
+        // Far cascades fall back to PCF 3x3 while keeping Cascade Blend smooth across boundaries.
+        float worldTexel = max(extent.x, extent.y) / uShadowResolution;
+        vec2 radiusUv = vec2(max(uShadowFilter.z, worldTexel * 1.25)) / extent.xy;
+        return GridPcf(receiver, radiusUv, 1);
     }
     // Single keeps the 2A texel control. Cascades share one world-space radius.
     vec2 radiusUv = uUseCascades ? uShadowFilter.z / extent.xy
                                  : vec2(uShadowFilter.z / uShadowResolution);
-    return GridPcf(receiver, radiusUv);
+    return GridPcf(receiver, radiusUv, uFilterMode);
 }
 
 int CascadeForDepth(float depth) {

@@ -46,6 +46,8 @@ void Camera::SetBounds(const glm::vec3& min, const glm::vec3& max) {
 }
 
 void Camera::FocusOn(const glm::vec3& target) {
+    m_startFocusWeight = FocusWeight();
+    m_focusAnchor = target;
     m_startPose = m_pose;
     m_endPose = m_pose;
     m_endPose.target = target;
@@ -58,6 +60,7 @@ void Camera::ReturnToOverview() {
     if (m_mode == Mode::Overview || m_mode == Mode::Returning) {
         return;
     }
+    m_startFocusWeight = FocusWeight();
     m_startPose = m_pose;
     m_endPose = OverviewPose();
     m_endPose.yaw = m_startPose.yaw + std::remainder(
@@ -129,6 +132,26 @@ glm::vec3 Camera::BackDirection(const Pose& pose) {
 
 glm::vec3 Camera::Position() const {
     return m_pose.target + BackDirection(m_pose) * m_pose.distance;
+}
+
+float Camera::FocusDistance() const {
+    if (m_mode == Mode::Focusing || m_mode == Mode::Focused || m_mode == Mode::Returning) {
+        return std::max(glm::dot(Position() - m_focusAnchor, BackDirection(m_pose)), 0.5F);
+    }
+    return m_pose.distance;
+}
+
+float Camera::FocusWeight() const {
+    const float t = std::clamp(m_elapsed / kTransitionSeconds, 0.0F, 1.0F);
+    const float smooth = t * t * (3.0F - 2.0F * t);
+    switch (m_mode) {
+        case Mode::Focused: return 1.0F;
+        case Mode::Focusing: return glm::mix(m_startFocusWeight, 1.0F, smooth);
+        case Mode::Returning: return glm::mix(m_startFocusWeight, 0.0F, smooth);
+        case Mode::Overview:
+        case Mode::Manual: return 0.0F;
+    }
+    return 0.0F;
 }
 
 glm::mat4 Camera::View() const {

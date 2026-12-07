@@ -166,6 +166,20 @@ HDR 颜色和深度分别使用 RGBA16F 与 DEPTH_COMPONENT24。HDR 路径把呈
 - **SSAO** 在延迟路径以半分辨率取 24 个半球样本。Radius 控制采样范围，Bias 减少表面自遮蔽，Power 调整暗部深度。双边滤波使用深度与法线保边，合成时再按深度上采样。**View SSAO Only** 可切换原始与滤波检视，Final Lit 中只有 IBL 环境光受 AO 调制。
 - **GPU timing** 与 **Copy CSV** 分别报告 SSAO（采样加双边滤波）和 Bloom（降采样加升采样）。
 
+## 聚光灯阴影图集与散景景深（Step 8B）
+
+在 **F1 → Spot Shadows & DoF (Step 8B)** 调整两项效果。切到黑暗环境后，让塔朝向石柱或怪物路径，分别切换 **Enable Spot Shadows** 和 **Enable Volumetric Shadows**，即可对照地面投影与雾中阴影通道。方向光阴影沿用原来的设置。图集预览用网格标出 16 个独立槽位。
+
+默认 **Auto Focus on Tower** 随点塔镜头开启景深，按 **F** 回全景后逐渐恢复清晰。**Tilt-Shift Overview** 用屏幕中心带对焦，**Manual** 使用手动焦距。**Focus Range** 控制清晰范围，**Aperture / Max Blur** 控制光斑半径，**View CoC Debug** 用绿、红、蓝分别标记合焦、近景和远景。High 与 Showcase Ultra 分别使用 16 和 28 个散景采样。景深在 HDR 中先于 Bloom 执行，之后再绘制世界覆盖物与 HUD。
+
+可在本机 Release 中运行固定场景基准。程序自动布置四座塔、切到黑暗、暂停并聚焦同一座塔。每个预设预热 60 帧，再采集 60 帧的 GPU 耗时中位数。CSV 中 `Res` 是窗口像素尺寸，`RenderRes` 是内部渲染分辨率，High 保留自适应分辨率。基准运行期间关闭垂直同步，结束后自动退出。
+
+```cmd
+set "TD_STEP8B_BENCH=%CD%\profile-step8b.csv"
+build\windows-ninja-release\tower_defense.exe
+set "TD_STEP8B_BENCH="
+```
+
 ## Phase 10 节拍动作彩蛋
 
 - 按 **F8** 开关。开启时，已部署的塔和存活敌人的**身体随节拍垂直压扁/回弹**：重拍压扁约 45%、反拍拉高约 30%，脚底保持贴地，身体变矮变宽，再拉高变窄；不再横向摇摆或倾斜。选中角标和血条跟随模型，鼠标命中继续按原来的包围盒判定。关闭时音乐立即停止，模型在约 0.15 秒内恢复。

@@ -23,6 +23,9 @@ public:
     bool IsAnimating() const {
         return m_mode == Mode::Focusing || m_mode == Mode::Returning;
     }
+    glm::vec3 Target() const { return m_pose.target; }
+    float FocusDistance() const;
+    float FocusWeight() const;
 
     glm::mat4 View() const;
     glm::mat4 Projection() const;
@@ -48,4 +51,6 @@ private:
     glm::vec3 m_boundsMax{8.0F, 0.0F, 4.0F};
     float m_aspect = 16.0F / 9.0F;
     float m_elapsed = 0.0F;
+    glm::vec3 m_focusAnchor{0.0F};
+    float m_startFocusWeight = 0.0F;
 };

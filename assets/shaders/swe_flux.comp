@@ -1,0 +1,97 @@
+#version 450 core
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(binding = 0, rgba32f) uniform readonly image2D uTerrainHeight;
+layout(binding = 1, rgba32f) uniform readonly image2D uStateIn;
+layout(binding = 2, rgba32f) uniform readonly image2D uFluxIn;
+layout(binding = 3, rgba32f) uniform writeonly image2D uFluxOut;
+
+uniform vec2 uGridMin;
+uniform vec2 uGridSize; // (16.0, 8.0)
+uniform float uSubDt;
+uniform float uGravity;
+uniform float uDamping;
+uniform float uWindForce;
+uniform float uTime;
+uniform int uStorm;
+
+// Exact port of Environment::WindAt(worldXZ) from src/Environment.cpp.
+vec2 WindAt(vec2 worldXZ, float t) {
+    float gust = sin(0.40 * worldXZ.y - 1.7 * t);
+    float bend = sin(0.32 * worldXZ.x + 0.55 * t);
+    return vec2(8.0 + 2.3 * gust, 2.8 + 2.3 * bend);
+}
+
+float Sanitize(float v) {
+    return (isnan(v) || isinf(v)) ? 0.0 : v;
+}
+
+void main() {
+    ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dims = imageSize(uStateIn);
+    if (coord.x >= dims.x || coord.y >= dims.y) {
+        return;
+    }
+
+    vec4 tC = imageLoad(uTerrainHeight, coord);
+    if (tC.g > 0.5) {
+        imageStore(uFluxOut, coord, vec4(0.0));
+        return;
+    }
+    float bC = tC.r;
+    float hC = max(0.0, Sanitize(imageLoad(uStateIn, coord).r));
+    float HC = bC + hC;
+
+    vec4 flux = max(vec4(0.0), imageLoad(uFluxIn, coord));
+    float dx = uGridSize.x / float(dims.x);
+    float dz = uGridSize.y / float(dims.y);
+    float cellArea = dx * dz;
+    float damp = clamp(1.0 - uDamping * uSubDt, 0.985, 0.999);
+    float pipeFactor = uSubDt * max(uGravity, 0.5) * (cellArea / dx);
+
+    ivec2 cL = ivec2(max(coord.x - 1, 0), coord.y);
+    ivec2 cR = ivec2(min(coord.x + 1, dims.x - 1), coord.y);
+    ivec2 cT = ivec2(coord.x, max(coord.y - 1, 0));
+    ivec2 cB = ivec2(coord.x, min(coord.y + 1, dims.y - 1));
+
+    vec4 tL = imageLoad(uTerrainHeight, cL);
+    vec4 tR = imageLoad(uTerrainHeight, cR);
+    vec4 tT = imageLoad(uTerrainHeight, cT);
+    vec4 tB = imageLoad(uTerrainHeight, cB);
+
+    float HL = tL.r + max(0.0, imageLoad(uStateIn, cL).r);
+    float HR = tR.r + max(0.0, imageLoad(uStateIn, cR).r);
+    float HT = tT.r + max(0.0, imageLoad(uStateIn, cT).r);
+    float HB = tB.r + max(0.0, imageLoad(uStateIn, cB).r);
+
+    // Virtual pipe outflow driven by total surface height difference.
+    float fL = tL.g > 0.5 ? 0.0 : max(0.0, flux.x * damp + pipeFactor * (HC - HL));
+    float fR = tR.g > 0.5 ? 0.0 : max(0.0, flux.y * damp + pipeFactor * (HC - HR));
+    float fT = tT.g > 0.5 ? 0.0 : max(0.0, flux.z * damp + pipeFactor * (HC - HT));
+    float fB = tB.g > 0.5 ? 0.0 : max(0.0, flux.w * damp + pipeFactor * (HC - HB));
+
+    // Wind shear coupling along Environment::WindAt(worldXZ, time).
+    if (hC > 0.004 && uWindForce > 0.001) {
+        vec2 uv = (vec2(coord) + 0.5) / vec2(dims);
+        vec2 worldXZ = uGridMin + uv * uGridSize;
+        vec2 wind = WindAt(worldXZ, uTime) * uWindForce * (uStorm != 0 ? 0.0022 : 0.00055);
+        float windScale = min(hC * 3.0, 1.0) * uSubDt;
+        if (tR.g <= 0.5) fR += max(0.0, wind.x) * windScale;
+        if (tL.g <= 0.5) fL += max(0.0, -wind.x) * windScale;
+        if (tB.g <= 0.5) fB += max(0.0, wind.y) * windScale;
+        if (tT.g <= 0.5) fT += max(0.0, -wind.y) * windScale;
+    }
+
+    // Reflective zero-outflow boundary conditions at map perimeter.
+    if (coord.x == 0) fL = 0.0;
+    if (coord.x == dims.x - 1) fR = 0.0;
+    if (coord.y == 0) fT = 0.0;
+    if (coord.y == dims.y - 1) fB = 0.0;
+
+    // Unconditional non-negative scaling (Mei et al. 2007): guarantees h >= 0.
+    float totalOut = fL + fR + fT + fB;
+    float K = totalOut > 1e-7 ? min(1.0, (hC * cellArea) / (totalOut * uSubDt + 1e-7)) : 0.0;
+    vec4 outFlux = vec4(Sanitize(fL * K), Sanitize(fR * K), Sanitize(fT * K), Sanitize(fB * K));
+    imageStore(uFluxOut, coord, max(outFlux, vec4(0.0)));
+}

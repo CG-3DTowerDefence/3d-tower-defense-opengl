@@ -14,6 +14,10 @@ public:
     Shader(const std::filesystem::path& vertexPath,
            const std::filesystem::path& fragmentPath,
            const std::string& fragmentDefines = {});
+    Shader(const std::filesystem::path& vertexPath,
+           const std::filesystem::path& tessControlPath,
+           const std::filesystem::path& tessEvalPath,
+           const std::filesystem::path& fragmentPath);
     explicit Shader(const std::filesystem::path& computePath);
     ~Shader();
 

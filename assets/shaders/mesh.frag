@@ -97,6 +97,13 @@ vec4 ResonancePattern(vec4 resonance) {
 void ApplySurfaceEffects(inout PbrSample m, vec3 geometricNormal) {
     if (uGround && geometricNormal.y > 0.5) {
         vec2 grid = (vWorldPosition.xz - uGrid.xy) * uGrid.z;
+        // Subtle flat-painted tile gridlines (pure visual shading, zero geometric gaps).
+        vec2 cellUv = fract(grid);
+        float edgeDist = min(min(cellUv.x, 1.0 - cellUv.x), min(cellUv.y, 1.0 - cellUv.y));
+        float seam = 1.0 - smoothstep(0.012, 0.026, edgeDist);
+        m.base.rgb *= mix(1.0, 0.72, seam);
+        m.roughness = mix(m.roughness, min(1.0, m.roughness + 0.10), seam);
+
         ivec2 cell = clamp(ivec2(floor(grid)), ivec2(0), textureSize(uGroundEffects, 0) - 1);
         vec4 effects = texelFetch(uGroundEffects, cell, 0);
         if (effects.x > 0.0) {

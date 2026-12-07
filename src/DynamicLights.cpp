@@ -32,8 +32,16 @@ void DynamicLights::Update(const Game& game, const LightSettings& settings) {
         const auto& grid = game.Grid();
         const auto& environment = game.GetEnvironment();
         if (environment.State() == EnvironmentState::Darkness) {
-            AddPoint(grid.CellCenter(environment.Beacon()) + glm::vec3{0, 1.35F, 0}, 3.5F,
-                     {1.0F, 0.84F, 0.54F}, 5.5F);
+            const auto cell = environment.Beacon();
+            const glm::vec3 source = grid.CellCenter(cell) + glm::vec3{0, 1.35F, 0};
+            const auto next = game.Routes().Next(cell);
+            glm::vec3 aim{0.7F, -1.0F, 0.0F};
+            if (next) {
+                aim = grid.CellCenter(*next) - source;
+            }
+            const glm::vec3 color{1.0F, 0.84F, 0.54F};
+            m_lights.push_back({{source, 3.5F}, {color, 5.5F},
+                                {glm::normalize(aim), 0.62F}, {0.88F, 1.0F, -1.0F, 0.0F}});
         }
         if (settings.towers && settings.towerIntensity > 0.0F) {
             for (const auto& tower : game.Towers()) {
@@ -82,6 +90,9 @@ void DynamicLights::Update(const Game& game, const LightSettings& settings) {
                      2.8F, colors[i % colors.size()], 1.1F);
         }
     }
+}
+
+void DynamicLights::Upload() {
     const auto required = std::max<std::size_t>(1, m_lights.size());
     if (required > m_capacity) {
         m_capacity = std::max(required, m_capacity * 2);

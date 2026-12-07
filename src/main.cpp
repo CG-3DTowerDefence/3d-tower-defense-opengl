@@ -2,6 +2,13 @@
 #define NOMINMAX
 #include <windows.h>
 
+#ifdef _WIN32
+extern "C" {
+__declspec(dllexport) unsigned long NvOptimusEnablement = 0x00000001;
+__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+}
+#endif
+
 #include "Camera.h"
 #include "Deployment.h"
 #include "Game.h"
@@ -14,12 +21,16 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdio>
+#include <cstdlib>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #ifndef TD_SHADER_DIR
 #error "TD_SHADER_DIR is required; configure the project with CMake."
@@ -321,7 +332,14 @@ void UpdateTitle(GLFWwindow* window, const Game& game, const Deployment& deploym
 }
 
 void Run(GLFWwindow* window) {
-    Game game;
+    char profileEnv[1024]{};
+    DWORD profileLength = GetEnvironmentVariableA("TD_STEP8B_BENCH", profileEnv, sizeof(profileEnv));
+    if (profileLength == 0) {
+        profileLength = GetEnvironmentVariableA("TD_STEP6A_BENCH", profileEnv, sizeof(profileEnv));
+    }
+    const std::string bench6aCsvPath = profileLength > 0 && profileLength < sizeof(profileEnv)
+        ? std::string(profileEnv, profileLength) : std::string();
+    Game game(bench6aCsvPath.empty() ? Game::kInitialCost : Game::kMaxCost);
     Deployment deployment;
     const MapGrid& grid = game.Grid();
     Camera camera;
@@ -357,6 +375,163 @@ void Run(GLFWwindow* window) {
     std::optional<TileCoord> cameraSelection;
     bool showFields = false;
     double previousTime = glfwGetTime();
+
+    if (!bench6aCsvPath.empty()) {
+        glfwSwapInterval(0);
+        glfwSetWindowSize(window, 1280, 880);
+    }
+    struct Bench6aCase {
+        const char* label;
+        QualityPreset preset;
+        EnvironmentState env;
+        bool maximize;
+    };
+    const std::array<Bench6aCase, 2> bench6aCases{{
+        {"High (Perf) / Darkness + SpotShadows + Focus DoF / 2.5K", QualityPreset::HighPerformance, EnvironmentState::Darkness, true},
+        {"Showcase Ultra / Darkness + SpotShadows + Focus DoF / 2.5K", QualityPreset::ShowcaseUltra, EnvironmentState::Darkness, true},
+    }};
+    std::size_t bench6aIndex = 0;
+    int bench6aFrame = 0;
+    bool bench6aConfigured = false;
+    bool benchTowersPlaced = false;
+    std::vector<double> b6Shadow, b6SpotShadow, b6Geom, b6Cull, b6Ssao, b6Def, b6Sky, b6Ssr, b6Fluid, b6Water, b6Vol, b6Dof, b6Bloom, b6Pres, b6Fxaa, b6Over, b6Total, b6Frame;
+    std::ofstream bench6aOut;
+    if (!bench6aCsvPath.empty()) {
+        bench6aOut.open(bench6aCsvPath);
+        if (!bench6aOut) {
+            throw std::runtime_error("Could not open the Step 8B profile output.");
+        }
+        bench6aOut << "Scenario,Res,RenderRes,Towers,SpotSlots,Shadow,SpotShadow,Geometry,TileCull,SSAO,DeferredLight,Skybox,SSR,FluidSim,Water,Volumetric,Dof,Bloom,Present,FXAA,Overlay,TotalGPU,Frame_ms,FPS\n";
+    }
+
+    char initPresetEnv[64]{};
+    if (const DWORD len = GetEnvironmentVariableA("TD_INIT_PRESET", initPresetEnv, sizeof(initPresetEnv));
+        len > 0 && len < sizeof(initPresetEnv)) {
+        const std::string p(initPresetEnv, len);
+        if (p == "high") {
+            ApplyQualityPreset(renderSettings, QualityPreset::HighPerformance);
+        } else if (p == "ultra") {
+            ApplyQualityPreset(renderSettings, QualityPreset::ShowcaseUltra);
+        } else if (p == "fxaa_edges") {
+            ApplyQualityPreset(renderSettings, QualityPreset::HighPerformance);
+            renderSettings.fxaa.showEdges = true;
+        } else if (p == "fxaa_off") {
+            ApplyQualityPreset(renderSettings, QualityPreset::HighPerformance);
+            renderSettings.fxaa.enabled = false;
+        } else if (p == "ssr_only") {
+            ApplyQualityPreset(renderSettings, QualityPreset::ShowcaseUltra);
+            renderSettings.ssr.viewOnly = true;
+        } else if (p == "dark_vol" || p == "vol_only") {
+            ApplyQualityPreset(renderSettings, QualityPreset::ShowcaseUltra);
+            renderSettings.volumetric.viewOnly = (p == "vol_only");
+            game.ForceEnvironment(EnvironmentState::Darkness, TideDirection::Rising);
+            // Place valid directional towers (E/S/W/N) using public Game API for visual verification.
+            game.StartWave();
+            for (int step = 0; step < 300; ++step) {
+                game.Update(0.1F);
+            }
+            const std::array<std::pair<TowerPreset, Facing>, 4> wanted{{
+                {TowerPreset::Line, Facing::East},
+                {TowerPreset::Fan, Facing::South},
+                {TowerPreset::Push, Facing::West},
+                {TowerPreset::Pull, Facing::North},
+            }};
+            std::size_t placed = 0;
+            for (int z = 1; z < grid.CellsZ() - 1 && placed < wanted.size(); ++z) {
+                for (int x = 2; x < grid.CellsX() - 2 && placed < wanted.size(); x += 3) {
+                    const TileCoord cell{x, z};
+                    if (game.CheckPlacement(cell, wanted[placed].first) == Game::Placement::Allowed) {
+                        game.PlaceTower({cell, wanted[placed].first, wanted[placed].second});
+                        ++placed;
+                    }
+                }
+            }
+            game.TogglePause();
+        } else if (p == "swe_spring" || p == "swe_wireframe" || p == "swe_velocity") {
+            ApplyQualityPreset(renderSettings, QualityPreset::ShowcaseUltra);
+            renderSettings.water.mode = WaterMode::ShallowWaterTess;
+            renderSettings.water.highGroundSpring = true;
+            renderSettings.wireframe = (p == "swe_wireframe");
+            renderSettings.water.fluidDebugView = (p == "swe_velocity") ? 2 : 0;
+        } else if (p == "dark_spot_shadow" || p == "focus_dof" || p == "tilt_shift" || p == "dof_coc") {
+            ApplyQualityPreset(renderSettings, QualityPreset::ShowcaseUltra);
+            if (p == "dark_spot_shadow") {
+                game.ForceEnvironment(EnvironmentState::Darkness, TideDirection::Rising);
+            }
+            if (p == "tilt_shift") {
+                renderSettings.dof.mode = DofMode::TiltShiftOverview;
+            } else if (p == "dof_coc") {
+                renderSettings.dof.viewCoC = true;
+            }
+            game.StartWave();
+            for (int step = 0; step < 65; ++step) {
+                game.Update(0.1F);
+            }
+            const std::array<std::pair<TowerPreset, Facing>, 4> wanted{{
+                {TowerPreset::Line, Facing::East},
+                {TowerPreset::Line, Facing::South},
+                {TowerPreset::Line, Facing::West},
+                {TowerPreset::Line, Facing::North},
+            }};
+            std::size_t placed = 0;
+            TileCoord firstTowerCell{0, 0};
+            for (int z = 1; z < grid.CellsZ() - 1 && placed < wanted.size(); ++z) {
+                for (int x = 2; x < grid.CellsX() - 2 && placed < wanted.size(); x += 3) {
+                    const TileCoord cell{x, z};
+                    if (game.CheckPlacement(cell, wanted[placed].first) == Game::Placement::Allowed) {
+                        game.PlaceTower({cell, wanted[placed].first, wanted[placed].second});
+                        if (placed == 0) {
+                            firstTowerCell = cell;
+                        }
+                        ++placed;
+                    }
+                }
+            }
+            if ((p == "focus_dof" || p == "dof_coc") && placed > 0) {
+                camera.FocusOn(game.TowerBase(firstTowerCell) + glm::vec3{0.0F, 0.42F, 0.0F});
+                camera.Update(1.0F);
+            }
+        }
+    }
+
+    std::string benchCsvPath;
+    char benchEnv[1024]{};
+    if (const DWORD len = GetEnvironmentVariableA("TD_STEP5B_BENCH", benchEnv, sizeof(benchEnv));
+        len > 0 && len < sizeof(benchEnv)) {
+        benchCsvPath.assign(benchEnv, len);
+        glfwSetWindowSize(window, 1280, 880);
+        renderSettings.path = RenderPath::DeferredPbr;
+        renderSettings.deferredMode = DeferredMode::Tiled;
+        renderSettings.aces = true;
+        renderSettings.bloom.enabled = true;
+        renderSettings.ssao.enabled = true;
+    }
+    struct BenchCase {
+        const char* label;
+        EnvironmentState env;
+        WaterMode waterMode;
+        bool viewDepth;
+        ParticleMode particleMode;
+        int particleCount;
+        bool showWind;
+    };
+    const std::array<BenchCase, 6> benchCases{{
+        {"Tide Depth Water", EnvironmentState::Tide, WaterMode::DepthShader, false, ParticleMode::GpuCompute, 3072, false},
+        {"Tide Legacy Water", EnvironmentState::Tide, WaterMode::Legacy, false, ParticleMode::GpuCompute, 3072, false},
+        {"Storm GPU Compute 3072", EnvironmentState::OriginiumStorm, WaterMode::DepthShader, false, ParticleMode::GpuCompute, 3072, true},
+        {"Storm CPU Legacy 3072", EnvironmentState::OriginiumStorm, WaterMode::DepthShader, false, ParticleMode::CpuLegacy, 3072, false},
+        {"Storm GPU Compute 65536", EnvironmentState::OriginiumStorm, WaterMode::DepthShader, false, ParticleMode::GpuCompute, 65536, false},
+        {"Storm CPU Legacy 65536", EnvironmentState::OriginiumStorm, WaterMode::DepthShader, false, ParticleMode::CpuLegacy, 65536, false},
+    }};
+    std::size_t benchIndex = 0;
+    int benchFrame = 0;
+    bool benchConfigured = false;
+    std::vector<double> benchWater, benchPComp, benchPDraw, benchGpuTotal, benchCpuFrame;
+    std::ofstream benchOut;
+    if (!benchCsvPath.empty()) {
+        benchOut.open(benchCsvPath);
+        benchOut << "Scenario,ParticleMode,Particles,Water_ms,ParticleCompute_ms,ParticleDraw_ms,TotalGPU_ms,Frame_ms,FPS\n";
+    }
 
     while (glfwWindowShouldClose(window) == GLFW_FALSE) {
         glfwPollEvents();
@@ -582,14 +757,171 @@ void Run(GLFWwindow* window) {
         }
         cameraSelection = selected;
 
+        if (!bench6aCsvPath.empty()) {
+            if (bench6aIndex >= bench6aCases.size()) {
+                bench6aOut.close();
+                glfwSetWindowShouldClose(window, GLFW_TRUE);
+            } else {
+                const auto& c = bench6aCases[bench6aIndex];
+                if (!bench6aConfigured) {
+                    if (!benchTowersPlaced) {
+                        const std::array<std::pair<TowerPreset, Facing>, 4> wanted{{
+                            {TowerPreset::Line, Facing::East},
+                            {TowerPreset::Fan, Facing::South},
+                            {TowerPreset::Push, Facing::West},
+                            {TowerPreset::Pull, Facing::North},
+                        }};
+                        std::size_t placed = 0;
+                        for (int z = 1; z < grid.CellsZ() - 1 && placed < wanted.size(); ++z) {
+                            for (int x = 2; x < grid.CellsX() - 2 && placed < wanted.size(); x += 3) {
+                                const TileCoord cell{x, z};
+                                if (game.CheckPlacement(cell, wanted[placed].first) == Game::Placement::Allowed) {
+                                    game.PlaceTower({cell, wanted[placed].first, wanted[placed].second});
+                                    ++placed;
+                                }
+                            }
+                        }
+                        game.ForceEnvironment(c.env, TideDirection::Rising);
+                        game.StartWave();
+                        for (int step = 0; step < 45; ++step) {
+                            game.Update(0.08F);
+                        }
+                        game.TogglePause();
+                        benchTowersPlaced = true;
+                    }
+                    if (c.maximize) {
+                        glfwMaximizeWindow(window);
+                    } else {
+                        glfwRestoreWindow(window);
+                        glfwSetWindowSize(window, 1280, 880);
+                    }
+                    ApplyQualityPreset(renderSettings, c.preset);
+                    game.ForceEnvironment(c.env, TideDirection::Rising);
+                    if (!game.Towers().empty()) {
+                        camera.FocusOn(game.TowerBase(game.Towers().front().placement.cell) + glm::vec3{0.0F, 0.42F, 0.0F});
+                        camera.Update(1.0F);
+                    }
+                    bench6aFrame = 0;
+                    b6Shadow.clear(); b6SpotShadow.clear(); b6Geom.clear(); b6Cull.clear(); b6Ssao.clear();
+                    b6Def.clear(); b6Sky.clear(); b6Ssr.clear(); b6Fluid.clear(); b6Water.clear();
+                    b6Vol.clear(); b6Dof.clear(); b6Bloom.clear();
+                    b6Pres.clear(); b6Fxaa.clear(); b6Over.clear(); b6Total.clear(); b6Frame.clear();
+                    bench6aConfigured = true;
+                }
+                ++bench6aFrame;
+                if (bench6aFrame > 60 && gpuTimer.Latest()) {
+                    const auto& s = *gpuTimer.Latest();
+                    b6Shadow.push_back(s.shadow);
+                    b6SpotShadow.push_back(s.spotShadow);
+                    b6Geom.push_back(s.opaque);
+                    b6Cull.push_back(s.tileCull);
+                    b6Ssao.push_back(s.ssao);
+                    b6Def.push_back(s.path == RenderPath::DeferredPbr ? s.deferredLight : 0.0);
+                    b6Sky.push_back(s.skybox);
+                    b6Ssr.push_back(s.ssr);
+                    b6Fluid.push_back(s.fluidSim);
+                    b6Water.push_back(s.water);
+                    b6Vol.push_back(s.volumetric);
+                    b6Dof.push_back(s.dof);
+                    b6Bloom.push_back(s.bloom);
+                    b6Pres.push_back(s.present);
+                    b6Fxaa.push_back(s.fxaa);
+                    b6Over.push_back(s.overlay);
+                    b6Total.push_back(s.total);
+                    b6Frame.push_back(realDeltaSeconds * 1000.0);
+                }
+                if (b6Total.size() >= 60) {
+                    auto median = [](std::vector<double>& v) {
+                        std::sort(v.begin(), v.end());
+                        return v[v.size() / 2];
+                    };
+                    const double fm = median(b6Frame);
+                    const double fps = fm > 0.001 ? 1000.0 / fm : 0.0;
+                    const glm::ivec2 renderSize = renderer.Pipeline().Size();
+                    char line[620];
+                    std::snprintf(line, sizeof(line),
+                                  "%s,%dx%d,%dx%d,%zu,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.1f\n",
+                                  c.label, framebufferWidth, framebufferHeight, renderSize.x, renderSize.y,
+                                  game.Towers().size(),
+                                  renderer.SpotShadows().ActiveSlotCount(),
+                                  median(b6Shadow), median(b6SpotShadow), median(b6Geom), median(b6Cull), median(b6Ssao),
+                                  median(b6Def), median(b6Sky), median(b6Ssr), median(b6Fluid), median(b6Water),
+                                  median(b6Vol), median(b6Dof), median(b6Bloom), median(b6Pres), median(b6Fxaa), median(b6Over),
+                                  median(b6Total), fm, fps);
+                    bench6aOut << line << std::flush;
+                    std::cout << "[PROFILE] " << line;
+                    ++bench6aIndex;
+                    bench6aConfigured = false;
+                }
+            }
+        }
+        if (!benchCsvPath.empty()) {
+            if (benchIndex >= benchCases.size()) {
+                benchOut.close();
+                glfwSetWindowShouldClose(window, GLFW_TRUE);
+            } else {
+                const auto& c = benchCases[benchIndex];
+                if (!benchConfigured) {
+                    game.ForceEnvironment(c.env, TideDirection::Rising);
+                    renderSettings.water.mode = c.waterMode;
+                    renderSettings.water.viewDepth = c.viewDepth;
+                    renderSettings.particles.mode = c.particleMode;
+                    renderSettings.particles.count = c.particleCount;
+                    showFields = c.showWind;
+                    if (c.env == EnvironmentState::Tide) {
+                        for (int step = 0; step < 60; ++step) {
+                            game.Update(0.05F);
+                        }
+                    }
+                    benchFrame = 0;
+                    benchWater.clear();
+                    benchPComp.clear();
+                    benchPDraw.clear();
+                    benchGpuTotal.clear();
+                    benchCpuFrame.clear();
+                    benchConfigured = true;
+                }
+                ++benchFrame;
+                if (benchFrame > 15 && gpuTimer.Latest()) {
+                    const auto& s = *gpuTimer.Latest();
+                    benchWater.push_back(s.water);
+                    benchPComp.push_back(s.particleCompute);
+                    benchPDraw.push_back(s.particleDraw);
+                    benchGpuTotal.push_back(s.total);
+                    benchCpuFrame.push_back(realDeltaSeconds * 1000.0);
+                }
+                if (benchWater.size() >= 25) {
+                    auto median = [](std::vector<double>& v) {
+                        std::sort(v.begin(), v.end());
+                        return v[v.size() / 2];
+                    };
+                    const double waterMs = median(benchWater);
+                    const double pCompMs = median(benchPComp);
+                    const double pDrawMs = median(benchPDraw);
+                    const double totalGpuMs = median(benchGpuTotal);
+                    const double frameMs = median(benchCpuFrame);
+                    const double fps = frameMs > 0.001 ? 1000.0 / frameMs : 0.0;
+                    char line[256];
+                    std::snprintf(line, sizeof(line), "%s,%s,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.1f\n",
+                                  c.label, c.particleMode == ParticleMode::GpuCompute ? "GPU Compute" : "CPU Legacy",
+                                  c.env == EnvironmentState::OriginiumStorm ? c.particleCount : 0,
+                                  waterMs, pCompMs, pDrawMs, totalGpuMs, frameMs, fps);
+                    benchOut << line << std::flush;
+                    std::cout << "[BENCH] " << line;
+                    ++benchIndex;
+                    benchConfigured = false;
+                }
+            }
+        }
         UpdateTitle(window, game, deployment, noticeTime > 0.0F ? notice : nullptr, showFields,
                     party.Frame().Status(), title);
         gpuTimer.Poll();
         renderer.Draw(game, camera, deployment, hovered, hud, mouseCaptured ? glm::vec2{-1.0F} : input.cursor,
                       windowWidth, windowHeight, {framebufferWidth, framebufferHeight}, showFields,
                       party.Frame(), renderSettings, renderDebug.ShowsPreviews(), deltaSeconds, gpuTimer);
-        renderDebug.Draw(renderSettings, renderer.Pipeline(), gpuTimer, renderer.Shadows(), renderer.Pbr(),
-                         renderer.ActiveLightCount());
+        renderDebug.Draw(renderSettings, renderer.Pipeline(), gpuTimer, renderer.Shadows(),
+                         renderer.SpotShadows(), renderer.Pbr(),
+                         renderer.ActiveLightCount(), renderer.ActiveParticleCount());
         gpuTimer.End();
         glfwSwapBuffers(window);
     }
