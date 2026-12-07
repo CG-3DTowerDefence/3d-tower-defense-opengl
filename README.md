@@ -166,11 +166,54 @@ HDR 颜色和深度分别使用 RGBA16F 与 DEPTH_COMPONENT24。HDR 路径把呈
 - **SSAO** 在延迟路径以半分辨率取 24 个半球样本。Radius 控制采样范围，Bias 减少表面自遮蔽，Power 调整暗部深度。双边滤波使用深度与法线保边，合成时再按深度上采样。**View SSAO Only** 可切换原始与滤波检视，Final Lit 中只有 IBL 环境光受 AO 调制。
 - **GPU timing** 与 **Copy CSV** 分别报告 SSAO（采样加双边滤波）和 Bloom（降采样加升采样）。
 
+## 深度感知潮汐水体与 GPU 风场粒子（Step 5B）
+
+在 **F1 → Water & GPU Particles (Step 5B)** 中分别调整水体与天气粒子：
+
+- **Water**：支持在 **Legacy**、**Depth Shader (5B)** 与 **Shallow Water + Tess (8A)** 间实时切换。Depth Shader 在绘制水面之前先将不透明深度拷贝到只读纹理（避免 FBO 读写反馈环），基于场景深度重建水下厚度，实现 Beer-Lambert 深度吸光、双层滚动波纹法线、Fresnel 镜面反射与岸边白沫，并支持 **View Water Depth** 深度调试视图。
+- **GPU Particles**：支持 **CPU Legacy** 与 **GPU Compute** 实时切换。GPU 路径通过 `weather_particles.comp`（Compute Shader + SSBO）以零 CPU 回读方式驱动 `1,000`–`65,536` 颗粒子，在低温与源石风暴中复用 `Environment::WindAt` 风场推进并支持 HDR 自发光（接入 Bloom）。**GPU timing** 与 **Copy CSV** 单独汇报 `Water`、`Particle Compute` 与 `Particle Draw` 耗时。
+
+## FXAA、分级 CSM 优化、Render Scale 与画质预设（Step 6A）
+
+- **一键画质预设**：在 **F1** 顶部预设栏提供 **Legacy**、**High (Performance)** 与 **Showcase Ultra**（修改任一子项自动标记为 **Custom**）。`High (Performance)` 启用 1024 分级 CSM（仅近层跑 PCSS，远层降级轻量 PCF）、16 采样 SSAO 与自动 **Render Scale**，兼顾 2.5K/4K 高分屏帧率与画质；`Showcase Ultra` 以原生分辨率全开 2048 全级 PCSS 与高采样特效。
+- **统一渲染缩放（Render Scale）**：所有 3D 离屏目标（G-Buffer、Tile Culling、SSAO、SSR、Water、Bloom、FXAA 及 3D 覆盖物）统一在缩放后的 `(renderW, renderH)` 下完成，最终由硬件 `GL_LINEAR` 放大到原生窗口尺寸后再绘制 2D HUD 与 ImGui，确保高分屏卡牌与文字始终锐利，且鼠标射线拾取不受影响。
+- **FXAA 3.11**：在 **F1 → Anti-Aliasing (Step 6A)** 控制，运行于已完成 Tone Mapping 与 sRGB 编码的 LDR 图像上，位于 2D HUD 和 ImGui 之前，提供 **Show FXAA Edges** 边缘检视与阈值/子像素混合参数。
+
+## 静态低模 PBR glTF 资产与双显卡自动识别（Step 6B）
+
+- **双显卡自动请求**：`src/main.cpp` 在 Windows 下导出 `NvOptimusEnablement` 与 `AmdPowerXpressRequestHighPerformance`，启动时自动请求高性能独立显卡，并在 **F1** 面板与 **Copy CSV** 中输出当前 `GL_RENDERER`。
+- **可复现静态 PBR 资产**：由 [`tools/blender/make_static_assets.py`](tools/blender/make_static_assets.py) 无界面生成 8 个风格统一的 `.glb` 模型（`tower_linear.glb`、`tower_fan.glb`、`tower_pusher.glb`、`tower_puller.glb`、`pillar.glb`、`route_box.glb`、`rubble.glb`、`float_pad.glb`），运行时继续完全复用 `cgltf`（不引入 Assimp），通过 `StaticModel` / `StaticMesh` 上传 PBR 材质并在 **F1** 中提供 **使用静态 glTF 模型** 一键对照原有几何方块（已在 Step 12B 升级为倒角硬表面几何 + 内嵌 `256×256` PBR 贴图）。
+
+## 屏幕空间反射（SSR）与深海水色调校（Step 7A）
+
+在 **F1 → Screen-Space Reflections (Step 7A)** 中调整反射开关与步进参数：
+
+- 在水体与高金属/低粗糙度不透明表面（塔身金属件、PBR 校准球阵）之前拷贝只读 `SceneColorCopy`（含 5 级 Mipmap）与 `SceneDepthCopy`，彻底杜绝反馈环。
+- `assets/shaders/ssr.glsl` 采用观察空间“近密远疏”几何递增步进（Exponential Step Size）、每像素 IGN 抖动、距离自适应厚度校验、6 步二分精化及前景遮挡衰减，同时服务于不透明表面与潮汐水面，支持 **View SSR Only** 纯反射调试。
+- 潮汐水体在线性 HDR 空间调校为沉郁深海风格，**Water** 面板提供 **Shallow / Deep Color** 实时调色盘与 **Depth Absorption**、**Reflection Strength**、**Foam Brightness** 控制。
+
+## 半分辨率体积聚光灯（Step 7B）
+
+在 **F1 → Volumetric Spot Lights (Step 7B)** 中调整散射密度、各向异性（Henyey-Greenstein 相函数）、3D 流动尘埃噪点、步进数与最大追踪距离：
+
+- 以半分辨率离屏缓冲对 SSBO 聚光灯（已部署塔灯）与黑暗入口灯进行深度截断光线步进（配 IGN 抖动消除层纹），再经可分离深度保边双边滤波与双边上采样叠加回线性 HDR 场景，不穿过实心高台/石柱，且不污染 2D HUD 与 ImGui。
+- 常态（`1`）与涨潮（`2`）默认关闭环境体积雾以保持画面通透，体积光束专注服务于 **Darkness（`4`）** 与 **OriginiumStorm（`6`）**，支持 **View Volumetric Only** 独立检视。
+
+## 浅水流体模拟（SWE）与硬件曲面细分波浪（Step 8A）
+
+在 **F1 → Water & GPU Particles (Step 5B) → Water** 中将 **Water Mode** 设为 **Shallow Water + Tess (8A)**（`High` 与 `Showcase Ultra` 默认启用）：
+
+- **Virtual Pipe SWE（Compute Shader）**：`WaterFluidSim` 维护 `256×128` `GL_RGBA32F` 地形与掩码图（`R=纯地面底床高度`、`G=石柱/阻路箱障碍掩码`、`B=深坑内部排水掩码`，放/收箱子或石柱倒塌自动刷新）与 ping-pong `GL_RGBA32F` 水深/流速/白沫图，通过 `swe_flux.comp` 与 `swe_integrate.comp` 每帧 6 子步积分，含 Mei et al. 非负缩放保护、风场推力耦合、涉水敌人/石柱/弹道脉冲涟漪 SSBO、深坑指数瀑布排水与边界渐进涌潮；`Space` 暂停时完全冻结。
+- **OpenGL 4.5 硬件曲面细分（TCS/TES）**：`water_tess.vert` / `water.tesc` / `water.tese` 基于 `32×16` `GL_PATCHES` 四边形网格按共享边距离动态调整细分等级（`2..16`，零裂缝），并对高台干边界顶点做精确 `texelFetch` 水平压平与贴墙守卫，杜绝水面爬墙拉帐篷；开启 **Wireframe** 可直观观察动态细分 LOD。
+- **光学与细节打磨**：采用 Valve 双相位周期流场（Two-Phase Flow Advection）驱动平滑解析波浪法线、柔和动态水底焦散与高频蕾丝白沫，彻底消除长时间 UV 拉伸；接入视角倾角增强的对称波纹水底折射与水下深度防穿帮守卫；地图地块几何改为无缝 `1.00 × 1.00` 并辅以片元平贴砖缝线，消除砖缝深度断层。面板提供 **Enable High-Ground Spring**、**View Fluid State**（水深/速度场/白沫）、**Visual Water Height Scale**、**Refraction Strength**、**Caustics Intensity** 与独立 **Fluid Sim** GPU 计时。
+
 ## 聚光灯阴影图集与散景景深（Step 8B）
 
-在 **F1 → 聚光灯阴影与散景景深 (Step 8B)** 调整两项效果。切到黑暗环境后，让塔朝向石柱或怪物路径，分别切换 **启用聚光灯阴影** 和 **体积光阴影穿透**，即可对照地面投影与雾中阴影通道。方向光阴影沿用原来的设置。图集预览用网格标出 16 个独立槽位。
+在 **F1 → 聚光灯阴影与散景景深 (Step 8B)** 调整两项效果：
 
-默认 **点塔自动聚焦 (Auto Focus)** 随点塔镜头开启景深，按 **F** 回全景后逐渐恢复清晰。**移轴全景 (Tilt-Shift)** 用屏幕中心带对焦，**手动对焦 (Manual)** 使用手动焦距。**合焦清晰范围** 控制清晰范围，**光圈 / 最大散景半径** 控制光斑半径，**仅查看散景圆 (View CoC)** 用绿、红、蓝分别标记合焦、近景和远景。High 与 Showcase Ultra 分别使用 16 和 28 个散景采样。景深在 HDR 中先于 TAA 与 Bloom 执行，之后再绘制世界覆盖物与 HUD。
+- **Spot Shadow Atlas（`2048×2048` 4×4）**：`SpotShadowAtlas` 为最多 16 盏活跃聚光灯分配独立 `512×512` 深度槽位（含半纹素内缩防止邻格串色），在 `SpotShadowPass` 中同时绘制静态场景与蒙皮动画敌人（无活跃聚光灯时自动跳过，耗时 `0.000 ms`）。直接光照（`scene_lighting.glsl`）采用槽位内 4-tap PCF 投影，体积光与 Froxel 3D 体积雾采用深度比较，让石柱、高台与走过光束的怪物在雾气中切出随动作移动的立体黑色阴影通道。面板提供 **启用聚光灯阴影**、**体积光阴影穿透**、偏置参数、活跃槽位计数与 `4×4` 阴影图集实时缩略图。
+- **聚焦联动移轴散景景深（Bokeh DoF）**：`DofPass` 运行于线性 HDR 空间（`VolumetricPass` 之后、`TaaPass` / `BloomPass` 之前），采用 Vogel Disk 黄金角螺旋采集与前景防渗漏权重，3D 覆盖物、2D HUD 与 ImGui 保持 100% 锐利。默认 **点塔自动聚焦 (Auto Focus)** 与 `Camera` 点塔聚焦状态平滑联动（全景清晰，点塔拉近自动虚化前景与背景，按 `F` 回全景平滑恢复）；另支持 **移轴全景 (Tilt-Shift)**、**手动对焦 (Manual)** 与 **仅查看散景圆 (View CoC)**（绿 = 合焦，红 = 近景虚化，蓝 = 远景虚化）。`High` 与 `Showcase Ultra` 分别使用 16 和 28 采样。
+- **GPU timing** 与 **Copy CSV** 新增独立 `SpotShadow` 与 `Bokeh DoF` 耗时列。
 
 ## 屏幕空间全局光照、视差遮蔽贴图与中文调试台（Step 9A）
 
@@ -185,15 +228,7 @@ HDR 颜色和深度分别使用 RGBA16F 与 DEPTH_COMPONENT24。HDR 路径把呈
 
 - **Halton (2, 3) 亚像素抖动隔离**：16 帧周期亚像素抖动仅作用于开启 TAA 时的主场景绘制；鼠标格子拾取、阴影贴图、速度计算、3D 覆盖物与 2D HUD/ImGui 严格使用未抖动投影矩阵；`Space` 暂停且相机静止时自动冻结抖动序号。
 - **G-Buffer `RT3` 运动矢量（静态 + 蒙皮骨骼速度）**：新增 `GL_RG16F` 速度缓冲，静态与动态刚体通过未抖动 `uPrevModel` 计算速度，红/黄蒙皮怪物通过按 `enemy.id` 缓存的 `uPrevJoints[64]` 计算逐顶点骨骼速度，静止地面速度严格归零。勾选 **仅查看运动矢量 (View Velocity)** 可实时可视化速度场。
-- **TAA Resolve（线性 HDR）**：在 `DofPass` 之后、`BloomPass` 之前执行，采用 3×3 最近深度速度扩张、Catmull-Rom 5-tap 历史采样、YCoCg 3×3 方差裁剪（防拖尾鬼影）、Karis/Reinhard 亮度加权融合与限幅 CAS 轻度锐化。切换抗锯齿模式、缩放/最小化恢复窗口或按 `R` 重开时自动安全重置历史缓冲。
-
-可在本机 Release 中运行固定场景 2.5K 性能基准（输出含 `SsgiPass` 与 `TaaPass` 的完整 CSV）：
-
-```cmd
-set "TD_STEP9B_BENCH=%CD%\profile-step9b.csv"
-build\windows-ninja-release\tower_defense.exe
-set "TD_STEP9B_BENCH="
-```
+- **TAA Resolve（线性 HDR）**：在 `DofPass` 之后、`MotionBlurPass` / `BloomPass` 之前执行，采用 3×3 最近深度速度扩张、Catmull-Rom 5-tap 历史采样、YCoCg 3×3 方差裁剪（防拖尾鬼影）、Karis/Reinhard 亮度加权融合与限幅 CAS 轻度锐化。切换抗锯齿模式、缩放/最小化恢复窗口或按 `R` 重开时自动安全重置历史缓冲。
 
 ## 电影级后处理链与软粒子（Step 10A）
 
@@ -447,7 +482,11 @@ Enter 开波后，自动时间轴在第 5 秒涨潮、第 11 秒落潮、第 16 
 .\build\windows-ninja-debug\model_test.exe
 ```
 
+<<<<<<< HEAD
 `model_test` 会加载 2 个骨骼蒙皮怪物模型（`monster.glb`、`furmonster.glb`）和全部 8 个硬表面静态 PBR 模型（`tower_linear.glb`、`tower_fan.glb`、`tower_pusher.glb`、`tower_puller.glb`、`route_box.glb`、`pillar.glb`、`rubble.glb`、`float_pad.glb`），校验网格、骨骼/动画采样、正交单位切线帧（`|w| == 1`）、严格接地（`|minY| < 1e-3`，浮板顶面 `Y = 0.13`）以及 79 张内嵌 `256×256` PBR PNG 贴图（含 `BaseColor` 不透明校验）。
+=======
+`model_test` 会加载 `monster.glb`、`furmonster.glb` 以及 Step 6B 的 8 个静态 `.glb` 资产，检查网格、骨骼、动画 clip、关节矩阵与 PBR 材质加载是否有效。
+>>>>>>> origin/main
 
 或者用 CTest：
 
