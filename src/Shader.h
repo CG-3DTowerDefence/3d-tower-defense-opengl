@@ -7,12 +7,14 @@
 #include <map>
 #include <string>
 
-// 管理一对顶点/片元着色器的编译、链接和 uniform 设置。
+// 管理图形或计算着色器的编译、链接和 uniform 设置。
 // 构造失败会抛出 std::runtime_error，并把驱动的编译日志带在异常信息里。
 class Shader {
 public:
     Shader(const std::filesystem::path& vertexPath,
-           const std::filesystem::path& fragmentPath);
+           const std::filesystem::path& fragmentPath,
+           const std::string& fragmentDefines = {});
+    explicit Shader(const std::filesystem::path& computePath);
     ~Shader();
 
     Shader(const Shader&) = delete;

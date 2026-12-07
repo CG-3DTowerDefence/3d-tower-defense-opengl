@@ -34,6 +34,7 @@ public:
     const RenderPipeline& Pipeline() const { return m_pipeline; }
     const ShadowMap& Shadows() const { return m_shadowMap; }
     const PbrRenderer& Pbr() const { return m_pbr; }
+    int ActiveLightCount() const { return m_lights.Count(); }
 
 private:
     struct EnemyPose {
@@ -45,6 +46,7 @@ private:
     void PrepareEnemyPose(EnemyPose& pose, const Game& game, const Game::Enemy& enemy, const BeatFrame& beat) const;
     void DrawShadow(const Game& game, const BeatFrame& beat);
     void DrawShadowCasters(const Game& game, const BeatFrame& beat);
+    void UpdateGroundEffects(const Game& game);
     void DrawOpaque(const Game& game, const Camera& camera, const glm::mat4& viewProjection,
                     const BeatFrame& beat, const RenderSettings& settings);
     void DrawTransparent(const Game& game, const Camera& camera, const glm::mat4& viewProjection,
@@ -87,6 +89,7 @@ private:
     bool UsesFurModel(const Game::Enemy& enemy) const;
 
     RenderPipeline m_pipeline;
+    DynamicLights m_lights;
     PbrRenderer m_pbr;
     ShadowMap m_shadowMap;
     Shader m_shader;
@@ -115,6 +118,8 @@ private:
     SelectionCorners m_selection;
     HudRenderer m_hud;
     GLuint m_terrainTexture = 0;
+    Texture2D m_groundEffects;
     glm::vec3 m_gridTransform{};
     std::vector<glm::vec2> m_terrainData;
+    std::vector<glm::vec4> m_groundData;
 };

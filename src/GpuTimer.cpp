@@ -28,19 +28,26 @@ void GpuTimer::Poll() {
             return static_cast<double>(timestamps[last] - timestamps[first]) * 1.0e-6;
         };
         m_latest = Sample{milliseconds(Start, ShadowEnd), milliseconds(ShadowEnd, OpaqueEnd),
-                          milliseconds(OpaqueEnd, TransparentEnd),
-                          milliseconds(TransparentEnd, PresentEnd), milliseconds(PresentEnd, OverlayEnd),
-                          milliseconds(Start, OverlayEnd), frame.offscreen, frame.shadowLayers};
+                          milliseconds(OpaqueEnd, TileCullEnd), milliseconds(TileCullEnd, SsaoEnd),
+                          milliseconds(SsaoEnd, DeferredEnd),
+                          milliseconds(DeferredEnd, SkyboxEnd),
+                          milliseconds(SkyboxEnd, TransparentEnd), milliseconds(TransparentEnd, BloomEnd),
+                          milliseconds(BloomEnd, PresentEnd), milliseconds(PresentEnd, OverlayEnd),
+                          milliseconds(Start, OverlayEnd), frame.offscreen, frame.shadowLayers,
+                          frame.path, frame.deferredMode, frame.lightCount};
         m_read = (m_read + 1) % m_frames.size();
         --m_pending;
     }
 }
 
-void GpuTimer::Begin(bool offscreen, int shadowLayers) {
+void GpuTimer::Begin(bool offscreen, int shadowLayers, RenderPath path, DeferredMode deferredMode, int lightCount) {
     m_recording = m_pending < m_frames.size();
     if (m_recording) {
         m_frames[m_write].offscreen = offscreen;
         m_frames[m_write].shadowLayers = shadowLayers;
+        m_frames[m_write].path = path;
+        m_frames[m_write].deferredMode = deferredMode;
+        m_frames[m_write].lightCount = lightCount;
         Mark(Start);
     }
 }

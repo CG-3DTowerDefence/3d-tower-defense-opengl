@@ -19,7 +19,7 @@ public:
     bool CapturesKeyboard() const;
     bool ShowsPreviews() const { return m_visible && m_expanded; }
     void Draw(RenderSettings& settings, const RenderPipeline& pipeline, const GpuTimer& timer,
-              const ShadowMap& shadowMap, const PbrRenderer& pbr);
+              const ShadowMap& shadowMap, const PbrRenderer& pbr, int activeLights);
 
 private:
     bool m_visible = false;
