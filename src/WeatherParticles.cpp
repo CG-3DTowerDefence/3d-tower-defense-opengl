@@ -137,7 +137,8 @@ void WeatherParticles::Simulate(const Environment& environment, const MapGrid& g
 }
 
 void WeatherParticles::Draw(const Environment& environment, const MapGrid& /*grid*/, const Camera& camera,
-                            const glm::mat4& viewProjection, int framebufferHeight,
+                            const glm::mat4& projection, const glm::mat4& viewProjection,
+                            int framebufferHeight, GLuint sceneDepthCopy,
                             const ParticleSettings& settings) {
     const EnvironmentState state = environment.State();
     if (!IsWeatherActive(state) || m_activeCount <= 0) {
@@ -176,8 +177,18 @@ void WeatherParticles::Draw(const Environment& environment, const MapGrid& /*gri
     m_gpuShader.SetFloat("uSizeScale", settings.size);
     m_gpuShader.SetInt("uStorm", storm);
     m_gpuShader.SetFloat("uEmissiveBoost", settings.emissiveBoost);
+    const bool useSoft = settings.softParticles && sceneDepthCopy != 0;
+    m_gpuShader.SetInt("uSoftParticles", useSoft ? 1 : 0);
+    m_gpuShader.SetFloat("uSoftParticleFade", settings.softParticleFade);
+    glUniform2f(glGetUniformLocation(m_gpuShader.Id(), "uProjZ"), projection[2][2], projection[3][2]);
+    if (useSoft) {
+        glBindTextureUnit(5, sceneDepthCopy);
+    }
     glBindVertexArray(m_gpuVao);
     glDrawArraysInstanced(GL_TRIANGLES, 0, 6, m_activeCount);
     glBindVertexArray(0);
+    if (useSoft) {
+        glBindTextureUnit(5, 0);
+    }
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, 0);
 }

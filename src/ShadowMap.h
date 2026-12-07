@@ -43,6 +43,9 @@ public:
     GLuint DepthTexture() const { return m_targets ? m_targets->depth.Id() : 0; }
     GLuint CascadePreview(int layer) const { return m_layerViews[layer]; }
     const glm::vec4& CascadeSplits() const { return m_layout.splits; }
+    const glm::mat4& LayerMatrix(int layer) const {
+        return m_cascaded ? m_layout.cascades[static_cast<std::size_t>(layer)].matrix : m_layout.single.matrix;
+    }
     glm::vec3 LightDirection() const { return m_lightDirection; }
 
 private:

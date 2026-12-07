@@ -20,6 +20,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <unordered_map>
 #include <vector>
 
 // Draws a read-only snapshot of the simulation with an active GL context.
@@ -40,6 +41,8 @@ public:
     const PbrRenderer& Pbr() const { return m_pbr; }
     int ActiveLightCount() const { return m_lights.Count(); }
     int ActiveParticleCount() const { return m_particles.ActiveCount(); }
+    int ActiveDecalCount() const { return static_cast<int>(m_frameDecals.size()); }
+    GpuDrivenStats GpuDrivenStatsNow(const RenderSettings& settings) const;
 
 private:
     struct EnemyPose {
@@ -48,13 +51,37 @@ private:
         std::vector<glm::mat4> joints;
         float lift = 0.0F;
     };
+    struct EnemyHistory {
+        glm::mat4 model{1.0F};
+        std::vector<glm::mat4> joints;
+        float lift = 0.0F;
+    };
     void PrepareEnemyPose(EnemyPose& pose, const Game& game, const Game::Enemy& enemy, const BeatFrame& beat) const;
-    void DrawShadow(const Game& game, const BeatFrame& beat);
-    void DrawSpotShadow(const Game& game, const BeatFrame& beat);
-    void DrawShadowCasters(const Game& game, const BeatFrame& beat);
+    struct DecalBox {
+        glm::mat4 model{1.0F};
+        int type = 0; // 0 = Resonance, 1 = Frost, 2 = Scorch
+        float intensity = 1.0F;
+        float seed = 0.0F;
+    };
+    struct ScorchMark {
+        glm::vec3 position{0.0F};
+        float radius = 0.9F;
+        float seed = 0.0F;
+        float createdTime = 0.0F;
+    };
+    void UpdateDecalList(const Game& game, const DecalSettings& settings, bool resetHistory);
+    void DrawDecals(const glm::mat4& viewProjection, GLuint depthCopy, float animTime) const;
+    void DrawDecalBounds() const;
+    void BuildStaticInstances(const Game& game, const BeatFrame& beat, const RenderSettings& settings);
+    void DrawPeripheralStressCpu(const Game& game, int count, const Shader* depth, bool pbr) const;
+    void DrawShadow(const Game& game, const BeatFrame& beat, const RenderSettings& settings, bool useMdi);
+    void DrawSpotShadow(const Game& game, const BeatFrame& beat, const RenderSettings& settings, bool useMdi);
+    void DrawShadowCasters(const Game& game, const BeatFrame& beat, const RenderSettings& settings,
+                           bool useMdi, const glm::mat4& lightSpace);
     void UpdateGroundEffects(const Game& game);
     void DrawOpaque(const Game& game, const Camera& camera, const glm::mat4& viewProjection,
-                    const BeatFrame& beat, const RenderSettings& settings);
+                    const glm::mat4& unjitteredViewProj, const glm::mat4& prevViewProj,
+                    const BeatFrame& beat, const RenderSettings& settings, bool useMdi);
     void DrawTransparent(const Game& game, const Camera& camera, const glm::mat4& view,
                          const glm::mat4& projection, const glm::mat4& viewProjection,
                          const BeatFrame& beat, int framebufferHeight, const RenderSettings& settings,
@@ -63,15 +90,17 @@ private:
                           std::optional<TileCoord> hoveredCell, const glm::mat4& view,
                           const glm::mat4& viewProjection, bool showFields, const BeatFrame& beat);
     void DrawMesh(const Mesh& mesh, const glm::mat4& model, const glm::vec4& tint,
-                  const Shader* depth = nullptr) const;
+                  const Shader* depth = nullptr, const glm::mat4* prevModel = nullptr) const;
     void DrawStaticMesh(const StaticMesh& mesh, const glm::mat4& model, const glm::vec4& tint,
-                        const Shader* depth = nullptr, bool pbr = false) const;
+                        const Shader* depth = nullptr, bool pbr = false,
+                        const glm::mat4* prevModel = nullptr) const;
     const StaticMesh* TowerAsset(TowerPreset preset) const;
     void DrawBox(const glm::vec3& center, const glm::vec3& size, const glm::vec4& color,
                  const Shader* depth = nullptr) const;
     void DrawCrate(glm::vec3 base, float alpha, const Shader* depth = nullptr) const;
     void DrawTower(const glm::mat4& model, TowerPreset preset, float alpha,
-                   float brightness = 1.0F, const Shader* depth = nullptr) const;
+                   float brightness = 1.0F, const Shader* depth = nullptr,
+                   const glm::mat4* prevModel = nullptr) const;
     void DrawStructures(const Game& game, const BeatFrame& beat, const Shader* depth = nullptr, bool pbr = false) const;
     void DrawFallingEnemies(const Game& game, const Shader* depth = nullptr) const;
     void DrawBeacon(const Game& game, const Shader* depth = nullptr) const;
@@ -95,7 +124,8 @@ private:
     void DrawHealthBars(const Game& game, const glm::mat4& view, const BeatFrame& beat) const;
     void DrawStatusBar(const glm::mat3& cameraAxes, glm::vec3 anchor, float fraction,
                        const glm::vec4& color) const;
-    void SetEnemyPose(const EnemyPose& pose, const Shader& shader) const;
+    void SetEnemyPose(const EnemyPose& pose, const Shader& shader, const EnemyHistory* prev = nullptr) const;
+    void UpdateMotionHistory(const Game& game, const BeatFrame& beat);
     bool HasSkinnedEnemy() const {
         return m_monsterMesh != nullptr || m_furMesh != nullptr;
     }
@@ -110,6 +140,15 @@ private:
     Shader m_skinnedShader;
     Shader m_waterShader;
     Shader m_waterTessShader;
+    Shader m_decalShader;
+    std::vector<DecalBox> m_frameDecals;
+    std::vector<ScorchMark> m_scorchMarks;
+    std::unordered_map<std::uint32_t, glm::vec3> m_prevEnemyPositions;
+    int m_prevKills = 0;
+    GpuDrivenRenderer m_gpuDriven;
+    mutable int m_lastCpuStaticDrawCalls = 0;
+    mutable int m_lastCpuStaticObjects = 0;
+    mutable int m_lastCpuStaticSubmeshes = 0;
     WaterFluidSim m_fluidSim;
     int m_lastFluidResetEpoch = 0;
     std::unique_ptr<SkinnedModel> m_monsterModel;
@@ -120,6 +159,23 @@ private:
     std::unique_ptr<SkinnedModel> m_furModel;
     std::unique_ptr<SkinnedMesh> m_furMesh;
     std::vector<EnemyPose> m_enemyPoses;
+    std::unordered_map<int, EnemyHistory> m_enemyHistory;
+    std::unordered_map<std::uint64_t, glm::mat4> m_towerPrevModels;
+    std::unordered_map<std::uint64_t, glm::mat4> m_pillarPrevModels;
+    glm::mat4 m_prevUnjitteredViewProj{1.0F};
+    glm::mat4 m_prevView{1.0F};
+    glm::mat4 m_prevUnjitteredProj{1.0F};
+    glm::vec3 m_prevCameraPos{0.0F};
+    glm::vec3 m_prevCameraTarget{0.0F};
+    float m_prevAnimTime = 0.0F;
+    bool m_hasPrevFrame = false;
+    std::uint32_t m_haltonIndex = 0;
+    AaMode m_lastAaMode = AaMode::Off;
+    VolumetricMode m_lastVolumetricMode = VolumetricMode::Off;
+    int m_lutEnvA = 0;
+    int m_lutEnvB = 0;
+    float m_lutBlend = 1.0F;
+    bool m_autoExposureInitialized = false;
     int m_furIdleClip = -1;
     int m_furWalkClip = -1;
     int m_furAttackClip = -1;

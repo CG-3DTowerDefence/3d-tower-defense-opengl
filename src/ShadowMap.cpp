@@ -82,8 +82,13 @@ void ShadowMap::SetLight(const ShadowSettings& settings, const glm::mat4& view, 
     m_view = view;
     if (settings.enabled) {
         // Keep the same guard band when comparing filters at a fixed camera pose.
+        // Clamp shadow frustum elevation >= 5 deg so twilight sun angles (-5..5 deg) never invert shadows.
+        const float shadowElev = glm::radians(std::max(settings.elevation, 5.0F));
+        const glm::vec3 shadowDir{std::cos(shadowElev) * std::cos(azimuth),
+                                  std::sin(shadowElev),
+                                  std::cos(shadowElev) * std::sin(azimuth)};
         const float margin = std::max(settings.worldPcfRadius, settings.maxFilterRadius);
-        m_layout = FitShadows(m_min, m_max, m_lightDirection, view, projection,
+        m_layout = FitShadows(m_min, m_max, shadowDir, view, projection,
                               settings.cascades, m_cascaded, m_resolution, margin);
     }
 }

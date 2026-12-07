@@ -1,0 +1,73 @@
+#version 450 core
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+struct GpuInstanceInput {
+    mat4 model;
+    mat4 prevModel;
+    vec4 worldSphere;      // xyz = center, w = radius
+    vec4 colorTint;        // rgb = tint * brightness, a = hitFlash
+    vec4 emissiveOverride; // rgb = extra emissive, a = unused
+    uint submeshId;
+    uint materialId;
+    uint flags;
+    uint pad;
+};
+
+struct DrawElementsIndirectCommand {
+    uint count;
+    uint instanceCount;
+    uint firstIndex;
+    int baseVertex;
+    uint baseInstance;
+};
+
+layout(std430, binding = 0) readonly buffer InstanceInputBuffer {
+    GpuInstanceInput instances[];
+};
+
+layout(std430, binding = 1) buffer DrawCommandBuffer {
+    DrawElementsIndirectCommand cmds[];
+};
+
+layout(std430, binding = 2) writeonly buffer VisibleIndexBuffer {
+    uint visibleIndices[];
+};
+
+layout(std430, binding = 3) buffer CullStatsBuffer {
+    uint visibleInstanceCount;
+};
+
+uniform vec4 uFrustumPlanes[6];
+uniform uint uInstanceCount;
+uniform int uEnableCulling;
+
+bool SphereInFrustum(vec4 sphere) {
+    if (uEnableCulling == 0) {
+        return true;
+    }
+    vec3 center = sphere.xyz;
+    float radius = sphere.w;
+    for (int i = 0; i < 6; ++i) {
+        if (dot(uFrustumPlanes[i].xyz, center) + uFrustumPlanes[i].w < -radius) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void main() {
+    uint idx = gl_GlobalInvocationID.x;
+    if (idx >= uInstanceCount) {
+        return;
+    }
+
+    GpuInstanceInput inst = instances[idx];
+    if (!SphereInFrustum(inst.worldSphere)) {
+        return;
+    }
+
+    uint slot = atomicAdd(cmds[inst.submeshId].instanceCount, 1u);
+    visibleIndices[cmds[inst.submeshId].baseInstance + slot] = idx;
+    atomicAdd(visibleInstanceCount, 1u);
+}

@@ -1,0 +1,81 @@
+#version 450 core
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, binding = 5) readonly buffer LuminanceHistogram {
+    uint bins[256];
+};
+
+layout(std430, binding = 6) buffer ExposureState {
+    float adaptedLum;
+    float exposure;
+    float targetExposure;
+    float pad;
+};
+
+uniform float uMinLogLum;
+uniform float uMaxLogLum;
+uniform float uKeyValue;
+uniform float uEvBias;
+uniform float uAdaptSpeed;
+uniform float uMinExposure;
+uniform float uMaxExposure;
+uniform float uDeltaSeconds;
+uniform int uReset;
+
+shared uint sCounts[256];
+
+void main() {
+    uint idx = gl_LocalInvocationIndex;
+    sCounts[idx] = bins[idx];
+    barrier();
+
+    if (idx == 0u) {
+        // Sum non-black pixels (bins 1..255) and trim bottom 5% & top 5% outliers.
+        uint nonBlackTotal = 0u;
+        for (uint i = 1u; i < 256u; ++i) {
+            nonBlackTotal += sCounts[i];
+        }
+
+        float avgLum = 0.18;
+        if (nonBlackTotal > 0u) {
+            float lowCut = float(nonBlackTotal) * 0.05;
+            float highCut = float(nonBlackTotal) * 0.95;
+            float accum = 0.0;
+            float weightedSum = 0.0;
+            float weightTotal = 0.0;
+            float logRange = uMaxLogLum - uMinLogLum;
+
+            for (uint i = 1u; i < 256u; ++i) {
+                float c = float(sCounts[i]);
+                if (c <= 0.0) {
+                    continue;
+                }
+                float lo = max(accum, lowCut);
+                float hi = min(accum + c, highCut);
+                accum += c;
+                if (hi > lo) {
+                    float kept = hi - lo;
+                    float binLogLum = uMinLogLum + (float(i) - 0.5) / 255.0 * logRange;
+                    weightedSum += kept * binLogLum;
+                    weightTotal += kept;
+                }
+            }
+            if (weightTotal > 0.0) {
+                avgLum = exp2(weightedSum / weightTotal);
+            }
+        }
+
+        float tgt = clamp((uKeyValue / max(avgLum, 1e-4)) * exp2(uEvBias), uMinExposure, uMaxExposure);
+        targetExposure = tgt;
+        adaptedLum = avgLum;
+
+        if (uReset != 0 || !(exposure > 0.0)) {
+            exposure = tgt;
+        } else if (uDeltaSeconds > 0.0) {
+            float rate = 1.0 - exp(-max(uAdaptSpeed, 0.05) * uDeltaSeconds);
+            exposure = mix(exposure, tgt, clamp(rate, 0.0, 1.0));
+        }
+        // When uDeltaSeconds <= 0.0 (paused), keep exposure strictly frozen.
+    }
+}

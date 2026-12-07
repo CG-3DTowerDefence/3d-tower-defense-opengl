@@ -9,6 +9,7 @@
 
 PbrRenderer::PbrRenderer(const std::filesystem::path& shaderDir, const std::filesystem::path& hdrPath)
     : m_ibl(shaderDir, hdrPath),
+      m_atmosphere(shaderDir),
       m_sky(shaderDir / "skybox.vert", shaderDir / "skybox.frag"),
       m_sphereShader(shaderDir / "mesh.vert", shaderDir / "mesh.frag"),
       m_calibrationOutput(shaderDir / "fullscreen.vert", shaderDir / "calibration.frag"),
@@ -46,21 +47,37 @@ void PbrRenderer::Update(EnvironmentState state, float deltaSeconds, bool paused
     m_profile.sky = glm::mix(m_profile.sky, target.sky, t);
 }
 
+void PbrRenderer::UpdateAtmosphere(EnvironmentState state, float deltaSeconds, bool paused,
+                                   const glm::vec3& sunDirection, const AtmosphereSettings& settings) {
+    m_lastSunDir = glm::normalize(sunDirection);
+    const bool skyUpdated = m_atmosphere.Update(state, deltaSeconds, paused, m_lastSunDir, settings);
+    const bool physical = settings.mode == SkyMode::Hillaire2020;
+    m_sunTransmittance = (physical && settings.sunTransmittance)
+        ? m_atmosphere.SunTransmittance(m_lastSunDir, settings)
+        : glm::vec3{1.0F};
+    m_useDynamicIbl = physical && settings.dynamicIbl;
+    if (m_useDynamicIbl && (skyUpdated || !m_dynamicIblInitialized)) {
+        m_ibl.RebakeFromSkyView(m_atmosphere.SkyViewTexture());
+        m_dynamicIblInitialized = true;
+    }
+}
+
 void PbrRenderer::Configure(const Shader& shader, const PbrSettings& settings) const {
     shader.SetInt("uPbr", settings.enabled);
     if (!settings.enabled) {
         return;
     }
-    m_ibl.BindLighting();
+    m_ibl.BindLighting(m_useDynamicIbl);
     shader.SetInt("uPbrDebugView", settings.debugView);
     shader.SetInt("uIblDiffuse", settings.diffuse);
     shader.SetInt("uIblSpecular", settings.specular);
-    shader.SetVec3("uSunRadiance", m_profile.sun * settings.sunIntensity);
+    shader.SetVec3("uSunRadiance", m_profile.sun * m_sunTransmittance * settings.sunIntensity);
     shader.SetVec3("uEnvironmentRadiance", m_profile.ambient * settings.iblIntensity);
     shader.SetFloat("uNormalStrength", settings.normalStrength);
 }
 
-void PbrRenderer::DrawSky(const glm::mat4& viewProjection, const glm::vec3& eye) const {
+void PbrRenderer::DrawSky(const glm::mat4& viewProjection, const glm::vec3& eye,
+                          const AtmosphereSettings& atmosphere) const {
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
     glDepthFunc(GL_LEQUAL);
     glDepthMask(GL_FALSE);
@@ -68,8 +85,19 @@ void PbrRenderer::DrawSky(const glm::mat4& viewProjection, const glm::vec3& eye)
     m_sky.SetMat4("uInverseViewProjection", glm::inverse(viewProjection));
     m_sky.SetVec3("uEye", eye);
     m_sky.SetVec3("uSkyTint", m_profile.sky);
+    const bool useAtmo = atmosphere.mode == SkyMode::Hillaire2020;
+    m_sky.SetInt("uUseAtmosphere", useAtmo ? 1 : 0);
+    if (useAtmo) {
+        m_sky.SetVec3("uSunDirection", m_lastSunDir);
+        m_sky.SetVec3("uSunDiskColor", m_atmosphere.SunTransmittance(m_lastSunDir, atmosphere));
+        m_sky.SetFloat("uSunDiskIntensity", atmosphere.sunDiskIntensity);
+        glBindTextureUnit(5, m_atmosphere.SkyViewTexture());
+    }
     m_ibl.BindSky();
     m_ibl.DrawTriangle();
+    if (useAtmo) {
+        glBindTextureUnit(5, 0);
+    }
     glDepthMask(GL_TRUE);
     glDepthFunc(GL_LESS);
 }
@@ -135,7 +163,7 @@ void PbrRenderer::DrawCalibration(const PbrSettings& settings, glm::vec3 light, 
         shader.SetInt("uVisualizeCascades", 0);
         shader.SetInt("uStormAtmosphere", 0);
         shader.SetInt("uLightCount", 0);
-        pipeline.Resolve(*target.geometry, *target.colorOnly, target.scene, projection * view, {});
+        pipeline.Resolve(*target.geometry, *target.colorOnly, target.scene, view, projection * view, projection, {});
     }
 
     glBindFramebuffer(GL_FRAMEBUFFER, target.output.Id());

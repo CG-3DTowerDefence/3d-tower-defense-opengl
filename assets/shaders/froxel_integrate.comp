@@ -1,0 +1,45 @@
+#version 450 core
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(binding = 0) uniform sampler3D uFroxelInject;
+layout(rgba16f, binding = 1) writeonly uniform image3D uFroxelIntegrated;
+
+const ivec3 kFroxelDim = ivec3(160, 90, 64);
+const float kFroxelNear = 0.25;
+const float kFroxelFar = 45.0;
+
+float SliceToViewZ(float s) {
+    return kFroxelNear * pow(kFroxelFar / kFroxelNear, s / float(kFroxelDim.z));
+}
+
+void main() {
+    ivec2 xy = ivec2(gl_GlobalInvocationID.xy);
+    if (xy.x >= kFroxelDim.x || xy.y >= kFroxelDim.y) {
+        return;
+    }
+
+    vec3 accumScat = vec3(0.0);
+    float accumTrans = 1.0;
+
+    for (int iz = 0; iz < kFroxelDim.z; ++iz) {
+        float z0 = SliceToViewZ(float(iz));
+        float z1 = SliceToViewZ(float(iz + 1));
+        float sliceThickness = max(z1 - z0, 1e-4);
+
+        vec4 data = texelFetch(uFroxelInject, ivec3(xy, iz), 0);
+        vec3 inScat = max(data.rgb, vec3(0.0));
+        float sigmaT = max(data.a, 0.0);
+
+        // Exact Beer-Lambert analytic integration over the slice thickness.
+        float stepTrans = exp(-sigmaT * sliceThickness);
+        vec3 integScat = (sigmaT > 1e-5)
+            ? ((inScat - inScat * stepTrans) / sigmaT)
+            : (inScat * sliceThickness);
+
+        accumScat += accumTrans * integScat;
+        accumTrans *= stepTrans;
+
+        imageStore(uFroxelIntegrated, ivec3(xy, iz), vec4(accumScat, accumTrans));
+    }
+}

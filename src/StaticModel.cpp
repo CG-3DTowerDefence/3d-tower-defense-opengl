@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <memory>
 
@@ -19,10 +20,29 @@ struct CgltfDeleter {
     }
 };
 
+glm::vec3 StableNormal(const glm::vec3& n) {
+    return glm::dot(n, n) > 1.0e-12F ? glm::normalize(n) : glm::vec3{0.0F, 1.0F, 0.0F};
+}
+
 glm::vec4 OrthogonalTangent(glm::vec3 normal) {
-    const glm::vec3 n = glm::length(normal) > 1e-6F ? glm::normalize(normal) : glm::vec3{0.0F, 1.0F, 0.0F};
+    const glm::vec3 n = StableNormal(normal);
     const glm::vec3 axis = std::abs(n.y) < 0.9F ? glm::vec3{0.0F, 1.0F, 0.0F} : glm::vec3{1.0F, 0.0F, 0.0F};
     return glm::vec4{glm::normalize(glm::cross(axis, n)), 1.0F};
+}
+
+MaterialTexture ReadTexture(const cgltf_data& data, const cgltf_texture_view& view) {
+    MaterialTexture result;
+    if (!view.texture || !view.texture->image) {
+        return result;
+    }
+    result.image = static_cast<int>(view.texture->image - data.images);
+    if (const auto* sampler = view.texture->sampler) {
+        result.minFilter = sampler->min_filter;
+        result.magFilter = sampler->mag_filter;
+        result.wrapS = sampler->wrap_s;
+        result.wrapT = sampler->wrap_t;
+    }
+    return result;
 }
 
 MaterialFactors ExtractFactors(const cgltf_material* mat) {
@@ -40,13 +60,53 @@ MaterialFactors ExtractFactors(const cgltf_material* mat) {
         factors.roughness = pbr.roughness_factor;
     }
     const float strength = mat->has_emissive_strength ? mat->emissive_strength.emissive_strength : 1.0F;
-    factors.emission = glm::vec3{mat->emissive_factor[0], mat->emissive_factor[1], mat->emissive_factor[2]} * strength;
+    factors.emissiveColor = {mat->emissive_factor[0], mat->emissive_factor[1], mat->emissive_factor[2]};
+    factors.emissiveStrength = strength;
+    factors.emission = factors.emissiveColor * strength;
     factors.normalScale = mat->normal_texture.texture != nullptr ? mat->normal_texture.scale : 0.0F;
     factors.occlusionStrength = mat->occlusion_texture.texture != nullptr ? mat->occlusion_texture.scale : 1.0F;
     if (mat->alpha_mode == cgltf_alpha_mode_mask) {
         factors.alphaCutoff = mat->alpha_cutoff;
     }
     return factors;
+}
+
+void GenerateStaticTangents(std::vector<StaticVertex>& vertices, const std::vector<std::uint32_t>& indices,
+                            std::size_t firstVertex, std::size_t firstIndex) {
+    const std::size_t count = vertices.size() - firstVertex;
+    std::vector<glm::vec3> tangent(count, glm::vec3{0.0F});
+    std::vector<glm::vec3> bitangent(count, glm::vec3{0.0F});
+    for (std::size_t i = firstIndex; i + 2 < indices.size(); i += 3) {
+        const auto a = indices[i];
+        const auto b = indices[i + 1];
+        const auto c = indices[i + 2];
+        const glm::vec3 ab = vertices[b].position - vertices[a].position;
+        const glm::vec3 ac = vertices[c].position - vertices[a].position;
+        const glm::vec2 uvAb = vertices[b].uv - vertices[a].uv;
+        const glm::vec2 uvAc = vertices[c].uv - vertices[a].uv;
+        const float det = uvAb.x * uvAc.y - uvAb.y * uvAc.x;
+        if (std::abs(det) <= 1.0e-8F) {
+            continue;
+        }
+        const glm::vec3 t = (ab * uvAc.y - ac * uvAb.y) / det;
+        const glm::vec3 bt = (ac * uvAb.x - ab * uvAc.x) / det;
+        for (const auto index : {a, b, c}) {
+            tangent[index - firstVertex] += t;
+            bitangent[index - firstVertex] += bt;
+        }
+    }
+    for (std::size_t i = 0; i < count; ++i) {
+        auto& vertex = vertices[firstVertex + i];
+        const glm::vec3 n = StableNormal(vertex.normal);
+        glm::vec3 t = tangent[i] - n * glm::dot(n, tangent[i]);
+        if (glm::dot(t, t) < 1.0e-12F) {
+            const glm::vec3 axis = std::abs(n.y) < 0.9F ? glm::vec3{0.0F, 1.0F, 0.0F} : glm::vec3{1.0F, 0.0F, 0.0F};
+            t = glm::cross(axis, n);
+        }
+        t = glm::normalize(t);
+        const float w = glm::dot(glm::cross(n, t), bitangent[i]) < 0.0F ? -1.0F : 1.0F;
+        vertex.tangent = {t, w};
+    }
 }
 
 } // namespace
@@ -72,8 +132,26 @@ bool StaticModel::Load(const std::filesystem::path& path, std::string& error) {
         return false;
     }
 
+    // Extract embedded or external image payloads (matching SkinnedModel::Load).
+    m_images.reserve(data->images_count);
+    for (cgltf_size i = 0; i < data->images_count; ++i) {
+        const cgltf_image& img = data->images[i];
+        MaterialImage out;
+        if (img.buffer_view != nullptr && img.buffer_view->buffer != nullptr &&
+            img.buffer_view->buffer->data != nullptr && img.buffer_view->size > 0) {
+            const auto* basePtr = static_cast<const unsigned char*>(img.buffer_view->buffer->data);
+            const auto* start = basePtr + img.buffer_view->offset;
+            out.embedded.assign(start, start + img.buffer_view->size);
+        } else if (img.uri != nullptr) {
+            out.uri = img.uri;
+        }
+        m_images.push_back(std::move(out));
+    }
+
     auto appendMesh = [&](const cgltf_mesh& mesh, const glm::mat4& world) {
-        const glm::mat3 normalMat = glm::inverseTranspose(glm::mat3(world));
+        const glm::mat3 linearWorld(world);
+        const glm::mat3 normalMat = glm::inverseTranspose(linearWorld);
+        const float handFlip = glm::determinant(linearWorld) < 0.0F ? -1.0F : 1.0F;
         for (cgltf_size p = 0; p < mesh.primitives_count; ++p) {
             const cgltf_primitive& prim = mesh.primitives[p];
             if (prim.type != cgltf_primitive_type_triangles) {
@@ -110,8 +188,7 @@ bool StaticModel::Load(const std::filesystem::path& path, std::string& error) {
                 if (normAcc != nullptr && i < normAcc->count) {
                     float n[3]{0.0F, 1.0F, 0.0F};
                     cgltf_accessor_read_float(normAcc, i, n, 3);
-                    const glm::vec3 wn = normalMat * glm::vec3(n[0], n[1], n[2]);
-                    v.normal = glm::length(wn) > 1e-6F ? glm::normalize(wn) : glm::vec3{0.0F, 1.0F, 0.0F};
+                    v.normal = StableNormal(normalMat * glm::vec3(n[0], n[1], n[2]));
                 }
                 if (uvAcc != nullptr && i < uvAcc->count) {
                     float uv[2]{0.0F, 0.0F};
@@ -126,9 +203,10 @@ bool StaticModel::Load(const std::filesystem::path& path, std::string& error) {
                 if (tanAcc != nullptr && i < tanAcc->count) {
                     float t[4]{1.0F, 0.0F, 0.0F, 1.0F};
                     cgltf_accessor_read_float(tanAcc, i, t, 4);
-                    const glm::vec3 wt = glm::mat3(world) * glm::vec3(t[0], t[1], t[2]);
-                    v.tangent = glm::length(wt) > 1e-6F
-                        ? glm::vec4(glm::normalize(wt), t[3] < 0.0F ? -1.0F : 1.0F)
+                    glm::vec3 wt = linearWorld * glm::vec3(t[0], t[1], t[2]);
+                    wt = wt - v.normal * glm::dot(v.normal, wt);
+                    v.tangent = glm::dot(wt, wt) > 1.0e-12F
+                        ? glm::vec4(glm::normalize(wt), (t[3] < 0.0F ? -1.0F : 1.0F) * handFlip)
                         : OrthogonalTangent(v.normal);
                 } else {
                     v.tangent = OrthogonalTangent(v.normal);
@@ -146,10 +224,25 @@ bool StaticModel::Load(const std::filesystem::path& path, std::string& error) {
                 }
             }
 
+            if (tanAcc == nullptr) {
+                GenerateStaticTangents(m_vertices, m_indices, baseVertex, firstIndex);
+            }
+
             MaterialPart part;
             part.firstIndex = firstIndex;
             part.indexCount = m_indices.size() - firstIndex;
             part.factors = ExtractFactors(prim.material);
+            if (prim.material != nullptr) {
+                const auto& mat = *prim.material;
+                if (mat.has_pbr_metallic_roughness) {
+                    part.textures[BaseColor] = ReadTexture(*data, mat.pbr_metallic_roughness.base_color_texture);
+                    part.textures[MetallicRoughness] =
+                        ReadTexture(*data, mat.pbr_metallic_roughness.metallic_roughness_texture);
+                }
+                part.textures[NormalMap] = ReadTexture(*data, mat.normal_texture);
+                part.textures[Occlusion] = ReadTexture(*data, mat.occlusion_texture);
+                part.textures[Emissive] = ReadTexture(*data, mat.emissive_texture);
+            }
             if (part.indexCount > 0) {
                 m_parts.push_back(part);
             }

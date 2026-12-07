@@ -19,7 +19,8 @@ public:
 
     void Simulate(const Environment& environment, const MapGrid& grid, const ParticleSettings& settings);
     void Draw(const Environment& environment, const MapGrid& grid, const Camera& camera,
-              const glm::mat4& viewProjection, int framebufferHeight, const ParticleSettings& settings);
+              const glm::mat4& projection, const glm::mat4& viewProjection,
+              int framebufferHeight, GLuint sceneDepthCopy, const ParticleSettings& settings);
     int ActiveCount() const { return m_activeCount; }
 
 private:

@@ -132,7 +132,7 @@ void SceneRenderer::DrawWater(const Environment& environment, const Camera& came
             shader.SetFloat("uSsrThickness", settings.ssr.thickness);
             shader.SetFloat("uSsrIntensity", settings.ssr.intensity);
         }
-        m_pbr.Ibl().BindLighting();
+        m_pbr.Ibl().BindLighting(m_pbr.UsesDynamicIbl());
         glBindTextureUnit(15, sceneDepthTexture);
     }
     if (sweMode) {

@@ -1,13 +1,39 @@
 #include "StaticMesh.h"
 
 #include <cstddef>
+#include <iostream>
+#include <map>
+#include <tuple>
 #include <utility>
 
-StaticMesh::StaticMesh(const StaticModel& model)
+StaticMesh::StaticMesh(const StaticModel& model, const std::filesystem::path& imageDirectory)
     : m_indexCount(static_cast<GLsizei>(model.Indices().size())) {
     m_parts.reserve(model.Parts().size());
+    std::map<std::tuple<int, bool, int, int, int, int>, GLuint> cached;
     for (const auto& part : model.Parts()) {
-        m_parts.push_back(DrawPart{{part.factors}, part.firstIndex, static_cast<GLsizei>(part.indexCount)});
+        DrawPart draw{{part.factors}, part.firstIndex, static_cast<GLsizei>(part.indexCount)};
+        for (std::size_t channel = 0; channel < MaterialChannels; ++channel) {
+            const auto& ref = part.textures[channel];
+            if (ref.image < 0 || static_cast<std::size_t>(ref.image) >= model.Images().size()) {
+                continue;
+            }
+            const bool srgb = channel == BaseColor || channel == Emissive;
+            const auto key = std::make_tuple(ref.image, srgb, ref.minFilter, ref.magFilter, ref.wrapS, ref.wrapT);
+            auto [entry, inserted] = cached.try_emplace(key, 0);
+            if (inserted) {
+                auto image = DecodeMaterialImage(model.Images()[ref.image], imageDirectory);
+                auto texture = UploadMaterialTexture(image, srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8, ref);
+                if (texture) {
+                    entry->second = texture->Id();
+                    m_textures.push_back(std::move(texture));
+                } else {
+                    std::cerr << "Could not decode static glTF image " << ref.image
+                              << ". Using material defaults.\n";
+                }
+            }
+            draw.material.maps[channel] = entry->second;
+        }
+        m_parts.push_back(draw);
     }
 
     glCreateVertexArrays(1, &m_vertexArray);
@@ -43,7 +69,8 @@ StaticMesh::StaticMesh(StaticMesh&& other) noexcept
       m_vertexBuffer(std::exchange(other.m_vertexBuffer, 0)),
       m_indexBuffer(std::exchange(other.m_indexBuffer, 0)),
       m_indexCount(std::exchange(other.m_indexCount, 0)),
-      m_parts(std::move(other.m_parts)) {}
+      m_parts(std::move(other.m_parts)),
+      m_textures(std::move(other.m_textures)) {}
 
 StaticMesh& StaticMesh::operator=(StaticMesh&& other) noexcept {
     if (this != &other) {
@@ -53,6 +80,7 @@ StaticMesh& StaticMesh::operator=(StaticMesh&& other) noexcept {
         m_indexBuffer = std::exchange(other.m_indexBuffer, 0);
         m_indexCount = std::exchange(other.m_indexCount, 0);
         m_parts = std::move(other.m_parts);
+        m_textures = std::move(other.m_textures);
     }
     return *this;
 }

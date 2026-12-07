@@ -25,6 +25,8 @@ struct MaterialTexture {
 struct MaterialFactors {
     glm::vec4 baseColor{1.0F};
     glm::vec3 emission{0.0F};
+    glm::vec3 emissiveColor{0.0F};
+    float emissiveStrength = 1.0F;
     float metallic = 1.0F;
     float roughness = 1.0F;
     float normalScale = 1.0F;

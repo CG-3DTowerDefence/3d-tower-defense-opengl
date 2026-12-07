@@ -1,9 +1,11 @@
+#include "ImageDecode.h"
 #include "SkinnedModel.h"
 #include "StaticModel.h"
 
 #include <glm/glm.hpp>
 
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -30,7 +32,8 @@ bool MatrixFinite(const glm::mat4& matrix) {
     return true;
 }
 
-bool HasValidTangentFrames(const SkinnedModel& model) {
+template <typename ModelT>
+bool HasValidTangentFrames(const ModelT& model) {
     for (const auto& vertex : model.Vertices()) {
         const glm::vec3 tangent{vertex.tangent};
         if (!std::isfinite(vertex.tangent.w) || std::abs(vertex.tangent.w) != 1.0F ||
@@ -141,19 +144,24 @@ int main() {
         "float_pad.glb",
     };
     std::size_t totalStaticVertices = 0;
+    std::size_t totalStaticImages = 0;
+    const std::filesystem::path modelDir = std::filesystem::path(TD_ASSET_DIR) / "models";
     for (const char* filename : staticAssets) {
         StaticModel staticModel;
         std::string staticError;
-        const std::string staticPath = std::string(TD_ASSET_DIR) + "/models/" + filename;
+        const std::filesystem::path staticPath = modelDir / filename;
         if (!staticModel.Load(staticPath, staticError)) {
             std::cerr << "FAIL: " << staticError << '\n';
             ++g_failures;
             continue;
         }
         totalStaticVertices += staticModel.Vertices().size();
-        Expect(!staticModel.Vertices().empty(), "static model has vertices");
+        totalStaticImages += staticModel.Images().size();
+        Expect(staticModel.Vertices().size() >= 400U, "static model has upgraded hard-surface vertex detail (>= 400)");
         Expect(!staticModel.Indices().empty(), "static model has indices");
-        Expect(staticModel.Parts().size() >= 2, "static model has >= 2 PBR material parts");
+        Expect(staticModel.Parts().size() >= 3U, "static model has >= 3 PBR material parts");
+        Expect(staticModel.Images().size() >= 9U, "static model has embedded PBR PNG textures");
+
         bool normalsOk = true;
         bool uvsOk = true;
         for (const auto& v : staticModel.Vertices()) {
@@ -167,10 +175,52 @@ int main() {
         }
         Expect(normalsOk, "static model normals are finite unit vectors");
         Expect(uvsOk, "static model UVs are finite");
+        Expect(HasValidTangentFrames(staticModel), "static model tangents are unit length, orthogonal, with |w| == 1");
+
+        // Validate all embedded PBR images decode strictly to 256x256 and BaseColor alpha == 255.
+        bool allPartsHavePbrTex = true;
+        bool allTextures256 = true;
+        bool allBaseAlphaOpaque = true;
+        for (const auto& part : staticModel.Parts()) {
+            const int bcIdx = part.textures[BaseColor].image;
+            const int nmIdx = part.textures[NormalMap].image;
+            const int mrIdx = part.textures[MetallicRoughness].image;
+            if (bcIdx < 0 || nmIdx < 0 || mrIdx < 0) {
+                allPartsHavePbrTex = false;
+                continue;
+            }
+            for (const int imgIdx : {bcIdx, nmIdx, mrIdx, part.textures[Emissive].image}) {
+                if (imgIdx < 0) {
+                    continue;
+                }
+                if (static_cast<std::size_t>(imgIdx) >= staticModel.Images().size()) {
+                    allTextures256 = false;
+                    continue;
+                }
+                const auto decoded = DecodeMaterialImage(staticModel.Images()[static_cast<std::size_t>(imgIdx)], modelDir);
+                if (!decoded || decoded.width != 256 || decoded.height != 256) {
+                    allTextures256 = false;
+                } else if (imgIdx == bcIdx) {
+                    for (std::size_t px = 3; px < decoded.rgba.size(); px += 4U) {
+                        if (decoded.rgba[px] != 255U) {
+                            allBaseAlphaOpaque = false;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        Expect(allPartsHavePbrTex, "every static material part binds BaseColor, Normal, and MetallicRoughness textures");
+        Expect(allTextures256, "all embedded static PBR textures are strictly 256x256");
+        Expect(allBaseAlphaOpaque, "all static BaseColor textures have strictly opaque alpha (255)");
+
         const glm::vec3 bMin = staticModel.BoundsMin();
         const glm::vec3 bMax = staticModel.BoundsMax();
-        Expect(std::abs(bMin.y) < 0.08F, "static model bottom sits near Y = 0");
+        Expect(std::abs(bMin.y) < 1.0e-3F, "static model bottom sits strictly at Y = 0 (|minY| < 1e-3)");
         Expect(bMax.y > 0.10F, "static model has positive height");
+        if (std::strcmp(filename, "float_pad.glb") == 0) {
+            Expect(std::abs(bMax.y - 0.13F) < 1.0e-3F, "float_pad top deck sits flush at Y = 0.13");
+        }
         Expect(std::abs(bMin.x) <= 0.65F && std::abs(bMax.x) <= 0.65F &&
                std::abs(bMin.z) <= 0.65F && std::abs(bMax.z) <= 0.65F,
                "static model footprint fits within tile bounds");
@@ -180,10 +230,9 @@ int main() {
         std::cout << "model_test: OK (red " << model.Vertices().size()
                   << " vertices, fur " << fur.Vertices().size()
                   << " vertices, 8 static models " << totalStaticVertices
-                  << " vertices, " << model.Bones().size() << " + "
-                  << fur.Bones().size() << " bones, "
-                  << model.Clips().size() << " + " << fur.Clips().size()
-                  << " clips)\n";
+                  << " vertices / " << totalStaticImages << " 256x256 PBR PNGs, "
+                  << model.Bones().size() << " + " << fur.Bones().size() << " bones, "
+                  << model.Clips().size() << " + " << fur.Clips().size() << " clips)\n";
         return 0;
     }
 

@@ -63,7 +63,7 @@ vec3 LocalLighting(PbrSample material, vec3 world, vec3 viewDirection) {
     return sum;
 }
 
-vec3 ShadeSurface(PbrSample material, vec3 world, vec3 dx, vec3 dy, float contactAo) {
+vec3 ShadeSurface(PbrSample material, vec3 world, vec3 dx, vec3 dy, float contactAo, float surfaceSunVisibility) {
     if (uPbrDebugView != 0) {
         return PbrDebug(material);
     }
@@ -74,7 +74,7 @@ vec3 ShadeSurface(PbrSample material, vec3 world, vec3 dx, vec3 dy, float contac
     float visibility = facing > 0.0 ? DirectVisibility(world, dx, dy, facing, layer, viewDepth) : 1.0;
     vec3 sunlight = CookTorrance(material.base.rgb, material.metallic, material.roughness,
                                 material.normal, v, uLightDirection);
-    vec3 color = sunlight * uSunRadiance * visibility + EnvironmentLight(material, v) * contactAo;
+    vec3 color = sunlight * uSunRadiance * (visibility * surfaceSunVisibility) + EnvironmentLight(material, v) * contactAo;
     if (uStormAtmosphere != 0) {
         color = mix(color * vec3(0.84, 0.57, 0.79), vec3(0.17, 0.088, 0.20), 0.3);
     }

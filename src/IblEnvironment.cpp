@@ -13,11 +13,12 @@ IblEnvironment::FullscreenVao::~FullscreenVao() {
     glDeleteVertexArrays(1, &id);
 }
 
-IblEnvironment::IblEnvironment(const std::filesystem::path& shaderDir, const std::filesystem::path& hdrPath) {
+IblEnvironment::IblEnvironment(const std::filesystem::path& shaderDir, const std::filesystem::path& hdrPath)
+    : m_skyViewShader(shaderDir / "fullscreen.vert", shaderDir / "ibl_skyview.frag"),
+      m_irradianceShader(shaderDir / "fullscreen.vert", shaderDir / "ibl_irradiance.frag"),
+      m_prefilterShader(shaderDir / "fullscreen.vert", shaderDir / "ibl_prefilter.frag") {
     const auto vertex = shaderDir / "fullscreen.vert";
     const Shader environment(vertex, shaderDir / "ibl_environment.frag");
-    const Shader irradiance(vertex, shaderDir / "ibl_irradiance.frag");
-    const Shader prefilter(vertex, shaderDir / "ibl_prefilter.frag");
     const Shader integration(vertex, shaderDir / "ibl_brdf.frag");
     const Framebuffer colorFace(m_sky);
     const Framebuffer lutTarget(m_lut);
@@ -56,12 +57,12 @@ IblEnvironment::IblEnvironment(const std::filesystem::path& shaderDir, const std
         glGenerateTextureMipmap(m_sky.Id());
         glBindTextureUnit(0, m_sky.Id());
 
-        irradiance.Use();
-        DrawFaces(colorFace, m_irradiance, irradiance, kIrradianceSize, 0);
-        prefilter.Use();
+        m_irradianceShader.Use();
+        DrawFaces(colorFace, m_irradiance, m_irradianceShader, kIrradianceSize, 0);
+        m_prefilterShader.Use();
         for (int mip = 0; mip < kPrefilterLevels; ++mip) {
-            prefilter.SetFloat("uRoughness", static_cast<float>(mip) / (kPrefilterLevels - 1));
-            DrawFaces(colorFace, m_prefiltered, prefilter, kPrefilterSize >> mip, mip);
+            m_prefilterShader.SetFloat("uRoughness", static_cast<float>(mip) / (kPrefilterLevels - 1));
+            DrawFaces(colorFace, m_prefiltered, m_prefilterShader, kPrefilterSize >> mip, mip);
         }
 
         glBindFramebuffer(GL_FRAMEBUFFER, lutTarget.Id());
@@ -96,9 +97,44 @@ void IblEnvironment::DrawFaces(const Framebuffer& target, const Cubemap& cube, c
     }
 }
 
-void IblEnvironment::BindLighting() const {
-    glBindTextureUnit(4, m_irradiance.Id());
-    glBindTextureUnit(5, m_prefiltered.Id());
+void IblEnvironment::RebakeFromSkyView(GLuint skyViewLut) {
+    if (skyViewLut == 0) {
+        return;
+    }
+    glDisable(GL_FRAMEBUFFER_SRGB);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+
+    glBindFramebuffer(GL_FRAMEBUFFER, m_rebakeFbo.Id());
+    m_skyViewShader.Use();
+    glBindTextureUnit(0, skyViewLut);
+    DrawFaces(m_rebakeFbo, m_dynSky, m_skyViewShader, kDynSkySize, 0);
+
+    // Detach m_dynSky before generating mipmaps and sampling it.
+    m_rebakeFbo.AttachFace(m_dynIrradiance, 0, 0);
+    glGenerateTextureMipmap(m_dynSky.Id());
+    glBindTextureUnit(0, m_dynSky.Id());
+
+    m_irradianceShader.Use();
+    DrawFaces(m_rebakeFbo, m_dynIrradiance, m_irradianceShader, kIrradianceSize, 0);
+
+    m_prefilterShader.Use();
+    for (int mip = 0; mip < kPrefilterLevels; ++mip) {
+        m_prefilterShader.SetFloat("uRoughness", static_cast<float>(mip) / (kPrefilterLevels - 1));
+        DrawFaces(m_rebakeFbo, m_dynPrefiltered, m_prefilterShader, kPrefilterSize >> mip, mip);
+    }
+
+    glBindTextureUnit(0, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glUseProgram(0);
+    m_dynamicReady = true;
+}
+
+void IblEnvironment::BindLighting(bool useDynamic) const {
+    const bool dyn = useDynamic && m_dynamicReady;
+    glBindTextureUnit(4, dyn ? m_dynIrradiance.Id() : m_irradiance.Id());
+    glBindTextureUnit(5, dyn ? m_dynPrefiltered.Id() : m_prefiltered.Id());
     glBindTextureUnit(6, m_lut.Id());
 }
 
