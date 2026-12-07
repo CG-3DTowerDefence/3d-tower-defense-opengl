@@ -98,6 +98,10 @@ void SceneRenderer::DrawWater(const Environment& environment, const Camera& came
     shader.SetFloat("uWaveScale", settings.water.waveScale);
     shader.SetFloat("uWaveSpeed", settings.water.waveSpeed);
     shader.SetInt("uDepthMode", sweMode ? 2 : (depthMode ? 1 : 0));
+    auto waterLtc = settings.ltc;
+    waterLtc.enabled = waterLtc.enabled && waterLtc.water && depthMode;
+    m_ltc.Configure(shader, waterLtc);
+    shader.SetInt("uViewLtcOnly", settings.ltc.enabled && settings.ltc.viewOnly);
     if (depthMode) {
         shader.SetMat4("uView", view);
         shader.SetMat4("uViewProj", viewProjection);
@@ -123,14 +127,20 @@ void SceneRenderer::DrawWater(const Environment& environment, const Camera& came
         if (sceneColorTexture != 0) {
             glBindTextureUnit(10, sceneColorTexture);
         }
+        const bool useHiZWaterSsr = waterSsr && settings.ssr.traceMode == SsrTraceMode::HiZ13B && m_hizPyramid.IsValid();
         if (waterSsr) {
             shader.SetMat4("uSsrProjection", projection);
             glUniform2f(glGetUniformLocation(shader.Id(), "uSsrProjZ"),
                         projection[2][2], projection[3][2]);
-            shader.SetInt("uSsrMaxSteps", settings.ssr.maxSteps);
+            shader.SetInt("uSsrMaxSteps", useHiZWaterSsr ? settings.ssr.hierarchySteps : settings.ssr.maxSteps);
             shader.SetFloat("uSsrMaxDistance", settings.ssr.maxDistance);
             shader.SetFloat("uSsrThickness", settings.ssr.thickness);
             shader.SetFloat("uSsrIntensity", settings.ssr.intensity);
+            shader.SetInt("uSsrHiZEnabled", useHiZWaterSsr ? 1 : 0);
+            shader.SetInt("uSsrHiZMaxMip", useHiZWaterSsr ? (m_hizPyramid.MipCount() - 1) : 0);
+            if (useHiZWaterSsr) {
+                glBindTextureUnit(11, m_hizPyramid.Texture());
+            }
         }
         m_pbr.Ibl().BindLighting(m_pbr.UsesDynamicIbl());
         glBindTextureUnit(15, sceneDepthTexture);
@@ -162,6 +172,7 @@ void SceneRenderer::DrawWater(const Environment& environment, const Camera& came
         if (sceneColorTexture != 0) {
             glBindTextureUnit(10, 0);
         }
+        glBindTextureUnit(11, 0);
         glBindTextureUnit(15, 0);
     }
 }

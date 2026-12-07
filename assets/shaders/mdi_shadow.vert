@@ -7,6 +7,7 @@ struct GpuInstanceInput {
     mat4 model;
     mat4 prevModel;
     vec4 worldSphere;
+    vec4 worldHalfExtent;
     vec4 colorTint;
     vec4 emissiveOverride;
     uint submeshId;

@@ -31,7 +31,6 @@ struct SsaoSettings {
 };
 
 struct SsgiSettings {
-    bool enabled = false;
     bool viewOnly = false;
     int rays = 4;
     int steps = 12;

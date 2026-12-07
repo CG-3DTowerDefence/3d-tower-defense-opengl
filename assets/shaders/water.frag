@@ -2,6 +2,8 @@
 
 #include "pbr.glsl"
 #include "ssr.glsl"
+#include "cloud_shadow.glsl"
+#include "ltc.glsl"
 
 in vec3 vWorldPosition;
 in vec3 vNormal;
@@ -233,10 +235,19 @@ void main() {
     vec3 L = SafeUnit(uLightDirection, normalize(vec3(-0.5, 1.0, 0.7)));
     float nDotV = max(dot(N, V), 0.001);
     float nDotL = max(dot(N, L), 0.0);
+    const float roughness = 0.068;
+    vec3 areaSpecular = LtcLighting(vWorldPosition, N, V, roughness, vec3(0.02), vec3(0));
+    float edgeFade = (uDepthMode == 2 ? smoothstep(0.004, 0.032, sweDepth) * obstacleFade
+                                      : smoothstep(0.0, 0.018, waterDepth));
+    if (uViewLtcOnly) {
+        FragColor = vec4(areaSpecular, edgeFade);
+        return;
+    }
 
     // Translucent Beer-Lambert absorption tuned for half-level clear water (shallow reveals floor, deep stays rich navy).
     vec3 transmittance = exp(-waterDepth * max(uDepthAbsorption, 0.1) * vec3(1.6, 0.65, 0.35));
-    vec3 diffuseLit = uSunRadiance * (0.20 + 0.65 * nDotL) + uEnvironmentRadiance * 0.32;
+    vec3 waterSun = uSunRadiance * CloudSunVisibility(vWorldPosition);
+    vec3 diffuseLit = waterSun * (0.20 + 0.65 * nDotL) + uEnvironmentRadiance * 0.32;
     vec3 waterBody = mix(uDeepColor, uShallowColor, transmittance) * max(diffuseLit, vec3(0.18));
 
     // Industry-standard zero-mean symmetric view-space ripple refraction (UE5 style):
@@ -292,7 +303,7 @@ void main() {
         if (uCausticsIntensity > 0.001) {
             float causticsMask = smoothstep(0.015, 0.085, waterDepth) * exp(-waterDepth * 1.55);
             float caustics = UnderwaterCaustics(floorPos.xz, flowVel, uTime, uWaveScale);
-            vec3 causticTint = max(uSunRadiance, vec3(0.30)) * vec3(0.52, 0.82, 0.94);
+            vec3 causticTint = max(waterSun, vec3(0.30)) * vec3(0.52, 0.82, 0.94);
             underwaterColor += causticTint * (caustics * causticsMask * uCausticsIntensity * 0.11);
         }
         transmittedBody = underwaterColor * transmittance + waterBody * (1.0 - transmittance);
@@ -327,13 +338,12 @@ void main() {
     // Softened directional sun GGX specular highlight (roughness 0.068 avoids harsh white plastic film).
     vec3 H = SafeUnit(V + L, N);
     float nDotH = max(dot(N, H), 0.0);
-    float roughness = 0.068;
     float alphaG = roughness * roughness;
     float k = (alphaG + 1.0) * (alphaG + 1.0) / 8.0;
     vec3 specF = FresnelSchlick(max(dot(H, V), 0.0), vec3(0.02));
     float D = DistributionGGX(nDotH, alphaG);
     float G = GeometrySmith(nDotV, max(nDotL, 0.001), k);
-    vec3 sunSpecular = specF * (D * G / max(4.0 * nDotV * max(nDotL, 0.001), 0.001)) * nDotL * uSunRadiance * 0.20;
+    vec3 sunSpecular = specF * (D * G / max(4.0 * nDotV * max(nDotL, 0.001), 0.001)) * nDotL * waterSun * 0.20;
 
     vec3 color = mix(transmittedBody, finalReflection, fresnel) + sunSpecular;
 
@@ -360,12 +370,10 @@ void main() {
 
     // When screen-space refraction is active, transmittedBody already includes the underwater scene,
     // so blend cleanly at the wet/dry contour edge without double-darkening.
-    float edgeFade = (uDepthMode == 2 ? smoothstep(0.004, 0.032, sweDepth) * obstacleFade
-                                      : smoothstep(0.0, 0.018, waterDepth));
     float depthAlpha = 1.0 - exp(-waterDepth * (max(uDepthAbsorption, 0.1) * 1.45 + 0.65));
     float alpha = useRefraction
         ? edgeFade
         : clamp(max(mix(0.24, 0.94, depthAlpha), max(fresnel * 0.85, foamMask * 0.82)), 0.0, 0.96) * edgeFade;
 
-    FragColor = vec4(color, alpha);
+    FragColor = vec4(color + areaSpecular * (1.0 - foamMask), alpha);
 }

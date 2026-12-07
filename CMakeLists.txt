@@ -51,6 +51,10 @@ add_executable(tower_defense
     src/DynamicLights.cpp
     src/GpuDrivenRenderer.cpp
     src/GpuTimer.cpp
+    src/HiZPyramid.cpp
+    src/Vxgi.cpp
+    src/VolumetricClouds.cpp
+    src/LtcAreaLights.cpp
     src/HudRenderer.cpp
     src/IblEnvironment.cpp
     src/ImageDecode.cpp
@@ -74,6 +78,7 @@ add_executable(tower_defense
     src/SpotShadowAtlas.cpp
     src/StaticMesh.cpp
     src/StaticModel.cpp
+    src/TerrainMaterials.cpp
     src/TileLights.cpp
     src/WaterFluidSim.cpp
     src/WeatherParticles.cpp
@@ -117,12 +122,20 @@ set(TD_RUNTIME_SHADER_FILES
     atmosphere_skyview.comp ibl_skyview.frag
     froxel_inject.comp froxel_integrate.comp froxel_apply.frag
     gpu_cull.comp mdi_mesh.vert mdi_mesh.frag mdi_shadow.vert
+    terrain.frag swe_wetness.comp
+    hiz_build.comp hiz_preview.comp
+    vxgi_inject.comp vxgi_mipmap.comp vxgi_preview.comp vxgi.glsl vxgi_trace.frag vxgi_upsample.frag
+    cloud_noise.comp cloud_density.glsl cloud_board.glsl cloud_shadow.glsl cloud_shadow.comp
+    cloud_trace.frag cloud_composite.frag
+    ltc.glsl
 )
 list(TRANSFORM TD_RUNTIME_SHADER_FILES PREPEND "${TD_ASSETS}/shaders/")
 add_custom_target(tower_defense_assets
     COMMAND ${CMAKE_COMMAND} -E make_directory
         "${TD_RUNTIME_ASSETS}/shaders" "${TD_RUNTIME_ASSETS}/models" "${TD_RUNTIME_ASSETS}/audio"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${TD_RUNTIME_SHADER_FILES} "${TD_RUNTIME_ASSETS}/shaders"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${TD_ASSETS}/LTC-LICENSE.txt" "${TD_RUNTIME_ASSETS}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${TD_ASSETS}/models/monster.glb" "${TD_RUNTIME_ASSETS}/models/monster.glb"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different

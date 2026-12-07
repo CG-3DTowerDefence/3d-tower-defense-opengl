@@ -103,7 +103,8 @@ void PbrRenderer::DrawSky(const glm::mat4& viewProjection, const glm::vec3& eye,
 }
 
 void PbrRenderer::DrawCalibration(const PbrSettings& settings, glm::vec3 light, bool aces, float exposure,
-                                  glm::ivec2 windowPixels, bool deferred, const RenderPipeline& pipeline) {
+                                  glm::ivec2 windowPixels, bool deferred, const RenderPipeline& pipeline,
+                                  const LtcAreaLights& ltcLights, const LtcSettings& ltcSettings) {
     if (!m_calibration) {
         m_calibration = std::make_unique<CalibrationTarget>();
     }
@@ -132,6 +133,7 @@ void PbrRenderer::DrawCalibration(const PbrSettings& settings, glm::vec3 light, 
     calibrationSettings.enabled = true;
     m_sphereShader.Use();
     Configure(m_sphereShader, calibrationSettings);
+    ltcLights.ConfigureCalibration(m_sphereShader, ltcSettings);
     m_sphereShader.SetInt("uWriteGBuffer", deferred);
     m_sphereShader.SetInt("uLit", 1);
     m_sphereShader.SetVec3("uLightDirection", light);
@@ -156,6 +158,7 @@ void PbrRenderer::DrawCalibration(const PbrSettings& settings, glm::vec3 light, 
         const auto& shader = pipeline.DeferredShader();
         shader.Use();
         Configure(shader, calibrationSettings);
+        ltcLights.ConfigureCalibration(shader, ltcSettings);
         shader.SetVec3("uLightDirection", light);
         shader.SetVec3("uEye", eye);
         shader.SetInt("uShadows", 0);

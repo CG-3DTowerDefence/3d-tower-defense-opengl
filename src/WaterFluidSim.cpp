@@ -31,11 +31,14 @@ std::uint64_t ComputeObstacleHash(const Game& game) {
 WaterFluidSim::WaterFluidSim(const std::filesystem::path& shaderDir, const MapGrid& grid)
     : m_fluxShader(shaderDir / "swe_flux.comp"),
       m_integrateShader(shaderDir / "swe_integrate.comp"),
+      m_wetnessShader(shaderDir / "swe_wetness.comp"),
       m_terrainHeight(kSimWidth, kSimHeight, GL_RGBA32F, GL_LINEAR),
       m_state{Texture2D(kSimWidth, kSimHeight, GL_RGBA32F, GL_LINEAR),
               Texture2D(kSimWidth, kSimHeight, GL_RGBA32F, GL_LINEAR)},
       m_flux{Texture2D(kSimWidth, kSimHeight, GL_RGBA32F, GL_NEAREST),
              Texture2D(kSimWidth, kSimHeight, GL_RGBA32F, GL_NEAREST)},
+      m_wetness{Texture2D(kSimWidth, kSimHeight, GL_R16F, GL_LINEAR),
+                Texture2D(kSimWidth, kSimHeight, GL_R16F, GL_LINEAR)},
       m_gridMin(grid.Min().x, grid.Min().z),
       m_gridSize(grid.Max().x - grid.Min().x, grid.Max().z - grid.Min().z),
       m_terrainCpu(static_cast<std::size_t>(kSimWidth) * kSimHeight, glm::vec4{0.0F}) {
@@ -117,8 +120,10 @@ void WaterFluidSim::Reset() {
     for (int i = 0; i < 2; ++i) {
         glClearTexImage(m_state[i].Id(), 0, GL_RGBA, GL_FLOAT, zero);
         glClearTexImage(m_flux[i].Id(), 0, GL_RGBA, GL_FLOAT, zero);
+        glClearTexImage(m_wetness[i].Id(), 0, GL_RED, GL_FLOAT, zero);
     }
     m_curr = 0;
+    m_wetCurr = 0;
     m_hasFluid = false;
 }
 
@@ -200,7 +205,7 @@ bool WaterFluidSim::ShouldRender(const Environment& env, const WaterSettings& se
             env.WaterHeight() + Environment::kMaxWaveHeight > 0.0F);
 }
 
-void WaterFluidSim::Update(const Game& game, const WaterSettings& settings) {
+void WaterFluidSim::Update(const Game& game, const WaterSettings& settings, const TerrainPbrSettings& terrain) {
     RefreshTerrainIfNeeded(game);
 
     const auto& env = game.GetEnvironment();
@@ -297,6 +302,20 @@ void WaterFluidSim::Update(const Game& game, const WaterSettings& settings) {
         m_curr = next;
     }
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, kImpulseBinding, 0);
+
+    // Step 13A: Update 256x128 GL_R16F dynamic wetness map directly from SWE water depth (m_state[m_curr]).
+    if (terrain.dynamicWetness || terrain.viewWetness) {
+        const int wetNext = 1 - m_wetCurr;
+        glBindImageTexture(0, m_state[m_curr].Id(), 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA32F);
+        glBindImageTexture(1, m_wetness[m_wetCurr].Id(), 0, GL_FALSE, 0, GL_READ_ONLY, GL_R16F);
+        glBindImageTexture(2, m_wetness[wetNext].Id(), 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_R16F);
+        m_wetnessShader.Use();
+        m_wetnessShader.SetFloat("uDt", delta);
+        m_wetnessShader.SetFloat("uDryRate", std::max(terrain.dryRate, 0.005F));
+        glDispatchCompute(groupsX, groupsY, 1);
+        glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
+        m_wetCurr = wetNext;
+    }
 }
 
 void WaterFluidSim::DrawPatches() const {

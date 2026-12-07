@@ -1,0 +1,21 @@
+#version 450 core
+#include "cloud_board.glsl"
+#include "cloud_density.glsl"
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(r16f, binding = 0) writeonly uniform image2D uOutput;
+uniform vec3 uCloudSunDirection;
+uniform float uMinimumTransmittance;
+
+void main() {
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    vec2 f = (vec2(pixel) + 0.5) / vec2(imageSize(uOutput)) - 0.5;
+    vec2 board = f * kCloudBoardSize * kCloudKmPerWorldUnit;
+    float sunY = max(uCloudSunDirection.y, 0.09);
+    vec2 sunSlope = uCloudSunDirection.xz / sunY;
+    float altitude = 0.48 * uCloudLayer.y;
+    vec2 q = board + sunSlope * (uCloudLayer.x + altitude);
+    float coverage = CloudShape(vec3(q.x, 0, q.y), altitude);
+    float strength = 1.0 - exp(-coverage * uCloudLayer.w * uCloudLayer.y * 0.7 / sqrt(sunY));
+    float transmittance = mix(1.0, uMinimumTransmittance, strength * smoothstep(0.0, 0.09, uCloudSunDirection.y));
+    imageStore(uOutput, pixel, vec4(transmittance));
+}

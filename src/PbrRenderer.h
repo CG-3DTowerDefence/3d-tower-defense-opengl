@@ -8,6 +8,8 @@
 #include "SkyAtmosphere.h"
 
 class RenderPipeline;
+class LtcAreaLights;
+struct LtcSettings;
 
 class PbrRenderer {
 public:
@@ -19,10 +21,12 @@ public:
     void DrawSky(const glm::mat4& viewProjection, const glm::vec3& eye,
                  const AtmosphereSettings& atmosphere) const;
     void DrawCalibration(const PbrSettings& settings, glm::vec3 light, bool aces, float exposure,
-                         glm::ivec2 windowPixels, bool deferred, const RenderPipeline& pipeline);
+                         glm::ivec2 windowPixels, bool deferred, const RenderPipeline& pipeline,
+                         const LtcAreaLights& ltcLights, const LtcSettings& ltcSettings);
     const MaterialLibrary& Materials() const { return m_materials; }
     const IblEnvironment& Ibl() const { return m_ibl; }
     const SkyAtmosphere& Atmosphere() const { return m_atmosphere; }
+    glm::vec3 UnattenuatedSun(const PbrSettings& settings) const { return m_profile.sun * settings.sunIntensity; }
     bool UsesDynamicIbl() const { return m_useDynamicIbl; }
     glm::vec3 SunRadiance(const PbrSettings& settings) const {
         return m_profile.sun * m_sunTransmittance * settings.sunIntensity;

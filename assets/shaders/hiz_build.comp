@@ -1,0 +1,51 @@
+#version 450 core
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(binding = 0) uniform sampler2D uSourceDepth;
+layout(binding = 1) uniform sampler2D uSrcPyramid;
+layout(binding = 0, rg32f) uniform writeonly image2D uDstMip;
+layout(std430, binding = 3) readonly buffer CullStatsBuffer {
+    uvec4 counts;
+};
+
+uniform int uPass; // 0 = copy depth to Mip 0, 1 = conservative Min/Max reduction
+uniform int uSrcMip;
+uniform ivec2 uSrcSize;
+uniform ivec2 uDstSize;
+uniform bool uOnlyAfterRescue;
+
+void main() {
+    ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
+    // A complete pre-retest pyramid already exists when the second pass drew nothing.
+    if (uOnlyAfterRescue && counts.w == 0u) {
+        return;
+    }
+    if (coord.x >= uDstSize.x || coord.y >= uDstSize.y) {
+        return;
+    }
+
+    if (uPass == 0) {
+        ivec2 src = clamp(coord, ivec2(0), uSrcSize - ivec2(1));
+        float d = texelFetch(uSourceDepth, src, 0).r;
+        imageStore(uDstMip, coord, vec4(d, d, 0.0, 0.0));
+        return;
+    }
+
+    ivec2 base = coord * 2;
+    int maxX = ((uSrcSize.x & 1) != 0 && coord.x == uDstSize.x - 1) ? 2 : 1;
+    int maxY = ((uSrcSize.y & 1) != 0 && coord.y == uDstSize.y - 1) ? 2 : 1;
+
+    float minD = 1.0;
+    float maxD = 0.0;
+    for (int dy = 0; dy <= maxY; ++dy) {
+        for (int dx = 0; dx <= maxX; ++dx) {
+            ivec2 p = clamp(base + ivec2(dx, dy), ivec2(0), uSrcSize - ivec2(1));
+            vec2 rg = texelFetch(uSrcPyramid, p, uSrcMip).rg;
+            minD = min(minD, rg.r);
+            maxD = max(maxD, rg.g);
+        }
+    }
+
+    imageStore(uDstMip, coord, vec4(minD, maxD, 0.0, 0.0));
+}

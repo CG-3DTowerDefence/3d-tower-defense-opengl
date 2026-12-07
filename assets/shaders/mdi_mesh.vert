@@ -12,6 +12,7 @@ struct GpuInstanceInput {
     mat4 model;
     mat4 prevModel;
     vec4 worldSphere;
+    vec4 worldHalfExtent;
     vec4 colorTint;        // rgb = tint * brightness, a = hitFlash
     vec4 emissiveOverride; // rgb = extra emissive, a = unused
     uint submeshId;

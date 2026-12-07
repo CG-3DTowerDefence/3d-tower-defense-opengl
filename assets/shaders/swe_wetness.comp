@@ -1,0 +1,45 @@
+#version 450 core
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(binding = 0, rgba32f) uniform readonly image2D uStateCurr;
+layout(binding = 1, r16f) uniform readonly image2D uWetIn;
+layout(binding = 2, r16f) uniform writeonly image2D uWetOut;
+
+uniform float uDt;
+uniform float uDryRate;
+
+void main() {
+    ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dims = imageSize(uWetIn);
+    if (coord.x >= dims.x || coord.y >= dims.y) {
+        return;
+    }
+
+    float wet = clamp(imageLoad(uWetIn, coord).r, 0.0, 1.0);
+    if (uDt <= 0.0) {
+        imageStore(uWetOut, coord, vec4(wet, 0.0, 0.0, 0.0));
+        return;
+    }
+
+    float h = max(0.0, imageLoad(uStateCurr, coord).r);
+    if (h > 0.015) {
+        // Rapidly saturate submerged or splash-wetted terrain to 1.0.
+        wet = min(1.0, wet + 6.5 * uDt);
+    } else {
+        // Subtle capillary shoreline fringe next to standing water, otherwise smooth evaporation.
+        float hL = imageLoad(uStateCurr, ivec2(max(coord.x - 1, 0), coord.y)).r;
+        float hR = imageLoad(uStateCurr, ivec2(min(coord.x + 1, dims.x - 1), coord.y)).r;
+        float hD = imageLoad(uStateCurr, ivec2(coord.x, max(coord.y - 1, 0))).r;
+        float hU = imageLoad(uStateCurr, ivec2(coord.x, min(coord.y + 1, dims.y - 1))).r;
+        float maxNb = max(max(hL, hR), max(hD, hU));
+        if (maxNb > 0.020) {
+            float target = 0.72;
+            wet = wet < target ? min(target, wet + 2.8 * uDt) : max(target, wet - uDryRate * uDt);
+        } else {
+            wet = max(0.0, wet - uDryRate * uDt);
+        }
+    }
+
+    imageStore(uWetOut, coord, vec4(wet, 0.0, 0.0, 0.0));
+}

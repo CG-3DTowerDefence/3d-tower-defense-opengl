@@ -8,6 +8,9 @@
 #include "RenderPath.h"
 #include "TileLights.h"
 #include "ScreenEffects.h"
+#include "Vxgi.h"
+#include "VolumetricClouds.h"
+#include "LtcAreaLights.h"
 #include "SkyAtmosphere.h"
 #include "GpuDrivenRenderer.h"
 
@@ -41,11 +44,15 @@ struct WaterSettings {
     float causticsIntensity = 0.42F;
 };
 
+enum class SsrTraceMode { Exponential7A, HiZ13B };
+
 struct SsrSettings {
     bool opaqueEnabled = false;
     bool waterEnabled = false;
     bool viewOnly = false;
+    SsrTraceMode traceMode = SsrTraceMode::HiZ13B;
     int maxSteps = 48;
+    int hierarchySteps = 28;
     float maxDistance = 18.0F;
     float thickness = 0.35F;
     float maxRoughness = 0.55F;
@@ -101,6 +108,17 @@ struct DecalSettings {
     bool showBounds = false;
 };
 
+struct TerrainPbrSettings {
+    bool enabled = false;           // 4-channel Height-Lerp PBR texture array (Step 13A)
+    float heightBlendDepth = 0.22F; // Height-Lerp transition sharpness
+    float markerPreserve = 0.72F;   // Gameplay functional tile color preservation
+    bool dynamicWetness = false;    // SWE-coupled tide dynamic wetness
+    float dryRate = 0.12F;          // Evaporation rate per second (~8.3s dry time)
+    float wetDarken = 0.46F;        // Porous albedo darkening strength
+    float wetMinRoughness = 0.12F;  // Water-film minimum roughness for SSR reflections
+    bool viewWetness = false;       // Debug view: wetness heatmap
+};
+
 enum class QualityPreset { Legacy, HighPerformance, ShowcaseUltra, Custom };
 
 struct RenderSettings {
@@ -123,8 +141,13 @@ struct RenderSettings {
     float heatmapOpacity = 0.52F;
     BloomSettings bloom;
     SsaoSettings ssao;
+    GiMode giMode = GiMode::Off;
     SsgiSettings ssgi;
+    VxgiSettings vxgi;
+    CloudSettings clouds;
+    LtcSettings ltc;
     PomSettings pom;
+    TerrainPbrSettings terrain;
     ContactShadowSettings contactShadows;
     DecalSettings decals;
     WaterSettings water;
@@ -153,7 +176,10 @@ public:
     RenderPipeline& operator=(const RenderPipeline&) = delete;
 
     void BeginScene(int width, int height, const RenderSettings& settings, bool bloom);
+    GLuint SceneFramebuffer() const { return m_scene ? m_scene->framebuffer.Id() : 0; }
+    GLuint FullscreenVao() const { return m_fullscreenVao; }
     GLuint CopyGBufferDepth();
+    GLuint GBufferDepth() const { return m_geometry ? m_geometry->DepthTexture() : 0; }
     void BeginDecalPass() const;
     void EndDecalPass() const;
     void CullScene(const glm::mat4& view, const glm::mat4& projection, int lightCount);
@@ -172,9 +198,11 @@ public:
     GLuint CopySceneDepth(bool usesHdr);
     void DrawOpaqueSsr(const glm::mat4& view, const glm::mat4& projection, const glm::vec3& eye,
                        const PbrSettings& pbr, const glm::vec3& envRadiance, const SsrSettings& ssr,
-                       GLuint sceneColorCopy, GLuint sceneDepthCopy);
+                       GLuint sceneColorCopy, GLuint sceneDepthCopy,
+                       GLuint hizPyramid = 0, int hizMipCount = 0);
     void DrawSsgi(const glm::mat4& view, const glm::mat4& projection, GLuint sceneColorCopy,
                   GLuint sceneDepthCopy, const SsgiSettings& settings, bool useSsao);
+    void DrawVxgi(Vxgi& vxgi, const glm::mat4& viewProjection, glm::vec3 eye, const VxgiSettings& settings);
     void DrawVolumetric(const glm::mat4& viewProjection, const glm::mat4& projection,
                         const glm::vec3& eye, int lightCount, float time, glm::vec2 windDir,
                         float envDensityScale, bool darknessMode, GLuint sceneDepthCopy,

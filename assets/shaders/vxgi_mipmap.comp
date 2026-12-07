@@ -1,0 +1,17 @@
+#version 450 core
+layout(local_size_x = 8, local_size_y = 4, local_size_z = 8) in;
+layout(binding = 0) uniform sampler3D uSource;
+layout(rgba16f, binding = 0) writeonly uniform image3D uDestination;
+uniform int uSourceMip;
+
+void main() {
+    ivec3 cell = ivec3(gl_GlobalInvocationID);
+    if (any(greaterThanEqual(cell, imageSize(uDestination)))) return;
+    vec4 total = vec4(0.0);
+    for (int i = 0; i < 8; ++i) {
+        ivec3 offset = ivec3(i & 1, (i >> 1) & 1, i >> 2);
+        total += texelFetch(uSource, cell * 2 + offset, uSourceMip);
+    }
+    // Average premultiplied radiance and coverage together. Dividing only by occupied samples would amplify light.
+    imageStore(uDestination, cell, total * 0.125);
+}

@@ -37,6 +37,7 @@ public:
     DynamicLights& operator=(const DynamicLights&) = delete;
     void Update(const Game& game, const LightSettings& settings);
     void Upload();
+    void Bind() const;
     void Configure(const Shader& shader) const;
     int Count() const { return static_cast<int>(m_lights.size()); }
     std::vector<Light>& MutableLights() { return m_lights; }
