@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+inline constexpr TileCoord kInvalidCell{-1, -1};
 inline constexpr TileCoord kEntryCell{0, 5};
 inline constexpr TileCoord kGoalCell{15, 5};
 inline constexpr TileCoord kPillarCell{7, 4};
@@ -44,6 +45,9 @@ struct FungiPropSpec {
     float yawRad = 0.0F;
     glm::vec3 color{0.30F, 0.92F, 0.88F};
     bool emitPointLight = false;
+
+    float YawDegrees() const;
+    void SetYawDegrees(float degrees);
 };
 
 struct PortalPair {
@@ -53,6 +57,56 @@ struct PortalPair {
     Facing entryFacing = Facing::South;
     Facing exitFacing = Facing::East;
     glm::vec3 color{0.18F, 0.88F, 1.00F};
+};
+
+enum class EnemyVisualVariant : int {
+    RedMonster = 0,
+    FurMonster = 1,
+    PinkSheep = 2,
+    Lamb = 3,
+};
+
+struct EnemyTemplate {
+    std::string name = "普通红怪";
+    EnemyVisualVariant visualVariant = EnemyVisualVariant::RedMonster;
+    glm::vec3 colorTint{1.0F, 1.0F, 1.0F};
+    float scale = 1.0F;
+    int maxHp = 4;
+    float moveSpeed = 1.65F;
+    int attackDamage = 1;
+    int baseWeight = 1;
+    bool pitImmune = false;
+    bool isFlying = false;
+    int goalDamage = 1;
+};
+
+enum class SpawnSourceType : int {
+    Ground = 0,
+    Air = 1,
+    Airdrop = 2,
+};
+
+enum class SpawnPathMode : int {
+    FlowField = 0,
+    Waypoints = 1,
+};
+
+struct PathWaypoint {
+    TileCoord cell{0, 0};
+    float waitSeconds = 0.0F;
+};
+
+struct SpawnEvent {
+    float spawnTime = 0.5F;
+    int count = 1;
+    float interval = 1.2F;
+    SpawnSourceType spawnType = SpawnSourceType::Ground;
+    int spawnIndex = 0;
+    TileCoord dropCell{0, 0};
+    int templateIndex = 0;
+    SpawnPathMode pathMode = SpawnPathMode::FlowField;
+    int targetGoalIndex = -1; // -1 = nearest goal
+    std::vector<PathWaypoint> waypoints;
 };
 
 struct LevelAtmosphere {
@@ -67,15 +121,36 @@ struct LevelAtmosphere {
 struct LevelConfig {
     LevelId id = LevelId::Classic;
     std::string name = "Classic";
+    std::string displayName;
     std::string customId;
+    int initialCost = 10;
+    int initialBaseHp = 30;
     TileCoord entryCell = kEntryCell;
     TileCoord goalCell = kGoalCell;
+    std::vector<TileCoord> groundSpawns;
+    std::vector<TileCoord> airSpawns;
+    std::vector<TileCoord> goals;
+    std::vector<EnemyTemplate> enemyTemplates;
+    std::vector<SpawnEvent> spawnEvents;
     std::vector<TileCoord> pillarCells;
+    std::vector<float> pillarYawDegrees;
     std::vector<TileCoord> resonanceSeeds;
     std::array<TileCoord, 2> springCells{{{-1, -1}, {-1, -1}}};
     std::vector<FungiPropSpec> fungiProps;
     std::vector<PortalPair> portals;
     LevelAtmosphere defaultAtmosphere;
+
+    const std::string& EffectiveDisplayName() const { return displayName.empty() ? name : displayName; }
+    int TotalEnemyCount() const;
+    float PillarYawAt(std::size_t index) const;
+    float PillarYawFor(TileCoord cell) const;
+    void SyncPillarYaws();
+    bool AddPillar(TileCoord cell, float yawDegrees = 0.0F);
+    bool RemovePillar(TileCoord cell);
+    bool RotatePillar(TileCoord cell, float deltaDegrees);
+    bool HasPlayableSpawn() const;
+    std::vector<TileCoord> EffectiveGroundSpawns() const;
+    std::vector<TileCoord> EffectiveGoals() const;
 };
 
 struct LevelData {
@@ -83,6 +158,16 @@ struct LevelData {
     MapGrid grid;
 };
 
+struct SmartDeleteResult {
+    bool clearedObjects = false;
+    bool deletedTerrain = false;
+    bool Changed() const { return clearedObjects || deletedTerrain; }
+};
+
+void SyncLevelSpawnsAndGoals(LevelData& level);
+SmartDeleteResult SmartDeleteCells(LevelData& level, const std::vector<TileCoord>& cells);
+
+std::vector<EnemyTemplate> DefaultEnemyTemplates();
 LevelConfig GetLevelConfig(LevelId id);
 MapGrid CreateLevelMap();
 MapGrid CreateLevelMap(LevelId id);

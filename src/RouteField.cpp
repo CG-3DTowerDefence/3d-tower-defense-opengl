@@ -13,6 +13,11 @@ constexpr std::array<TileCoord, 4> kSteps{{{1, 0}, {0, -1}, {0, 1}, {-1, 0}}};
 
 RouteField::RouteField(const MapGrid& grid, TileCoord goal, const std::vector<TileCoord>& boxes,
                        std::optional<TileCoord> candidate, const std::vector<PortalPair>& portals)
+    : RouteField(grid, std::vector<TileCoord>{goal}, boxes, candidate, portals) {}
+
+RouteField::RouteField(const MapGrid& grid, const std::vector<TileCoord>& goals,
+                       const std::vector<TileCoord>& boxes,
+                       std::optional<TileCoord> candidate, const std::vector<PortalPair>& portals)
     : m_width(grid.CellsX()), m_height(grid.CellsZ()),
       m_distance(static_cast<std::size_t>(m_width) * m_height, kBlocked),
       m_heights(static_cast<std::size_t>(m_width) * m_height, 0.0F),
@@ -27,18 +32,25 @@ RouteField::RouteField(const MapGrid& grid, TileCoord goal, const std::vector<Ti
             }
         }
     }
+    auto inBounds = [&](TileCoord cell) {
+        return cell.x >= 0 && cell.x < m_width && cell.z >= 0 && cell.z < m_height;
+    };
     for (const auto box : boxes) {
-        m_distance[Index(box)] = kBlocked;
+        if (inBounds(box)) {
+            m_distance[Index(box)] = kBlocked;
+        }
     }
-    if (candidate) {
+    if (candidate && inBounds(*candidate)) {
         m_distance[Index(*candidate)] = kBlocked;
     }
 
     std::vector<TileCoord> queue;
     queue.reserve(m_distance.size());
-    if (Distance(goal) != kBlocked) {
-        queue.push_back(goal);
-        m_distance[Index(goal)] = 0;
+    for (const auto goal : goals) {
+        if (Distance(goal) == kUnreachable) {
+            queue.push_back(goal);
+            m_distance[Index(goal)] = 0;
+        }
     }
     for (std::size_t i = 0; i < queue.size(); ++i) {
         const TileCoord cell = queue[i];
@@ -78,6 +90,10 @@ int RouteField::Distance(TileCoord cell) const {
 
 bool RouteField::ReachesGoal(TileCoord cell) const {
     return Distance(cell) >= 0;
+}
+
+int RouteField::DistanceToGoal(TileCoord cell) const {
+    return Distance(cell);
 }
 
 std::optional<TileCoord> RouteField::Next(TileCoord cell) const {

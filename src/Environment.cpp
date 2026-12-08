@@ -112,7 +112,9 @@ float Environment::TowerLight(const TowerPlacement& tower, TileCoord cell) {
 
 void Environment::ResetLights() {
     std::fill(m_light.begin(), m_light.end(), 0.0F);
-    AddLight(m_beacon, {});
+    if (m_beacon.x >= 0 && m_beacon.x < m_cellsX && m_beacon.z >= 0 && m_beacon.z < m_cellsZ) {
+        AddLight(m_beacon, {});
+    }
 }
 
 void Environment::AddLight(TileCoord source, TileCoord forward) {

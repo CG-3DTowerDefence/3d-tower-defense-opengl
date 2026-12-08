@@ -15,8 +15,13 @@ public:
     RouteField(const MapGrid& grid, TileCoord goal, const std::vector<TileCoord>& boxes,
                std::optional<TileCoord> candidate = std::nullopt,
                const std::vector<PortalPair>& portals = {});
+    RouteField(const MapGrid& grid, const std::vector<TileCoord>& goals,
+               const std::vector<TileCoord>& boxes,
+               std::optional<TileCoord> candidate = std::nullopt,
+               const std::vector<PortalPair>& portals = {});
 
     bool ReachesGoal(TileCoord cell) const;
+    int DistanceToGoal(TileCoord cell) const;
     std::optional<TileCoord> Next(TileCoord cell) const;
 
 private:

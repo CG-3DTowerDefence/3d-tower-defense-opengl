@@ -24,17 +24,18 @@ struct TowerStats {
     int displacementSign = 0;
     int skillRange = 0;
     int blockCount = 0;
+    bool canTargetAir = false;
 };
 
 inline constexpr TowerStats StatsOf(TowerPreset preset) {
     switch (preset) {
-        case TowerPreset::Fan: return {"Fan Tower", "High ground / splash", "Fan: 1 / 3 / 3 tiles", 12, 1};
-        case TowerPreset::Push: return {"Pusher", "Ground / displacement", "1st tile ahead", 10, 1, 1, 1, 1};
-        case TowerPreset::Pull: return {"Puller", "Ground / displacement", "2nd tile ahead", 10, 1, -1, 2, 1};
-        case TowerPreset::Line: return {"Line Tower", "Ground / single target", "Straight line: 4 tiles", 8, 1, 0, 0, 2};
-        case TowerPreset::Slow: return {"Frost Tower", "Ground / slows target", "Straight line: 3 tiles", 9, 1};
+        case TowerPreset::Fan: return {"Fan Tower", "High ground / splash", "Fan: 1 / 3 / 3 tiles", 12, 1, 0, 0, 0, true};
+        case TowerPreset::Push: return {"Pusher", "Ground / displacement", "1st tile ahead", 10, 1, 1, 1, 1, false};
+        case TowerPreset::Pull: return {"Puller", "Ground / displacement", "2nd tile ahead", 10, 1, -1, 2, 1, false};
+        case TowerPreset::Line: return {"Line Tower", "Ground / single target", "Straight line: 4 tiles", 8, 1, 0, 0, 2, false};
+        case TowerPreset::Slow: return {"Frost Tower", "Ground / slows target", "Straight line: 3 tiles", 9, 1, 0, 0, 0, true};
     }
-    return {"Line Tower", "Ground / single target", "Straight line: 4 tiles", 8, 1, 0, 0, 2};
+    return {"Line Tower", "Ground / single target", "Straight line: 4 tiles", 8, 1, 0, 0, 2, false};
 }
 
 inline constexpr std::size_t PresetIndex(TowerPreset preset) {

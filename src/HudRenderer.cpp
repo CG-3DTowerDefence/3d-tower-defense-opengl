@@ -20,7 +20,7 @@ constexpr int kColumns = 16;
 constexpr int kGlyphWidth = 40;
 constexpr int kGlyphHeight = 44;
 constexpr int kAtlasWidth = kColumns * kGlyphWidth;
-constexpr std::wstring_view kStatusGlyphs = L"基地波次击杀环境";
+constexpr std::wstring_view kStatusGlyphs = L"基地波次击杀环境飞行单位";
 constexpr int kGlyphCount = 95 + static_cast<int>(kStatusGlyphs.size());
 constexpr int kAtlasHeight = ((kGlyphCount + kColumns - 1) / kColumns) * kGlyphHeight;
 constexpr float kFontPixels = 32.0F;
@@ -221,8 +221,8 @@ void HudRenderer::Draw(const Game& game, const Deployment& deployment, const Hud
     }
     const std::array<std::wstring_view, 4> labels{L"基地", L"波次", L"击杀", L"环境"};
     const std::array<std::string, 4> values{
-        std::to_string(game.BaseHealth()) + "/" + std::to_string(Game::kInitialBaseHealth),
-        std::to_string(game.WaveNumber()) + "/" + std::to_string(WaveManager::TotalWaves()),
+        std::to_string(game.BaseHealth()) + "/" + std::to_string(game.MaxBaseHealth()),
+        std::to_string(game.WaveNumber()) + "/" + std::to_string(game.TotalWaves()),
         std::to_string(game.Kills()), environment,
     };
     for (std::size_t i = 0; i < labels.size(); ++i) {
@@ -489,20 +489,27 @@ void HudRenderer::DrawEnemyDetails(const Game& game, const Game::Enemy& enemy, c
     const int weight = game.EffectiveWeight(enemy);
     const auto type = EnemyStatsOf(enemy.archetype).name;
     Quad(panel, kPanel);
-    Quad({panel.x, panel.y, panel.width, 3.0F * s}, kGold);
+    Quad({panel.x, panel.y, panel.width, 3.0F * s}, enemy.isFlying ? kIce : kGold);
     line(10, "ENEMY RECON", 12, kGold);
+    if (enemy.isFlying) {
+        Text({panel.x + panel.width - 78.0F * s, panel.y + 8.0F * s}, L"飞行单位", 14.0F * s, kIce);
+    }
     line(27, type, 26, kText);
     line(64, "HP  " + std::to_string(enemy.health) + " / " + std::to_string(enemy.MaxHealth()), 18, kText);
     const HudRect health{left, panel.y + 92.0F * s, panel.width - 28.0F * s, 5.0F * s};
     Quad(health, kTrack);
     Quad({health.x, health.y, health.width * enemy.health / enemy.MaxHealth(), health.height}, kDanger);
     line(107, "Weight  " + std::to_string(enemy.baseWeight) + " base / " + std::to_string(weight) + " effective", 15, kText);
-    line(130, weight == 1 ? "Lv. 1 push / pull: yes" : "Lv. 1 push / pull: blocked", 15, kMuted);
-    line(151, weight < enemy.baseWeight ? "Lightened" : "Normal weight", 14, kPadAccent);
-    if (enemy.pitImmune) {
+    line(130, enemy.isFlying ? "Anti-air: Fan / Frost only"
+                             : (weight == 1 ? "Lv. 1 push / pull: yes" : "Lv. 1 push / pull: blocked"), 15,
+         enemy.isFlying ? kIce : kMuted);
+    line(151, enemy.isFlying ? "Ignores ground & pits" : (weight < enemy.baseWeight ? "Lightened" : "Normal weight"), 14, kPadAccent);
+    if (!enemy.isFlying && enemy.pitImmune) {
         Text({panel.x + 163.0F * s, panel.y + 151.0F * s}, "Pit immune", 14.0F * s, kGold);
     }
-    line(177, enemy.blockedBy ? "Blocked / melee" : (enemy.forced ? "Displaced" : "Moving"), 15, kText);
+    line(177, enemy.isFlying ? (enemy.waypointWaitRemaining > 0.0F ? "Hovering / waiting" : "Flying")
+                             : (enemy.blockedBy ? "Blocked / melee" : (enemy.forced ? "Displaced" :
+                                (enemy.waypointWaitRemaining > 0.0F ? "Waiting at waypoint" : "Moving"))), 15, kText);
     const auto cell = game.Grid().WorldToCell(enemy.position);
     std::string environment;
     if (game.IsEmpowered(enemy)) {

@@ -16,7 +16,7 @@ struct TileCoord {
     bool operator!=(const TileCoord& other) const { return !(*this == other); }
 };
 
-enum class TileKind { Ground, Build, Path, Start, Goal, Obstacle, Pit };
+enum class TileKind { Ground, Build, Path, Start, Goal, Obstacle, Pit, Void };
 enum class TileEffect { None, Originium, Heal, Haste };
 
 constexpr bool IsRouteTile(TileKind kind) {

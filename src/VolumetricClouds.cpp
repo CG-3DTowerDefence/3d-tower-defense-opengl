@@ -1,4 +1,5 @@
 #include "VolumetricClouds.h"
+#include "Game.h"
 #include "GpuTimer.h"
 
 #include <glm/gtc/matrix_inverse.hpp>
@@ -45,6 +46,25 @@ VolumetricClouds::VolumetricClouds(const std::filesystem::path& shaders)
     glClearTexImage(m_white.Id(), 0, GL_RED, GL_FLOAT, &white);
     constexpr GLint gray[] = {GL_RED, GL_RED, GL_RED, GL_ONE};
     glTextureParameteriv(m_shadow.Id(), GL_TEXTURE_SWIZZLE_RGBA, gray);
+    glCreateBuffers(1, &m_boundsUbo);
+    const glm::vec4 initialBounds{m_shadowMin, m_shadowSize};
+    glNamedBufferStorage(m_boundsUbo, sizeof(glm::vec4), &initialBounds, GL_DYNAMIC_STORAGE_BIT);
+    glBindBufferBase(GL_UNIFORM_BUFFER, 0, m_boundsUbo);
+}
+
+void VolumetricClouds::UploadShadowBounds() const {
+    const glm::vec4 bounds{m_shadowMin, m_shadowSize};
+    glNamedBufferSubData(m_boundsUbo, 0, sizeof(glm::vec4), &bounds);
+    glBindBufferBase(GL_UNIFORM_BUFFER, 0, m_boundsUbo);
+}
+
+void VolumetricClouds::OnLevelRebuilt(const Game& game) {
+    const MapGrid& grid = game.Grid();
+    m_shadowMin = {grid.Min().x - 2.0F, grid.Min().z - 2.0F};
+    m_shadowSize = {(grid.Max().x - grid.Min().x) + 4.0F, (grid.Max().z - grid.Min().z) + 4.0F};
+    m_boundsDirty = true;
+    UploadShadowBounds();
+    Invalidate();
 }
 
 void VolumetricClouds::RebuildNoise() {
@@ -61,6 +81,7 @@ void VolumetricClouds::RebuildNoise() {
 }
 
 VolumetricClouds::~VolumetricClouds() {
+    glDeleteBuffers(1, &m_boundsUbo);
     glDeleteTextures(static_cast<GLsizei>(m_noise.size()), m_noise.data());
 }
 
@@ -109,7 +130,8 @@ void VolumetricClouds::Prepare(const CloudSettings& settings, const Environment&
     m_time = now;
     m_layer = layer;
     m_sun = sun;
-    const bool project = settings.shadows && (!m_shadowActive || modelChanged || m_drift != previousDrift ||
+    glBindBufferBase(GL_UNIFORM_BUFFER, 0, m_boundsUbo);
+    const bool project = settings.shadows && (!m_shadowActive || m_boundsDirty || modelChanged || m_drift != previousDrift ||
                                                settings.darken != m_darken);
     if (project) {
         m_shadowShader.Use();
@@ -121,6 +143,7 @@ void VolumetricClouds::Prepare(const CloudSettings& settings, const Environment&
     if (project) {
         glDispatchCompute(16, 16, 1);
         glMemoryBarrier(kImageBarrier);
+        m_boundsDirty = false;
     }
     timer.Mark(GpuTimer::CloudShadowEnd);
     if (project) {

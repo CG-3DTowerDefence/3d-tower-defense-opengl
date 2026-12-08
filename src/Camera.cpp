@@ -40,8 +40,12 @@ void Camera::SetViewport(int width, int height) {
 void Camera::SetBounds(const glm::vec3& min, const glm::vec3& max) {
     m_boundsMin = min;
     m_boundsMax = max;
+    m_pose.target.x = std::clamp(m_pose.target.x, m_boundsMin.x, m_boundsMax.x);
+    m_pose.target.z = std::clamp(m_pose.target.z, m_boundsMin.z, m_boundsMax.z);
     if (m_mode == Mode::Overview) {
         m_pose = OverviewPose();
+    } else if (m_mode == Mode::Returning) {
+        m_endPose = OverviewPose();
     }
 }
 
@@ -97,7 +101,7 @@ void Camera::Pan(float right, float forward, float deltaSeconds) {
     const float yaw = glm::radians(m_pose.yaw);
     const glm::vec3 rightAxis{std::cos(yaw), 0.0F, -std::sin(yaw)};
     const glm::vec3 forwardAxis{-std::sin(yaw), 0.0F, -std::cos(yaw)};
-    const float speed = std::clamp(m_pose.distance * 0.5F, 2.5F, 10.0F);
+    const float speed = std::clamp(m_pose.distance * 0.5F, 2.5F, 18.0F);
     m_pose.target += (rightAxis * input.x + forwardAxis * input.y) * speed * deltaSeconds;
     m_pose.target.x = std::clamp(m_pose.target.x, m_boundsMin.x, m_boundsMax.x);
     m_pose.target.z = std::clamp(m_pose.target.z, m_boundsMin.z, m_boundsMax.z);
@@ -108,7 +112,7 @@ void Camera::Zoom(float amount) {
         return;
     }
     m_mode = Mode::Manual;
-    const float maxDistance = std::max(36.0F, FitDistance());
+    const float maxDistance = std::max(36.0F, FitDistance() * 1.45F);
     m_pose.distance = std::clamp(m_pose.distance * std::exp(-amount),
                                  kMinDistance, maxDistance);
 }

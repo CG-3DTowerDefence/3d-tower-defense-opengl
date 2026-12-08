@@ -23,12 +23,16 @@ int PeriodicTicks(float& progress, float seconds, float period, int limit) {
 } // namespace
 
 TileEffect Game::EnemyFloor(const Enemy& enemy) const {
+    if (enemy.isFlying || enemy.IsAirdropping()) {
+        return TileEffect::None;
+    }
     const auto cell = m_grid.WorldToCell(enemy.position);
     return cell ? m_grid.At(*cell).effect : TileEffect::None;
 }
 
 int Game::EnemyAttack(const Enemy& enemy) const {
-    return EnemyFloor(enemy) == TileEffect::Originium ? 2 : 1;
+    const int base = enemy.customAttack > 0 ? enemy.customAttack : 1;
+    return base + (EnemyFloor(enemy) == TileEffect::Originium ? 1 : 0);
 }
 
 TileEffect Game::TowerFloor(const Tower& tower) const {
@@ -49,7 +53,7 @@ bool Game::IsTowerSubmerged(const Tower& tower) const {
 }
 
 void Game::AdvanceEnemyFloor(Enemy& enemy, TileEffect effect, float seconds) {
-    if (effect != TileEffect::Originium) {
+    if (enemy.isFlying || enemy.IsAirdropping() || effect != TileEffect::Originium) {
         enemy.originiumTickRemaining = kEnemyOriginiumFirstTick;
         return;
     }
@@ -179,7 +183,11 @@ Game::Placement Game::PlacePad(TileCoord cell) {
 }
 
 bool Game::ResolvePitFall(TileCoord towerCell, TileCoord destination) {
-    if (!m_grid.Contains(destination) || m_grid.At(destination).kind != TileKind::Pit ||
+    if (!m_grid.Contains(destination)) {
+        return false;
+    }
+    const TileKind destKind = m_grid.At(destination).kind;
+    if ((destKind != TileKind::Pit && destKind != TileKind::Void) ||
         !RemoveTowerAt(towerCell)) {
         return false;
     }
@@ -210,18 +218,31 @@ void Game::ResolvePads() {
     }), m_pads.end());
 }
 
-RouteField Game::BuildRoutes(const std::vector<TileCoord>& boxes, const std::vector<TileCoord>& rocks,
-                             std::optional<TileCoord> candidate) const {
+RouteField Game::BuildRoutesTo(const std::vector<TileCoord>& targets,
+                               const std::vector<TileCoord>& boxes,
+                               const std::vector<TileCoord>& rocks,
+                               std::optional<TileCoord> candidate) const {
     auto blockers = boxes;
     blockers.insert(blockers.end(), rocks.begin(), rocks.end());
-    return RouteField(m_grid, m_levelConfig.goalCell, blockers, candidate, m_levelConfig.portals);
+    return RouteField(m_grid, targets, blockers, candidate, m_levelConfig.portals);
+}
+
+RouteField Game::BuildRoutes(const std::vector<TileCoord>& boxes, const std::vector<TileCoord>& rocks,
+                             std::optional<TileCoord> candidate) const {
+    return BuildRoutesTo(m_levelConfig.EffectiveGoals(), boxes, rocks, candidate);
 }
 
 bool Game::RoutesAreSafe(const RouteField& routes, std::optional<TileCoord> blocked) const {
-    if (!routes.ReachesGoal(m_levelConfig.entryCell)) {
-        return false;
+    const auto spawns = m_levelConfig.EffectiveGroundSpawns();
+    for (const auto spawn : spawns) {
+        if (!routes.ReachesGoal(spawn)) {
+            return false;
+        }
     }
     return std::all_of(m_enemies.begin(), m_enemies.end(), [&](const Enemy& enemy) {
+        if (enemy.isFlying || enemy.IsAirdropping()) {
+            return true;
+        }
         const auto cell = m_grid.WorldToCell(enemy.position);
         return cell && CanRejoinRoute(*cell, routes, blocked) &&
                (!enemy.forced || enemy.forced->intoPit ||
@@ -285,6 +306,9 @@ void Game::FinishCollapse(Pillar& pillar) {
     const TileCoord near = PillarSweepCell(pillar, 1);
     const TileCoord landing = PillarSweepCell(pillar, 2);
     const auto dead = std::remove_if(m_enemies.begin(), m_enemies.end(), [&](const Enemy& enemy) {
+        if (enemy.isFlying || enemy.IsAirdropping()) {
+            return false;
+        }
         const auto cell = m_grid.WorldToCell(enemy.position);
         return cell == near || cell == landing;
     });

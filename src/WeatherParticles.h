@@ -15,6 +15,7 @@ class WeatherParticles : public IRenderModule {
 public:
     const char* Name() const override { return "WeatherParticles"; }
     void OnResetHistory() override;
+    void OnLevelRebuilt(const Game&) override { OnResetHistory(); }
 
     explicit WeatherParticles(const std::filesystem::path& shaderDir);
     ~WeatherParticles();

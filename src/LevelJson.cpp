@@ -199,6 +199,12 @@ const Json& Field(const Json& object, std::string_view name) {
     return found->second;
 }
 
+const Json* OptionalField(const Json& object, std::string_view name) {
+    const auto& fields = As<Json::Object>(object, name);
+    const auto found = fields.find(name);
+    return found == fields.end() ? nullptr : &found->second;
+}
+
 const Json::Array& Array(const Json& object, std::string_view field, std::size_t size) {
     const auto& values = As<Json::Array>(object, field);
     if (values.size() != size) Invalid(field, "incorrect array length");
@@ -241,6 +247,14 @@ std::filesystem::path LevelJsonPath(const std::filesystem::path& directory, Leve
     return directory / (level == LevelId::Classic ? "classic.json" : "fungi_dam.json");
 }
 
+std::filesystem::path CustomLevelsDirectory(const std::filesystem::path& directory) {
+    return directory / "custom";
+}
+
+std::filesystem::path AutosavePath(const std::filesystem::path& directory) {
+    return CustomLevelsDirectory(directory) / ".autosave.json";
+}
+
 std::optional<std::string> ReadLevelJson(const std::filesystem::path& file) {
     constexpr std::uintmax_t kMaxBytes = 1024 * 1024;
     std::error_code error;
@@ -256,15 +270,20 @@ std::optional<std::string> ReadLevelJson(const std::filesystem::path& file) {
     return text;
 }
 
-LevelData ParseLevelJson(std::string_view text, LevelId expected) {
+LevelData ParseLevelJson(std::string_view text, LevelId expected, bool requireConnected) {
 
-    constexpr std::string_view kinds[]{"ground", "build", "path", "start", "goal", "obstacle", "pit"};
+    constexpr std::string_view kinds[]{"ground", "build", "path", "start", "goal", "obstacle", "pit", "void"};
     constexpr std::string_view effects[]{"none", "originium", "heal", "haste"};
     constexpr std::string_view facings[]{"north", "east", "south", "west"};
     constexpr std::string_view fungiKinds[]{"jelly", "stained_glass", "cluster"};
     constexpr std::string_view environments[]{"normal", "tide", "darkness", "freeze", "originium_storm"};
+    constexpr std::string_view visualVariants[]{"red_monster", "fur_monster", "pink_sheep", "lamb"};
+    constexpr std::string_view spawnTypes[]{"ground", "air", "airdrop"};
+    constexpr std::string_view pathModes[]{"flow_field", "waypoints"};
     const auto root = Parser(text).Parse();
-    LevelData level{LevelConfig{}, MapGrid{16, 8, 1.0F}};
+    const int cols = Integer(Field(root, "cols"), "cols", 6, 32);
+    const int rowsCount = Integer(Field(root, "rows"), "rows", 6, 24);
+    LevelData level{LevelConfig{}, MapGrid{cols, rowsCount, 1.0F}};
     auto& cfg = level.config;
     auto& grid = level.grid;
     const auto& id = As<std::string>(Field(root, "id"), "id");
@@ -278,27 +297,116 @@ LevelData ParseLevelJson(std::string_view text, LevelId expected) {
     if (cfg.id != expected) Invalid("id", "does not match requested level");
     cfg.name = As<std::string>(Field(root, "name"), "name");
     if (cfg.name.empty()) Invalid("name", "must not be empty");
-    Integer(Field(root, "cols"), "cols", grid.CellsX(), grid.CellsX());
-    Integer(Field(root, "rows"), "rows", grid.CellsZ(), grid.CellsZ());
-    cfg.entryCell = Cell(Field(root, "entryCell"), "entryCell", grid);
-    cfg.goalCell = Cell(Field(root, "goalCell"), "goalCell", grid);
+    if (const auto* displayField = OptionalField(root, "displayName")) {
+        cfg.displayName = As<std::string>(*displayField, "displayName");
+    } else if (cfg.id == LevelId::Classic) {
+        cfg.displayName = "经典试验场";
+    } else if (cfg.id == LevelId::FungiOldDam) {
+        cfg.displayName = "灰蕈旧水坝";
+    } else {
+        cfg.displayName = cfg.name;
+    }
+    if (const auto* costField = OptionalField(root, "initialCost")) {
+        cfg.initialCost = Integer(*costField, "initialCost", 0, 99);
+    } else {
+        cfg.initialCost = 10;
+    }
+    if (const auto* hpField = OptionalField(root, "initialBaseHp")) {
+        cfg.initialBaseHp = Integer(*hpField, "initialBaseHp", 1, 999);
+    } else {
+        cfg.initialBaseHp = (cfg.id == LevelId::Custom) ? 30 : 50;
+    }
+    cfg.entryCell = kInvalidCell;
+    cfg.goalCell = kInvalidCell;
+    const auto* entryField = OptionalField(root, "entryCell");
+    const auto* goalField = OptionalField(root, "goalCell");
+    if (entryField) cfg.entryCell = Cell(*entryField, "entryCell", grid);
+    if (goalField) cfg.goalCell = Cell(*goalField, "goalCell", grid);
     const auto& rows = Array(Field(root, "tiles"), "tiles", static_cast<std::size_t>(grid.CellsZ()));
-    int starts = 0;
-    int goals = 0;
+    std::vector<TileCoord> tileStarts;
+    std::vector<TileCoord> tileGoals;
     for (int z = 0; z < grid.CellsZ(); ++z) {
         const auto& row = Array(rows[static_cast<std::size_t>(z)], "tile row", static_cast<std::size_t>(grid.CellsX()));
         for (int x = 0; x < grid.CellsX(); ++x) {
             const auto& tile = row[static_cast<std::size_t>(x)];
             const auto kind = Choice<TileKind>(Field(tile, "kind"), "kind", kinds);
-            starts += kind == TileKind::Start;
-            goals += kind == TileKind::Goal;
+            if (kind == TileKind::Start) tileStarts.push_back({x, z});
+            if (kind == TileKind::Goal) tileGoals.push_back({x, z});
             grid.SetTile({x, z}, {kind, Scalar(Field(tile, "height"), "height", -16, 16),
                                  As<bool>(Field(tile, "boxAllowed"), "boxAllowed"),
                                  Choice<TileEffect>(Field(tile, "effect"), "effect", effects)});
         }
     }
-    if (starts != 1 || goals != 1 || grid.At(cfg.entryCell).kind != TileKind::Start ||
-        grid.At(cfg.goalCell).kind != TileKind::Goal) Invalid("tiles", "entry and goal markers must match");
+    const auto loadOptionalCells = [&](std::string_view name, std::vector<TileCoord>& cells) -> bool {
+        const auto* field = OptionalField(root, name);
+        if (!field) return false;
+        for (const auto& value : As<Json::Array>(*field, name)) {
+            const auto cell = Cell(value, name, grid);
+            if (std::find(cells.begin(), cells.end(), cell) != cells.end()) Invalid(name, "duplicate cell");
+            cells.push_back(cell);
+        }
+        return true;
+    };
+    const bool hasGroundSpawnsField = loadOptionalCells("groundSpawns", cfg.groundSpawns);
+    loadOptionalCells("airSpawns", cfg.airSpawns);
+    const bool hasGoalsField = loadOptionalCells("goals", cfg.goals);
+
+    if (!hasGroundSpawnsField) {
+        cfg.groundSpawns = tileStarts;
+        if (cfg.groundSpawns.empty() && grid.Contains(cfg.entryCell) && grid.At(cfg.entryCell).kind == TileKind::Start) {
+            cfg.groundSpawns.push_back(cfg.entryCell);
+        }
+    } else {
+        if (cfg.groundSpawns.size() != tileStarts.size()) {
+            Invalid("groundSpawns", "must match all start tiles on the map");
+        }
+        for (const auto cell : cfg.groundSpawns) {
+            if (grid.At(cell).kind != TileKind::Start) {
+                Invalid("groundSpawns", "each ground spawn must be a start tile");
+            }
+        }
+    }
+    for (const auto cell : cfg.airSpawns) {
+        if (grid.At(cell).kind == TileKind::Goal) {
+            Invalid("airSpawns", "air spawn cannot be placed on a goal tile");
+        }
+    }
+    if (!hasGoalsField) {
+        cfg.goals = tileGoals;
+        if (cfg.goals.empty() && grid.Contains(cfg.goalCell) && grid.At(cfg.goalCell).kind == TileKind::Goal) {
+            cfg.goals.push_back(cfg.goalCell);
+        }
+    } else {
+        if (cfg.goals.size() != tileGoals.size()) {
+            Invalid("goals", "must match all goal tiles on the map");
+        }
+        for (const auto cell : cfg.goals) {
+            if (grid.At(cell).kind != TileKind::Goal) {
+                Invalid("goals", "each goal must be a goal tile");
+            }
+        }
+    }
+    const bool enforcePlayable = requireConnected && cfg.id != LevelId::Custom;
+    if (enforcePlayable) {
+        if (cfg.goals.empty()) {
+            Invalid("tiles", "level must define at least one goal");
+        }
+        if (cfg.groundSpawns.empty() && cfg.airSpawns.empty()) {
+            Invalid("tiles", "level must define at least one ground or air spawn");
+        }
+    }
+    if (!hasGroundSpawnsField && !hasGoalsField && cfg.airSpawns.empty()) {
+        if (cfg.groundSpawns.size() == 1 && entryField && cfg.groundSpawns.front() != cfg.entryCell) {
+            Invalid("tiles", "entry and goal markers must match");
+        }
+        if (cfg.goals.size() == 1 && goalField && cfg.goals.front() != cfg.goalCell) {
+            Invalid("tiles", "entry and goal markers must match");
+        }
+    }
+    cfg.entryCell = !cfg.groundSpawns.empty() ? cfg.groundSpawns.front()
+                  : (!cfg.airSpawns.empty() ? cfg.airSpawns.front() : kInvalidCell);
+    cfg.goalCell = !cfg.goals.empty() ? cfg.goals.front() : kInvalidCell;
+
     const auto loadCells = [&](std::string_view name, std::vector<TileCoord>& cells) {
         for (const auto& value : As<Json::Array>(Field(root, name), name)) {
             const auto cell = Cell(value, name, grid);
@@ -306,7 +414,30 @@ LevelData ParseLevelJson(std::string_view text, LevelId expected) {
             cells.push_back(cell);
         }
     };
-    loadCells("pillars", cfg.pillarCells);
+    for (const auto& value : As<Json::Array>(Field(root, "pillars"), "pillars")) {
+        TileCoord cell{};
+        float yawDeg = 0.0F;
+        if (std::holds_alternative<Json::Object>(value.value)) {
+            cell = Cell(Field(value, "cell"), "pillars.cell", grid);
+            if (const auto* yawField = OptionalField(value, "yawDegrees")) {
+                yawDeg = Scalar(*yawField, "pillars.yawDegrees", -3600, 3600);
+            }
+        } else {
+            cell = Cell(value, "pillars", grid);
+        }
+        if (std::find(cfg.pillarCells.begin(), cfg.pillarCells.end(), cell) != cfg.pillarCells.end()) {
+            Invalid("pillars", "duplicate cell");
+        }
+        cfg.pillarCells.push_back(cell);
+        cfg.pillarYawDegrees.push_back(yawDeg);
+    }
+    if (const auto* pillarYaws = OptionalField(root, "pillarYawDegrees")) {
+        const auto& arr = As<Json::Array>(*pillarYaws, "pillarYawDegrees");
+        for (std::size_t i = 0; i < std::min(arr.size(), cfg.pillarYawDegrees.size()); ++i) {
+            cfg.pillarYawDegrees[i] = Scalar(arr[i], "pillarYawDegrees", -3600, 3600);
+        }
+    }
+    cfg.SyncPillarYaws();
     loadCells("resonanceSeeds", cfg.resonanceSeeds);
     const auto& springs = As<Json::Array>(Field(root, "springs"), "springs");
     if (springs.size() > cfg.springCells.size()) Invalid("springs", "at most two spring cells are supported");
@@ -329,11 +460,72 @@ LevelData ParseLevelJson(std::string_view text, LevelId expected) {
     }
     for (const auto& prop : As<Json::Array>(Field(root, "fungiProps"), "fungiProps")) {
         const auto& offset = Array(Field(prop, "offsetXZ"), "offsetXZ", 2);
+        const auto* yawDegField = OptionalField(prop, "yawDegrees");
+        const auto* yawRadField = OptionalField(prop, "yawRad");
+        float yawRad = 0.0F;
+        if (yawRadField) {
+            yawRad = Scalar(*yawRadField, "yawRad", -100, 100);
+            if (yawDegField) {
+                const float degRad = glm::radians(Scalar(*yawDegField, "yawDegrees", -3600, 3600));
+                const float diff = std::fmod(std::abs(degRad - yawRad), 6.2831853F);
+                if (std::min(diff, 6.2831853F - diff) > 1e-3F) {
+                    yawRad = degRad;
+                }
+            }
+        } else if (yawDegField) {
+            yawRad = glm::radians(Scalar(*yawDegField, "yawDegrees", -3600, 3600));
+        }
         cfg.fungiProps.push_back({
             Choice<FungiKind>(Field(prop, "kind"), "fungi kind", fungiKinds), Cell(Field(prop, "cell"), "cell", grid),
             {Scalar(offset[0], "offsetX", -1, 1), Scalar(offset[1], "offsetZ", -1, 1)},
-            Scalar(Field(prop, "scale"), "scale", 0.001, 16), Scalar(Field(prop, "yawRad"), "yawRad", -100, 100),
+            Scalar(Field(prop, "scale"), "scale", 0.001, 16), yawRad,
             Color(Field(prop, "color")), As<bool>(Field(prop, "emitPointLight"), "emitPointLight")});
+    }
+    if (const auto* templatesField = OptionalField(root, "enemyTemplates")) {
+        for (const auto& tplJson : As<Json::Array>(*templatesField, "enemyTemplates")) {
+            EnemyTemplate tpl;
+            tpl.name = As<std::string>(Field(tplJson, "name"), "enemyTemplates.name");
+            if (tpl.name.empty()) Invalid("enemyTemplates.name", "must not be empty");
+            tpl.visualVariant = Choice<EnemyVisualVariant>(
+                Field(tplJson, "visualVariant"), "enemyTemplates.visualVariant", visualVariants);
+            tpl.colorTint = Color(Field(tplJson, "colorTint"));
+            tpl.scale = Scalar(Field(tplJson, "scale"), "enemyTemplates.scale", 0.5, 2.0);
+            tpl.maxHp = Integer(Field(tplJson, "maxHp"), "enemyTemplates.maxHp", 1, 10000);
+            tpl.moveSpeed = Scalar(Field(tplJson, "moveSpeed"), "enemyTemplates.moveSpeed", 0.25, 8.0);
+            tpl.attackDamage = Integer(Field(tplJson, "attackDamage"), "enemyTemplates.attackDamage", 1, 999);
+            tpl.baseWeight = Integer(Field(tplJson, "baseWeight"), "enemyTemplates.baseWeight", 1, 3);
+            tpl.pitImmune = As<bool>(Field(tplJson, "pitImmune"), "enemyTemplates.pitImmune");
+            tpl.isFlying = As<bool>(Field(tplJson, "isFlying"), "enemyTemplates.isFlying");
+            tpl.goalDamage = Integer(Field(tplJson, "goalDamage"), "enemyTemplates.goalDamage", 1, 99);
+            cfg.enemyTemplates.push_back(std::move(tpl));
+        }
+    }
+    if (const auto* eventsField = OptionalField(root, "spawnEvents")) {
+        for (const auto& evJson : As<Json::Array>(*eventsField, "spawnEvents")) {
+            SpawnEvent ev;
+            ev.spawnTime = Scalar(Field(evJson, "spawnTime"), "spawnEvents.spawnTime", 0.0, 3600.0);
+            ev.count = Integer(Field(evJson, "count"), "spawnEvents.count", 1, 200);
+            ev.interval = Scalar(Field(evJson, "interval"), "spawnEvents.interval", 0.05, 120.0);
+            ev.spawnType = Choice<SpawnSourceType>(Field(evJson, "spawnType"), "spawnEvents.spawnType", spawnTypes);
+            ev.spawnIndex = Integer(Field(evJson, "spawnIndex"), "spawnEvents.spawnIndex", 0, 127);
+            if (const auto* dropField = OptionalField(evJson, "dropCell")) {
+                ev.dropCell = Cell(*dropField, "spawnEvents.dropCell", grid);
+            } else if (ev.spawnType == SpawnSourceType::Airdrop) {
+                ev.dropCell = grid.Contains(cfg.entryCell) ? cfg.entryCell : TileCoord{0, 0};
+            }
+            ev.templateIndex = Integer(Field(evJson, "templateIndex"), "spawnEvents.templateIndex", 0, 127);
+            ev.pathMode = Choice<SpawnPathMode>(Field(evJson, "pathMode"), "spawnEvents.pathMode", pathModes);
+            ev.targetGoalIndex = Integer(Field(evJson, "targetGoalIndex"), "spawnEvents.targetGoalIndex", -1, 127);
+            if (const auto* wps = OptionalField(evJson, "waypoints")) {
+                for (const auto& wpJson : As<Json::Array>(*wps, "spawnEvents.waypoints")) {
+                    PathWaypoint wp;
+                    wp.cell = Cell(Field(wpJson, "cell"), "waypoints.cell", grid);
+                    wp.waitSeconds = Scalar(Field(wpJson, "waitSeconds"), "waypoints.waitSeconds", 0.0, 60.0);
+                    ev.waypoints.push_back(wp);
+                }
+            }
+            cfg.spawnEvents.push_back(std::move(ev));
+        }
     }
     const auto& atmosphere = Field(root, "defaultAtmosphere");
     cfg.defaultAtmosphere = {
@@ -343,8 +535,13 @@ LevelData ParseLevelJson(std::string_view text, LevelId expected) {
         As<bool>(Field(atmosphere, "springsEnabled"), "springsEnabled"),
         As<bool>(Field(atmosphere, "overrideFogDensity"), "overrideFogDensity"),
         Scalar(Field(atmosphere, "fogDensity"), "fogDensity", 0, 5)};
-    if (!RouteField(grid, cfg.goalCell, {}, std::nullopt, cfg.portals).ReachesGoal(cfg.entryCell)) {
-        Invalid("tiles", "entry cannot reach the goal");
+    if (enforcePlayable) {
+        const RouteField multiRoutes(grid, cfg.goals, {}, std::nullopt, cfg.portals);
+        for (const auto spawn : cfg.groundSpawns) {
+            if (!multiRoutes.ReachesGoal(spawn)) {
+                Invalid("tiles", "every ground spawn must reach at least one goal");
+            }
+        }
     }
     return level;
 }
@@ -408,11 +605,19 @@ void WriteList(std::ostream& os, const Range& values, Write write) {
 std::string SerializeLevelJson(const LevelData& level) {
     const auto& cfg = level.config;
     const auto& grid = level.grid;
-    constexpr const char* kinds[]{"ground", "build", "path", "start", "goal", "obstacle", "pit"};
+    constexpr const char* kinds[]{"ground", "build", "path", "start", "goal", "obstacle", "pit", "void"};
     constexpr const char* effects[]{"none", "originium", "heal", "haste"};
     constexpr const char* facings[]{"north", "east", "south", "west"};
     constexpr const char* fungi[]{"jelly", "stained_glass", "cluster"};
     constexpr const char* envs[]{"normal", "tide", "darkness", "freeze", "originium_storm"};
+    constexpr const char* visuals[]{"red_monster", "fur_monster", "pink_sheep", "lamb"};
+    constexpr const char* spawnTypes[]{"ground", "air", "airdrop"};
+    constexpr const char* pathModes[]{"flow_field", "waypoints"};
+    const auto effectiveGround = cfg.EffectiveGroundSpawns();
+    const auto effectiveGoals = cfg.EffectiveGoals();
+    const TileCoord entryCell = !effectiveGround.empty() ? effectiveGround.front()
+        : (!cfg.airSpawns.empty() ? cfg.airSpawns.front() : kInvalidCell);
+    const TileCoord goalCell = !effectiveGoals.empty() ? effectiveGoals.front() : kInvalidCell;
     std::ostringstream os;
     os.imbue(std::locale::classic());
     os << std::boolalpha << std::setprecision(std::numeric_limits<float>::max_digits10);
@@ -421,10 +626,26 @@ std::string SerializeLevelJson(const LevelData& level) {
     else WriteString(os, cfg.id == LevelId::Classic ? "classic" : "fungi_dam");
     os << ",\n  \"name\": ";
     WriteString(os, cfg.name);
-    os << ",\n  \"cols\": " << grid.CellsX() << ",\n  \"rows\": " << grid.CellsZ() << ",\n  \"entryCell\": ";
-    WriteCell(os, cfg.entryCell);
-    os << ",\n  \"goalCell\": ";
-    WriteCell(os, cfg.goalCell);
+    os << ",\n  \"displayName\": ";
+    WriteString(os, cfg.EffectiveDisplayName());
+    os << ",\n  \"initialCost\": " << std::clamp(cfg.initialCost, 0, 99)
+       << ",\n  \"initialBaseHp\": " << std::clamp(cfg.initialBaseHp, 1, 999);
+    os << ",\n  \"cols\": " << grid.CellsX() << ",\n  \"rows\": " << grid.CellsZ();
+    if (grid.Contains(entryCell)) {
+        os << ",\n  \"entryCell\": ";
+        WriteCell(os, entryCell);
+    }
+    if (grid.Contains(goalCell)) {
+        os << ",\n  \"goalCell\": ";
+        WriteCell(os, goalCell);
+    }
+    const auto cells = [&](const auto& values) { WriteList(os, values, [&](TileCoord c) { WriteCell(os, c); }); };
+    os << ",\n  \"groundSpawns\": ";
+    cells(effectiveGround);
+    os << ",\n  \"airSpawns\": ";
+    cells(cfg.airSpawns);
+    os << ",\n  \"goals\": ";
+    cells(effectiveGoals);
     os << ",\n  \"tiles\": [\n";
     for (int z = 0; z < grid.CellsZ(); ++z) {
         if (z) os << ",\n";
@@ -450,11 +671,25 @@ std::string SerializeLevelJson(const LevelData& level) {
     });
     std::vector<TileCoord> springs;
     for (const auto cell : cfg.springCells) if (grid.Contains(cell)) springs.push_back(cell);
-    const auto cells = [&](const auto& values) { WriteList(os, values, [&](TileCoord c) { WriteCell(os, c); }); };
     os << ",\n  \"springs\": ";
     cells(springs);
     os << ",\n  \"pillars\": ";
     cells(cfg.pillarCells);
+    bool anyPillarYaw = false;
+    for (std::size_t i = 0; i < cfg.pillarCells.size(); ++i) {
+        if (std::abs(cfg.PillarYawAt(i)) > 1e-3F) {
+            anyPillarYaw = true;
+            break;
+        }
+    }
+    if (anyPillarYaw) {
+        os << ",\n  \"pillarYawDegrees\": [";
+        for (std::size_t i = 0; i < cfg.pillarCells.size(); ++i) {
+            if (i) os << ", ";
+            os << cfg.PillarYawAt(i);
+        }
+        os << ']';
+    }
     os << ",\n  \"resonanceSeeds\": ";
     cells(cfg.resonanceSeeds);
     os << ",\n  \"fungiProps\": ";
@@ -462,10 +697,53 @@ std::string SerializeLevelJson(const LevelData& level) {
         os << "{\"kind\": \"" << fungi[static_cast<int>(f.kind)] << "\", \"cell\": ";
         WriteCell(os, f.cell);
         os << ", \"offsetXZ\": [" << f.offsetXZ.x << ", " << f.offsetXZ.y << "], \"scale\": " << f.scale
-           << ", \"yawRad\": " << f.yawRad << ", \"color\": ";
+           << ", \"yawRad\": " << f.yawRad << ", \"yawDegrees\": " << f.YawDegrees() << ", \"color\": ";
         WriteColor(os, f.color);
         os << ", \"emitPointLight\": " << f.emitPointLight << '}';
     });
+    if (!cfg.enemyTemplates.empty()) {
+        os << ",\n  \"enemyTemplates\": ";
+        WriteList(os, cfg.enemyTemplates, [&](const EnemyTemplate& t) {
+            os << "{\"name\": ";
+            WriteString(os, t.name);
+            os << ", \"visualVariant\": \"" << visuals[static_cast<int>(t.visualVariant)]
+               << "\", \"colorTint\": ";
+            WriteColor(os, t.colorTint);
+            os << ", \"scale\": " << t.scale
+               << ", \"maxHp\": " << t.maxHp
+               << ", \"moveSpeed\": " << t.moveSpeed
+               << ", \"attackDamage\": " << t.attackDamage
+               << ", \"baseWeight\": " << t.baseWeight
+               << ", \"pitImmune\": " << t.pitImmune
+               << ", \"isFlying\": " << t.isFlying
+               << ", \"goalDamage\": " << t.goalDamage << '}';
+        });
+    }
+    if (!cfg.spawnEvents.empty()) {
+        os << ",\n  \"spawnEvents\": ";
+        WriteList(os, cfg.spawnEvents, [&](const SpawnEvent& e) {
+            os << "{\"spawnTime\": " << e.spawnTime
+               << ", \"count\": " << e.count
+               << ", \"interval\": " << e.interval
+               << ", \"spawnType\": \"" << spawnTypes[static_cast<int>(e.spawnType)]
+               << "\", \"spawnIndex\": " << e.spawnIndex;
+            if (e.spawnType == SpawnSourceType::Airdrop) {
+                os << ", \"dropCell\": ";
+                WriteCell(os, e.dropCell);
+            }
+            os << ", \"templateIndex\": " << e.templateIndex
+               << ", \"pathMode\": \"" << pathModes[static_cast<int>(e.pathMode)]
+               << "\", \"targetGoalIndex\": " << e.targetGoalIndex
+               << ", \"waypoints\": [";
+            for (std::size_t wi = 0; wi < e.waypoints.size(); ++wi) {
+                if (wi) os << ", ";
+                os << "{\"cell\": ";
+                WriteCell(os, e.waypoints[wi].cell);
+                os << ", \"waitSeconds\": " << e.waypoints[wi].waitSeconds << '}';
+            }
+            os << "]}";
+        });
+    }
     const auto& a = cfg.defaultAtmosphere;
     os << ",\n  \"defaultAtmosphere\": {\n    \"sunElevation\": " << a.sunElevation
        << ",\n    \"sunAzimuth\": " << a.sunAzimuth << ",\n    \"environment\": \""
@@ -477,43 +755,64 @@ std::string SerializeLevelJson(const LevelData& level) {
 
 std::vector<LevelFile> DiscoverLevelFiles(const std::filesystem::path& directory) {
     std::vector<LevelFile> entries{
-        {"classic", "经典试验场", LevelId::Classic, LevelJsonPath(directory, LevelId::Classic)},
-        {"fungi_dam", "灰蕈旧水坝", LevelId::FungiOldDam, LevelJsonPath(directory, LevelId::FungiOldDam)}};
-    std::error_code error;
-    std::filesystem::directory_iterator it(directory, error), end;
-    while (!error && it != end) {
-        const auto path = it->path();
-        std::error_code typeError;
-        if (path.extension() == ".json" && it->is_regular_file(typeError)) {
-            try {
-                const auto key = CustomLevelKey(path.stem().u8string());
-                const auto source = ReadLevelJson(path);
-                if (source) {
-                    const auto parsed = ParseLevelJson(*source, LevelId::Custom);
-                    entries.push_back({key, parsed.config.name + " (" + key + ")", LevelId::Custom, path});
+        {"classic", "经典试验场", "经典试验场", LevelId::Classic,
+         LevelJsonPath(directory, LevelId::Classic), 16, 8, 30, true},
+        {"fungi_dam", "灰蕈旧水坝", "灰蕈旧水坝", LevelId::FungiOldDam,
+         LevelJsonPath(directory, LevelId::FungiOldDam), 16, 8, 30, true}};
+
+    auto scanDir = [&](const std::filesystem::path& dir) {
+        std::error_code error;
+        std::filesystem::directory_iterator it(dir, error), end;
+        while (!error && it != end) {
+            const auto path = it->path();
+            std::error_code typeError;
+            const auto stem = path.stem().u8string();
+            if (!stem.empty() && stem.front() != '.' && path.extension() == ".json" &&
+                it->is_regular_file(typeError)) {
+                try {
+                    const auto key = CustomLevelKey(stem);
+                    const bool exists = std::any_of(entries.begin(), entries.end(),
+                        [&](const LevelFile& existing) { return existing.key == key; });
+                    if (!exists) {
+                        const auto source = ReadLevelJson(path);
+                        if (source) {
+                            const auto parsed = ParseLevelJson(*source, LevelId::Custom);
+                            const std::string title = parsed.config.EffectiveDisplayName();
+                            entries.push_back({
+                                key,
+                                title + " (" + key + ")",
+                                title,
+                                LevelId::Custom,
+                                path,
+                                parsed.grid.CellsX(),
+                                parsed.grid.CellsZ(),
+                                parsed.config.TotalEnemyCount(),
+                                false});
+                        }
+                    }
+                } catch (const std::runtime_error&) {
+                    // Invalid external drafts cannot enter the play list.
                 }
-            } catch (const std::runtime_error&) {
-                // Invalid external drafts cannot enter the play list.
             }
+            it.increment(error);
         }
-        it.increment(error);
-    }
+    };
+
+    // Prefer dedicated assets/levels/custom/ directory, with fallback scan of root level directory.
+    scanDir(CustomLevelsDirectory(directory));
+    scanDir(directory);
     std::sort(entries.begin() + 2, entries.end(), [](const LevelFile& a, const LevelFile& b) { return a.key < b.key; });
     return entries;
 }
 
-std::string SaveCustomLevel(const std::filesystem::path& directory, const LevelData& level, std::string_view filename) {
-    const auto key = CustomLevelKey(filename);
-    auto saved = level;
-    saved.config.id = LevelId::Custom;
-    saved.config.customId = key;
-    const auto text = SerializeLevelJson(saved);
-    ParseLevelJson(text, LevelId::Custom);
+namespace {
 
-    std::filesystem::create_directories(directory);
-    const auto destination = directory / (key + ".json");
-    const auto pending = directory / (key + ".json.editor-tmp");
-    if (std::filesystem::exists(pending)) throw std::runtime_error("An unfinished editor save already exists.");
+void WriteFileAtomic(const std::filesystem::path& destination, std::string_view text) {
+    std::filesystem::create_directories(destination.parent_path());
+    auto pending = destination;
+    pending += ".editor-tmp";
+    std::error_code ignored;
+    std::filesystem::remove(pending, ignored);
     try {
         std::ofstream out(pending, std::ios::binary);
         out.write(text.data(), static_cast<std::streamsize>(text.size()));
@@ -521,9 +820,82 @@ std::string SaveCustomLevel(const std::filesystem::path& directory, const LevelD
         if (!out) throw std::runtime_error("Could not write the level file.");
         std::filesystem::rename(pending, destination);
     } catch (...) {
-        std::error_code ignored;
         std::filesystem::remove(pending, ignored);
         throw;
     }
+}
+
+} // namespace
+
+std::string SaveCustomLevel(const std::filesystem::path& directory, const LevelData& level, std::string_view filename) {
+    const auto key = CustomLevelKey(filename);
+    auto saved = level;
+    saved.config.id = LevelId::Custom;
+    saved.config.customId = key;
+    if (saved.config.displayName.empty()) saved.config.displayName = saved.config.name;
+    if (saved.config.name.empty()) saved.config.name = saved.config.displayName;
+    const auto text = SerializeLevelJson(saved);
+    ParseLevelJson(text, LevelId::Custom, false);
+
+    const auto customDir = CustomLevelsDirectory(directory);
+    const auto destination = customDir / (key + ".json");
+    WriteFileAtomic(destination, text);
     return key;
+}
+
+bool DeleteCustomLevel(const std::filesystem::path& directory, const std::filesystem::path& filePath) {
+    const auto stem = filePath.stem().u8string();
+    if (stem == "classic" || stem == "fungi_dam") return false;
+    std::error_code ec;
+    const auto canonicalDir = std::filesystem::weakly_canonical(directory, ec);
+    const auto canonicalFile = std::filesystem::weakly_canonical(filePath, ec);
+    if (ec) return false;
+    // Only allow deleting files strictly under levelDir or levelDir/custom.
+    const auto rel = canonicalFile.lexically_relative(canonicalDir);
+    if (rel.empty() || rel.u8string().rfind("..", 0) == 0) return false;
+    return std::filesystem::remove(canonicalFile, ec) && !ec;
+}
+
+std::string RenameCustomLevel(const std::filesystem::path& directory, const std::filesystem::path& oldPath,
+                              const LevelData& level, std::string_view newFilename) {
+    const auto newKey = SaveCustomLevel(directory, level, newFilename);
+    const auto newPath = CustomLevelsDirectory(directory) / (newKey + ".json");
+    std::error_code ec;
+    if (!oldPath.empty() && std::filesystem::exists(oldPath, ec) &&
+        std::filesystem::weakly_canonical(oldPath, ec) != std::filesystem::weakly_canonical(newPath, ec)) {
+        DeleteCustomLevel(directory, oldPath);
+    }
+    return newKey;
+}
+
+bool HasAutosaveDraft(const std::filesystem::path& directory) {
+    std::error_code ec;
+    return std::filesystem::is_regular_file(AutosavePath(directory), ec);
+}
+
+void SaveAutosaveDraft(const std::filesystem::path& directory, const LevelData& level) {
+    auto draft = level;
+    draft.config.id = LevelId::Custom;
+    if (draft.config.customId.empty() || draft.config.customId == "classic" || draft.config.customId == "fungi_dam") {
+        draft.config.customId = "autosave_draft";
+    }
+    if (draft.config.displayName.empty()) draft.config.displayName = draft.config.name;
+    if (draft.config.name.empty()) draft.config.name = "未命名草稿";
+    const auto text = SerializeLevelJson(draft);
+    WriteFileAtomic(AutosavePath(directory), text);
+}
+
+std::optional<LevelData> LoadAutosaveDraft(const std::filesystem::path& directory) {
+    const auto source = ReadLevelJson(AutosavePath(directory));
+    if (!source) return std::nullopt;
+    try {
+        return ParseLevelJson(*source, LevelId::Custom, false);
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
+void ClearAutosaveDraft(const std::filesystem::path& directory) {
+    std::error_code ec;
+    std::filesystem::remove(AutosavePath(directory), ec);
 }

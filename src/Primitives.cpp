@@ -74,6 +74,7 @@ glm::vec3 TileColor(const Tile& tile) {
         case TileKind::Goal: return {0.28F, 0.66F, 0.44F};
         case TileKind::Obstacle: return {0.37F, 0.33F, 0.40F};
         case TileKind::Pit: return {0.10F, 0.13F, 0.24F};
+        case TileKind::Void: return {0.0F, 0.0F, 0.0F};
     }
     return glm::vec3{1.0F};
 }
@@ -88,28 +89,49 @@ Mesh CreateTileMapMesh(const MapGrid& grid) {
     vertices.reserve((tileCount + 1) * 24);
     indices.reserve((tileCount + 1) * 36);
 
-    // Fill every 1x1 tile seamlessly (full tileSize x tileSize) with zero physical gaps
-    // so SceneDepthCopy, SSAO, ShadowPass, and WaterPass never see void cracks between tiles.
+    // Fill every non-Void 1x1 tile seamlessly (full tileSize x tileSize) with zero physical gaps
+    // so SceneDepthCopy, SSAO, ShadowPass, and WaterPass never see cracks between solid tiles,
+    // while Void tiles emit zero geometry to support carved non-rectangular islands & broken bridges.
     const float fullHalf = grid.TileSize() * 0.5F;
+    bool hasVoid = false;
     for (int z = 0; z < grid.CellsZ(); ++z) {
         for (int x = 0; x < grid.CellsX(); ++x) {
             const TileCoord cell{x, z};
+            const Tile& tile = grid.At(cell);
+            if (tile.kind == TileKind::Void) {
+                hasVoid = true;
+                continue;
+            }
             const TileBounds bounds = grid.BoundsOf(cell);
             const glm::vec3 center = grid.CellCenter(cell);
-            const Tile& tile = grid.At(cell);
             const glm::vec3 seamlessMin{center.x - fullHalf, bounds.min.y, center.z - fullHalf};
             const glm::vec3 seamlessMax{center.x + fullHalf, bounds.max.y, center.z + fullHalf};
             AddBox(vertices, indices, seamlessMin, seamlessMax, TileColor(tile));
         }
     }
 
-    // Continuous solid foundation slab beneath the 16x8 map to seal any sub-pixel seam.
-    const glm::vec3 mapMin = grid.Min();
-    const glm::vec3 mapMax = grid.Max();
-    AddBox(vertices, indices,
-           {mapMin.x, MapGrid::kBaseHeight - 0.14F, mapMin.z},
-           {mapMax.x, MapGrid::kBaseHeight - 0.002F, mapMax.z},
-           {0.08F, 0.11F, 0.16F});
+    if (!hasVoid) {
+        // Continuous solid foundation slab beneath rectangular maps to seal any sub-pixel seam.
+        const glm::vec3 mapMin = grid.Min();
+        const glm::vec3 mapMax = grid.Max();
+        AddBox(vertices, indices,
+               {mapMin.x, MapGrid::kBaseHeight - 0.14F, mapMin.z},
+               {mapMax.x, MapGrid::kBaseHeight - 0.002F, mapMax.z},
+               {0.08F, 0.11F, 0.16F});
+    } else {
+        // Per-tile foundation beneath non-Void tiles only so Void cutouts remain truly open.
+        for (int z = 0; z < grid.CellsZ(); ++z) {
+            for (int x = 0; x < grid.CellsX(); ++x) {
+                const TileCoord cell{x, z};
+                if (grid.At(cell).kind == TileKind::Void) continue;
+                const glm::vec3 center = grid.CellCenter(cell);
+                AddBox(vertices, indices,
+                       {center.x - fullHalf, MapGrid::kBaseHeight - 0.14F, center.z - fullHalf},
+                       {center.x + fullHalf, MapGrid::kBaseHeight - 0.002F, center.z + fullHalf},
+                       {0.08F, 0.11F, 0.16F});
+            }
+        }
+    }
 
     return Mesh(std::move(vertices), std::move(indices), GL_TRIANGLES);
 }
@@ -121,7 +143,7 @@ Mesh CreateBoxMarkersMesh(const MapGrid& grid) {
         for (int x = 0; x < grid.CellsX(); ++x) {
             const TileCoord cell{x, z};
             const auto& tile = grid.At(cell);
-            if (tile.boxAllowed) {
+            if (tile.kind != TileKind::Void && tile.boxAllowed) {
                 const auto center = grid.CellCenter(cell);
                 const float size = grid.TileSize();
                 for (const float side : {-1.0F, 1.0F}) {
@@ -146,8 +168,9 @@ Mesh CreateFloorMarkersMesh(const MapGrid& grid) {
     for (int z = 0; z < grid.CellsZ(); ++z) {
         for (int x = 0; x < grid.CellsX(); ++x) {
             const TileCoord cell{x, z};
-            const auto effect = grid.At(cell).effect;
-            if (effect == TileEffect::None) {
+            const auto& tile = grid.At(cell);
+            const auto effect = tile.effect;
+            if (tile.kind == TileKind::Void || effect == TileEffect::None) {
                 continue;
             }
             const auto center = grid.CellCenter(cell) + glm::vec3{0.0F, 0.006F, 0.0F};

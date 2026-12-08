@@ -275,7 +275,8 @@ private:
     GLuint m_fallbackWhite = 0;
     GLuint m_fallbackNormal = 0;
     GLuint m_fallbackBlack = 0;
-    Texture2D m_groundEffects;
+    std::unique_ptr<Texture2D> m_groundEffects;
+    glm::ivec2 m_groundEffectsSize{0};
     glm::vec3 m_gridTransform{};
     std::vector<glm::vec2> m_terrainData;
     std::vector<glm::vec4> m_groundData;

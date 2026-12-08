@@ -1,8 +1,11 @@
 #include "RenderPipeline.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <cmath>
+#include <string>
+#include <string_view>
 #include <glm/gtc/matrix_inverse.hpp>
 
 namespace {
@@ -25,6 +28,38 @@ glm::ivec2 ComputeRenderSize(int displayWidth, int displayHeight, const RenderSe
 }
 
 } // namespace
+
+bool IsDiscreteGpuRenderer(std::string_view renderer) {
+    if (renderer.empty()) {
+        return false;
+    }
+    std::string lower;
+    lower.reserve(renderer.size());
+    for (unsigned char ch : renderer) {
+        lower.push_back(static_cast<char>(std::tolower(ch)));
+    }
+    const auto has = [&](std::string_view needle) {
+        return lower.find(needle) != std::string::npos;
+    };
+    // Explicitly classify common integrated GPUs & software rasterizers as non-discrete.
+    if (has("610m") || has("660m") || has("680m") || has("740m") || has("760m") || has("780m") ||
+        has("880m") || has("890m") || has("intel(r) uhd") || has("intel uhd") ||
+        has("intel(r) iris") || has("intel iris") || has("intel(r) hd") || has("intel hd") ||
+        has("vega") || has("microsoft basic") || has("llvmpipe") || has("swiftshader") ||
+        has("virgl") || has("radeon(tm) graphics")) {
+        return false;
+    }
+    return has("nvidia") || has("rtx") || has("gtx") || has("geforce") || has("quadro") ||
+           has("radeon rx") || has("radeon pro") || has("arc a") || has("arc b") || has("arc(tm)");
+}
+
+bool PreferNativeHighRenderScale() {
+    if (glGetString == nullptr) {
+        return false;
+    }
+    const auto* raw = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
+    return raw != nullptr && IsDiscreteGpuRenderer(raw);
+}
 
 void ApplyQualityPreset(RenderSettings& settings, QualityPreset preset) {
     if (preset == QualityPreset::Custom) {
@@ -172,7 +207,7 @@ void ApplyQualityPreset(RenderSettings& settings, QualityPreset preset) {
         settings.ssgi.steps = 12;
         settings.pom.minLayers = 8;
         settings.pom.maxLayers = 12;
-        settings.autoRenderScale = true;
+        settings.autoRenderScale = !PreferNativeHighRenderScale();
         settings.renderScale = 1.0F;
         settings.shadows.resolution = 1024;
         settings.shadows.tieredFilter = true;
@@ -254,10 +289,13 @@ QualityPreset DetectQualityPreset(const RenderSettings& settings) {
         settings.particles.mode == ParticleMode::GpuCompute &&
         settings.particles.count == 3072;
     if (commonDeferred) {
+        const bool expectedHighAutoScale = !PreferNativeHighRenderScale();
         if (settings.shadows.resolution == 1024 &&
             settings.shadows.tieredFilter &&
             settings.shadows.pcssMaxCascade == 0 &&
-            settings.autoRenderScale && settings.ssgi.rays == 4 && settings.pom.maxLayers == 12) {
+            settings.autoRenderScale == expectedHighAutoScale &&
+            (expectedHighAutoScale || std::abs(settings.renderScale - 1.0F) < 0.01F) &&
+            settings.ssgi.rays == 4 && settings.pom.maxLayers == 12) {
             return QualityPreset::HighPerformance;
         }
         if (settings.shadows.resolution == 2048 &&

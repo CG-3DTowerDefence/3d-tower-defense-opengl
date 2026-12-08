@@ -403,7 +403,10 @@ void Run(GLFWwindow* window) {
     std::optional<LevelFile> activeFile;
     std::optional<std::string> currentLevelSource;
     LevelEditor editor;
+    glm::ivec2 lastEditorGridSize{0};
+    bool hasAutosave = HasAutosaveDraft(levelDir);
     bool editorKey = false, undoKey = false, redoKey = false, rotateKey = false;
+    bool saveKey = false, copyKey = false, pasteKey = false;
     std::string levelNotice;
     const char* reloadError = nullptr;
     float reloadErrorTime = 0.0F;
@@ -425,12 +428,14 @@ void Run(GLFWwindow* window) {
         showFields = false;
         input.leftClick.reset();
         if (!initialClassic) {
-            camera.SetBounds(game.Grid().Min(), game.Grid().Max());
+            glm::vec3 levelMin = game.Grid().Min();
+            levelMin.y = MapGrid::kBaseHeight;
+            camera.SetBounds(levelMin, game.Grid().Max() + glm::vec3{0.0F, 0.8F, 0.0F});
             camera.ReturnToOverview();
             camera.Update(1.0F);
             const char* prefix = game.CurrentLevel() == LevelId::Classic ? "Level 1: " :
                                  (game.CurrentLevel() == LevelId::FungiOldDam ? "Level 2: " : "Custom: ");
-            levelNotice = prefix + game.Level().name + " (F2)";
+            levelNotice = prefix + game.Level().EffectiveDisplayName() + " (F2)";
             notice = levelNotice.c_str();
             noticeTime = 2.6F;
         }
@@ -469,8 +474,22 @@ void Run(GLFWwindow* window) {
         }
     };
     const auto enterEditor = [&] {
-        editor.Open(game, activeFile ? std::string_view{activeFile->key} : std::string_view{});
+        levels = DiscoverLevelFiles(levelDir);
+        hasAutosave = HasAutosaveDraft(levelDir);
+        if (editor.HasPlaytestStash()) {
+            editor.RestoreFromPlaytest();
+            editor.RefreshPreview();
+            renderer.RebuildForLevel(editor.Preview());
+            glm::vec3 editMin = editor.Preview().Grid().Min();
+            editMin.y = MapGrid::kBaseHeight;
+            camera.SetBounds(editMin, editor.Preview().Grid().Max() + glm::vec3{0.0F, 0.8F, 0.0F});
+        } else {
+            const bool isReadOnly = !activeFile || activeFile->readOnly;
+            editor.Open(game, activeFile ? std::string_view{activeFile->key} : std::string_view{}, isReadOnly);
+        }
+        lastEditorGridSize = {editor.Preview().Grid().CellsX(), editor.Preview().Grid().CellsZ()};
         renderDebug.SetEditorActive(true);
+        renderDebug.SetPlaytestActive(false);
         photoMode = false;
         renderDebug.SetSuppressed(false);
         cinematic.Stop(camera);
@@ -481,18 +500,28 @@ void Run(GLFWwindow* window) {
     const auto leaveEditor = [&] {
         editor.Close();
         renderDebug.SetEditorActive(false);
+        renderDebug.SetPlaytestActive(editor.HasPlaytestStash());
         input.ClearMouse();
     };
     const auto playDraft = [&] {
         editor.FinishStroke();
         editor.RefreshPreview();
         if (!editor.Connected()) {
-            editor.SetMessage("请先连接入口和终点，或按 Esc 放弃编辑", true);
+            const auto status = editor.GetRouteStatus();
+            if (status == LevelEditor::RouteStatus::MissingBoth ||
+                status == LevelEditor::RouteStatus::MissingSpawn ||
+                status == LevelEditor::RouteStatus::MissingGoal) {
+                editor.SetMessage("请至少放置 1 个起点和 1 个基地后再试玩", true);
+            } else {
+                editor.SetMessage("请先连通全部地面起点与基地后再试玩", true);
+            }
             return;
         }
         auto draft = editor.Draft();
-        leaveEditor();
-        activeFile.reset();
+        if (!editor.StashForPlaytest()) return;
+        renderDebug.SetEditorActive(false);
+        renderDebug.SetPlaytestActive(true);
+        input.ClearMouse();
         applyLevel(std::move(draft), std::nullopt);
         applyAtmosphere(renderSettings, game.Level().defaultAtmosphere);
     };
@@ -596,16 +625,49 @@ void Run(GLFWwindow* window) {
         }
 
         if (editor.Active()) {
+            editor.Tick(deltaSeconds);
+            if (editor.ShouldAutosave()) {
+                try {
+                    SaveAutosaveDraft(levelDir, editor.Draft());
+                    hasAutosave = true;
+                } catch (const std::exception&) {
+                }
+            }
             input.keyboardCaptured = mouseCaptured || renderDebug.WantsTextInput();
             camera.SetViewport(framebufferWidth, framebufferHeight);
             UpdateCamera(window, input, camera, deltaSeconds);
             party.Update(realDeltaSeconds, true);
             const bool control = KeyDown(window, GLFW_KEY_LEFT_CONTROL) || KeyDown(window, GLFW_KEY_RIGHT_CONTROL);
-            const bool acceptShortcuts = !mouseCaptured && !renderDebug.WantsTextInput();
-            if (JustPressed(control && KeyDown(window, GLFW_KEY_Z), undoKey) && acceptShortcuts) editor.Undo();
-            if (JustPressed(control && KeyDown(window, GLFW_KEY_Y), redoKey) && acceptShortcuts) editor.Redo();
-            if (JustPressed(KeyDown(window, GLFW_KEY_G), rotateKey) && acceptShortcuts) editor.RotatePortal();
-            const bool cancel = JustPressed(KeyDown(window, GLFW_KEY_ESCAPE), input.escapeDown) && acceptShortcuts;
+            const bool shift = KeyDown(window, GLFW_KEY_LEFT_SHIFT) || KeyDown(window, GLFW_KEY_RIGHT_SHIFT);
+            const bool alt = KeyDown(window, GLFW_KEY_LEFT_ALT) || KeyDown(window, GLFW_KEY_RIGHT_ALT);
+            const bool typing = renderDebug.WantsTextInput();
+            if (JustPressed(control && KeyDown(window, GLFW_KEY_S), saveKey) && !typing) editor.RequestQuickSave();
+            if (JustPressed(control && KeyDown(window, GLFW_KEY_Z), undoKey) && !typing) editor.Undo();
+            if (JustPressed(control && KeyDown(window, GLFW_KEY_Y), redoKey) && !typing) editor.Redo();
+            if (JustPressed(control && KeyDown(window, GLFW_KEY_C), copyKey) && !typing) editor.CopySelection();
+            if (JustPressed(control && KeyDown(window, GLFW_KEY_V), pasteKey) && !typing) editor.PasteClipboard();
+            if (JustPressed(KeyDown(window, GLFW_KEY_R) || KeyDown(window, GLFW_KEY_G), rotateKey) && !typing) {
+                editor.HandleRotateKey();
+            }
+            if (JustPressed(KeyDown(window, GLFW_KEY_F2), input.levelDown) && !typing && !levels.empty()) {
+                const auto cur = std::find_if(levels.begin(), levels.end(), [&](const LevelFile& lv) {
+                    return lv.key == editor.SelectedKey();
+                });
+                const std::size_t nextIdx = cur == levels.end() ? 0U
+                    : (static_cast<std::size_t>(cur - levels.begin()) + 1U) % levels.size();
+                editor.RequestSwitchLevel(nextIdx);
+            }
+            if (JustPressed(KeyDown(window, GLFW_KEY_X), input.retreatDown) &&
+                !typing && !control && !shift && !alt) {
+                editor.DeleteSelectedObjects();
+            }
+            if (std::exchange(input.rightClick, false) && !mouseCaptured) {
+                editor.HandleRightClick();
+            }
+            const bool cancel = JustPressed(KeyDown(window, GLFW_KEY_ESCAPE), input.escapeDown) && !typing;
+            if (cancel) {
+                editor.HandleEscape();
+            }
             const auto brushAt = [&](glm::vec2 point) -> std::optional<TileCoord> {
                 if (mouseCaptured || input.rightDown || input.middleDown ||
                     point.x < 0.0F || point.x >= windowWidth || point.y < 0.0F || point.y >= windowHeight) {
@@ -613,32 +675,96 @@ void Run(GLFWwindow* window) {
                 }
                 const auto ray = BuildRayFromScreen(camera, point.x, point.y, windowWidth, windowHeight,
                                                     framebufferWidth, framebufferHeight);
-                return PickTile(ray, editor.Draft().grid);
+                return PickTile(ray, editor.Draft().grid, true);
             };
             const bool leftDown = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
             const auto click = std::exchange(input.leftClick, std::nullopt);
-            if (click) editor.UpdatePointer(true, brushAt(*click));
-            editor.UpdatePointer(leftDown, brushAt(input.cursor));
+            if (click) editor.UpdatePointer(true, brushAt(*click), shift);
+            editor.UpdatePointer(leftDown, brushAt(input.cursor), shift);
             auto refresh = editor.RefreshPreview();
-            const auto actions = editor.DrawPanel(levels);
-            if (actions.copyActive) editor.Open(game, activeFile ? std::string_view{activeFile->key} : std::string_view{});
-            if (actions.load) {
+            const auto actions = editor.DrawPanel(levels, hasAutosave);
+            if (actions.restoreAutosave) {
+                if (auto recovered = LoadAutosaveDraft(levelDir)) {
+                    const std::string key = recovered->config.customId;
+                    editor.Load(std::move(*recovered), key, false, true);
+                    editor.ShowToast("已恢复上次未保存草稿（按 Ctrl+S 保存）", false, 3.0F);
+                } else {
+                    editor.ShowToast("自动草稿文件损坏或已丢失", true, 3.0F);
+                    ClearAutosaveDraft(levelDir);
+                    hasAutosave = false;
+                }
+            }
+            if (actions.dismissAutosave) {
+                ClearAutosaveDraft(levelDir);
+                hasAutosave = false;
+                editor.ShowToast("已清理旧自动草稿", false, 2.0F);
+            }
+            if (actions.copyActive) {
+                editor.Open(game, activeFile ? std::string_view{activeFile->key} : std::string_view{},
+                            !activeFile || activeFile->readOnly);
+            }
+            const auto loadEditorIndex = [&](std::size_t idx) {
+                if (idx >= levels.size()) return;
                 try {
                     std::optional<std::string> source;
-                    const auto& file = levels[*actions.load];
-                    editor.Load(loadLevel(file, source), file.key);
+                    const auto& file = levels[idx];
+                    editor.Load(loadLevel(file, source), file.key, file.readOnly, false);
+                    activeFile = file;
                 } catch (const std::exception& error) {
                     editor.SetMessage(error.what(), true);
                 }
+            };
+            if (actions.load) {
+                loadEditorIndex(*actions.load);
+            }
+            if (actions.rename) {
+                try {
+                    auto updated = editor.Draft();
+                    updated.config.displayName = actions.rename->newDisplayName;
+                    updated.config.name = actions.rename->newDisplayName;
+                    const auto newKey = RenameCustomLevel(levelDir, actions.rename->oldPath, updated, actions.rename->newKey);
+                    ClearAutosaveDraft(levelDir);
+                    hasAutosave = false;
+                    levels = DiscoverLevelFiles(levelDir);
+                    editor.MarkSaved(newKey, actions.rename->newDisplayName);
+                    const auto found = std::find_if(levels.begin(), levels.end(),
+                        [&](const LevelFile& f) { return f.key == newKey; });
+                    if (found != levels.end()) activeFile = *found;
+                    editor.ShowToast("已重命名为：" + actions.rename->newDisplayName, false, 3.0F);
+                } catch (const std::exception& error) {
+                    editor.SetMessage(std::string{"重命名失败："} + error.what(), true);
+                }
+            }
+            if (actions.deletePath) {
+                if (DeleteCustomLevel(levelDir, *actions.deletePath)) {
+                    levels = DiscoverLevelFiles(levelDir);
+                    loadEditorIndex(0U);
+                    editor.ShowToast("已删除自制关卡", false, 2.6F);
+                } else {
+                    editor.SetMessage("删除失败：无法删除受保护或不存在的文件", true);
+                }
             }
             refresh = std::max(refresh, editor.RefreshPreview());
-            if (refresh == LevelEditor::Refresh::Full) renderer.RebuildForLevel(editor.Preview());
+            if (refresh == LevelEditor::Refresh::Full) {
+                renderer.RebuildForLevel(editor.Preview());
+                const MapGrid& editGrid = editor.Preview().Grid();
+                glm::vec3 editMin = editGrid.Min();
+                editMin.y = MapGrid::kBaseHeight;
+                camera.SetBounds(editMin, editGrid.Max() + glm::vec3{0.0F, 0.8F, 0.0F});
+                const glm::ivec2 curSize{editGrid.CellsX(), editGrid.CellsZ()};
+                if (curSize != lastEditorGridSize) {
+                    lastEditorGridSize = curSize;
+                    camera.ReturnToOverview();
+                }
+            }
             else if (refresh == LevelEditor::Refresh::Geometry) renderer.RefreshLevelGeometry(editor.Preview().Grid());
 
             auto previewSettings = renderSettings;
             applyAtmosphere(previewSettings, editor.Draft().config.defaultAtmosphere);
             const auto hud = MakeHudLayout(windowWidth, windowHeight);
-            const std::string editorTitle = "3D Tower Defense | LEVEL EDITOR (F3)";
+            const std::string editorTitle = "3D Tower Defense | 自制关卡工作台 (F3) - " +
+                                            editor.Draft().config.EffectiveDisplayName() +
+                                            (editor.IsDirty() ? " *" : "");
             if (title != editorTitle) {
                 title = editorTitle;
                 glfwSetWindowTitle(window, title.c_str());
@@ -647,37 +773,48 @@ void Run(GLFWwindow* window) {
             renderer.Draw(editor.Preview(), camera, deployment, std::nullopt, hud, {-1.0F, -1.0F},
                           windowWidth, windowHeight, {framebufferWidth, framebufferHeight}, false, {},
                           previewSettings, false, 0.0F, gpuTimer, false, &editor.View());
+            const glm::mat4 camView = camera.View();
             renderDebug.Draw(renderSettings, renderer.Pipeline(), gpuTimer, renderer.Shadows(), renderer.SpotShadows(),
                              renderer.Pbr(), renderer.ActiveLightCount(), renderer.ActiveParticleCount(),
                              renderer.ActiveDecalCount(), renderer.GpuDrivenStatsNow(renderSettings),
                              &renderer.HiZ(), renderer.Voxels(), renderer.CloudShadowPreview(), renderer.ActiveLtcLights(),
                              renderer.ActiveVfxParticles(), renderer.ActiveVfxEffects(), cinematic, cinematicControls,
-                             levels, {}, editor.Draft().config.name.c_str(), requestedLevel, editorButton);
+                             levels, editor.SelectedKey(), editor.Draft().config.EffectiveDisplayName().c_str(),
+                             requestedLevel, editorButton, nullptr, nullptr, 0.0F,
+                             &camView, editor.LeftDrawerWidth(), nullptr,
+                             editor.ToastText(), editor.ToastOpacity(), editor.ToastIsError());
             gpuTimer.End();
             glfwSwapBuffers(window);
-            if (cancel) {
-                leaveEditor();
-                renderer.RebuildForLevel(game);
-            } else if (actions.save != LevelEditor::SaveAction::None) {
+            if (actions.save != LevelEditor::SaveAction::None) {
                 try {
                     const auto key = SaveCustomLevel(levelDir, editor.Draft(), editor.Filename());
+                    ClearAutosaveDraft(levelDir);
+                    hasAutosave = false;
                     levels = DiscoverLevelFiles(levelDir);
                     const auto saved = std::find_if(levels.begin(), levels.end(), [&](const LevelFile& file) { return file.key == key; });
                     if (saved == levels.end()) throw std::runtime_error("The saved level could not be loaded.");
-                    if (actions.save == LevelEditor::SaveAction::SaveAndPlay) {
+                    activeFile = *saved;
+                    editor.MarkSaved(key, editor.Draft().config.EffectiveDisplayName());
+                    if (actions.loadAfterSave) {
+                        loadEditorIndex(*actions.loadAfterSave);
+                    } else if (actions.exitAfterSave) {
                         std::optional<std::string> source;
                         auto level = loadLevel(*saved, source);
                         leaveEditor();
-                        activeFile = *saved;
                         applyLevel(std::move(level), std::move(source));
                         applyAtmosphere(renderSettings, game.Level().defaultAtmosphere);
-                    } else {
-                        editor.SetFilename(key);
-                        editor.SetMessage("已保存到 " + saved->path.filename().u8string(), false);
+                    } else if (actions.save == LevelEditor::SaveAction::SaveAndPlay) {
+                        playDraft();
                     }
                 } catch (const std::exception& error) {
                     editor.SetMessage(std::string{"保存失败："} + error.what(), true);
                 }
+            } else if (actions.exitToGame) {
+                leaveEditor();
+                glm::vec3 gameMin = game.Grid().Min();
+                gameMin.y = MapGrid::kBaseHeight;
+                camera.SetBounds(gameMin, game.Grid().Max() + glm::vec3{0.0F, 0.8F, 0.0F});
+                renderer.RebuildForLevel(game);
             } else if (actions.play || editorButton) {
                 playDraft();
             }
@@ -889,6 +1026,7 @@ void Run(GLFWwindow* window) {
         }
         cameraSelection = selected;
 
+        editor.Tick(deltaSeconds);
         UpdateTitle(window, game, deployment, noticeTime > 0.0F ? notice : nullptr, showFields,
                     party.Frame().Status(), title);
         gpuTimer.Poll();
@@ -896,6 +1034,8 @@ void Run(GLFWwindow* window) {
                       windowWidth, windowHeight, {framebufferWidth, framebufferHeight}, showFields,
                       party.Frame(), renderSettings, renderDebug.ShowsPreviews(),
                       deltaSeconds, gpuTimer, photoMode);
+        bool returnToEditorButton = false;
+        const glm::mat4 camView = camera.View();
         renderDebug.Draw(renderSettings, renderer.Pipeline(), gpuTimer, renderer.Shadows(),
                          renderer.SpotShadows(), renderer.Pbr(),
                          renderer.ActiveLightCount(), renderer.ActiveParticleCount(),
@@ -903,12 +1043,21 @@ void Run(GLFWwindow* window) {
                          &renderer.HiZ(), renderer.Voxels(), renderer.CloudShadowPreview(), renderer.ActiveLtcLights(),
                          renderer.ActiveVfxParticles(), renderer.ActiveVfxEffects(), cinematic, cinematicControls,
                          levels, activeFile ? std::string_view{activeFile->key} : std::string_view{},
-                         game.Level().name.c_str(), requestedLevel, editorButton, &renderer.Portals(), reloadError,
-                         std::clamp(reloadErrorTime, 0.0F, 1.0F));
+                         game.Level().EffectiveDisplayName().c_str(), requestedLevel, editorButton, &renderer.Portals(),
+                         reloadError, std::clamp(reloadErrorTime, 0.0F, 1.0F),
+                         &camView, 0.0F, &returnToEditorButton,
+                         editor.ToastText(), editor.ToastOpacity(), editor.ToastIsError());
         if (requestedLevel && (!activeFile || levels[*requestedLevel].key != activeFile->key)) {
-            switchLevel(levels[*requestedLevel]);
+            if (editor.IsPlaytestStashDirty()) {
+                enterEditor();
+                editor.RequestSwitchLevel(*requestedLevel);
+            } else {
+                editor.DiscardPlaytestStash();
+                renderDebug.SetPlaytestActive(false);
+                switchLevel(levels[*requestedLevel]);
+            }
         }
-        if (editorButton) enterEditor();
+        if (editorButton || returnToEditorButton) enterEditor();
         gpuTimer.End();
         glfwSwapBuffers(window);
     }

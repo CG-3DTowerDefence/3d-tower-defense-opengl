@@ -7,9 +7,16 @@ layout(binding = 5) uniform sampler3D uVxgiPositiveZ;
 layout(binding = 6) uniform sampler3D uVxgiNegativeZ;
 uniform bool uVxgiDirectional;
 uniform vec3 uVolumeMin;
-const vec3 VxgiExtent = vec3(16.0, 4.4, 8.0);
-const vec3 VoxelStep = vec3(0.125, 4.4 / 32.0, 0.125);
-const float VoxelSize = 0.125;
+uniform vec3 uVolumeExtent;
+
+vec3 VxgiVoxelStep() {
+    return uVolumeExtent / vec3(textureSize(uVxgiRadiance, 0));
+}
+
+float VxgiVoxelSize() {
+    vec3 s = VxgiVoxelStep();
+    return max(s.x, max(s.y, s.z));
+}
 
 vec4 SampleVxgi(vec3 uvw, vec3 coneDir, float lod) {
     if (!uVxgiDirectional) return textureLod(uVxgiRadiance, uvw, lod);
@@ -29,15 +36,16 @@ vec4 SampleVxgi(vec3 uvw, vec3 coneDir, float lod) {
 // reaches it. Traverse just the nearby base voxels to keep that footprint from
 // collecting radiance from behind an opaque surface.
 float VxgiNearBlocker(vec3 origin, vec3 direction, float limit, out vec4 surface) {
-    vec3 p = (origin - uVolumeMin) / VoxelStep;
+    vec3 voxelStep = VxgiVoxelStep();
+    vec3 p = (origin - uVolumeMin) / voxelStep;
     ivec3 cell = ivec3(floor(p));
     ivec3 stepCell = ivec3(sign(direction));
     ivec3 extent = textureSize(uVxgiRadiance, 0);
     vec3 crossing = max(vec3(stepCell), vec3(0.0)) - fract(p);
     vec3 invDirection = 1.0 / max(abs(direction), vec3(1e-6));
-    vec3 next = abs(crossing) * invDirection * VoxelStep;
+    vec3 next = abs(crossing) * invDirection * voxelStep;
     next = mix(next, vec3(1e5), lessThan(abs(direction), vec3(1e-6)));
-    vec3 interval = invDirection * VoxelStep;
+    vec3 interval = invDirection * voxelStep;
     float entry = 0.0;
     for (int i = 0; i < 17 && entry < limit; ++i) {
         if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, extent))) break;
@@ -57,24 +65,25 @@ float VxgiNearBlocker(vec3 origin, vec3 direction, float limit, out vec4 surface
 
 vec4 TraceVxgiCone(vec3 origin, vec3 direction, float aperture, float distanceMax) {
     vec4 sum = vec4(0);
-    float distance = VoxelSize;
+    float voxelSize = VxgiVoxelSize();
+    float distance = voxelSize;
     vec4 nearSurface = vec4(0.0);
     float nearBlocker = 1e5;
     if (uVxgiDirectional && aperture > 0.28)
         nearBlocker = VxgiNearBlocker(origin, direction, min(distanceMax, 1.0), nearSurface);
     for (int i = 0; i < 24 && distance <= distanceMax && sum.a < 0.95; ++i) {
-        float diameter = max(VoxelSize, 2.0 * distance * aperture);
+        float diameter = max(voxelSize, 2.0 * distance * aperture);
         if (distance >= nearBlocker) {
             sum += (1.0 - sum.a) * nearSurface;
             return sum;
         }
-        vec3 uv = (origin + distance * direction - uVolumeMin) / VxgiExtent;
+        vec3 uv = (origin + distance * direction - uVolumeMin) / uVolumeExtent;
         if (any(lessThan(uv, vec3(0))) || any(greaterThanEqual(uv, vec3(1)))) break;
-        vec4 voxel = SampleVxgi(uv, direction, clamp(log2(diameter / VoxelSize), 0.0, 5.0));
+        vec4 voxel = SampleVxgi(uv, direction, clamp(log2(diameter / voxelSize), 0.0, 5.0));
         // Attenuate the crossing footprint before the next step resolves the base voxel.
         float visibility = smoothstep(0.0, diameter * 0.5, nearBlocker - distance);
         sum += (1.0 - sum.a) * voxel * visibility;
-        distance += max(VoxelSize, diameter * 0.65);
+        distance += max(voxelSize, diameter * 0.65);
     }
     return sum;
 }

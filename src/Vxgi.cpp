@@ -1,6 +1,7 @@
 #include "Vxgi.h"
 
 #include "DynamicLights.h"
+#include "Game.h"
 #include "ShadowMap.h"
 
 #include <algorithm>
@@ -8,7 +9,6 @@
 namespace {
 constexpr glm::ivec3 kSize{128, 32, 64};
 constexpr int kMips = 6;
-constexpr int kColumns = 16 * 8;
 constexpr GLbitfield kImageBarrier = GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT;
 
 void ConfigureVolume(GLuint texture, glm::ivec3 size, int levels) {
@@ -54,20 +54,35 @@ void Vxgi::AddProxy(glm::vec3 min, glm::vec3 max, glm::vec3 color, glm::vec3 emi
     m_proxies.push_back({{min, cylinder ? 1.0F : 0.0F}, {max, 0}, {color, 0}, {emission, 0}});
 }
 
+void Vxgi::OnLevelRebuilt(const Game& game) {
+    const MapGrid& grid = game.Grid();
+    m_mapCells = {grid.CellsX(), grid.CellsZ()};
+    m_tileSize = grid.TileSize();
+    const float heightSpan = std::max(4.4F, grid.Max().y + 3.2F);
+    m_origin = {grid.Min().x, -1.0F, grid.Min().z};
+    m_extent = {grid.Max().x - grid.Min().x, heightSpan, grid.Max().z - grid.Min().z};
+    ClearProxies();
+    m_ready = false;
+    m_directionalReady = false;
+}
+
 void Vxgi::Inject(glm::vec3 origin, GLuint height, GLuint effects, GLuint terrainLayers, GLuint terrainColor,
                   const glm::vec3& sun, const ShadowMap& shadows, const ShadowSettings& shadowSettings,
                   const DynamicLights& lights, const VxgiSettings& settings, bool preview) {
     m_origin = origin;
     // One range per world XZ tile keeps the compute shader from scanning every proxy in empty columns.
-    m_columns.assign(kColumns * 2, 0);
-    for (int z = 0; z < 8; ++z) {
-        for (int x = 0; x < 16; ++x) {
-            const auto offset = static_cast<std::size_t>((z * 16 + x) * 2);
+    const int cols = std::max(1, m_mapCells.x);
+    const int rows = std::max(1, m_mapCells.y);
+    m_columns.assign(static_cast<std::size_t>(cols * rows) * 2U, 0);
+    for (int z = 0; z < rows; ++z) {
+        for (int x = 0; x < cols; ++x) {
+            const auto offset = static_cast<std::size_t>((z * cols + x) * 2);
             m_columns[offset] = static_cast<GLuint>(m_columns.size());
-            const auto lo = origin + glm::vec3{static_cast<float>(x), 0, static_cast<float>(z)};
+            const auto lo = origin + glm::vec3{static_cast<float>(x) * m_tileSize, 0.0F,
+                                               static_cast<float>(z) * m_tileSize};
             for (const auto& proxy : m_proxies) {
-                if (proxy.max.x >= lo.x && proxy.minAndShape.x <= lo.x + 1.0F &&
-                    proxy.max.z >= lo.z && proxy.minAndShape.z <= lo.z + 1.0F) {
+                if (proxy.max.x >= lo.x && proxy.minAndShape.x <= lo.x + m_tileSize &&
+                    proxy.max.z >= lo.z && proxy.minAndShape.z <= lo.z + m_tileSize) {
                     m_columns.push_back(static_cast<GLuint>(&proxy - m_proxies.data()));
                 }
             }
@@ -80,6 +95,8 @@ void Vxgi::Inject(glm::vec3 origin, GLuint height, GLuint effects, GLuint terrai
     m_columnBuffer.Bind(7);
     m_inject.Use();
     m_inject.SetVec3("uVolumeMin", origin);
+    m_inject.SetVec3("uVolumeExtent", m_extent);
+    glUniform2i(glGetUniformLocation(m_inject.Id(), "uMapCells"), cols, rows);
     m_inject.SetVec3("uSun", sun);
     shadows.ConfigureLighting(m_inject, shadowSettings);
     lights.Configure(m_inject);
@@ -155,6 +172,7 @@ void Vxgi::Trace(GLuint vao, GLuint colorFbo, const GBuffer& geometry, glm::ivec
     m_trace.Use();
     m_trace.SetMat4("uInvViewProjection", glm::inverse(viewProjection));
     m_trace.SetVec3("uVolumeMin", m_origin);
+    m_trace.SetVec3("uVolumeExtent", m_extent);
     m_trace.SetVec3("uEye", eye);
     m_trace.SetVec4("uTrace", {settings.diffuse, settings.specular, settings.distance, settings.normalOffset});
     const bool aniso = settings.filter == VxgiFilter::Directional && m_directionalReady;

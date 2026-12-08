@@ -177,6 +177,14 @@ void CombatVfxSystem::Observe(const Game& game, float dt) {
             BurstAt(srcPos, {0.0F, 0.75F, 0.0F}, warpColor * 1.3F, 3, 24, 0.65F);
             BurstAt(dstPos, {0.0F, 0.95F, 0.0F}, warpColor * 1.5F, 3, 30, 0.78F);
         }
+        if (old->airdropRemaining > 0.0F && e.airdropRemaining <= 0.0F) {
+            const glm::vec3 impact = e.position + glm::vec3{0.0F, 0.14F, 0.0F};
+            // Landing shockwave ring + warm dust cloud & kinetic spark burst!
+            Flash(impact, impact + glm::vec3{0.0F, 0.28F, 0.0F}, {1.00F, 0.56F, 0.20F}, 1, 1.38F, 0.52F);
+            Flash(impact, impact + glm::vec3{0.0F, 0.48F, 0.0F}, {1.00F, 0.84F, 0.52F}, 2, 0.96F, 0.44F);
+            BurstAt(impact, {0.0F, 1.35F, 0.0F}, {0.66F, 0.54F, 0.40F}, 2, 42, 1.35F);
+            BurstAt(impact, {0.0F, 1.95F, 0.0F}, {1.00F, 0.62F, 0.24F}, 0, 24, 0.65F);
+        }
         if (e.hitFlashRemaining > old->hitFlashRemaining + 1e-4F || e.health < old->health) {
             BurstAt(p, {0,0.5F,0}, e.slowedRemaining > old->slowedRemaining ? Color(TowerPreset::Slow) : glm::vec3{0.20F,0.70F,1.0F},
                     e.slowedRemaining > old->slowedRemaining ? 1 : 0, 12, 0.44F);
@@ -187,9 +195,13 @@ void CombatVfxSystem::Observe(const Game& game, float dt) {
             BurstAt(p, velocity * std::clamp(speed, 1.8F, 5.2F), {0.43F,0.85F,1.0F}, 4, 22, 0.42F);
         }
     }
+    const auto goals = game.Goals();
     for (const auto& e : m_enemies) {
+        const bool nearAnyGoal = std::any_of(goals.begin(), goals.end(), [&](TileCoord g) {
+            return glm::distance(e.position, game.Grid().CellCenter(g)) <= 0.62F;
+        });
         if (std::none_of(game.Enemies().begin(), game.Enemies().end(), [&](const auto& a) { return a.id == e.id; }) &&
-            glm::distance(e.position, game.Grid().CellCenter(game.GoalCell())) > 0.62F) {
+            !nearAnyGoal) {
             BurstAt(e.position + glm::vec3{0,0.50F,0}, {0,0.95F,0}, {0.89F,0.39F,1.0F}, 3, 34, 0.83F);
         }
     }

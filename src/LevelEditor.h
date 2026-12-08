@@ -5,40 +5,110 @@
 
 #include <array>
 #include <deque>
+#include <filesystem>
+#include <optional>
 #include <random>
+#include <string>
+#include <string_view>
+#include <vector>
 
 struct LevelEditorView {
     std::optional<TileCoord> hover;
     std::optional<TileCoord> portalAnchor;
+    std::optional<Facing> portalAnchorFacing;
+    bool portalBrushActive = false;
+    Facing portalPreviewFacing = Facing::North;
+    glm::vec3 portalPreviewColor{0.14F, 0.88F, 1.0F};
     bool showRoutes = true;
     bool painting = false;
+    bool selectMode = true;
+    bool pickingWaypoints = false;
+    bool pickingAirdrop = false;
+    bool previewFlying = false;
+    std::optional<TileCoord> previewOrigin;
+    std::optional<TileCoord> previewAirdropCell;
+    std::optional<TileCoord> previewGoal;
+    std::vector<PathWaypoint> previewWaypoints;
+    std::vector<TileCoord> selectedCells;
+    std::vector<TileCoord> pastePreviewCells;
 };
 
 class LevelEditor {
 public:
     enum class Refresh { None, Preview, Geometry, Full };
     enum class SaveAction { None, Save, SaveAndPlay };
+
+    struct RenameRequest {
+        std::filesystem::path oldPath;
+        std::string newKey;
+        std::string newDisplayName;
+    };
+
     struct Actions {
         std::optional<std::size_t> load;
         bool copyActive = false;
         bool play = false;
+        bool exitToGame = false;
+        bool restoreAutosave = false;
+        bool dismissAutosave = false;
         SaveAction save = SaveAction::None;
+        std::optional<std::size_t> loadAfterSave;
+        bool exitAfterSave = false;
+        std::optional<RenameRequest> rename;
+        std::optional<std::filesystem::path> deletePath;
     };
 
-    void Open(const Game& game, std::string_view key);
+    void Open(const Game& game, std::string_view key, bool readOnly);
     void Close();
-    void Load(LevelData level, std::string_view key);
+    void Load(LevelData level, std::string_view key, bool readOnly, bool keepDirty = false);
     bool Active() const { return m_draft.has_value(); }
     const LevelData& Draft() const { return *m_draft; }
     const Game& Preview() const { return m_preview; }
     const LevelEditorView& View() const { return m_view; }
     std::string_view Filename() const { return m_filename.data(); }
+    std::string_view SelectedKey() const { return m_selectedKey; }
+    bool IsDirty() const { return m_dirty; }
+    bool IsReadOnly() const { return m_isReadOnly; }
+    enum class RouteStatus { Ready, MissingBoth, MissingSpawn, MissingGoal, Disconnected };
+    RouteStatus GetRouteStatus() const { return m_routeStatus; }
+    bool Connected() const { return m_routeStatus == RouteStatus::Ready; }
+    float LeftDrawerWidth() const { return m_leftDrawerWidth; }
+
     void SetFilename(std::string_view name);
     void SetMessage(std::string message, bool error);
-    bool Connected() const { return m_routeSteps.has_value(); }
+    void ShowToast(std::string text, bool error = false, float duration = 3.0F);
+    void Tick(float deltaSeconds);
+    bool ShouldAutosave();
+    void ResetAutosaveTimer();
+    const char* ToastText() const { return m_toastTime > 0.0F ? m_toastText.c_str() : nullptr; }
+    float ToastOpacity() const { return m_toastTime > 0.0F ? std::min(1.0F, m_toastTime) : 0.0F; }
+    bool ToastIsError() const { return m_toastError; }
 
-    Actions DrawPanel(const std::vector<LevelFile>& levels);
-    void UpdatePointer(bool down, std::optional<TileCoord> hover);
+    void MarkSaved(std::string_view key, std::string_view displayName);
+
+    // Unity-style lossless playtest snapshot loop.
+    bool HasPlaytestStash() const { return m_playtestStash.has_value(); }
+    bool IsPlaytestStashDirty() const { return m_playtestStash && m_playtestStash->dirty; }
+    bool StashForPlaytest();
+    bool RestoreFromPlaytest();
+    void DiscardPlaytestStash() { m_playtestStash.reset(); }
+
+    // Guarded transitions (intercepted with unsaved modal when m_dirty == true).
+    void RequestSwitchLevel(std::size_t index);
+    void RequestExit();
+    void RequestQuickSave();
+    void RequestNewLevelModal(bool copyCurrent);
+
+    Actions DrawPanel(const std::vector<LevelFile>& levels, bool hasAutosave);
+    void UpdatePointer(bool down, std::optional<TileCoord> hover, bool shift = false);
+    bool HandleRightClick();
+    bool HandleEscape();
+    bool HandleRotateKey();
+    bool CopySelection();
+    bool PasteClipboard();
+    bool MirrorSelection(bool horizontal);
+    bool DeleteSelectedObjects();
+    bool DeleteSelectedTerrainToVoid();
     void FinishStroke();
     void Undo();
     void Redo();
@@ -46,42 +116,151 @@ public:
     Refresh RefreshPreview();
 
 private:
+    enum class ToolMode { Select, Paint };
     enum class Brush { Terrain, Effect, Prop, Portal };
-    struct PortalAnchor { TileCoord cell; Facing facing; };
+    enum class PendingKind { None, LoadIndex, NewModal, ForkBuiltin, ExitEditor };
 
-    void NewBlank();
+    struct PortalAnchor {
+        TileCoord cell;
+        Facing facing;
+    };
+
+    struct ClipboardCell {
+        bool occupied = false;
+        Tile tile{};
+        bool hasPillar = false;
+        float pillarYaw = 0.0F;
+        bool hasResonance = false;
+        bool hasAirSpawn = false;
+        std::vector<FungiPropSpec> fungi;
+    };
+
+    struct ClipboardRegion {
+        int width = 0;
+        int height = 0;
+        int rotationSteps = 0; // 0..3 (90 deg CW per step)
+        std::vector<ClipboardCell> cells;
+        bool Empty() const { return width <= 0 || height <= 0 || cells.empty(); }
+    };
+
+    struct WorkspaceSnapshot {
+        LevelData draft;
+        std::deque<LevelData> undo;
+        std::deque<LevelData> redo;
+        std::string selectedKey;
+        std::string filename;
+        std::string displayName;
+        bool dirty = false;
+        bool readOnly = false;
+        int editCols = 16;
+        int editRows = 8;
+    };
+
+    void NewBlank(int cols, int rows, std::string_view displayName, std::string_view key, bool markDirty);
+    void ResizeMap(int newCols, int newRows, bool blank);
     void Record(LevelData level);
     void AddSnapshot(std::deque<LevelData>& history, LevelData level);
     void Mark(Refresh refresh);
+    void MarkDirty();
+    void SyncSpawnAndGoalLists();
+    void SyncSelectionView();
+    void UpdatePastePreview();
     void UpdateRoute();
+    void UpdatePathPreview();
     bool Paint(TileCoord cell);
     bool PaintTerrain(TileCoord cell);
     bool PaintEffect(TileCoord cell);
     bool PaintProp(TileCoord cell);
     bool PaintPortal(TileCoord cell);
     bool ClearPortal();
+
+    void DrawTopToolbar(Actions& actions, float& topBarBottom);
+    void DrawLibraryDrawer(const std::vector<LevelFile>& levels, bool hasAutosave, float topY, Actions& actions);
+    void DrawInspectorPanel(float topY, Actions& actions);
+    void DrawModals(const std::vector<LevelFile>& levels, Actions& actions);
+    void ExecutePending(Actions& actions);
+
+    void MetadataControls();
     void ModelControls();
+    void SelectionControls();
     void AtmosphereControls();
+    void TemplateControls();
+    void SpawnTimelineControls();
 
     std::optional<LevelData> m_draft;
+    std::optional<WorkspaceSnapshot> m_playtestStash;
     Game m_preview;
     LevelEditorView m_view;
     std::deque<LevelData> m_undo, m_redo;
     std::optional<LevelData> m_strokeBefore, m_uiBefore;
+    int m_uiBeforeOwner = 0;
     std::optional<TileCoord> m_lastCell;
     std::optional<PortalAnchor> m_anchor;
     std::optional<int> m_routeSteps;
+    RouteStatus m_routeStatus = RouteStatus::Ready;
+    std::vector<TileCoord> m_disconnectedSpawns;
+    std::vector<TileCoord> m_selection;
+    std::optional<TileCoord> m_marqueeAnchor;
+    std::vector<TileCoord> m_marqueeBase;
+    ClipboardRegion m_clipboard;
+    bool m_showPastePreview = false;
+    bool m_marqueeShift = false;
+    bool m_marqueeDragged = false;
     Refresh m_refresh = Refresh::None;
     bool m_pointerDown = false;
     bool m_strokeAllowed = false;
+    bool m_dirty = false;
+    bool m_isReadOnly = false;
+    bool m_drawerOpen = true;
+    float m_leftDrawerWidth = 0.0F;
+    float m_autosaveAccum = 0.0F;
+    bool m_autosavePending = false;
+    bool m_quickSaveRequested = false;
+
+    // Pending guarded transition & modal states.
+    PendingKind m_pendingKind = PendingKind::None;
+    std::size_t m_pendingLoadIndex = 0;
+    bool m_pendingNewCopyCurrent = false;
+    bool m_openUnsavedModal = false;
+    bool m_openNewModal = false;
+    bool m_openSaveAsModal = false;
+    bool m_openRenameModal = false;
+    bool m_openDeleteModal = false;
+    bool m_saveAsThenExecutePending = false;
+
+    std::array<char, 128> m_modalTitle{};
+    std::array<char, 64> m_modalKey{};
+    int m_modalCols = 16;
+    int m_modalRows = 8;
+    int m_modalSourceMode = 0; // 0 = blank, 1 = copy current
+    std::string m_modalError;
+    std::filesystem::path m_modalTargetPath;
+    std::string m_modalTargetLabel;
+
+    ToolMode m_toolMode = ToolMode::Select;
     Brush m_brush = Brush::Terrain;
     int m_terrain = 0, m_effect = 0, m_prop = 0, m_pair = 0, m_facing = 0, m_color = 0;
+    float m_propPillarYaw = 0.0F;
+    float m_propFungiYaw = 0.0F;
+    int m_selectedTemplate = 0;
+    int m_selectedEvent = 0;
+    bool m_pickingWaypoints = false;
+    bool m_pickingAirdrop = false;
+    float m_defaultWaypointWait = 0.0F;
+    float m_batchHeight = 0.75F;
+    int m_editCols = 16;
+    int m_editRows = 8;
     bool m_randomColor = false;
     float m_height = 0.0F;
     std::minstd_rand m_random{437};
     std::array<char, 64> m_filename{};
     std::array<char, 128> m_name{};
+    std::array<char, 96> m_templateNameBuf{};
+    int m_templateNameIndex = -1;
     std::string m_selectedKey;
     std::string m_message;
     bool m_messageError = false;
+    std::string m_toastText;
+    float m_toastTime = 0.0F;
+    bool m_toastError = false;
 };

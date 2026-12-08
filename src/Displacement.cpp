@@ -94,6 +94,9 @@ bool Game::EnemyOverlaps(TileCoord cell, float halfWidth) const {
     const glm::vec3 center = m_grid.CellCenter(cell);
     const float clearance = halfWidth + kEnemyHalfWidth;
     return std::any_of(m_enemies.begin(), m_enemies.end(), [&](const Enemy& enemy) {
+        if (enemy.isFlying || enemy.IsAirdropping()) {
+            return false;
+        }
         const glm::vec3 offset = glm::abs(enemy.position - center);
         return m_grid.WorldToCell(enemy.position) == cell ||
                (offset.x < clearance && offset.z < clearance) ||
@@ -108,7 +111,7 @@ Game::Displacement Game::TryDisplaceEnemy(std::uint32_t id, TileCoord direction)
     }
     const auto found = std::find_if(m_enemies.begin(), m_enemies.end(),
         [id](const Enemy& enemy) { return enemy.id == id; });
-    if (found == m_enemies.end() || found->forced || found->health <= 0) {
+    if (found == m_enemies.end() || found->forced || found->health <= 0 || found->isFlying || found->IsAirdropping()) {
         return Displacement::Unavailable;
     }
     auto& enemy = *found;
@@ -127,7 +130,8 @@ Game::Displacement Game::TryDisplaceEnemy(std::uint32_t id, TileCoord direction)
     if (!m_grid.Contains(destination)) {
         return deny(Displacement::Blocked);
     }
-    const bool pit = m_grid.At(destination).kind == TileKind::Pit;
+    const TileKind destKind = m_grid.At(destination).kind;
+    const bool pit = destKind == TileKind::Pit || destKind == TileKind::Void;
     if (pit && enemy.pitImmune) {
         return deny(Displacement::PitImmune);
     }

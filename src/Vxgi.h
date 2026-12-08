@@ -36,6 +36,7 @@ public:
     const char* Name() const override { return "Vxgi"; }
     void OnResize(glm::ivec2) override { m_traceTarget.reset(); }
     void OnResetHistory() override { ClearProxies(); m_ready = false; m_directionalReady = false; }
+    void OnLevelRebuilt(const Game& game) override;
 
     explicit Vxgi(const std::filesystem::path& shaders);
     ~Vxgi();
@@ -85,7 +86,10 @@ private:
     RingSsbo m_columnBuffer;
     bool m_ready = false;
     bool m_directionalReady = false;
-    glm::vec3 m_origin{0.0F};
+    glm::vec3 m_origin{-8.0F, -1.0F, -4.0F};
+    glm::vec3 m_extent{16.0F, 4.4F, 8.0F};
+    glm::ivec2 m_mapCells{16, 8};
+    float m_tileSize = 1.0F;
     std::vector<Proxy> m_proxies;
     std::vector<GLuint> m_columns;
     std::unique_ptr<TraceTarget> m_traceTarget;

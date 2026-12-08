@@ -28,6 +28,7 @@ public:
     const char* Name() const override { return "VolumetricClouds"; }
     void OnResize(glm::ivec2) override { Invalidate(); }
     void OnResetHistory() override { Reset(); }
+    void OnLevelRebuilt(const Game& game) override;
 
     explicit VolumetricClouds(const std::filesystem::path& shaders);
     ~VolumetricClouds();
@@ -52,12 +53,17 @@ private:
     };
 
     void SetDensity(const Shader& shader) const;
+    void UploadShadowBounds() const;
     void Composite(GLuint vao, GLuint scene, glm::ivec2 size, GLuint texture, bool preview) const;
 
     Shader m_noiseShader;
     Shader m_shadowShader;
     Shader m_traceShader;
     Shader m_compositeShader;
+    GLuint m_boundsUbo = 0;
+    glm::vec2 m_shadowMin{-10.0F, -6.0F};
+    glm::vec2 m_shadowSize{20.0F, 12.0F};
+    bool m_boundsDirty = true;
     std::array<GLuint, 2> m_noise{};
     Texture2D m_shadow{256, 256, GL_R16F, GL_LINEAR};
     Texture2D m_white{1, 1, GL_R16F, GL_NEAREST};

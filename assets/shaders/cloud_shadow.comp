@@ -8,8 +8,8 @@ uniform float uMinimumTransmittance;
 
 void main() {
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
-    vec2 f = (vec2(pixel) + 0.5) / vec2(imageSize(uOutput)) - 0.5;
-    vec2 board = f * kCloudBoardSize * kCloudKmPerWorldUnit;
+    vec2 uv = (vec2(pixel) + 0.5) / vec2(imageSize(uOutput));
+    vec2 board = (uCloudShadowMin + uv * uCloudShadowSize) * kCloudKmPerWorldUnit;
     float sunY = max(uCloudSunDirection.y, 0.09);
     vec2 sunSlope = uCloudSunDirection.xz / sunY;
     float altitude = 0.48 * uCloudLayer.y;
