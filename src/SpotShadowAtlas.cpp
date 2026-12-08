@@ -21,6 +21,13 @@ SpotShadowAtlas::SpotShadowAtlas(const std::filesystem::path& shaderDir)
 
 }
 
+void SpotShadowAtlas::OnLevelRebuilt(const Game&) {
+    m_activeSlots = 0;
+    m_entries = {};
+    constexpr float farDepth = 1.0F;
+    glClearTexImage(m_depth.Id(), 0, GL_DEPTH_COMPONENT, GL_FLOAT, &farDepth);
+}
+
 void SpotShadowAtlas::PrepareSlots(DynamicLights& lights, const SpotShadowSettings& settings) {
     m_activeSlots = 0;
     auto& list = lights.MutableLights();

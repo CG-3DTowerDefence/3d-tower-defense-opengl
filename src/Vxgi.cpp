@@ -17,10 +17,8 @@ void ConfigureVolume(GLuint texture, glm::ivec3 size, int levels) {
     glTextureParameteri(texture, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTextureParameteri(texture, GL_TEXTURE_MAX_LEVEL, levels - 1);
     for (const GLenum axis : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TEXTURE_WRAP_R}) {
-        glTextureParameteri(texture, axis, GL_CLAMP_TO_BORDER);
+        glTextureParameteri(texture, axis, GL_CLAMP_TO_EDGE);
     }
-    constexpr float border[4]{};
-    glTextureParameterfv(texture, GL_TEXTURE_BORDER_COLOR, border);
 }
 
 constexpr double VolumeMiB(int firstMip) {
@@ -58,31 +56,50 @@ void Vxgi::OnLevelRebuilt(const Game& game) {
     const MapGrid& grid = game.Grid();
     m_mapCells = {grid.CellsX(), grid.CellsZ()};
     m_tileSize = grid.TileSize();
-    const float heightSpan = std::max(4.4F, grid.Max().y + 3.2F);
-    m_origin = {grid.Min().x, -1.0F, grid.Min().z};
-    m_extent = {grid.Max().x - grid.Min().x, heightSpan, grid.Max().z - grid.Min().z};
-    ClearProxies();
-    m_ready = false;
-    m_directionalReady = false;
+    const auto min = grid.Min();
+    const auto max = grid.Max();
+    float bottom = -1.0F;
+    for (int z = 0; z < grid.CellsZ(); ++z) {
+        for (int x = 0; x < grid.CellsX(); ++x) {
+            const auto& tile = grid.At({x, z});
+            if (tile.kind != TileKind::Void) bottom = std::min(bottom, tile.height - 0.1F);
+        }
+    }
+    const float top = std::max(bottom + 4.4F, max.y + 2.2F);
+    m_origin = {min.x, bottom, min.z};
+    m_extent = {max.x - min.x, top - bottom, max.z - min.z};
+    OnResetHistory();
+    m_columns.clear();
+    glMemoryBarrier(GL_TEXTURE_UPDATE_BARRIER_BIT);
+    constexpr float empty[4]{};
+    for (int mip = 0; mip < kMips; ++mip) {
+        glClearTexImage(m_radiance, mip, GL_RGBA, GL_FLOAT, empty);
+    }
+    for (const GLuint texture : m_vxgiAniso) {
+        if (texture == 0) continue;
+        for (int mip = 0; mip < kMips - 1; ++mip) {
+            glClearTexImage(texture, mip, GL_RGBA, GL_FLOAT, empty);
+        }
+    }
 }
 
-void Vxgi::Inject(glm::vec3 origin, GLuint height, GLuint effects, GLuint terrainLayers, GLuint terrainColor,
+void Vxgi::Inject(GLuint height, GLuint effects, GLuint terrainLayers, GLuint terrainColor,
                   const glm::vec3& sun, const ShadowMap& shadows, const ShadowSettings& shadowSettings,
                   const DynamicLights& lights, const VxgiSettings& settings, bool preview) {
-    m_origin = origin;
     // One range per world XZ tile keeps the compute shader from scanning every proxy in empty columns.
     const int cols = std::max(1, m_mapCells.x);
     const int rows = std::max(1, m_mapCells.y);
+    const glm::vec3 halfVoxel = 0.5F * m_extent / glm::vec3(kSize);
     m_columns.assign(static_cast<std::size_t>(cols * rows) * 2U, 0);
     for (int z = 0; z < rows; ++z) {
         for (int x = 0; x < cols; ++x) {
             const auto offset = static_cast<std::size_t>((z * cols + x) * 2);
             m_columns[offset] = static_cast<GLuint>(m_columns.size());
-            const auto lo = origin + glm::vec3{static_cast<float>(x) * m_tileSize, 0.0F,
+            const auto lo = m_origin + glm::vec3{static_cast<float>(x) * m_tileSize, 0.0F,
                                                static_cast<float>(z) * m_tileSize};
             for (const auto& proxy : m_proxies) {
-                if (proxy.max.x >= lo.x && proxy.minAndShape.x <= lo.x + m_tileSize &&
-                    proxy.max.z >= lo.z && proxy.minAndShape.z <= lo.z + m_tileSize) {
+                if (proxy.max.x + halfVoxel.x >= lo.x && proxy.minAndShape.x - halfVoxel.x <= lo.x + m_tileSize &&
+                    proxy.max.z + halfVoxel.z >= lo.z && proxy.minAndShape.z - halfVoxel.z <= lo.z + m_tileSize) {
                     m_columns.push_back(static_cast<GLuint>(&proxy - m_proxies.data()));
                 }
             }
@@ -94,7 +111,7 @@ void Vxgi::Inject(glm::vec3 origin, GLuint height, GLuint effects, GLuint terrai
     m_proxyBuffer.Bind(6);
     m_columnBuffer.Bind(7);
     m_inject.Use();
-    m_inject.SetVec3("uVolumeMin", origin);
+    m_inject.SetVec3("uVolumeMin", m_origin);
     m_inject.SetVec3("uVolumeExtent", m_extent);
     glUniform2i(glGetUniformLocation(m_inject.Id(), "uMapCells"), cols, rows);
     m_inject.SetVec3("uSun", sun);
@@ -157,7 +174,8 @@ double Vxgi::TextureMiB() const {
 }
 
 void Vxgi::Trace(GLuint vao, GLuint colorFbo, const GBuffer& geometry, glm::ivec2 size,
-                 const glm::mat4& viewProjection, glm::vec3 eye, const VxgiSettings& settings) {
+                 const glm::mat4& viewProjection, glm::vec3 eye, const VxgiSettings& settings, int samplePhase) {
+    if (!m_ready) return;
     const glm::ivec2 extent = glm::max(size / 2, glm::ivec2{1});
     if (!m_traceTarget || m_traceTarget->size != extent) {
         m_traceTarget = std::make_unique<TraceTarget>(extent);
@@ -174,6 +192,7 @@ void Vxgi::Trace(GLuint vao, GLuint colorFbo, const GBuffer& geometry, glm::ivec
     m_trace.SetVec3("uVolumeMin", m_origin);
     m_trace.SetVec3("uVolumeExtent", m_extent);
     m_trace.SetVec3("uEye", eye);
+    m_trace.SetInt("uSamplePhase", samplePhase);
     m_trace.SetVec4("uTrace", {settings.diffuse, settings.specular, settings.distance, settings.normalOffset});
     const bool aniso = settings.filter == VxgiFilter::Directional && m_directionalReady;
     m_trace.SetInt("uVxgiDirectional", aniso);

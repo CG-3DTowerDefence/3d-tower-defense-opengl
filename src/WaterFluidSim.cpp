@@ -18,8 +18,11 @@ std::uint64_t ComputeObstacleHash(const Game& game) {
     for (const auto& cell : game.Boxes()) {
         mix(static_cast<std::uint64_t>((cell.x + 32) * 1024 + (cell.z + 32)));
     }
+    mix(static_cast<std::uint64_t>(game.Pillars().size()));
     for (const auto& pillar : game.Pillars()) {
-        mix(static_cast<std::uint64_t>(pillar.collapsed ? 1 : 2));
+        if (!pillar.collapsed) {
+            mix(static_cast<std::uint64_t>((pillar.cell.x + 32) * 1024 + (pillar.cell.z + 32)));
+        }
     }
     return hash;
 }
@@ -124,6 +127,7 @@ WaterFluidSim::~WaterFluidSim() {
 
 void WaterFluidSim::Reset() {
     if (!Ready()) return;
+    glMemoryBarrier(GL_TEXTURE_UPDATE_BARRIER_BIT);
     constexpr float zero[4]{0.0F, 0.0F, 0.0F, 0.0F};
     for (int i = 0; i < 2; ++i) {
         glClearTexImage(m_state[i]->Id(), 0, GL_RGBA, GL_FLOAT, zero);
@@ -138,7 +142,7 @@ void WaterFluidSim::Reset() {
 void WaterFluidSim::OnResetHistory() {
     Reset();
     m_previousTime = -1.0F;
-    m_obstacleHash = 0;
+    m_obstacleHash.reset();
 }
 
 void WaterFluidSim::OnLevelRebuilt(const Game& game) {
@@ -160,7 +164,7 @@ void WaterFluidSim::RebuildForLevel(const MapGrid& grid, const std::array<TileCo
     };
     m_springPosA = position(springCells[0]);
     m_springPosB = position(springCells[1]);
-    m_obstacleHash = 0;
+    m_obstacleHash.reset();
 }
 
 void WaterFluidSim::RefreshTerrainIfNeeded(const Game& game) {

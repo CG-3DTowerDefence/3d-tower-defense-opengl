@@ -165,6 +165,7 @@ struct SmartDeleteResult {
 };
 
 void SyncLevelSpawnsAndGoals(LevelData& level);
+bool RemoveEditorPillar(LevelData& level, TileCoord cell);
 SmartDeleteResult SmartDeleteCells(LevelData& level, const std::vector<TileCoord>& cells);
 
 std::vector<EnemyTemplate> DefaultEnemyTemplates();

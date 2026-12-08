@@ -4,6 +4,8 @@
 
 #include "IRenderModule.h"
 
+#include <optional>
+
 #include "Game.h"
 #include "RenderPipeline.h"
 #include "RenderTargets.h"
@@ -75,7 +77,7 @@ private:
     glm::vec2 m_springPosB{4.5F, -2.5F};
     std::vector<glm::vec4> m_terrainCpu;
     std::vector<FluidImpulse> m_impulses;
-    std::uint64_t m_obstacleHash = 0;
+    std::optional<std::uint64_t> m_obstacleHash;
     int m_curr = 0;
     int m_wetCurr = 0;
     float m_previousTime = 0.0F;

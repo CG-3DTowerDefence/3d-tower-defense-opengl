@@ -1388,7 +1388,7 @@ bool LevelEditor::PaintProp(TileCoord cell) {
     auto& fungi = cfg.fungiProps;
     const auto tile = m_draft->grid.At(cell);
     if (m_prop == 5) {
-        const bool removedPillar = cfg.RemovePillar(cell);
+        const bool removedPillar = RemoveEditorPillar(*m_draft, cell);
         const auto before = fungi.size() + cfg.airSpawns.size();
         fungi.erase(std::remove_if(fungi.begin(), fungi.end(), [&](const FungiPropSpec& p) { return p.cell == cell; }), fungi.end());
         cfg.airSpawns.erase(std::remove(cfg.airSpawns.begin(), cfg.airSpawns.end(), cell), cfg.airSpawns.end());
@@ -1776,7 +1776,7 @@ void LevelEditor::SelectionControls() {
             ImGui::SameLine();
             if (ImGui::SmallButton("移除##pillar")) {
                 auto before = *m_draft;
-                cfg.RemovePillar(cell);
+                RemoveEditorPillar(*m_draft, cell);
                 Record(std::move(before));
                 Mark(Refresh::Full);
             }

@@ -752,11 +752,11 @@ void RenderPipeline::DrawSsgi(const glm::mat4& view, const glm::mat4& projection
 }
 
 void RenderPipeline::DrawVxgi(Vxgi& vxgi, const glm::mat4& viewProjection, glm::vec3 eye,
-                             const VxgiSettings& settings) {
+                             const VxgiSettings& settings, int samplePhase) {
     if (!m_scene || !m_scene->colorOnly || !m_geometry || m_size.x <= 0 || m_size.y <= 0) {
         return;
     }
-    vxgi.Trace(m_fullscreenVao, m_scene->colorOnly->Id(), *m_geometry, m_size, viewProjection, eye, settings);
+    vxgi.Trace(m_fullscreenVao, m_scene->colorOnly->Id(), *m_geometry, m_size, viewProjection, eye, settings, samplePhase);
     glBindFramebuffer(GL_FRAMEBUFFER, m_scene->framebuffer.Id());
     glEnable(GL_DEPTH_TEST);
     glDepthMask(GL_TRUE);

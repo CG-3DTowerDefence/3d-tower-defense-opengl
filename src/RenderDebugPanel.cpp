@@ -964,7 +964,7 @@ void DrawExpertTabLighting(RenderSettings& settings, const RenderPipeline& pipel
             ImGui::SliderFloat("VXGI 漫反射强度", &vxgi.diffuse, 0.0F, 2.0F, "%.2f");
             ImGui::SliderFloat("VXGI 镜面锥强度", &vxgi.specular, 0.0F, 1.0F, "%.2f");
             ImGui::SliderFloat("追踪最大距离##vxgi", &vxgi.distance, 0.5F, 8.0F, "%.2f 单位");
-            ImGui::SliderFloat("法线起点偏移", &vxgi.normalOffset, 0.5F, 3.0F, "%.2f 体素");
+            ImGui::SliderFloat("法线起点偏移", &vxgi.normalOffset, 1.5F, 2.0F, "%.2f 体素");
             ImGui::SliderInt("切片高度 Y", &vxgi.slice, 0, 31);
             int sliceSource = static_cast<int>(vxgi.sliceSource);
             if (ImGui::Combo("预览方向", &sliceSource, "共享 Mip 0\0各向同性\0+X\0-X\0+Y\0-Y\0+Z\0-Z\0")) {
@@ -1707,6 +1707,27 @@ void RenderDebugPanel::Draw(RenderSettings& settings, const RenderPipeline& pipe
         if (m_expanded && settings.pbr.calibration && pbr.CalibrationTexture() != 0) {
             DrawCalibrationWindow(pbr.CalibrationTexture());
         }
+    }
+    if (m_editorActive && m_visible && !m_suppressed) {
+        ImGui::SetNextWindowPos({display.x * 0.5F, 58.0F}, ImGuiCond_FirstUseEver, {0.5F, 0.0F});
+        if (ImGui::Begin("编辑预览调试 (F1)", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            constexpr DebugViewOption views[]{
+                {DebugViewId::FinalLit, nullptr, "正常"},
+                {DebugViewId::CsmCascades, nullptr, "CSM"},
+                {DebugViewId::ContactShadow, nullptr, "接触阴影"},
+                {DebugViewId::TerrainWetness, nullptr, "湿润度"},
+                {DebugViewId::Albedo, nullptr, "Albedo"},
+                {DebugViewId::GiOnly, nullptr, "VXGI / SSGI"},
+            };
+            const auto current = DetectDebugView(settings);
+            for (const auto& view : views) {
+                if (&view != views) ImGui::SameLine();
+                if (view.id == current) UiTheme::PushCyanActiveButton();
+                if (ImGui::Button(view.label)) ApplyDebugView(settings, view.id, m_savedAaMode);
+                if (view.id == current) UiTheme::PopAccentButton();
+            }
+        }
+        ImGui::End();
     }
     if (!m_suppressed && toastText && toastText[0] != '\0' && toastOpacity > 0.0F) {
         const float alpha = std::clamp(toastOpacity, 0.0F, 1.0F);

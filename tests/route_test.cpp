@@ -682,6 +682,36 @@ void TestEmptySpawnsVoidAndTwoStageDelete() {
         Expect(emptyGame.Enemies().empty(), "empty spawns safely spawn zero enemies");
     }
 
+    // Built-in pillars also author a dark obstacle tile underneath the prop.
+    LevelData classic{GetLevelConfig(LevelId::Classic), CreateLevelMap()};
+    const auto original = classic;
+    const auto deleted = SmartDeleteCells(classic, {kPillarCell});
+    Expect(deleted.clearedObjects && !deleted.deletedTerrain && classic.config.pillarCells.empty() &&
+           classic.grid.At(kPillarCell).kind == TileKind::Ground &&
+           classic.grid.At(kPillarCell).height == original.grid.At(kPillarCell).height,
+           "deleting the classic pillar removes its obstacle material at the same elevation");
+    const TileCoord independentRock{2, 1};
+    Expect(!RemoveEditorPillar(classic, independentRock) &&
+           classic.grid.At(independentRock).kind == TileKind::Obstacle,
+           "an obstacle without a pillar keeps its terrain material");
+    classic = original;
+    Expect(classic.config.pillarCells.size() == 1U && classic.grid.At(kPillarCell).kind == TileKind::Obstacle,
+           "undo snapshot restores both pillar and its original footprint");
+
+    LevelData dam{GetLevelConfig(LevelId::FungiOldDam), CreateLevelMap(LevelId::FungiOldDam)};
+    const auto keptPillar = dam.config.pillarCells[1];
+    const auto removedPillar = dam.config.pillarCells[0];
+    const auto removedSpring = dam.config.springCells[0];
+    const auto removedPortal = dam.config.portals[0].entryCell;
+    const auto removedFungi = dam.config.fungiProps[0].cell;
+    SmartDeleteCells(dam, {removedPillar, removedSpring, removedPortal, removedFungi});
+    Expect(dam.config.pillarCells == std::vector<TileCoord>{keptPillar} &&
+           dam.config.springCells[1] == kInvalidCell && dam.config.portals.size() == 1U &&
+           dam.grid.At(removedPillar).kind == TileKind::Ground &&
+           std::none_of(dam.config.fungiProps.begin(), dam.config.fungiProps.end(),
+                        [&](const auto& prop) { return prop.cell == removedFungi; }),
+           "deleting several kinds of props removes all selected sources and keeps unrelated instances");
+
     // 2) Two-stage smart delete on cells with pillar/mushroom:
     //    Stage 1 clears pillar & mushroom while preserving solid terrain;
     //    Stage 2 converts clean solid terrain cells to TileKind::Void;
