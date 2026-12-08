@@ -41,7 +41,7 @@ const Tile& MapGrid::At(TileCoord cell) const {
 }
 
 void MapGrid::SetTile(TileCoord cell, Tile tile) {
-    const float minimum = tile.kind == TileKind::Pit ? kPitDepth : 0.0F;
+    const float minimum = tile.kind == TileKind::Pit ? kMinPitHeight : 0.0F;
     if (!std::isfinite(tile.height) || tile.height < minimum) {
         throw std::invalid_argument("Invalid tile height");
     }

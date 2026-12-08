@@ -1,5 +1,7 @@
 #pragma once
 
+#include "IRenderModule.h"
+
 #include "Shader.h"
 
 #include <glad/glad.h>
@@ -9,8 +11,12 @@
 
 // Pure OpenGL 4.5 Core dual-channel (R = MinDepth for Hi-Z SSR, G = MaxDepth for GPU Occlusion Culling)
 // Hierarchical-Z depth pyramid with conservative odd-dimension reduction and F1 preview thumbnail (Step 13B).
-class HiZPyramid {
+class HiZPyramid : public IRenderModule {
 public:
+    const char* Name() const override { return "HiZPyramid"; }
+    void OnResize(glm::ivec2) override { Invalidate(); }
+    void OnResetHistory() override { Invalidate(); }
+
     explicit HiZPyramid(const std::filesystem::path& shaderDir);
     ~HiZPyramid();
 

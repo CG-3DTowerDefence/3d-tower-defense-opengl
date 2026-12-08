@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <stdexcept>
 
 namespace {
 constexpr GLuint kSpotShadowSsboBinding = 4;
@@ -20,16 +19,6 @@ SpotShadowAtlas::SpotShadowAtlas(const std::filesystem::path& shaderDir)
     glTextureParameteri(m_depth.Id(), GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glTextureParameteri(m_depth.Id(), GL_TEXTURE_COMPARE_MODE, GL_NONE);
 
-    glCreateBuffers(1, &m_ssbo);
-    if (m_ssbo == 0) {
-        throw std::runtime_error("Could not create the spotlight shadow buffer.");
-    }
-    glNamedBufferStorage(m_ssbo, static_cast<GLsizeiptr>(m_entries.size() * sizeof(SpotShadowEntry)),
-                         nullptr, GL_DYNAMIC_STORAGE_BIT);
-}
-
-SpotShadowAtlas::~SpotShadowAtlas() {
-    glDeleteBuffers(1, &m_ssbo);
 }
 
 void SpotShadowAtlas::PrepareSlots(DynamicLights& lights, const SpotShadowSettings& settings) {
@@ -79,11 +68,11 @@ void SpotShadowAtlas::PrepareSlots(DynamicLights& lights, const SpotShadowSettin
     }
 
     if (m_activeSlots > 0) {
-        glNamedBufferSubData(m_ssbo, 0,
-                             static_cast<GLsizeiptr>(static_cast<std::size_t>(m_activeSlots) * sizeof(SpotShadowEntry)),
-                             m_entries.data());
+        m_ssbo.Upload(m_entries.data(), static_cast<std::size_t>(m_activeSlots) * sizeof(SpotShadowEntry));
+        m_ssbo.Bind(kSpotShadowSsboBinding);
+    } else {
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, kSpotShadowSsboBinding, 0);
     }
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, kSpotShadowSsboBinding, m_ssbo);
 }
 
 void SpotShadowAtlas::BeginPass() const {
@@ -120,7 +109,8 @@ void SpotShadowAtlas::EndPass() const {
 
 void SpotShadowAtlas::BindForSampling(const Shader& shader, GLuint textureUnit,
                                       const SpotShadowSettings& settings) const {
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, kSpotShadowSsboBinding, m_ssbo);
+    if (m_activeSlots > 0) m_ssbo.Bind(kSpotShadowSsboBinding);
+    else glBindBufferBase(GL_SHADER_STORAGE_BUFFER, kSpotShadowSsboBinding, 0);
     glBindTextureUnit(textureUnit, m_depth.Id());
     shader.SetInt("uSpotShadowAtlas", static_cast<int>(textureUnit));
     shader.SetInt("uSpotShadowsEnabled", settings.enabled && m_activeSlots > 0);

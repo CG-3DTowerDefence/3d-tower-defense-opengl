@@ -1,5 +1,9 @@
 #pragma once
 
+#include "RingSsbo.h"
+
+#include "IRenderModule.h"
+
 #include "HiZPyramid.h"
 #include "Shader.h"
 #include "StaticModel.h"
@@ -45,8 +49,11 @@ struct GpuDrivenStats {
     float cullRatioPercent = 0.0F;
 };
 
-class GpuDrivenRenderer {
+class GpuDrivenRenderer : public IRenderModule {
 public:
+    const char* Name() const override { return "GpuDrivenRenderer"; }
+    void OnResetHistory() override;
+
     static constexpr int kTexSize = 256;
     static constexpr int kTexMipLevels = 9; // log2(256) + 1
     static constexpr int kStatsRingSize = 3;
@@ -174,15 +181,16 @@ private:
     GLuint m_vbo = 0;
     GLuint m_ebo = 0;
     GLuint m_materialBuffer = 0;
-    GLuint m_instanceBuffer = 0;
+    RingSsbo m_instanceBuffer;
     GLuint m_drawCmdBuffer = 0;
     GLuint m_visibleIndexBuffer = 0;
     GLuint m_pass2CmdBuffer = 0;
     GLuint m_pass2VisibleIndexBuffer = 0;
     GLuint m_retestIndexBuffer = 0;
     GLuint m_retestDispatchBuffer = 0;
-    GLuint m_shadowCmdBuffer = 0;
-    GLuint m_shadowIndexBuffer = 0;
+    RingSsbo m_shadowCmdBuffer;
+    RingSsbo m_cullCommandTemplate;
+    RingSsbo m_shadowIndexBuffer;
     GLuint m_statsBuffer = 0;
     std::array<GLuint, kStatsRingSize> m_statsReadback{};
     std::array<const CullStatsGpu*, kStatsRingSize> m_statsMapped{};

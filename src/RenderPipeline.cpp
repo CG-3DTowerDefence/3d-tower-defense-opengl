@@ -96,9 +96,7 @@ void ApplyQualityPreset(RenderSettings& settings, QualityPreset preset) {
         settings.colorGrading.vignetteIntensity = 0.0F;
         settings.ssr.opaqueEnabled = false;
         settings.ssr.waterEnabled = false;
-        settings.ssr.traceMode = SsrTraceMode::Exponential7A;
         settings.volumetric.mode = VolumetricMode::Off;
-        settings.volumetric.enabled = false;
         settings.spotShadows.enabled = false;
         settings.dof.enabled = false;
         settings.ssss.enabled = false;
@@ -156,9 +154,7 @@ void ApplyQualityPreset(RenderSettings& settings, QualityPreset preset) {
     settings.colorGrading.vignetteIntensity = 0.15F;
     settings.ssr.opaqueEnabled = true;
     settings.ssr.waterEnabled = true;
-    settings.ssr.traceMode = SsrTraceMode::HiZ13B;
     settings.volumetric.mode = VolumetricMode::Froxel3D;
-    settings.volumetric.enabled = true;
     settings.volumetric.sunGodRays = true;
     settings.volumetric.spotShadowBeams = true;
     settings.volumetric.temporalReprojection = true;
@@ -183,9 +179,7 @@ void ApplyQualityPreset(RenderSettings& settings, QualityPreset preset) {
         settings.shadows.pcssMaxCascade = 0;
         settings.ssao.sampleCount = 16;
         settings.ssao.fastUpsample = true;
-        settings.ssr.maxSteps = 32;
         settings.ssr.hierarchySteps = 20;
-        settings.volumetric.steps = 24;
         settings.dof.sampleCount = 16;
         settings.motionBlur.sampleCount = 7;
         settings.contactShadows.steps = 8;
@@ -201,9 +195,7 @@ void ApplyQualityPreset(RenderSettings& settings, QualityPreset preset) {
         settings.shadows.pcssMaxCascade = 3;
         settings.ssao.sampleCount = 24;
         settings.ssao.fastUpsample = false;
-        settings.ssr.maxSteps = 64;
         settings.ssr.hierarchySteps = 28;
-        settings.volumetric.steps = 48;
         settings.dof.sampleCount = 28;
         settings.motionBlur.sampleCount = 13;
         settings.contactShadows.steps = 12;
@@ -245,7 +237,6 @@ QualityPreset DetectQualityPreset(const RenderSettings& settings) {
         settings.combatVfx.enabled && settings.combatVfx.wboit && settings.combatVfx.refraction &&
         settings.gpuDriven.enabled &&
         settings.gpuDriven.occlusionCulling &&
-        settings.ssr.traceMode == SsrTraceMode::HiZ13B &&
         settings.shadows.enabled &&
         settings.shadows.cascaded &&
         settings.shadows.pcfMode == 3 &&
@@ -314,26 +305,30 @@ RenderPipeline::~RenderPipeline() {
     glDeleteVertexArrays(1, &m_fullscreenVao);
 }
 
+glm::ivec2 RenderPipeline::RenderSizeFor(glm::ivec2 framebuffer, const RenderSettings& settings) {
+    return ComputeRenderSize(framebuffer.x, framebuffer.y, settings);
+}
+
+void RenderPipeline::OnResize(glm::ivec2 renderSize) {
+    m_scene.reset();
+    m_ssss.reset();
+    m_preview.reset();
+    m_ldr.reset();
+    m_fxaaOut.reset();
+    m_geometry.reset();
+    m_output.reset();
+    m_colorCopy.reset();
+    m_depthCopy.reset();
+    m_reactiveMask.reset();
+    m_size = renderSize;
+    m_reactiveActive = false;
+}
+
 void RenderPipeline::BeginScene(int width, int height, const RenderSettings& settings, bool bloom) {
     if (width <= 0 || height <= 0) {
         return;
     }
     m_displaySize = {width, height};
-    const glm::ivec2 renderSize = ComputeRenderSize(width, height, settings);
-    if (m_size != renderSize) {
-        m_scene.reset();
-        m_ssss.reset();
-        m_preview.reset();
-        m_ldr.reset();
-        m_fxaaOut.reset();
-        m_geometry.reset();
-        m_output.reset();
-        m_colorCopy.reset();
-        m_depthCopy.reset();
-        m_reactiveMask.reset();
-        m_size = renderSize;
-        m_screenEffects.Resize(m_size);
-    }
     // Preserve soft glow tails through the final sRGB encode. The ordinary
     // presentation keeps its existing 8-bit linear target for exact A/B comparisons.
     const GLenum outputFormat = bloom ? GL_RGBA16F : GL_RGBA8;
@@ -525,26 +520,6 @@ void RenderPipeline::DrawSsss(const glm::mat4& projection, const SsssSettings& s
     glDepthMask(GL_TRUE);
 }
 
-void RenderPipeline::DrawVolumetric(const glm::mat4& viewProjection, const glm::mat4& projection,
-                                    const glm::vec3& eye, int lightCount, float time, glm::vec2 windDir,
-                                    float envDensityScale, bool darknessMode, GLuint sceneDepthCopy,
-                                    const VolumetricSettings& settings,
-                                    const SpotShadowAtlas* spotShadows, const SpotShadowSettings& spotSettings) {
-    if (m_size.x <= 0 || m_size.y <= 0 || !m_scene || sceneDepthCopy == 0) {
-        return;
-    }
-    if (!m_scene->colorOnly) {
-        m_scene->colorOnly = std::make_unique<Framebuffer>(m_scene->color);
-    }
-    m_screenEffects.DrawVolumetric(m_fullscreenVao, m_scene->colorOnly->Id(), sceneDepthCopy,
-                                   viewProjection, projection, eye, lightCount, time, windDir,
-                                   envDensityScale, darknessMode, settings, spotShadows, spotSettings);
-    glBindFramebuffer(GL_FRAMEBUFFER, m_scene->framebuffer.Id());
-    glViewport(0, 0, m_size.x, m_size.y);
-    glEnable(GL_DEPTH_TEST);
-    glDepthMask(GL_TRUE);
-}
-
 void RenderPipeline::DrawFroxelVolumetric(GLuint sceneDepthCopy, const FroxelParams& params,
                                           const VolumetricSettings& settings) {
     if (m_size.x <= 0 || m_size.y <= 0 || !m_scene || sceneDepthCopy == 0) {
@@ -581,7 +556,7 @@ void RenderPipeline::DrawDof(const glm::mat4& projection, float focusDistance, f
 
 void RenderPipeline::DrawTaa(const glm::mat4& invCurrViewProj, const glm::mat4& prevViewProj,
                              glm::vec2 projectionZ, glm::vec2 historyUvOffset, glm::vec2 currJitter,
-                             bool resetHistory, bool waterActive, GLuint sceneDepthCopy,
+                             bool resetHistory, bool advanceHistory, bool waterActive, GLuint sceneDepthCopy,
                              const TaaSettings& settings) {
     if (m_size.x <= 0 || m_size.y <= 0 || !m_scene || !m_geometry || sceneDepthCopy == 0) {
         return;
@@ -590,7 +565,7 @@ void RenderPipeline::DrawTaa(const glm::mat4& invCurrViewProj, const glm::mat4& 
     const GLuint resolvedTex = m_screenEffects.DrawTaa(
         m_fullscreenVao, currentHdr, m_geometry->VelocityTexture(), sceneDepthCopy,
         invCurrViewProj, prevViewProj, ReactiveMask(), projectionZ, historyUvOffset, currJitter,
-        resetHistory, waterActive, settings);
+        resetHistory, advanceHistory, waterActive, settings);
     if (resolvedTex != 0) {
         glCopyImageSubData(resolvedTex, GL_TEXTURE_2D, 0, 0, 0, 0,
                            m_scene->color.Id(), GL_TEXTURE_2D, 0, 0, 0, 0,
@@ -677,21 +652,20 @@ void RenderPipeline::DrawOpaqueSsr(const glm::mat4& view, const glm::mat4& proje
         sceneColorCopy == 0 || sceneDepthCopy == 0) {
         return;
     }
+    if (hizPyramid == 0 || hizMipCount <= 1) return;
     glBindFramebuffer(GL_FRAMEBUFFER, m_scene->colorOnly->Id());
     glViewport(0, 0, m_size.x, m_size.y);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
 
-    const bool useHiZ = ssr.traceMode == SsrTraceMode::HiZ13B && hizPyramid != 0 && hizMipCount > 1;
     m_ssrShader.Use();
     m_ssrShader.SetMat4("uSsrProjection", projection);
     glUniform2f(glGetUniformLocation(m_ssrShader.Id(), "uSsrProjZ"), projection[2][2], projection[3][2]);
-    m_ssrShader.SetInt("uSsrMaxSteps", useHiZ ? ssr.hierarchySteps : ssr.maxSteps);
+    m_ssrShader.SetInt("uSsrMaxSteps", ssr.hierarchySteps);
     m_ssrShader.SetFloat("uSsrMaxDistance", ssr.maxDistance);
     m_ssrShader.SetFloat("uSsrThickness", ssr.thickness);
-    m_ssrShader.SetInt("uSsrHiZEnabled", useHiZ ? 1 : 0);
-    m_ssrShader.SetInt("uSsrHiZMaxMip", useHiZ ? (hizMipCount - 1) : 0);
+    m_ssrShader.SetInt("uSsrHiZMaxMip", hizMipCount - 1);
     m_ssrShader.SetMat4("uInvProj", glm::inverse(projection));
     m_ssrShader.SetMat4("uView", view);
     m_ssrShader.SetMat4("uInvView", glm::inverse(view));
@@ -707,15 +681,11 @@ void RenderPipeline::DrawOpaqueSsr(const glm::mat4& view, const glm::mat4& proje
 
     m_geometry->BindSamples();
     glBindTextureUnit(10, sceneColorCopy);
-    if (useHiZ) {
-        glBindTextureUnit(11, hizPyramid);
-    }
+    glBindTextureUnit(11, hizPyramid);
     glBindTextureUnit(15, sceneDepthCopy);
     DrawTriangle();
     glBindTextureUnit(10, 0);
-    if (useHiZ) {
-        glBindTextureUnit(11, 0);
-    }
+    glBindTextureUnit(11, 0);
     glBindTextureUnit(15, 0);
     m_geometry->UnbindSamples();
 

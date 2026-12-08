@@ -369,16 +369,11 @@ void main() {
             m.normal = SafeUnit(mix(m.normal, geometricNormal, 0.58 * wetFilm), geometricNormal);
         }
 
-        if (uViewWetness) {
-            vec3 heat = WetnessHeatmap(localWet);
-            if (uWriteGBuffer) {
-                FragColor = vec4(0.0, 0.0, 0.0, 1.0);
-                OutNormalRoughness = vec4(geometricNormal, 1.0);
-                OutEmissiveMetallic = vec4(heat, 0.0);
-                OutVelocity = vec4(0.0);
-            } else {
-                FragColor = vec4(heat, 1.0);
-            }
+        if (uViewWetness && uWriteGBuffer) {
+            FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+            OutNormalRoughness = vec4(geometricNormal, 1.0);
+            OutEmissiveMetallic = vec4(WetnessHeatmap(localWet), 0.0);
+            OutVelocity = vec4(0.0);
             return;
         }
 
@@ -391,6 +386,7 @@ void main() {
             // Previous clip W is the previous view-space distance, including object/skinning motion.
             OutVelocity = vec4((currNdc - prevNdc) * 0.5, max(vPrevClip.w, 0.0), 0.0);
         } else {
+            // Portal camera renders into its own color target.
             FragColor = vec4(ShadeSurface(m, vWorldPosition, dxWorld, dyWorld, 1.0, sunVisibility), uTint.a);
         }
         return;

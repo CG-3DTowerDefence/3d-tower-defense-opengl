@@ -1,5 +1,7 @@
 #pragma once
 
+#include "IRenderModule.h"
+
 #include "RenderTargets.h"
 #include "Shader.h"
 #include "ShadowMap.h"
@@ -39,18 +41,14 @@ struct SsgiSettings {
     float thickness = 0.16F;
 };
 
-enum class VolumetricMode { Off, ScreenSpace7B, Froxel3D };
+enum class VolumetricMode { Off, Froxel3D };
 
 struct VolumetricSettings {
     VolumetricMode mode = VolumetricMode::Off;
-    bool enabled = false;
     bool viewOnly = false;
-    int steps = 32;
-    float density = 0.28F;
     float anisotropy = 0.65F;
     float intensity = 1.0F;
     float noiseStrength = 0.45F;
-    float maxDistance = 36.0F;
     bool sunGodRays = true;
     bool spotShadowBeams = true;
     bool temporalReprojection = true;
@@ -131,24 +129,22 @@ struct ColorGradingSettings {
     float vignetteIntensity = 0.15F;
 };
 
-class ScreenEffects {
+class ScreenEffects : public IRenderModule {
 public:
+    const char* Name() const override { return "ScreenEffects"; }
+    void OnResize(glm::ivec2 extent) override;
+    void OnResetHistory() override;
+
     explicit ScreenEffects(const std::filesystem::path& shaderDir);
     ~ScreenEffects();
     ScreenEffects(const ScreenEffects&) = delete;
     ScreenEffects& operator=(const ScreenEffects&) = delete;
-    void Resize(glm::ivec2 extent);
     void DrawBloom(GLuint fullscreenVao, GLuint hdrColor, const BloomSettings& settings);
     void DrawSsao(GLuint fullscreenVao, const GBuffer& geometry, const glm::mat4& view,
                   const glm::mat4& projection, const SsaoSettings& settings);
     void DrawSsgi(GLuint fullscreenVao, GLuint targetColorOnlyFbo, GLuint sceneColorCopy, GLuint sceneDepthCopy,
                   const GBuffer& geometry, const glm::mat4& view, const glm::mat4& projection,
                   const SsgiSettings& settings, bool useSsao);
-    void DrawVolumetric(GLuint fullscreenVao, GLuint targetColorOnlyFbo, GLuint sceneDepthCopy,
-                        const glm::mat4& viewProjection, const glm::mat4& projection,
-                        const glm::vec3& eye, int lightCount, float time, glm::vec2 windDir,
-                        float envDensityScale, bool darknessMode, const VolumetricSettings& settings,
-                        const SpotShadowAtlas* spotShadows, const SpotShadowSettings& spotSettings);
     void DrawFroxelVolumetric(GLuint fullscreenVao, GLuint targetColorOnlyFbo, GLuint sceneDepthCopy,
                               const FroxelParams& params, const VolumetricSettings& settings);
     void ResetFroxelHistory() { m_froxelHistoryValid = false; }
@@ -158,7 +154,7 @@ public:
     GLuint DrawTaa(GLuint fullscreenVao, GLuint currentHdrColor, GLuint velocityTexture, GLuint sceneDepthCopy,
                    const glm::mat4& invCurrViewProj, const glm::mat4& prevViewProj,
                    GLuint reactiveMask, glm::vec2 projectionZ, glm::vec2 historyUvOffset, glm::vec2 currJitter,
-                   bool resetHistory, bool waterActive, const TaaSettings& settings);
+                   bool resetHistory, bool advanceHistory, bool waterActive, const TaaSettings& settings);
     void ResetTaaHistory() { m_taaHistoryValid = false; }
     void DrawMotionBlur(GLuint fullscreenVao, GLuint targetColorOnlyFbo, GLuint hdrColorCopy,
                         GLuint velocityTexture, GLuint sceneDepthCopy, const glm::mat4& projection,
@@ -205,9 +201,6 @@ private:
     Shader m_ssgi;
     Shader m_ssgiBilateral;
     Shader m_ssgiComposite;
-    Shader m_volumetric;
-    Shader m_volumetricBilateral;
-    Shader m_volumetricComposite;
     Shader m_froxelInjectShader;
     Shader m_froxelIntegrateShader;
     Shader m_froxelApplyShader;
@@ -223,7 +216,6 @@ private:
     std::array<std::unique_ptr<Target>, kBloomLevels> m_bloom;
     std::unique_ptr<SsaoTargets> m_ao;
     std::unique_ptr<HdrFilterTargets> m_gi;
-    std::unique_ptr<HdrFilterTargets> m_vol;
     struct TaaHistory {
         explicit TaaHistory(glm::ivec2 size);
         Texture2D color;

@@ -136,6 +136,7 @@ public:
     bool IsPortalCell(TileCoord cell) const;
     const PortalPair* FindPortalEntry(TileCoord cell) const;
     void SetLevel(LevelId id);
+    void SetLevel(LevelData level);
 
     const MapGrid& Grid() const { return m_grid; }
     const std::vector<Tower>& Towers() const { return m_towers; }

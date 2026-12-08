@@ -1,5 +1,8 @@
 #pragma once
 
+#include "IRenderModule.h"
+#include "RingSsbo.h"
+
 #include "Game.h"
 #include "RenderTargets.h"
 #include "Shader.h"
@@ -17,8 +20,11 @@ struct CombatVfxSettings {
     float dispersion = 1.0F;
 };
 
-class CombatVfxSystem {
+class CombatVfxSystem : public IRenderModule {
 public:
+    const char* Name() const override { return "CombatVfxSystem"; }
+    void OnResetHistory() override { Reset(); }
+
     explicit CombatVfxSystem(const std::filesystem::path& shaders);
     ~CombatVfxSystem();
     CombatVfxSystem(const CombatVfxSystem&) = delete;
@@ -55,7 +61,9 @@ private:
     void Snapshot(const Game& game);
     std::unique_ptr<Target> m_target;
     Shader m_compute, m_particles, m_effects, m_ice, m_composite;
-    GLuint m_pool = 0, m_spawn = 0, m_instances = 0, m_vao = 0;
+    GLuint m_pool = 0, m_vao = 0;
+    RingSsbo m_spawn;
+    RingSsbo m_instances;
     float m_prevTime = -1.0F;
     float m_time = 0.0F;
     int m_cursor = 0;

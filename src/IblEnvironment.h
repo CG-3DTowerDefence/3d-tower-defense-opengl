@@ -14,6 +14,7 @@ public:
 
     void BindLighting(bool useDynamic = false) const;
     void BindSky() const;
+    void BakeStatic();
     void RebakeFromSkyView(GLuint skyViewLut);
     void DrawTriangle() const;
     GLuint BrdfTexture() const { return m_lut.Id(); }
@@ -37,6 +38,9 @@ private:
     void DrawFaces(const Framebuffer& target, const Cubemap& cube, const Shader& shader, int size, int mip) const;
 
     FullscreenVao m_triangle;
+    std::filesystem::path m_hdrPath;
+    Shader m_environmentShader;
+    Shader m_integrationShader;
     Shader m_skyViewShader;
     Shader m_irradianceShader;
     Shader m_prefilterShader;

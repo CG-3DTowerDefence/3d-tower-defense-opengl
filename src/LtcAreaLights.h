@@ -1,5 +1,7 @@
 #pragma once
 
+#include "RingSsbo.h"
+
 #include "RenderTargets.h"
 #include "Shader.h"
 
@@ -25,15 +27,15 @@ public:
     static constexpr glm::vec3 kDemoColor{1.0F, 0.76F, 0.47F};
 
     LtcAreaLights();
-    ~LtcAreaLights();
     LtcAreaLights(const LtcAreaLights&) = delete;
     LtcAreaLights& operator=(const LtcAreaLights&) = delete;
 
     void Clear() { m_count = 0; }
     void Add(glm::vec3 center, glm::vec3 halfX, glm::vec3 halfY, glm::vec3 color,
              float radiance, float radius, bool twoSided);
-    void Upload() const;
+    void Upload();
     void Configure(const Shader& shader, const LtcSettings& settings) const;
+    void UploadCalibration(const LtcSettings& settings);
     void ConfigureCalibration(const Shader& shader, const LtcSettings& settings) const;
     int Count() const { return m_count; }
 
@@ -46,12 +48,12 @@ private:
     static_assert(sizeof(Rectangle) == 96);
     static Rectangle MakeRectangle(glm::vec3 center, glm::vec3 halfX, glm::vec3 halfY, glm::vec3 color,
                                    float radiance, float radius, bool twoSided);
-    void Bind(const Shader& shader, const LtcSettings& settings, GLuint buffer, int count) const;
+    void Bind(const Shader& shader, const LtcSettings& settings, int count) const;
 
     Texture2D m_matrix{64, 64, GL_RGBA16F, GL_LINEAR};
     Texture2D m_amplitude{64, 64, GL_RGBA16F, GL_LINEAR};
-    GLuint m_scene = 0;
-    GLuint m_calibration = 0;
+    RingSsbo m_scene;
+    RingSsbo m_calibration;
     std::array<Rectangle, kMaxLights> m_lights{};
     int m_count = 0;
 };

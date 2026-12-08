@@ -90,9 +90,8 @@ void SceneRenderer::DrawWater(const Environment& environment, const Camera& came
                               const glm::mat4& projection, const glm::mat4& viewProjection,
                               const RenderSettings& settings, GLuint sceneColorTexture,
                               GLuint sceneDepthTexture) const {
-    const bool sweMode = settings.water.mode == WaterMode::ShallowWaterTess && sceneDepthTexture != 0;
-    const bool depthMode = (settings.water.mode == WaterMode::DepthShader || sweMode) && sceneDepthTexture != 0;
-    const bool waterSsr = depthMode && sceneColorTexture != 0 &&
+    const bool sweMode = settings.water.mode == WaterMode::ShallowWaterTess && m_fluidSim.Ready() && sceneDepthTexture != 0;
+    const bool waterSsr = m_hizPyramid.IsValid() && sweMode && sceneColorTexture != 0 &&
                           (settings.ssr.waterEnabled || settings.ssr.Inspect());
     const Shader& shader = sweMode ? m_waterTessShader : m_waterShader;
     shader.Use();
@@ -104,12 +103,12 @@ void SceneRenderer::DrawWater(const Environment& environment, const Camera& came
     shader.SetFloat("uWaveHeight", Environment::kMaxWaveHeight);
     shader.SetFloat("uWaveScale", settings.water.waveScale);
     shader.SetFloat("uWaveSpeed", settings.water.waveSpeed);
-    shader.SetInt("uDepthMode", sweMode ? 2 : (depthMode ? 1 : 0));
+    shader.SetInt("uSweWater", sweMode);
     auto waterLtc = settings.ltc;
-    waterLtc.enabled = waterLtc.enabled && waterLtc.water && depthMode;
+    waterLtc.enabled = waterLtc.enabled && waterLtc.water && sweMode;
     m_ltc.Configure(shader, waterLtc);
     shader.SetInt("uViewLtcOnly", settings.ltc.enabled && settings.ltc.viewOnly);
-    if (depthMode) {
+    if (sweMode) {
         shader.SetMat4("uView", view);
         shader.SetMat4("uViewProj", viewProjection);
         shader.SetMat4("uInvViewProj", glm::inverse(viewProjection));
@@ -124,7 +123,7 @@ void SceneRenderer::DrawWater(const Environment& environment, const Camera& came
         shader.SetVec3("uShallowColor", settings.water.shallowColor);
         shader.SetVec3("uDeepColor", settings.water.deepColor);
         shader.SetInt("uViewDepth", settings.water.viewDepth);
-        shader.SetInt("uFluidDebugView", sweMode ? settings.water.fluidDebugView : 0);
+        shader.SetInt("uFluidDebugView", settings.water.fluidDebugView);
         shader.SetInt("uUseIbl", settings.pbr.specular);
         shader.SetInt("uWaterSsr", waterSsr);
         shader.SetInt("uSsrViewOnly", settings.ssr.viewOnly);
@@ -135,23 +134,19 @@ void SceneRenderer::DrawWater(const Environment& environment, const Camera& came
         if (sceneColorTexture != 0) {
             glBindTextureUnit(10, sceneColorTexture);
         }
-        const bool useHiZWaterSsr = waterSsr && settings.ssr.traceMode == SsrTraceMode::HiZ13B && m_hizPyramid.IsValid();
         if (waterSsr) {
             shader.SetMat4("uSsrProjection", projection);
             glUniform2f(glGetUniformLocation(shader.Id(), "uSsrProjZ"),
                         projection[2][2], projection[3][2]);
-            shader.SetInt("uSsrMaxSteps", useHiZWaterSsr ? settings.ssr.hierarchySteps : settings.ssr.maxSteps);
+            shader.SetInt("uSsrMaxSteps", settings.ssr.hierarchySteps);
             shader.SetFloat("uSsrMaxDistance", settings.ssr.maxDistance);
             shader.SetFloat("uSsrThickness", settings.ssr.thickness);
             shader.SetInt("uSsrSmoothConfidence", settings.ssr.smoothConfidence);
             shader.SetFloat("uSsrConfidenceSoftness", settings.ssr.confidenceSoftness);
             shader.SetFloat("uSsrIntensity", settings.ssr.intensity);
             shader.SetFloat("uSsrMaxRoughness", settings.ssr.maxRoughness);
-            shader.SetInt("uSsrHiZEnabled", useHiZWaterSsr ? 1 : 0);
-            shader.SetInt("uSsrHiZMaxMip", useHiZWaterSsr ? (m_hizPyramid.MipCount() - 1) : 0);
-            if (useHiZWaterSsr) {
-                glBindTextureUnit(11, m_hizPyramid.Texture());
-            }
+            shader.SetInt("uSsrHiZMaxMip", m_hizPyramid.MipCount() - 1);
+            glBindTextureUnit(11, m_hizPyramid.Texture());
         }
         m_pbr.Ibl().BindLighting(m_pbr.UsesDynamicIbl());
         glBindTextureUnit(15, sceneDepthTexture);
@@ -179,7 +174,7 @@ void SceneRenderer::DrawWater(const Environment& environment, const Camera& came
     } else {
         m_water.Draw();
     }
-    if (depthMode) {
+    if (sweMode) {
         if (sceneColorTexture != 0) {
             glBindTextureUnit(10, 0);
         }

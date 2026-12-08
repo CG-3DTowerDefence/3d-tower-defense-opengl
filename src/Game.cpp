@@ -52,8 +52,12 @@ const PortalPair* Game::FindPortalEntry(TileCoord cell) const {
 }
 
 void Game::SetLevel(LevelId id) {
-    m_levelConfig = GetLevelConfig(id);
-    m_grid = CreateLevelMap(id);
+    SetLevel({GetLevelConfig(id), CreateLevelMap(id)});
+}
+
+void Game::SetLevel(LevelData level) {
+    m_levelConfig = std::move(level.config);
+    m_grid = std::move(level.grid);
     m_environment.Reconfigure(m_grid, m_levelConfig.entryCell);
     Reset();
 }
@@ -596,6 +600,9 @@ void Game::Reset() {
     m_terrainNotice = nullptr;
     m_terrainNoticeTime = 0.0F;
     m_environment.Reset();
+    if (m_levelConfig.defaultAtmosphere.environment != EnvironmentState::Normal) {
+        m_environment.Force(m_levelConfig.defaultAtmosphere.environment);
+    }
     ResetResonance();
     m_routes = RouteField(m_grid, m_levelConfig.goalCell, m_boxes, std::nullopt, m_levelConfig.portals);
 }

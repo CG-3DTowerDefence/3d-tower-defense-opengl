@@ -1,3 +1,4 @@
+#include "LevelEditor.h"
 #include "SceneRenderer.h"
 
 #include "Primitives.h"
@@ -188,6 +189,8 @@ SceneRenderer::SceneRenderer(const std::filesystem::path& shaderDir, const std::
     m_fallbackWhite = CreateSolidTex1x1(255, 255, 255, 255);
     m_fallbackNormal = CreateSolidTex1x1(128, 128, 255, 255);
     m_fallbackBlack = CreateSolidTex1x1(0, 0, 0, 255);
+    m_modules = {&m_pipeline, &m_pipeline.EffectsLifecycle(), &m_fluidSim, &m_pbr.Atmosphere(),
+                 &m_portals, &m_vfx, &m_gpuDriven, &m_vxgi, &m_hizPyramid, &m_clouds, &m_particles};
     RebuildMapTextures(grid);
 
     auto model = std::make_unique<SkinnedModel>();
@@ -313,16 +316,23 @@ void SceneRenderer::RebuildMapTextures(const MapGrid& grid) {
                         GL_RGBA, GL_UNSIGNED_BYTE, weightBytes.data());
 }
 
-void SceneRenderer::RebuildForLevel(const Game& game) {
-    const MapGrid& grid = game.Grid();
-    m_shadowMap.SetBounds(grid);
-    m_map = CreateTileMapMesh(grid);
-    m_boxMarkers = CreateBoxMarkersMesh(grid);
-    m_floorMarkers = CreateFloorMarkersMesh(grid);
-    m_water = CreateWaterMesh(grid);
-    RebuildMapTextures(grid);
-    m_groundData.assign(static_cast<std::size_t>(grid.CellsX()) * grid.CellsZ(), glm::vec4{0.0F});
-    m_fluidSim.RebuildForLevel(grid, game.Level().springCells);
+void SceneRenderer::ResizeModules(glm::ivec2 renderSize) {
+    if (renderSize.x <= 0 || renderSize.y <= 0 || renderSize == m_moduleRenderSize) return;
+    m_moduleRenderSize = renderSize;
+    for (auto* module : m_modules) module->OnResize(renderSize);
+    m_hasPrevFrame = false;
+    m_prevTaaJitter = {};
+    m_haltonIndex = 0;
+    m_autoExposureInitialized = false;
+}
+
+void SceneRenderer::RebuildShaderAssets() {
+    m_clouds.RebuildNoise();
+    m_pbr.RebuildIbl();
+}
+
+void SceneRenderer::ResetHistory() {
+    for (auto* module : m_modules) module->OnResetHistory();
     m_frameDecals.clear();
     m_scorchMarks.clear();
     m_prevEnemyPositions.clear();
@@ -331,15 +341,27 @@ void SceneRenderer::RebuildForLevel(const Game& game) {
     m_pillarPrevModels.clear();
     m_fungiPrevModels.clear();
     m_prevKills = 0;
-    m_vfx.Reset();
-    m_clouds.Reset();
-    m_vxgi.ClearProxies();
-    m_hizPyramid.Invalidate();
-    m_pipeline.ResetTaaHistory();
-    m_pipeline.ResetFroxelHistory();
     m_hasPrevFrame = false;
     m_haltonIndex = 0;
+    m_prevTaaJitter = {};
     m_autoExposureInitialized = false;
+}
+
+void SceneRenderer::RefreshLevelGeometry(const MapGrid& grid) {
+    m_map = CreateTileMapMesh(grid);
+    m_boxMarkers = CreateBoxMarkersMesh(grid);
+    m_floorMarkers = CreateFloorMarkersMesh(grid);
+    RebuildMapTextures(grid);
+    m_groundData.assign(static_cast<std::size_t>(grid.CellsX()) * grid.CellsZ(), glm::vec4{0.0F});
+}
+
+void SceneRenderer::RebuildForLevel(const Game& game) {
+    ResetHistory();
+    const MapGrid& grid = game.Grid();
+    m_shadowMap.SetBounds(grid);
+    m_water = CreateWaterMesh(grid);
+    RefreshLevelGeometry(grid);
+    for (auto* module : m_modules) module->OnLevelRebuilt(game);
 }
 
 bool SceneRenderer::UsesFurModel(const Game::Enemy& enemy) const {
@@ -549,10 +571,12 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
                          std::optional<TileCoord> hoveredCell, const HudLayout& hud, glm::vec2 cursor,
                          int windowWidth, int windowHeight, glm::ivec2 framebufferSize, bool showFields,
                          const BeatFrame& beat, const RenderSettings& controls, bool previewDepth,
-                         float deltaSeconds, GpuTimer& timer) {
+                         float deltaSeconds, GpuTimer& timer, bool photoMode, const LevelEditorView* editor) {
     if (framebufferSize.x <= 0 || framebufferSize.y <= 0) {
         return;
     }
+    RingSsbo::Frame uploads;
+    ResizeModules(RenderPipeline::RenderSizeFor(framebufferSize, controls));
     auto settings = controls;
     settings.pbr.enabled = settings.path != RenderPath::Legacy;
     if (!settings.pbr.enabled) settings.combatVfx = {};
@@ -623,14 +647,17 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     const glm::mat4 view = camera.View();
     const glm::mat4 unjitteredProjection = camera.Projection();
     const glm::mat4 unjitteredViewProj = unjitteredProjection * view;
-    const glm::mat4 prevViewProj = m_hasPrevFrame ? m_prevUnjitteredViewProj : unjitteredViewProj;
     const glm::vec3 camPos = camera.Position();
     const glm::vec3 camTarget = camera.Target();
+    if (m_hasPrevFrame && (glm::length(camPos - m_prevCameraPos) > 3.5F ||
+                          glm::length(camTarget - m_prevCameraTarget) > 3.5F ||
+                          game.GetEnvironment().AnimationTime() < m_prevAnimTime)) {
+        ResetHistory();
+    }
+    const glm::mat4 prevViewProj = m_hasPrevFrame ? m_prevUnjitteredViewProj : unjitteredViewProj;
     const bool cameraMoved = !m_hasPrevFrame ||
                              glm::length(camPos - m_prevCameraPos) > 1.0e-4F ||
                              glm::length(camTarget - m_prevCameraTarget) > 1.0e-4F;
-    const bool cameraTeleported = m_hasPrevFrame && (glm::length(camPos - m_prevCameraPos) > 3.5F ||
-        glm::length(camTarget - m_prevCameraTarget) > 3.5F);
     const float depthRange = glm::length(camPos) + 12.0F;
 
     if (m_enemyPoses.size() < game.Enemies().size()) {
@@ -644,12 +671,13 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     if (settings.pbr.enabled) {
         UpdateGroundEffects(game);
         m_lights.Update(game, settings.lights);
-        if (settings.lights.enabled && game.CurrentLevel() == LevelId::FungiOldDam &&
+        if (settings.lights.enabled && !game.Level().fungiProps.empty() &&
             settings.fungi.emissionScale > 0.01F) {
             auto& dynLights = m_lights.MutableLights();
             for (const auto& prop : game.Level().fungiProps) {
                 if (!prop.emitPointLight || prop.kind == FungiKind::StainedGlass) continue;
-                const bool nearThinWall = (prop.cell.x == 7 && prop.cell.z >= 2 && prop.cell.z <= 4);
+                const bool nearThinWall = game.CurrentLevel() == LevelId::FungiOldDam && prop.cell.x == 7 &&
+                                          prop.cell.z >= 2 && prop.cell.z <= 4;
                 const float yOff = (prop.kind == FungiKind::Jelly ? 0.76F : 0.42F) * prop.scale;
                 glm::vec3 pos = game.Grid().CellCenter(prop.cell) +
                                 glm::vec3{prop.offsetXZ.x + (nearThinWall ? -0.22F : 0.0F), yOff, prop.offsetXZ.y};
@@ -685,12 +713,9 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
                                m_shadowMap.LightDirection(), settings.atmosphere);
     }
     timer.Mark(GpuTimer::AtmosphereEnd);
-    if (cameraTeleported || !runClouds || settings.path != m_cloudPath) m_clouds.Invalidate();
+    if (!runClouds || settings.path != m_cloudPath) m_clouds.Invalidate();
     m_cloudPath = settings.path;
     const bool useMdi = deferred && settings.useStaticModels && settings.gpuDriven.enabled && m_gpuDriven.IsReady();
-    if (cameraTeleported || (m_hasPrevFrame && game.GetEnvironment().AnimationTime() < m_prevAnimTime)) {
-        m_hizPyramid.Invalidate();
-    }
     if (useMdi) {
         BuildStaticInstances(game, beat, settings);
         m_gpuDriven.UploadAndCullPass1(unjitteredViewProj, m_prevHiZViewProj, m_hizPyramid, settings.gpuDriven);
@@ -705,7 +730,7 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     }
     timer.Mark(GpuTimer::SpotShadowEnd);
     m_clouds.Prepare(settings.clouds, game.GetEnvironment(), m_shadowMap.LightDirection(), game.IsPaused(), timer);
-    if (runVxgi) {
+    if (runVxgi && (!editor || !editor->painting)) {
         InjectVoxels(game, beat, settings, previewDepth);
     }
     timer.Mark(GpuTimer::VxgiInjectEnd);
@@ -734,8 +759,7 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     const glm::mat4 viewProjection = projection * view;
 
     const auto& env = game.GetEnvironment();
-    if (settings.water.resetFluidEpoch != m_lastFluidResetEpoch ||
-        (m_hasPrevFrame && env.AnimationTime() < m_prevAnimTime)) {
+    if (settings.water.resetFluidEpoch != m_lastFluidResetEpoch) {
         m_fluidSim.Reset();
         m_lastFluidResetEpoch = settings.water.resetFluidEpoch;
     }
@@ -763,8 +787,7 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     UpdateDecalList(game, settings.decals, resetDecalHistory);
     const bool runDecals = deferred && settings.decals.enabled && !m_frameDecals.empty() &&
                            settings.pbr.debugView == 0 && !inspectWetness;
-    const bool hierarchicalSsr = settings.ssr.traceMode == SsrTraceMode::HiZ13B &&
-        (settings.ssr.opaqueEnabled || settings.ssr.waterEnabled || settings.ssr.Inspect());
+    const bool hierarchicalSsr = settings.ssr.opaqueEnabled || settings.ssr.waterEnabled || settings.ssr.Inspect();
     const bool needHiZ = deferred && ((useMdi && settings.gpuDriven.occlusionCulling) || hierarchicalSsr);
     if (needHiZ) {
         const GLuint retestStats = retest ? m_gpuDriven.RetestStatsForRefresh() : 0;
@@ -834,7 +857,7 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     }
     timer.Mark(GpuTimer::VxgiTraceEnd);
 
-    const bool useSweWater = settings.water.mode == WaterMode::ShallowWaterTess;
+    const bool useSweWater = settings.water.mode == WaterMode::ShallowWaterTess && m_fluidSim.Ready();
     const bool waterVisible = useSweWater
         ? m_fluidSim.ShouldRender(env, settings.water)
         : (env.State() == EnvironmentState::Tide &&
@@ -871,7 +894,7 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     }
     timer.Mark(GpuTimer::SsgiEnd);
 
-    if (useSweWater && (!deferred || settings.gbufferView == 0) && !inspectSsao && !inspectGi && !inspectSsss) {
+    if ((!editor || !editor->painting) && useSweWater && (!deferred || settings.gbufferView == 0) && !inspectSsao && !inspectGi && !inspectSsss) {
         m_fluidSim.Update(game, settings.water, settings.terrain);
     }
     timer.Mark(GpuTimer::FluidSimEnd);
@@ -903,91 +926,67 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
         timer.Mark(GpuTimer::ParticleComputeEnd);
         timer.Mark(GpuTimer::ParticleDrawEnd);
     }
-    const VolumetricMode volMode = settings.volumetric.mode != VolumetricMode::Off
-        ? settings.volumetric.mode
-        : (settings.volumetric.enabled ? VolumetricMode::ScreenSpace7B : VolumetricMode::Off);
+    const VolumetricMode volMode = settings.volumetric.mode;
     const bool runVolumetric = settings.UsesHdr() && settings.pbr.enabled && settings.pbr.debugView == 0 && !inspectLtc &&
                                !inspectSsao && !inspectSsr && !inspectGi && !inspectContact && !inspectWetness && !inspectSsss &&
                                (volMode != VolumetricMode::Off || settings.volumetric.viewOnly);
     if (runVolumetric) {
-        const VolumetricMode activeVolMode = (volMode != VolumetricMode::Off) ? volMode : VolumetricMode::Froxel3D;
-        if (activeVolMode == VolumetricMode::Froxel3D) {
-            float envFog = 0.0F;
-            glm::vec3 ambientFog{0.18F, 0.24F, 0.32F};
-            switch (env.State()) {
-                case EnvironmentState::Normal:
-                    envFog = 0.0F;
-                    ambientFog = {0.18F, 0.24F, 0.32F};
-                    break;
-                case EnvironmentState::Tide:
-                    envFog = 0.05F;
-                    ambientFog = {0.10F, 0.22F, 0.28F};
-                    break;
-                case EnvironmentState::Freeze:
-                    envFog = 0.35F;
-                    ambientFog = {0.18F, 0.28F, 0.38F};
-                    break;
-                case EnvironmentState::Darkness:
-                    envFog = 0.75F;
-                    ambientFog = {0.014F, 0.024F, 0.058F};
-                    break;
-                case EnvironmentState::OriginiumStorm:
-                    envFog = 1.15F;
-                    ambientFog = {0.28F, 0.12F, 0.24F};
-                    break;
+        float envFog = 0.0F;
+        glm::vec3 ambientFog{0.18F, 0.24F, 0.32F};
+        switch (env.State()) {
+            case EnvironmentState::Normal:
+                envFog = 0.0F;
+                ambientFog = {0.18F, 0.24F, 0.32F};
+                break;
+            case EnvironmentState::Tide:
+                envFog = 0.05F;
+                ambientFog = {0.10F, 0.22F, 0.28F};
+                break;
+            case EnvironmentState::Freeze:
+                envFog = 0.35F;
+                ambientFog = {0.18F, 0.28F, 0.38F};
+                break;
+            case EnvironmentState::Darkness:
+                envFog = 0.75F;
+                ambientFog = {0.014F, 0.024F, 0.058F};
+                break;
+            case EnvironmentState::OriginiumStorm:
+                envFog = 1.15F;
+                ambientFog = {0.28F, 0.12F, 0.24F};
+                break;
+        }
+        const float effectiveEnv = settings.volumetric.overrideEnvDensity
+            ? settings.volumetric.manualDensity
+            : (envFog * settings.volumetric.froxelDensityScale);
+        const float baseSigmaT = std::max(effectiveEnv, settings.volumetric.viewOnly ? 0.35F : 0.0F) * 0.055F;
+        if (baseSigmaT > 1e-4F || settings.volumetric.viewOnly) {
+            if (sceneDepthCopy == 0) {
+                sceneDepthCopy = m_pipeline.CopySceneDepth(true);
             }
-            const float effectiveEnv = settings.volumetric.overrideEnvDensity
-                ? settings.volumetric.manualDensity
-                : (envFog * settings.volumetric.froxelDensityScale);
-            const float baseSigmaT = std::max(effectiveEnv, settings.volumetric.viewOnly ? 0.35F : 0.0F) * 0.055F;
-            if (baseSigmaT > 1e-4F || settings.volumetric.viewOnly) {
-                if (sceneDepthCopy == 0) {
-                    sceneDepthCopy = m_pipeline.CopySceneDepth(true);
-                }
-                FroxelParams fp;
-                fp.view = view;
-                fp.projection = unjitteredProjection;
-                fp.prevView = m_hasPrevFrame ? m_prevView : view;
-                fp.prevProjection = m_hasPrevFrame ? m_prevUnjitteredProj : unjitteredProjection;
-                fp.eye = camera.Position();
-                fp.sunRadiance = m_pbr.SunRadiance(settings.pbr);
-                fp.ambientScattering = ambientFog;
-                fp.windDir = glm::normalize(env.WindAt({0.0F, 0.0F}));
-                fp.time = env.AnimationTime();
-                fp.baseDensity = baseSigmaT;
-                fp.lightCount = m_lights.Count();
-                fp.darknessMode = env.State() == EnvironmentState::Darkness;
-                fp.resetHistory = !m_hasPrevFrame || cameraTeleported ||
-                                  (m_lastVolumetricMode != VolumetricMode::Froxel3D) ||
-                                  (env.AnimationTime() < m_prevAnimTime);
-                fp.advanceJitter = !game.IsPaused() || cameraMoved;
-                fp.shadowMap = &m_shadowMap;
-                fp.shadowSettings = &settings.shadows;
-                fp.spotShadows = &m_spotShadows;
-                fp.spotSettings = &settings.spotShadows;
-                m_pipeline.DrawFroxelVolumetric(sceneDepthCopy, fp, settings.volumetric);
-            } else {
-                m_pipeline.ResetFroxelHistory();
-            }
+            FroxelParams fp;
+            fp.view = view;
+            fp.projection = unjitteredProjection;
+            fp.prevView = m_hasPrevFrame ? m_prevView : view;
+            fp.prevProjection = m_hasPrevFrame ? m_prevUnjitteredProj : unjitteredProjection;
+            fp.eye = camera.Position();
+            fp.sunRadiance = m_pbr.SunRadiance(settings.pbr);
+            fp.ambientScattering = ambientFog;
+            fp.windDir = glm::normalize(env.WindAt({0.0F, 0.0F}));
+            fp.time = env.AnimationTime();
+            fp.baseDensity = baseSigmaT;
+            fp.lightCount = m_lights.Count();
+            fp.darknessMode = env.State() == EnvironmentState::Darkness;
+            fp.resetHistory = !m_hasPrevFrame ||
+                              (m_lastVolumetricMode != VolumetricMode::Froxel3D) ||
+                              (env.AnimationTime() < m_prevAnimTime);
+            fp.advanceJitter = !game.IsPaused() || cameraMoved;
+            fp.shadowMap = &m_shadowMap;
+            fp.shadowSettings = &settings.shadows;
+            fp.spotShadows = &m_spotShadows;
+            fp.spotSettings = &settings.spotShadows;
+            m_pipeline.DrawFroxelVolumetric(sceneDepthCopy, fp, settings.volumetric);
         } else {
-            float envDensity = 0.0F;
-            switch (env.State()) {
-                case EnvironmentState::Darkness: envDensity = 1.45F; break;
-                case EnvironmentState::OriginiumStorm: envDensity = 1.35F; break;
-                case EnvironmentState::Freeze: envDensity = 0.45F; break;
-                case EnvironmentState::Tide: envDensity = 0.0F; break;
-                case EnvironmentState::Normal: envDensity = 0.0F; break;
-            }
-            if (envDensity > 0.001F || settings.volumetric.viewOnly) {
-                if (sceneDepthCopy == 0) {
-                    sceneDepthCopy = m_pipeline.CopySceneDepth(true);
-                }
-                const glm::vec2 windDir = glm::normalize(env.WindAt({0.0F, 0.0F}));
-                m_pipeline.DrawVolumetric(viewProjection, projection, camera.Position(), m_lights.Count(),
-                                          env.AnimationTime(), windDir, std::max(envDensity, settings.volumetric.viewOnly ? 0.35F : 0.0F),
-                                          env.State() == EnvironmentState::Darkness, sceneDepthCopy,
-                                          settings.volumetric, &m_spotShadows, settings.spotShadows);
-            }
+            m_pipeline.ResetFroxelHistory();
         }
     } else if (m_lastVolumetricMode == VolumetricMode::Froxel3D) {
         m_pipeline.ResetFroxelHistory();
@@ -1012,18 +1011,18 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
         }
     }
     timer.Mark(GpuTimer::DofEnd);
-    const bool resetTaa = !m_hasPrevFrame || cameraTeleported ||
+    const bool resetTaa = !m_hasPrevFrame ||
                           (settings.ssr.smoothConfidence != m_lastSsrConfidence) ||
-                          (settings.ssr.traceMode != m_lastSsrMode) ||
                           (settings.aaMode != m_lastAaMode) ||
                           (env.AnimationTime() < m_prevAnimTime);
     if (taaActive || inspectVel) {
         if (sceneDepthCopy == 0) {
             sceneDepthCopy = m_pipeline.CopySceneDepth(true);
         }
+        const bool advanceTaaHistory = !game.IsPaused() || cameraMoved || taaJitter != m_prevTaaJitter;
         m_pipeline.DrawTaa(glm::inverse(unjitteredViewProj), prevViewProj,
                            {projection[2][2], projection[3][2]}, (taaJitter - m_prevTaaJitter) * 0.5F,
-                           taaJitter, resetTaa, waterVisible, sceneDepthCopy, settings.taa);
+                           taaJitter, resetTaa, advanceTaaHistory, waterVisible, sceneDepthCopy, settings.taa);
     } else if (m_lastAaMode == AaMode::Taa) {
         m_pipeline.ResetTaaHistory();
     }
@@ -1101,7 +1100,9 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
 
     m_pipeline.BeginOverlay();
     glBindTextureUnit(0, m_terrainTexture);
-    if ((!deferred || settings.gbufferView == 0) && !inspectPostEffect && !inspectReactive) {
+    if (editor) {
+        DrawEditorOverlay(game, unjitteredViewProj, *editor);
+    } else if (!photoMode && (!deferred || settings.gbufferView == 0) && !inspectPostEffect && !inspectReactive) {
         DrawWorldOverlay(game, deployment, hoveredCell, view, unjitteredViewProj, showFields, beat);
         if (settings.decals.enabled && settings.decals.showBounds && !m_frameDecals.empty()) {
             m_shader.Use();
@@ -1117,11 +1118,11 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
         m_pipeline.DrawFxaa(settings.fxaa);
     }
     timer.Mark(GpuTimer::FxaaEnd);
-    if (heatmap && settings.heatmapOpacity > 0.0F && !inspectPostEffect && !inspectReactive) {
+    if (!editor && !photoMode && heatmap && settings.heatmapOpacity > 0.0F && !inspectPostEffect && !inspectReactive) {
         m_pipeline.DrawTileHeatmap(settings.heatmapOpacity);
     }
-    m_hud.Draw(game, deployment, hud, cursor, windowWidth, windowHeight, beat.Status());
-    if (settings.pbr.calibration && previewDepth) {
+    if (!editor && !photoMode) m_hud.Draw(game, deployment, hud, cursor, windowWidth, windowHeight, beat.Status());
+    if (!editor && settings.pbr.calibration && previewDepth) {
         m_pbr.DrawCalibration(controls.pbr, m_shadowMap.LightDirection(), settings.aces, settings.exposure,
                               framebufferSize, deferred, m_pipeline, m_ltc, settings.ltc);
     }
@@ -1138,7 +1139,6 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     m_prevAnimTime = env.AnimationTime();
     m_prevTaaJitter = taaJitter;
     m_lastSsrConfidence = settings.ssr.smoothConfidence;
-    m_lastSsrMode = settings.ssr.traceMode;
     m_lastAaMode = settings.aaMode;
     m_lastVolumetricMode = volMode;
     m_hasPrevFrame = true;
@@ -1379,7 +1379,10 @@ StaticAssetId AssetForTowerPreset(TowerPreset preset) {
 
 void SceneRenderer::UpdateLtcLights(const Game& game, const BeatFrame& beat, const LtcSettings& settings) {
     m_ltc.Clear();
-    if (!settings.enabled) return;
+    if (!settings.enabled) {
+        m_ltc.Upload();
+        return;
+    }
 
     if (settings.demo) {
         m_ltc.Add(LtcAreaLights::kDemoCenter, LtcAreaLights::kDemoHorizontal * settings.panelSize,
@@ -1438,9 +1441,6 @@ void SceneRenderer::UpdateLtcLights(const Game& game, const BeatFrame& beat, con
 
 void SceneRenderer::InjectVoxels(const Game& game, const BeatFrame& beat, const RenderSettings& settings, bool preview) {
     m_vxgi.ClearProxies();
-    if (settings.vxgi.thinWallExperiment) {
-        m_vxgi.AddProxy(VxgiExperiment::WallMin, VxgiExperiment::WallMax, VxgiExperiment::WallColor);
-    }
     const auto add = [this](const glm::mat4& transform, glm::vec3 lo, glm::vec3 hi, glm::vec3 color,
                             glm::vec3 emission = glm::vec3{0}, bool cylinder = false) {
         glm::vec3 min{1.0e9F}, max{-1.0e9F};
@@ -1462,9 +1462,6 @@ void SceneRenderer::InjectVoxels(const Game& game, const BeatFrame& beat, const 
     for (const auto& tower : game.Towers()) {
         const float power = tower.IsFrozen() || tower.IsStunned() ? 2.8F : 7.0F;
         addTower(PlacedTowerFrame(game, tower.placement, beat), tower.placement.preset, power);
-    }
-    if (settings.vxgi.thinWallExperiment && settings.vxgi.experimentSource) {
-        addTower(TowerTransform(VxgiExperiment::FanBase, Facing::East), TowerPreset::Fan, 7.0F);
     }
     for (const auto cell : game.Boxes()) {
         add(translated(grid.CellCenter(cell)), {-0.32F, 0, -0.32F}, {0.32F, 0.58F, 0.32F}, {0.21F, 0.34F, 0.36F});
@@ -1498,7 +1495,7 @@ void SceneRenderer::InjectVoxels(const Game& game, const BeatFrame& beat, const 
             }
         }
     }
-    if (game.CurrentLevel() == LevelId::FungiOldDam) {
+    if (!game.Level().fungiProps.empty()) {
         const float emScale = settings.fungi.emissionScale;
         for (const auto& prop : game.Level().fungiProps) {
             const glm::mat4 frame = FungiModelMatrix(grid, prop, beat);
@@ -1578,7 +1575,7 @@ void SceneRenderer::BuildStaticInstances(const Game& game, const BeatFrame& beat
     }
 
     // 5B) Fungi Old Dam MDI Psychedelic Glowing Small Mushroom Clusters (zero extra draw calls + F8 beat velocity!)
-    if (game.CurrentLevel() == LevelId::FungiOldDam) {
+    if (!game.Level().fungiProps.empty()) {
         const float emDelta = (settings.fungi.emissionScale - 1.0F) * 0.45F;
         const auto& props = game.Level().fungiProps;
         for (std::size_t i = 0; i < props.size(); ++i) {
@@ -1718,15 +1715,10 @@ void SceneRenderer::DrawOpaque(const Game& game, const Camera& camera, const glm
     // Step 13A: Draw tile map with dedicated 4-channel Height-Lerp PBR + SWE Dynamic Wetness shader.
     m_terrainShader.Use();
     m_terrainShader.SetInt("uWriteGBuffer", deferred);
-    m_shadowMap.ConfigureLighting(m_terrainShader, settings.shadows);
-    m_pbr.Configure(m_terrainShader, settings.pbr);
-    m_lights.Configure(m_terrainShader);
-    m_ltc.Configure(m_terrainShader, settings.ltc);
-    if (!deferred) {
-        m_spotShadows.BindForSampling(m_terrainShader, 12, settings.spotShadows);
-    } else {
-        m_terrainShader.SetInt("uSpotShadowsEnabled", 0);
-    }
+    if (!deferred) m_shadowMap.ConfigureLighting(m_terrainShader, settings.shadows);
+    m_terrainShader.SetVec3("uLightDirection", m_shadowMap.LightDirection());
+    m_terrainShader.SetInt("uPbr", deferred);
+    m_terrainShader.SetFloat("uNormalStrength", settings.pbr.normalStrength);
     m_terrainShader.SetMat4("uViewProjection", viewProjection);
     m_terrainShader.SetMat4("uUnjitteredViewProj", unjitteredViewProj);
     m_terrainShader.SetMat4("uPrevViewProj", prevViewProj);
@@ -1770,16 +1762,9 @@ void SceneRenderer::DrawOpaque(const Game& game, const Camera& camera, const glm
 
     m_shader.Use();
     m_shader.SetInt("uWriteGBuffer", deferred);
-    // The static shader also handles forward ice and overlays after geometry.
-    m_shadowMap.ConfigureLighting(m_shader, settings.shadows);
-    m_pbr.Configure(m_shader, settings.pbr);
-    m_lights.Configure(m_shader);
-    m_ltc.Configure(m_shader, settings.ltc);
-    if (!deferred) {
-        m_spotShadows.BindForSampling(m_shader, 12, settings.spotShadows);
-    } else {
-        m_shader.SetInt("uSpotShadowsEnabled", 0);
-    }
+    if (!deferred) m_shadowMap.ConfigureLighting(m_shader, settings.shadows);
+    m_shader.SetInt("uPbr", deferred);
+    m_shader.SetFloat("uNormalStrength", settings.pbr.normalStrength);
     m_shader.SetMat4("uViewProjection", viewProjection);
     m_shader.SetMat4("uUnjitteredViewProj", unjitteredViewProj);
     m_shader.SetMat4("uPrevViewProj", prevViewProj);
@@ -1790,19 +1775,9 @@ void SceneRenderer::DrawOpaque(const Game& game, const Camera& camera, const glm
     m_shader.SetInt("uFrostSurface", 0);
     m_shader.SetVec3("uEye", camera.Position());
     m_shader.SetInt("uLit", 1);
-    m_shader.SetInt("uPomEnabled", 0);
-    m_shader.SetInt("uGround", 0);
     m_shader.SetFloat("uSssParam", 0.0F);
     if (settings.pbr.enabled) {
         m_pbr.Materials().Bind(m_shader, Surface::Stone);
-    }
-    if (settings.vxgi.thinWallExperiment) {
-        DrawBox((VxgiExperiment::WallMin + VxgiExperiment::WallMax) * 0.5F,
-                VxgiExperiment::WallMax - VxgiExperiment::WallMin, {VxgiExperiment::WallColor, 1.0F});
-        if (settings.vxgi.experimentSource) {
-            DrawTower(TowerTransform(VxgiExperiment::FanBase, Facing::East), TowerPreset::Fan, 1.0F, 1.0F);
-            m_pbr.Materials().Bind(m_shader, Surface::Stone);
-        }
     }
     DrawMesh(m_boxMarkers, glm::mat4{1.0F}, glm::vec4{1.0F});
     m_shader.SetInt("uFrostSurface", 0);
@@ -1862,15 +1837,9 @@ void SceneRenderer::DrawOpaque(const Game& game, const Camera& camera, const glm
     const bool useMonster = HasSkinnedEnemy();
     if (useMonster) {
         m_skinnedShader.Use();
-        if (!deferred) {
-            m_shadowMap.ConfigureLighting(m_skinnedShader, settings.shadows);
-            m_spotShadows.BindForSampling(m_skinnedShader, 12, settings.spotShadows);
-        } else {
-            m_skinnedShader.SetInt("uSpotShadowsEnabled", 0);
-        }
-        m_pbr.Configure(m_skinnedShader, settings.pbr);
-        m_lights.Configure(m_skinnedShader);
-        m_ltc.Configure(m_skinnedShader, settings.ltc);
+        if (!deferred) m_shadowMap.ConfigureLighting(m_skinnedShader, settings.shadows);
+        m_skinnedShader.SetInt("uPbr", deferred);
+        m_skinnedShader.SetFloat("uNormalStrength", settings.pbr.normalStrength);
         m_skinnedShader.SetInt("uWriteGBuffer", deferred);
         m_skinnedShader.SetMat4("uViewProjection", viewProjection);
         m_skinnedShader.SetMat4("uUnjitteredViewProj", unjitteredViewProj);
@@ -2008,7 +1977,7 @@ void SceneRenderer::DrawTransparent(const Game& game, const Camera& camera, cons
             }
         }
     }
-    const bool sweWater = settings.water.mode == WaterMode::ShallowWaterTess;
+    const bool sweWater = settings.water.mode == WaterMode::ShallowWaterTess && m_fluidSim.Ready();
     const bool drawWaterNow = sweWater
         ? m_fluidSim.ShouldRender(environment, settings.water)
         : (environment.State() == EnvironmentState::Tide &&
@@ -2042,7 +2011,7 @@ void SceneRenderer::DrawTransparent(const Game& game, const Camera& camera, cons
     timer.Mark(GpuTimer::VfxComputeEnd);
     const bool frost = showCombat && std::any_of(game.Towers().begin(), game.Towers().end(),
                                                [](const auto& tower) { return tower.IsFrozen(); });
-    const bool hasFungi = showCombat && game.CurrentLevel() == LevelId::FungiOldDam &&
+    const bool hasFungi = showCombat && !game.Level().fungiProps.empty() &&
                           (m_staticAssets.mushroomJelly || m_staticAssets.mushroomGlass);
     const bool effects = showCombat && vfx.enabled && (m_vfx.ParticleCount() || m_vfx.EffectCount());
     const bool oit = vfx.wboit && settings.UsesHdr() && (frost || effects || hasFungi);
@@ -2089,6 +2058,11 @@ void SceneRenderer::DrawTransparent(const Game& game, const Camera& camera, cons
         m_shader.Use();
         const bool pbrIce = pbr.enabled && pbr.debugView == 0;
         if (pbrIce) {
+            // The simple ice-shell fallback still shades locally when WBOIT/refraction are off.
+            m_shadowMap.ConfigureLighting(m_shader, settings.shadows);
+            m_lights.Configure(m_shader);
+            m_ltc.Configure(m_shader, settings.ltc);
+            m_shader.SetInt("uSpotShadowsEnabled", 0);
             m_pbr.Configure(m_shader, pbr);
             m_pbr.Materials().Bind(m_shader, Surface::Ice);
             m_shader.SetInt("uLit", 1);
@@ -2118,6 +2092,31 @@ void SceneRenderer::DrawTransparent(const Game& game, const Camera& camera, cons
         m_pipeline.SetReactiveOutput(false);
     }
     timer.Mark(GpuTimer::ParticleDrawEnd);
+}
+
+void SceneRenderer::DrawEditorOverlay(const Game& game, const glm::mat4& viewProjection,
+                                      const LevelEditorView& editor) const {
+    const auto& grid = game.Grid();
+    m_shader.Use();
+    m_shader.SetMat4("uViewProjection", viewProjection);
+    m_shader.SetInt("uPbr", 0);
+    m_shader.SetInt("uLit", 0);
+    m_shader.SetInt("uWriteGBuffer", 0);
+    if (editor.showRoutes) DrawRoutes(game);
+
+    const auto marker = [&](TileCoord cell, const glm::vec4& color) {
+        const auto top = grid.CellCenter(cell) + glm::vec3{0, 0.034F, 0};
+        const float half = grid.TileHalfWidth() - 0.012F;
+        for (float border : {-half, half}) {
+            DrawBox(top + glm::vec3{border, 0, 0}, {0.036F, 0.022F, 2 * half}, color);
+            DrawBox(top + glm::vec3{0, 0, border}, {2 * half, 0.022F, 0.036F}, color);
+        }
+    };
+    for (const auto spring : game.Level().springCells) {
+        if (grid.Contains(spring)) marker(spring, {0.05F, 0.65F, 1.0F, 1.0F});
+    }
+    if (editor.portalAnchor) marker(*editor.portalAnchor, {0.89F, 0.33F, 1.0F, 1.0F});
+    if (editor.hover) marker(*editor.hover, {1.0F, 0.83F, 0.19F, 1.0F});
 }
 
 void SceneRenderer::DrawWorldOverlay(const Game& game, const Deployment& deployment,
@@ -2250,7 +2249,7 @@ void SceneRenderer::DrawStructures(const Game& game, const BeatFrame& beat, cons
     if (!depth) {
         m_shader.SetFloat("uHitFlash", 0.0F);
     }
-    if (game.CurrentLevel() == LevelId::FungiOldDam && m_useStaticModels && m_staticAssets.mushroomCluster) {
+    if (!game.Level().fungiProps.empty() && m_useStaticModels && m_staticAssets.mushroomCluster) {
         const auto& props = game.Level().fungiProps;
         for (std::size_t i = 0; i < props.size(); ++i) {
             const auto& prop = props[i];
@@ -2269,9 +2268,6 @@ void SceneRenderer::DrawStructures(const Game& game, const BeatFrame& beat, cons
 
 void SceneRenderer::DrawFungiOpaque(const Game& game, const BeatFrame& beat, const RenderSettings& settings,
                                     const Shader* depth) const {
-    if (game.CurrentLevel() != LevelId::FungiOldDam) {
-        return;
-    }
     const auto& props = game.Level().fungiProps;
     if (props.empty()) {
         return;
@@ -2338,9 +2334,6 @@ void SceneRenderer::DrawFungiOpaque(const Game& game, const BeatFrame& beat, con
 void SceneRenderer::DrawFungiTranslucent(const Game& game, const Camera& camera, const glm::mat4& viewProjection,
                                          const BeatFrame& beat, const RenderSettings& settings,
                                          GLuint colorCopy, GLuint depthCopy, bool oit) const {
-    if (game.CurrentLevel() != LevelId::FungiOldDam) {
-        return;
-    }
     const auto& props = game.Level().fungiProps;
     if (props.empty()) {
         return;
@@ -2540,8 +2533,6 @@ void SceneRenderer::RenderPortals(const Game& game, const glm::mat4& mainView,
             m_shader.SetInt("uFrostSurface", 0);
             m_shader.SetVec3("uEye", vc.eye);
             m_shader.SetInt("uLit", 1);
-            m_shader.SetInt("uPomEnabled", 0);
-            m_shader.SetInt("uGround", 0);
             DrawStructures(game, beat, nullptr, settings.pbr.enabled);
             // Draw glowing hero jelly & stained-glass mushrooms (including caps!) so portal view is vibrant!
             const float emScale = settings.fungi.emissionScale;
@@ -2585,7 +2576,7 @@ void SceneRenderer::RenderPortals(const Game& game, const glm::mat4& mainView,
             // Solid interior dam-masonry backing strictly inside the raised cliff behind each exit portal:
             // heightfield meshes are hollow shells, so adding the closed masonry volume inside {3,3} & {11,1}
             // accurately blocks the virtual camera when Oblique Clip is OFF, and vanishes cleanly when ON!
-            if (game.CurrentLevel() == LevelId::FungiOldDam) {
+            if (!game.Level().fungiProps.empty()) {
                 if (settings.pbr.enabled) {
                     m_pbr.Materials().Bind(m_shader, Surface::Stone);
                 }

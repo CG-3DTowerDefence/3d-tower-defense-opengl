@@ -43,13 +43,9 @@ Vxgi::Vxgi(const std::filesystem::path& shaders)
       m_preview(shaders / "vxgi_preview.comp") {
     glCreateTextures(GL_TEXTURE_3D, 1, &m_radiance);
     ConfigureVolume(m_radiance, kSize, kMips);
-    glCreateBuffers(1, &m_proxyBuffer);
-    glCreateBuffers(1, &m_columnBuffer);
 }
 
 Vxgi::~Vxgi() {
-    glDeleteBuffers(1, &m_columnBuffer);
-    glDeleteBuffers(1, &m_proxyBuffer);
     glDeleteTextures(1, &m_radiance);
     glDeleteTextures(static_cast<GLsizei>(m_vxgiAniso.size()), m_vxgiAniso.data());
 }
@@ -78,11 +74,10 @@ void Vxgi::Inject(glm::vec3 origin, GLuint height, GLuint effects, GLuint terrai
             m_columns[offset + 1] = static_cast<GLuint>(m_columns.size()) - m_columns[offset];
         }
     }
-    glNamedBufferData(m_proxyBuffer, static_cast<GLsizeiptr>(sizeof(Proxy) * std::max<std::size_t>(1, m_proxies.size())),
-                      m_proxies.empty() ? nullptr : m_proxies.data(), GL_STREAM_DRAW);
-    glNamedBufferData(m_columnBuffer, static_cast<GLsizeiptr>(sizeof(GLuint) * m_columns.size()), m_columns.data(), GL_STREAM_DRAW);
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, m_proxyBuffer);
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, m_columnBuffer);
+    m_proxyBuffer.Upload(m_proxies.data(), sizeof(Proxy) * m_proxies.size());
+    m_columnBuffer.Upload(m_columns.data(), sizeof(GLuint) * m_columns.size());
+    m_proxyBuffer.Bind(6);
+    m_columnBuffer.Bind(7);
     m_inject.Use();
     m_inject.SetVec3("uVolumeMin", origin);
     m_inject.SetVec3("uSun", sun);

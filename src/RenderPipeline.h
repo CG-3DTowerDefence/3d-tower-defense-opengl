@@ -1,5 +1,7 @@
 #pragma once
 
+#include "IRenderModule.h"
+
 #include "RenderTargets.h"
 #include "Shader.h"
 #include "ShadowMap.h"
@@ -18,7 +20,7 @@
 
 #include <memory>
 
-enum class WaterMode { Legacy, DepthShader, ShallowWaterTess };
+enum class WaterMode { Legacy, ShallowWaterTess };
 
 struct WaterSettings {
     WaterMode mode = WaterMode::ShallowWaterTess;
@@ -46,7 +48,6 @@ struct WaterSettings {
     float causticsIntensity = 0.42F;
 };
 
-enum class SsrTraceMode { Exponential7A, HiZ13B };
 
 struct SsrSettings {
     bool opaqueEnabled = false;
@@ -56,8 +57,6 @@ struct SsrSettings {
     bool viewConfidence = false;
     float confidenceSoftness = 1.0F;
     bool Inspect() const { return viewOnly || viewConfidence; }
-    SsrTraceMode traceMode = SsrTraceMode::HiZ13B;
-    int maxSteps = 48;
     int hierarchySteps = 28;
     float maxDistance = 18.0F;
     float thickness = 0.35F;
@@ -194,8 +193,13 @@ struct RenderSettings {
 void ApplyQualityPreset(RenderSettings& settings, QualityPreset preset);
 QualityPreset DetectQualityPreset(const RenderSettings& settings);
 
-class RenderPipeline {
+class RenderPipeline : public IRenderModule {
 public:
+    const char* Name() const override { return "RenderPipeline"; }
+    void OnResize(glm::ivec2 renderSize) override;
+    IRenderModule& EffectsLifecycle() { return m_screenEffects; }
+    static glm::ivec2 RenderSizeFor(glm::ivec2 framebuffer, const RenderSettings& settings);
+
     explicit RenderPipeline(const std::filesystem::path& shaderDir);
     ~RenderPipeline();
     RenderPipeline(const RenderPipeline&) = delete;
@@ -235,11 +239,6 @@ public:
     void DrawSsgi(const glm::mat4& view, const glm::mat4& projection, GLuint sceneColorCopy,
                   GLuint sceneDepthCopy, const SsgiSettings& settings, bool useSsao);
     void DrawVxgi(Vxgi& vxgi, const glm::mat4& viewProjection, glm::vec3 eye, const VxgiSettings& settings);
-    void DrawVolumetric(const glm::mat4& viewProjection, const glm::mat4& projection,
-                        const glm::vec3& eye, int lightCount, float time, glm::vec2 windDir,
-                        float envDensityScale, bool darknessMode, GLuint sceneDepthCopy,
-                        const VolumetricSettings& settings,
-                        const SpotShadowAtlas* spotShadows, const SpotShadowSettings& spotSettings);
     void DrawFroxelVolumetric(GLuint sceneDepthCopy, const FroxelParams& params,
                               const VolumetricSettings& settings);
     void ResetFroxelHistory() { m_screenEffects.ResetFroxelHistory(); }
@@ -247,7 +246,7 @@ public:
                  GLuint sceneDepthCopy, const DofSettings& settings);
     void DrawTaa(const glm::mat4& invCurrViewProj, const glm::mat4& prevViewProj,
                  glm::vec2 projectionZ, glm::vec2 historyUvOffset, glm::vec2 currJitter,
-                 bool resetHistory, bool waterActive, GLuint sceneDepthCopy,
+                 bool resetHistory, bool advanceHistory, bool waterActive, GLuint sceneDepthCopy,
                  const TaaSettings& settings);
     void ResetTaaHistory() { m_screenEffects.ResetTaaHistory(); }
     void DrawMotionBlur(const glm::mat4& projection, const glm::mat4& invCurrViewProj,

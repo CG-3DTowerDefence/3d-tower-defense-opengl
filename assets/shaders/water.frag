@@ -34,7 +34,7 @@ uniform float uDepthAbsorption;
 uniform float uReflectionStrength;
 uniform vec3 uShallowColor;
 uniform vec3 uDeepColor;
-uniform int uDepthMode;
+uniform bool uSweWater;
 uniform int uViewDepth;
 uniform int uFluidDebugView;
 uniform int uUseIbl;
@@ -136,7 +136,7 @@ vec3 ReconstructWorld(vec2 uv, float depth) {
 
 void main() {
     Reactive = 0.0;
-    if (uDepthMode == 0) {
+    if (!uSweWater) {
         ivec2 cell = ivec2(floor((vWorldPosition.xz - uGrid.xy) * uGrid.z));
         cell = clamp(cell, ivec2(0), textureSize(uTerrain, 0) - 1);
         float depth = vWorldPosition.y - texelFetch(uTerrain, cell, 0).r;
@@ -162,68 +162,51 @@ void main() {
     vec2 uv = (vec2(pixel) + 0.5) / vec2(extent);
     float sceneDepth = texelFetch(uSceneDepth, clamp(pixel, ivec2(0), extent - 1), 0).r;
 
-    float waterDepth = 2.5;
-    float sweDepth = 2.5;
-    float obstacleFade = 1.0;
-    float wallContact = 1.0;
-    vec2 flowVel = vec2(0.0);
-    float sweFoam = 0.0;
-    if (uDepthMode == 2) {
-        vec4 terr = texture(uTerrainHeight, vGridUv);
-        if (terr.g > 0.85 || terr.r > vWorldPosition.y + 0.02) {
-            discard;
-        }
-        obstacleFade = 1.0;
-        vec4 st = texture(uWaterState, vGridUv);
-        sweDepth = max(0.0, st.r);
-        waterDepth = sweDepth;
-        flowVel = st.gb;
-        sweFoam = clamp(st.a, 0.0, 1.0);
-        if (sweDepth < 0.002) {
-            discard;
-        }
-        if (uFluidDebugView == 1) {
-            float d = clamp(waterDepth / 0.85, 0.0, 1.0);
-            vec3 vis = mix(vec3(0.08, 0.25, 0.45), vec3(0.30, 0.95, 1.0), sqrt(d));
-            FragColor = vec4(vis, smoothstep(0.004, 0.035, sweDepth) * obstacleFade);
-            return;
-        }
-        if (uFluidDebugView == 2) {
-            vec2 vn = clamp(flowVel * 0.45, vec2(-1.0), vec2(1.0));
-            vec3 vis = vec3(0.5 + 0.5 * vn.x, 0.5 + 0.5 * vn.y, clamp(length(flowVel) * 0.5, 0.0, 1.0));
-            FragColor = vec4(vis, smoothstep(0.004, 0.035, sweDepth) * obstacleFade);
-            return;
-        }
-        if (uFluidDebugView == 3) {
-            vec3 vis = mix(vec3(0.02, 0.05, 0.10), vec3(0.75, 0.82, 0.88), clamp(sweFoam * uCascadeFoamBoost, 0.0, 1.0));
-            FragColor = vec4(vis, smoothstep(0.004, 0.035, sweDepth) * obstacleFade);
-            return;
-        }
-        // Detect real high-ground wall, obstacle, or pit-rim proximity so flat road seams never get fake foam.
-        vec2 texel = 2.0 / vec2(textureSize(uTerrainHeight, 0));
-        vec4 tL = texture(uTerrainHeight, clamp(vGridUv - vec2(texel.x, 0.0), vec2(0.002), vec2(0.998)));
-        vec4 tR = texture(uTerrainHeight, clamp(vGridUv + vec2(texel.x, 0.0), vec2(0.002), vec2(0.998)));
-        vec4 tT = texture(uTerrainHeight, clamp(vGridUv - vec2(0.0, texel.y), vec2(0.002), vec2(0.998)));
-        vec4 tB = texture(uTerrainHeight, clamp(vGridUv + vec2(0.0, texel.y), vec2(0.002), vec2(0.998)));
-        float maxBedDiff = max(max(abs(tL.r - terr.r), abs(tR.r - terr.r)),
-                               max(abs(tT.r - terr.r), abs(tB.r - terr.r)));
-        float nearObstacle = max(max(tL.g, tR.g), max(tT.g, tB.g));
-        float nearPitEdge = max(terr.b, max(max(tL.b, tR.b), max(tT.b, tB.b)));
-        wallContact = clamp(smoothstep(0.08, 0.25, maxBedDiff) + smoothstep(0.05, 0.30, nearObstacle) +
-                            nearPitEdge * 0.85, 0.0, 1.0);
-        // Also incorporate scene depth so underwater obstacles (towers/enemies/pads) sharpen contact foam.
-        if (sceneDepth < 0.99999) {
-            vec3 floorPos = ReconstructWorld(uv, sceneDepth);
-            waterDepth = min(waterDepth, max(0.0, vWorldPosition.y - floorPos.y));
-        }
-    } else {
-        if (sceneDepth < 0.99999) {
-            vec3 floorPos = ReconstructWorld(uv, sceneDepth);
-            waterDepth = max(0.0, vWorldPosition.y - floorPos.y);
-        }
-        if (waterDepth <= 0.0005) {
-            discard;
-        }
+    vec4 terr = texture(uTerrainHeight, vGridUv);
+    if (terr.g > 0.85 || terr.r > vWorldPosition.y + 0.02) {
+        discard;
+    }
+    vec4 st = texture(uWaterState, vGridUv);
+    float sweDepth = max(0.0, st.r);
+    float waterDepth = sweDepth;
+    vec2 flowVel = st.gb;
+    float sweFoam = clamp(st.a, 0.0, 1.0);
+    if (sweDepth < 0.002) {
+        discard;
+    }
+    if (uFluidDebugView == 1) {
+        float d = clamp(waterDepth / 0.85, 0.0, 1.0);
+        vec3 vis = mix(vec3(0.08, 0.25, 0.45), vec3(0.30, 0.95, 1.0), sqrt(d));
+        FragColor = vec4(vis, smoothstep(0.004, 0.035, sweDepth));
+        return;
+    }
+    if (uFluidDebugView == 2) {
+        vec2 vn = clamp(flowVel * 0.45, vec2(-1.0), vec2(1.0));
+        vec3 vis = vec3(0.5 + 0.5 * vn.x, 0.5 + 0.5 * vn.y, clamp(length(flowVel) * 0.5, 0.0, 1.0));
+        FragColor = vec4(vis, smoothstep(0.004, 0.035, sweDepth));
+        return;
+    }
+    if (uFluidDebugView == 3) {
+        vec3 vis = mix(vec3(0.02, 0.05, 0.10), vec3(0.75, 0.82, 0.88), clamp(sweFoam * uCascadeFoamBoost, 0.0, 1.0));
+        FragColor = vec4(vis, smoothstep(0.004, 0.035, sweDepth));
+        return;
+    }
+    // Detect real high-ground wall, obstacle, or pit-rim proximity so flat road seams never get fake foam.
+    vec2 texel = 2.0 / vec2(textureSize(uTerrainHeight, 0));
+    vec4 tL = texture(uTerrainHeight, clamp(vGridUv - vec2(texel.x, 0.0), vec2(0.002), vec2(0.998)));
+    vec4 tR = texture(uTerrainHeight, clamp(vGridUv + vec2(texel.x, 0.0), vec2(0.002), vec2(0.998)));
+    vec4 tT = texture(uTerrainHeight, clamp(vGridUv - vec2(0.0, texel.y), vec2(0.002), vec2(0.998)));
+    vec4 tB = texture(uTerrainHeight, clamp(vGridUv + vec2(0.0, texel.y), vec2(0.002), vec2(0.998)));
+    float maxBedDiff = max(max(abs(tL.r - terr.r), abs(tR.r - terr.r)),
+                           max(abs(tT.r - terr.r), abs(tB.r - terr.r)));
+    float nearObstacle = max(max(tL.g, tR.g), max(tT.g, tB.g));
+    float nearPitEdge = max(terr.b, max(max(tL.b, tR.b), max(tT.b, tB.b)));
+    float wallContact = clamp(smoothstep(0.08, 0.25, maxBedDiff) + smoothstep(0.05, 0.30, nearObstacle) +
+                        nearPitEdge * 0.85, 0.0, 1.0);
+    // Also incorporate scene depth so underwater obstacles (towers/enemies/pads) sharpen contact foam.
+    if (sceneDepth < 0.99999) {
+        vec3 floorPos = ReconstructWorld(uv, sceneDepth);
+        waterDepth = min(waterDepth, max(0.0, vWorldPosition.y - floorPos.y));
     }
 
     if (uViewDepth != 0) {
@@ -242,8 +225,7 @@ void main() {
     float nDotL = max(dot(N, L), 0.0);
     const float roughness = 0.068;
     vec3 areaSpecular = LtcLighting(vWorldPosition, N, V, roughness, vec3(0.02), vec3(0));
-    float edgeFade = (uDepthMode == 2 ? smoothstep(0.004, 0.032, sweDepth) * obstacleFade
-                                      : smoothstep(0.0, 0.018, waterDepth));
+    float edgeFade = smoothstep(0.004, 0.032, sweDepth);
     if (uViewLtcOnly) {
         FragColor = vec4(areaSpecular, edgeFade);
         return;

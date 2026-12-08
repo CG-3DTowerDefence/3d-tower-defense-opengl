@@ -27,6 +27,8 @@
 #include <vector>
 
 // Draws a read-only snapshot of the simulation with an active GL context.
+struct LevelEditorView;
+
 class SceneRenderer {
 public:
     SceneRenderer(const std::filesystem::path& shaderDir, const std::filesystem::path& hdrPath, const MapGrid& grid);
@@ -37,7 +39,7 @@ public:
               std::optional<TileCoord> hoveredCell, const HudLayout& hud, glm::vec2 cursor,
               int windowWidth, int windowHeight, glm::ivec2 framebufferSize, bool showFields,
               const BeatFrame& beat, const RenderSettings& settings, bool previewDepth, float deltaSeconds,
-              GpuTimer& timer);
+              GpuTimer& timer, bool photoMode = false, const LevelEditorView* editor = nullptr);
     const RenderPipeline& Pipeline() const { return m_pipeline; }
     const ShadowMap& Shadows() const { return m_shadowMap; }
     const SpotShadowAtlas& SpotShadows() const { return m_spotShadows; }
@@ -49,16 +51,10 @@ public:
     int ActiveLtcLights() const { return m_ltc.Count(); }
     int ActiveVfxParticles() const { return m_vfx.ParticleCount(); }
     int ActiveVfxEffects() const { return m_vfx.EffectCount(); }
-    void ResetReplayHistory() {
-        m_hasPrevFrame = false;
-        m_haltonIndex = 0;
-        m_autoExposureInitialized = false;
-        m_hizPyramid.Invalidate();
-        m_pipeline.ResetTaaHistory();
-    }
-    void ResetCombatVfx() { m_vfx.Reset(); m_pipeline.ResetTaaHistory(); }
-    void ResetClouds() { m_clouds.Reset(); }
+    void ResetHistory();
+    void RebuildShaderAssets();
     void RebuildForLevel(const Game& game);
+    void RefreshLevelGeometry(const MapGrid& grid);
     int ActiveLightCount() const { return m_lights.Count(); }
     int ActiveParticleCount() const { return m_particles.ActiveCount(); }
     int ActiveDecalCount() const { return static_cast<int>(m_frameDecals.size()); }
@@ -110,6 +106,7 @@ private:
                          const glm::mat4& unjitteredViewProj,
                          const BeatFrame& beat, int framebufferHeight, const RenderSettings& settings,
                          GLuint sceneColorCopy, GLuint sceneDepthCopy, GpuTimer& timer);
+    void DrawEditorOverlay(const Game& game, const glm::mat4& viewProjection, const LevelEditorView& editor) const;
     void DrawWorldOverlay(const Game& game, const Deployment& deployment,
                           std::optional<TileCoord> hoveredCell, const glm::mat4& view,
                           const glm::mat4& viewProjection, bool showFields, const BeatFrame& beat);
@@ -137,6 +134,7 @@ private:
                        const glm::vec3& mainEye, const BeatFrame& beat, const RenderSettings& settings);
     void DrawPortalSurfaces(const Game& game, const glm::mat4& viewProjection,
                             const glm::mat4& unjitteredViewProj, const RenderSettings& settings) const;
+    void ResizeModules(glm::ivec2 renderSize);
     void RebuildMapTextures(const MapGrid& grid);
     void DrawFallingEnemies(const Game& game, const Shader* depth = nullptr) const;
     void DrawBeacon(const Game& game, const Shader* depth = nullptr) const;
@@ -220,7 +218,6 @@ private:
     std::uint32_t m_haltonIndex = 0;
     glm::vec2 m_prevTaaJitter{0.0F};
     bool m_lastSsrConfidence = false;
-    SsrTraceMode m_lastSsrMode = SsrTraceMode::HiZ13B;
     AaMode m_lastAaMode = AaMode::Off;
     VolumetricMode m_lastVolumetricMode = VolumetricMode::Off;
     int m_lutEnvA = 0;
@@ -246,6 +243,8 @@ private:
     StaticAssets m_staticAssets;
     bool m_useStaticModels = true;
     bool m_pbrActive = false;
+    std::vector<IRenderModule*> m_modules;
+    glm::ivec2 m_moduleRenderSize{0};
     Mesh m_map;
     Mesh m_boxMarkers;
     Mesh m_floorMarkers;

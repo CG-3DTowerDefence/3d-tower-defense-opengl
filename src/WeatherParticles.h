@@ -1,5 +1,7 @@
 #pragma once
 
+#include "IRenderModule.h"
+
 #include "Camera.h"
 #include "Environment.h"
 #include "RenderPipeline.h"
@@ -9,8 +11,11 @@
 #include <random>
 #include <vector>
 
-class WeatherParticles {
+class WeatherParticles : public IRenderModule {
 public:
+    const char* Name() const override { return "WeatherParticles"; }
+    void OnResetHistory() override;
+
     explicit WeatherParticles(const std::filesystem::path& shaderDir);
     ~WeatherParticles();
 
