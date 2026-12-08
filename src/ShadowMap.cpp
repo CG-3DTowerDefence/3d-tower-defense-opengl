@@ -1,5 +1,7 @@
 #include "ShadowMap.h"
 
+#include "Game.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -38,6 +40,14 @@ ShadowMap::ShadowMap(const std::filesystem::path& shaderDir, const MapGrid& grid
       m_skinnedShader(shaderDir / "skinned.vert", shaderDir / "shadow_depth.frag") {
     SetBounds(grid);
     EnsureResolution(kResolution);
+}
+
+void ShadowMap::OnLevelRebuilt(const Game& game) {
+    SetBounds(game.Grid());
+    if (!m_targets) return;
+    constexpr float farDepth = 1.0F;
+    glClearTexImage(m_targets->depth.Id(), 0, GL_DEPTH_COMPONENT, GL_FLOAT, &farDepth);
+    glClearTexImage(m_targets->cascadeDepth.Id(), 0, GL_DEPTH_COMPONENT, GL_FLOAT, &farDepth);
 }
 
 void ShadowMap::SetBounds(const MapGrid& grid) {

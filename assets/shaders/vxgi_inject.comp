@@ -78,6 +78,7 @@ void main() {
     // The surfaces at exact grid heights belong to the voxels immediately below them.
     bool top = p.y <= height + 0.001 && p.y > height - voxelStep.y;
     bool solid = p.y <= height + 0.001 && (top || p.y >= -0.375);
+    float opacity = solid ? 1.0 : 0.0;
     vec3 n = vec3(0, 1, 0);
     vec3 color = vec3(0), emission = vec3(0);
     bool surface = top;
@@ -113,11 +114,15 @@ void main() {
     float shell = max(voxelStep.x, max(voxelStep.y, voxelStep.z));
     for (uint j = 0; j < count; ++j) {
         Proxy proxy = proxies[offsets[first + j]];
-        if (any(lessThan(p, proxy.minAndShape.xyz)) || any(greaterThan(p, proxy.maxPoint.xyz))) continue;
         vec3 center = 0.5 * (proxy.maxPoint.xyz + proxy.minAndShape.xyz);
         vec3 halfSize = 0.5 * (proxy.maxPoint.xyz - proxy.minAndShape.xyz);
         vec3 relative = p - center;
         vec3 face = halfSize - abs(relative);
+        vec3 halfVoxel = voxelStep * 0.5;
+        vec3 overlap = max(vec3(0), min(relative + halfVoxel, halfSize) -
+                                    max(relative - halfVoxel, -halfSize)) / voxelStep;
+        if (any(lessThanEqual(overlap, vec3(0)))) continue;
+        float coverage = overlap.x * overlap.y * overlap.z;
         int axis = face.x < face.y && face.x < face.z ? 0 : (face.y < face.z ? 1 : 2);
         vec3 normal = vec3(0);
         normal[axis] = relative[axis] < 0.0 ? -1.0 : 1.0;
@@ -125,20 +130,29 @@ void main() {
         if (proxy.minAndShape.w > 0.5) {
             vec2 q = relative.xz / max(halfSize.xz, vec2(0.001));
             float radius = length(q);
-            if (radius > 1.0) continue;
             float side = (1.0 - radius) * min(halfSize.x, halfSize.z);
-            if (side < face.y && radius > 0.001) normal = normalize(vec3(q.x, 0, q.y));
+            float edge = length(halfVoxel.xz);
+            coverage = overlap.y * smoothstep(-edge, edge, side);
+            if (side < face.y && radius > 0.001) {
+                vec2 gradient = q / max(halfSize.xz, vec2(0.001));
+                normal = normalize(vec3(gradient.x, 0, gradient.y));
+            }
             else normal = vec3(0, relative.y < 0.0 ? -1.0 : 1.0, 0);
             wall = min(side, face.y);
         }
-        solid = true;
+        // Ground contact and proxy edges are partial coverage. Reserve opaque
+        // base voxels for terrain so the near-wall traversal ignores proxy outlines.
+        float foot = smoothstep(0.0, voxelStep.y, p.y - proxy.minAndShape.y + halfVoxel.y);
+        coverage *= mix(0.45, 1.0, foot) * 0.92;
+        if (coverage <= 0.0) continue;
+        opacity = max(opacity, coverage);
         if (wall <= shell) {
             surface = true;
-            n = normal;
-            color = proxy.color.rgb;
+            if (coverage >= 0.5 || dot(color, color) == 0.0) n = normal;
+            color = mix(color, proxy.color.rgb, coverage);
         }
-        emission += proxy.emission.rgb;
+        emission += coverage * proxy.emission.rgb;
     }
     vec3 radiance = emission + (surface ? color * IncidentLight(p, n) : vec3(0));
-    imageStore(uRadiance, id, vec4(clamp(radiance, vec3(0), vec3(8)), solid ? 1.0 : 0.0));
+    imageStore(uRadiance, id, vec4(clamp(radiance, vec3(0), vec3(8)), opacity));
 }

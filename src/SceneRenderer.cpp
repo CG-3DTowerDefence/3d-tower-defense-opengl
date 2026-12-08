@@ -211,7 +211,8 @@ SceneRenderer::SceneRenderer(const std::filesystem::path& shaderDir, const std::
     m_fallbackNormal = CreateSolidTex1x1(128, 128, 255, 255);
     m_fallbackBlack = CreateSolidTex1x1(0, 0, 0, 255);
     m_modules = {&m_pipeline, &m_pipeline.EffectsLifecycle(), &m_fluidSim, &m_pbr.Atmosphere(),
-                 &m_portals, &m_vfx, &m_gpuDriven, &m_vxgi, &m_hizPyramid, &m_clouds, &m_particles};
+                 &m_portals, &m_vfx, &m_gpuDriven, &m_vxgi, &m_hizPyramid, &m_clouds, &m_particles,
+                 &m_shadowMap, &m_spotShadows};
     RebuildMapTextures(grid);
 
     auto model = std::make_unique<SkinnedModel>();
@@ -371,6 +372,7 @@ void SceneRenderer::ResizeModules(glm::ivec2 renderSize) {
     m_hasPrevFrame = false;
     m_prevTaaJitter = {};
     m_haltonIndex = 0;
+    m_vxgiSamplePhase = 0;
     m_autoExposureInitialized = false;
 }
 
@@ -391,6 +393,7 @@ void SceneRenderer::ResetHistory() {
     m_prevKills = 0;
     m_hasPrevFrame = false;
     m_haltonIndex = 0;
+    m_vxgiSamplePhase = 0;
     m_prevTaaJitter = {};
     m_autoExposureInitialized = false;
 }
@@ -406,7 +409,6 @@ void SceneRenderer::RefreshLevelGeometry(const MapGrid& grid) {
 void SceneRenderer::RebuildForLevel(const Game& game) {
     ResetHistory();
     const MapGrid& grid = game.Grid();
-    m_shadowMap.SetBounds(grid);
     m_water = CreateWaterMesh(grid);
     RefreshLevelGeometry(grid);
     for (auto* module : m_modules) module->OnLevelRebuilt(game);
@@ -949,7 +951,9 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     }
     timer.Mark(GpuTimer::CloudTraceEnd);
     if (runVxgi) {
-        m_pipeline.DrawVxgi(m_vxgi, viewProjection, camera.Position(), settings.vxgi);
+        if (taaActive && !game.IsPaused()) m_vxgiSamplePhase = static_cast<int>(m_haltonIndex);
+        m_pipeline.DrawVxgi(m_vxgi, viewProjection, camera.Position(), settings.vxgi,
+                            taaActive ? m_vxgiSamplePhase : 0);
     }
     timer.Mark(GpuTimer::VxgiTraceEnd);
 
@@ -1288,6 +1292,8 @@ void SceneRenderer::UpdateDecalList(const Game& game, const DecalSettings& setti
     for (int z = 0; z < grid.CellsZ(); ++z) {
         for (int x = 0; x < grid.CellsX(); ++x) {
             const TileCoord cell{x, z};
+            const TileKind kind = grid.At(cell).kind;
+            if (kind == TileKind::Void) continue;
             const glm::vec3 top = grid.CellCenter(cell);
             const float cellSeed = static_cast<float>((x * 73 + z * 151) % 97) / 97.0F;
 
@@ -1301,7 +1307,6 @@ void SceneRenderer::UpdateDecalList(const Game& game, const DecalSettings& setti
 
             // 2) Frost Ice Fractures Decal (in Freeze environment on checkerboard ground/road tiles)
             if (settings.frost && envState == EnvironmentState::Freeze) {
-                const TileKind kind = grid.At(cell).kind;
                 if ((kind == TileKind::Path || kind == TileKind::Build || kind == TileKind::Ground) &&
                     ((x + z) % 2 == 0)) {
                     m_frameDecals.push_back(DecalBox{
@@ -1633,8 +1638,7 @@ void SceneRenderer::InjectVoxels(const Game& game, const BeatFrame& beat, const 
             add(frame, {-0.40F, -0.50F, -0.10F}, {0.40F, 0.52F, 0.10F}, portal.color * 0.40F, portal.color * 6.5F);
         }
     }
-    const auto min = grid.Min();
-    m_vxgi.Inject({min.x, -1.0F, min.z}, m_terrainTexture, m_groundEffects->Id(), m_terrainWeightTexture,
+    m_vxgi.Inject(m_terrainTexture, m_groundEffects->Id(), m_terrainWeightTexture,
                   m_terrainMaterials.BaseColorArray(), m_pbr.SunRadiance(settings.pbr), m_shadowMap,
                   settings.shadows, m_lights, settings.vxgi, preview);
 }

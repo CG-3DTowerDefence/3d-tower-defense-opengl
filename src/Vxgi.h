@@ -45,11 +45,11 @@ public:
 
     void ClearProxies() { m_proxies.clear(); }
     void AddProxy(glm::vec3 min, glm::vec3 max, glm::vec3 color, glm::vec3 emission = glm::vec3(0.0F), bool cylinder = false);
-    void Inject(glm::vec3 origin, GLuint height, GLuint effects, GLuint terrainLayers, GLuint terrainColor,
+    void Inject(GLuint height, GLuint effects, GLuint terrainLayers, GLuint terrainColor,
                 const glm::vec3& sun, const ShadowMap& shadows, const ShadowSettings& shadowSettings,
                 const DynamicLights& lights, const VxgiSettings& settings, bool preview);
     void Trace(GLuint vao, GLuint colorFbo, const GBuffer& geometry, glm::ivec2 size,
-               const glm::mat4& viewProjection, glm::vec3 eye, const VxgiSettings& settings);
+               const glm::mat4& viewProjection, glm::vec3 eye, const VxgiSettings& settings, int samplePhase);
     void Preview(const VxgiSettings& settings) const;
     GLuint SliceTexture() const { return m_slice.Id(); }
     bool Ready() const { return m_ready; }

@@ -9,6 +9,7 @@ layout(binding = 15) uniform sampler2D uDepth;
 uniform mat4 uInvViewProjection;
 uniform vec3 uEye;
 uniform vec4 uTrace;
+uniform int uSamplePhase;
 out vec4 FragColor;
 
 void main() {
@@ -26,16 +27,26 @@ void main() {
     vec3 n = normalize(packedNormal.xyz);
     vec4 albedoAo = texelFetch(uAlbedoAo, p, 0);
     float metal = texelFetch(uEmissiveMetallic, p, 0).a;
-    vec3 origin = world + n * (uTrace.w * VxgiVoxelSize());
-    vec3 diffuse = VxgiDiffuse(origin, n, uTrace.z) * albedoAo.rgb * (1.0 - metal) * uTrace.x;
+    vec3 voxelStep = VxgiVoxelStep();
+    float maxVoxelAxis = max(voxelStep.x, max(voxelStep.y, voxelStep.z));
+    vec3 origin = world + n * (clamp(uTrace.w, 1.5, 2.0) * maxVoxelAxis);
+    // Jimenez IGN. Phase is static without TAA and held by the frame lifecycle when paused.
+    vec2 jitterPixel = floor(gl_FragCoord.xy) + float(uSamplePhase) * vec2(5.588238);
+    float noise = fract(52.9829189 * fract(dot(jitterPixel, vec2(0.06711056, 0.00583715))));
+    vec3 diffuse = VxgiDiffuse(origin, n, voxelStep, uTrace.z, noise) * albedoAo.rgb * (1.0 - metal) * uTrace.x;
     vec3 specular = vec3(0);
-    if (uTrace.y > 0.0) {
+    float roughness = packedNormal.w;
+    float specularWeight = uTrace.y * smoothstep(0.12, 0.35, roughness);
+    if (specularWeight > 0.0) {
         vec3 toEye = normalize(uEye - world);
-        float roughness = packedNormal.w;
         vec3 f0 = mix(vec3(0.04), albedoAo.rgb, metal);
         float grazing = pow(1.0 - max(dot(n, toEye), 0.0), 5.0);
-        specular = TraceVxgiCone(origin, reflect(-toEye, n), mix(0.09, 0.7, roughness), uTrace.z).rgb *
-                   mix(f0, vec3(1), grazing) * uTrace.y;
+        vec3 direction = reflect(-toEye, n);
+        float aperture = mix(0.22, 0.70, roughness);
+        if (dot(direction, n) > 0.0) {
+            specular = TraceVxgiCone(origin, direction, voxelStep, aperture, uTrace.z, fract(noise + 0.5), false).rgb *
+                       mix(f0, vec3(1), grazing) * specularWeight;
+        }
     }
     FragColor = vec4(min((diffuse + specular) * mix(0.65, 1.0, albedoAo.a), vec3(1.25)), 0);
 }

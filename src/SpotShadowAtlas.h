@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DynamicLights.h"
+#include "IRenderModule.h"
 #include "RenderTargets.h"
 #include "Shader.h"
 
@@ -16,7 +17,7 @@ struct SpotShadowSettings {
 
 // 2048x2048 4x4 (16 x 512x512) depth atlas for dynamic spotlight shadows
 // sampled in both direct PBR lighting and volumetric light raymarching.
-class SpotShadowAtlas {
+class SpotShadowAtlas : public IRenderModule {
 public:
     static constexpr int kAtlasSize = 2048;
     static constexpr int kGridSize = 4;
@@ -24,6 +25,8 @@ public:
     static constexpr int kMaxSlots = kGridSize * kGridSize;
 
     explicit SpotShadowAtlas(const std::filesystem::path& shaderDir);
+    const char* Name() const override { return "SpotShadowAtlas"; }
+    void OnLevelRebuilt(const Game&) override;
 
     SpotShadowAtlas(const SpotShadowAtlas&) = delete;
     SpotShadowAtlas& operator=(const SpotShadowAtlas&) = delete;

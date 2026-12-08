@@ -1,5 +1,6 @@
 #pragma once
 
+#include "IRenderModule.h"
 #include "MapGrid.h"
 #include "RenderTargets.h"
 #include "Shader.h"
@@ -25,12 +26,14 @@ struct ShadowSettings {
     CascadeSettings cascades;
 };
 
-class ShadowMap {
+class ShadowMap : public IRenderModule {
 public:
     static constexpr int kResolution = 2048;
 
     ShadowMap(const std::filesystem::path& shaderDir, const MapGrid& grid);
-    ~ShadowMap();
+    ~ShadowMap() override;
+    const char* Name() const override { return "ShadowMap"; }
+    void OnLevelRebuilt(const Game& game) override;
     void SetBounds(const MapGrid& grid);
     void SetLight(const ShadowSettings& settings, const glm::mat4& view, const glm::mat4& projection);
     void Begin() const;

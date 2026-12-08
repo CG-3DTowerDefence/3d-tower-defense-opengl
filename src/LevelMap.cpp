@@ -464,6 +464,18 @@ void SyncLevelSpawnsAndGoals(LevelData& level) {
     cfg.goalCell = !cfg.goals.empty() ? cfg.goals.front() : kInvalidCell;
 }
 
+bool RemoveEditorPillar(LevelData& level, TileCoord cell) {
+    if (!level.grid.Contains(cell) || !level.config.RemovePillar(cell)) return false;
+    auto tile = level.grid.At(cell);
+    // Built-in pillars use an obstacle tile as their footprint. Removing the prop
+    // leaves ordinary solid ground at the same elevation.
+    if (tile.kind == TileKind::Obstacle) {
+        tile.kind = TileKind::Ground;
+        level.grid.SetTile(cell, tile);
+    }
+    return true;
+}
+
 SmartDeleteResult SmartDeleteCells(LevelData& level, const std::vector<TileCoord>& cells) {
     SmartDeleteResult result;
     auto& cfg = level.config;
@@ -471,7 +483,7 @@ SmartDeleteResult SmartDeleteCells(LevelData& level, const std::vector<TileCoord
 
     for (const auto cell : cells) {
         if (!grid.Contains(cell)) continue;
-        result.clearedObjects |= cfg.RemovePillar(cell);
+        result.clearedObjects |= RemoveEditorPillar(level, cell);
 
         const auto fBefore = cfg.fungiProps.size();
         cfg.fungiProps.erase(std::remove_if(cfg.fungiProps.begin(), cfg.fungiProps.end(),

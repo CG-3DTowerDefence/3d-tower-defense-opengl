@@ -223,6 +223,7 @@ private:
     float m_prevAnimTime = 0.0F;
     bool m_hasPrevFrame = false;
     std::uint32_t m_haltonIndex = 0;
+    int m_vxgiSamplePhase = 0;
     glm::vec2 m_prevTaaJitter{0.0F};
     bool m_lastSsrConfidence = false;
     AaMode m_lastAaMode = AaMode::Off;

@@ -24,7 +24,7 @@
 - **依赖库**：GLFW、GLAD 4.5、GLM、Dear ImGui（统一 `UiTheme.h` 风格 A 罗德岛战术暗灰 + 电光青 `#2BBCE8` / 琥珀橙 `#F29938`，`msyh.ttc` + `seguisym.ttf` 2.5K 锐利大字号与 `90%/100%/115%/130%` 界面缩放，`F1` 双模式调试台 + `F3` 三区工作台）、`cgltf`（统一静态与蒙皮 glTF 2.0，放弃 Assimp）、`stb_image`。
 - **四大渲染子系统（均已通过 `IRenderModule::OnLevelRebuilt` 适配任意 `6..32 × 6..24` 地图与 `Void` 镂空，验证 `/W4` 零警告与实窗零 GL 错误）**：
   1. **几何与 GPU 驱动**：Mega-Buffer + `GL_TEXTURE_2D_ARRAY`（`256×256` 9 级 Mip）+ 64B `std430` `MaterialSSBO` 单条 MDI、Two-Pass `GL_RG32F` Hi-Z 遮挡剔除（3 槽异步栅栏统计）、4 通道自然哑光 Height-Lerp PBR 地形（`Void` 跳过方块与底座板）、POM 自阴影、G-Buffer 延迟贴花、动态尺寸地面特效纹理。
-  2. **光照、次表面散射与全局光**：4 级包围球/纹素稳定 CSM（随地图对角线动态放宽覆盖距离）+ 正交 PCSS（含接收面深度偏移）、接触阴影、`2048×2048` 4×4 Spot Shadow Atlas、`16×16` Compute Tiled 多光源（经 Step 17 消融数据确认无需 Clustered Shading）、Heitz (2016) LTC 面光源、Jimenez (2015) 可分离 SSSS（复用 `RT3.a` 有符号通道、不触碰 `RT3.b` TAA 历史深度，拆离 Diffuse/Specular 仅模糊漫反射，支持巨菇与怪物双 Profile）、`128×32×64` 各向异性 6 方向 VXGI（恒定显存、动态世界范围与体素步长，近场 Mip 0 防漏光修正，跳过 `Void` 注入）、Hi-Z SSR（五次连续置信度平滑）。
+  2. **光照、次表面散射与全局光**：4 级包围球/纹素稳定 CSM（随地图对角线动态放宽覆盖距离）+ 正交 PCSS（含接收面深度偏移）、接触阴影、`2048×2048` 4×4 Spot Shadow Atlas、`16×16` Compute Tiled 多光源（经 Step 17 消融数据确认无需 Clustered Shading）、Heitz (2016) LTC 面光源、Jimenez (2015) 可分离 SSSS（复用 `RT3.a` 有符号通道、不触碰 `RT3.b` TAA 历史深度，拆离 Diffuse/Specular 仅模糊漫反射，支持巨菇与怪物双 Profile）、`128×32×64` 各向异性 6 方向 VXGI（恒定显存、动态世界范围与体素步长，漫反射近场 Mip 1 下限、薄墙前层遮挡与软代理覆盖率，跳过 `Void` 注入）、Hi-Z SSR（五次连续置信度平滑）。
   3. **水体、大气与传送门**：Compute 虚拟管道浅水流体（按 `min(cols×16, 512) × min(rows×16, 384)` 动态分配，SWE 6 子步 + 交互涟漪 + 深坑/虚空排水瀑布）+ 自适应 `GL_PATCHES` TCS/TES 硬件曲面细分 + 退潮动态湿润度图、Hillaire (2020) 3-LUT 物理大气 + 动态 IBL、Perlin-Worley 3D 体积云 + 沙盘云影（`std140` UBO `binding = 0` 同步 `CloudShadowBounds`）、`160×90×64` Froxel 3D 时域体积雾、65k GPU 风场软粒子（切关重置边界）、Lengyel (2007) 斜近平面裁剪“真·门中门”实时透视传送门。
   4. **时域、后处理与 VFX**：独显高画质预设默认原生 `1.00` 渲染比例、Halton (2, 3) + 蒙皮 `prevJoints` + Reactive Mask / Disocclusion TAA、McGuire (2012) 动态模糊、聚焦联动 HDR 散景景深、Jimenez Karis/Tent Bloom、Compute 256-bin 自动曝光、五环境程序化 3D LUT、FXAA、渲染层只读观测 GPU 战斗 VFX（含空降冲击波与烟尘）+ McGuire (2013) WBOIT 折射冰壳。
 
@@ -39,6 +39,13 @@
 2. **显式核对 Binding 与 Barrier**：新增 Shader/Compute 必须核对现有 UBO（`binding = 0` 为 `CloudShadowBounds`）、SSBO 与纹理单元占用，调度后按实际消费者发全 `glMemoryBarrier`，杜绝读写竞争与深度反馈环。
 3. **GL 状态机出入口自清理**：显式设置并恢复自身触碰的 `glBlendFunci`、`glCullFace`、`glDepthMask`、`glDepthTest`、`glScissor`、`glViewport`、VAO 与 Shader Program，不依赖前序 Pass 的遗留状态。
 4. **玩法与测试隔离红线**：渲染与 VFX 特性仅只读观测 `Game` 状态，严禁破坏 10 个无窗口 CTest 的零 GL/GLFW/ImGui 依赖特性；任何改动交付前必须验证 Debug/Release `/W4` 零警告、10/10 CTest 全绿与实窗零 OpenGL 错误。
+
+## F3 重建与 VXGI 回归约定
+
+- F3 完整刷新按 `OnResetHistory()` → `OnLevelRebuilt(const Game&)` 顺序收口。贴花按当前帧重建并跳过 `Void`，阴影、MDI、浅水障碍与湿润历史、VXGI 和时域缓存按当前关卡刷新。保持这些清理逻辑在渲染生命周期内。
+- 编辑删除石柱时，仅实际移除石柱才允许把其 `Obstacle` 底座转为同高 `Ground`。独立障碍继续保留原材质，撤销通过快照恢复物件与底座。变更后要核对剩余石柱、涌泉、蘑菇、传送门与 `Void`，并用 F3 的 F1 预览对照湿润度、Albedo、阴影和 GI。
+- VXGI 体素步长由当前关卡世界包围盒逐轴推导。重建时清空共享体素和现有六方向 Mip。锥追踪使用归一化坐标三线性采样，六方向按体素空间的单位方向分量平方混合。漫反射从至少 1.8 个最大轴体素步长外开始，常规采样层级至少为 Mip 1。物件代理按体素覆盖率注入，实体地形保留完全不透明标记，薄墙追踪用前层阻断穿透。VXGI 仅叠加间接光，脚底接触遮蔽由 SSAO 提供。IGN 相位在 `Space` 暂停时锁定。
+- 验证 VXGI 时应同时检查最终画面和间接光调试视图，在固定机位比较开关，并分别核对薄墙前侧反弹与背侧漏光。历史性能与薄墙数据按对应版本记录。
 
 ## 构建与协作约定
 

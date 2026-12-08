@@ -240,7 +240,7 @@ public:
                        GLuint hizPyramid = 0, int hizMipCount = 0);
     void DrawSsgi(const glm::mat4& view, const glm::mat4& projection, GLuint sceneColorCopy,
                   GLuint sceneDepthCopy, const SsgiSettings& settings, bool useSsao);
-    void DrawVxgi(Vxgi& vxgi, const glm::mat4& viewProjection, glm::vec3 eye, const VxgiSettings& settings);
+    void DrawVxgi(Vxgi& vxgi, const glm::mat4& viewProjection, glm::vec3 eye, const VxgiSettings& settings, int samplePhase);
     void DrawFroxelVolumetric(GLuint sceneDepthCopy, const FroxelParams& params,
                               const VolumetricSettings& settings);
     void ResetFroxelHistory() { m_screenEffects.ResetFroxelHistory(); }
