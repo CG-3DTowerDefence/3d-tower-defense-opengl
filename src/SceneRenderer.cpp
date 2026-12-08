@@ -598,16 +598,20 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     const bool inspectWetness = settings.terrain.viewWetness && settings.pbr.enabled &&
                                 settings.pbr.debugView == 0 && !inspectSsao && !inspectSsr && !inspectGi &&
                                 !inspectVol && !inspectDof && !inspectVel && !inspectMbTile && !inspectContact;
+    const bool runSsss = deferred && settings.UsesHdr() && settings.pbr.debugView == 0 && !inspectSsao &&
+                         !inspectContact && !inspectWetness && !inspectLtc &&
+                         (settings.ssss.enabled || settings.ssss.debugView != 0);
+    const bool inspectSsss = runSsss && settings.ssss.debugView != 0;
     const bool runVxgi = vxgiAvailable && !inspectWetness && !inspectContact && !inspectVol && !inspectDof &&
-                         !inspectVel && !inspectMbTile;
+                         !inspectVel && !inspectMbTile && !inspectSsss;
     const bool ao = deferred && (inspectSsao || (settings.ssao.enabled && settings.pbr.debugView == 0 && !inspectWetness));
     const bool bloom = settings.pbr.enabled && settings.UsesHdr() && settings.bloom.enabled &&
                        settings.pbr.debugView == 0 && !inspectSsao && !inspectSsr && !inspectGi &&
                        !inspectVol && !inspectDof && !inspectVel && !inspectMbTile && !inspectContact && !inspectWetness &&
-                       !inspectCloudShadow && !inspectLtc;
+                       !inspectCloudShadow && !inspectLtc && !inspectSsss;
     const bool inspectPostEffect = inspectSsao || inspectSsr || inspectGi || inspectVol || inspectDof ||
                                    inspectVel || inspectMbTile || inspectContact || inspectWetness ||
-                                   inspectCloudShadow || inspectLtc || (bloom && settings.bloom.only);
+                                   inspectCloudShadow || inspectLtc || inspectSsss || (bloom && settings.bloom.only);
     const bool runClouds = settings.clouds.enabled && settings.UsesHdr() &&
                            settings.pbr.debugView == 0 && !inspectPostEffect;
     const bool inspectReactive = settings.taa.viewRejection && deferred && settings.UsesHdr() &&
@@ -706,7 +710,7 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     }
     timer.Mark(GpuTimer::VxgiInjectEnd);
     if (!game.Portals().empty() && settings.portal.mode == PortalRenderMode::TruePerspective &&
-        settings.pbr.debugView == 0 && !inspectSsao && !inspectGi && !inspectWetness && !inspectLtc) {
+        settings.pbr.debugView == 0 && !inspectSsao && !inspectGi && !inspectWetness && !inspectLtc && !inspectSsss) {
         RenderPortals(game, view, unjitteredProjection, camPos, beat, settings);
     }
     timer.Mark(GpuTimer::PortalEnd);
@@ -803,11 +807,16 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
             glClearColor(0.024F, 0.030F, 0.042F, 1.0F);
         }
         m_pipeline.ResolveScene(view, viewProjection, projection, depthRange, tiled,
-                                ao ? &settings.ssao : nullptr, &settings.contactShadows);
+                                ao ? &settings.ssao : nullptr, &settings.contactShadows, runSsss);
         glBindTextureUnit(10, 0);
     }
     timer.Mark(GpuTimer::DeferredEnd);
-    if (settings.pbr.enabled && settings.pbr.skybox && settings.pbr.debugView == 0 && !inspectSsao && !inspectContact) {
+    if (runSsss) {
+        m_pipeline.DrawSsss(projection, settings.ssss);
+    }
+    timer.Mark(GpuTimer::SsssEnd);
+    if (settings.pbr.enabled && settings.pbr.skybox && settings.pbr.debugView == 0 &&
+        !inspectSsao && !inspectContact && !inspectSsss) {
         m_pbr.DrawSky(viewProjection, camera.Position(), settings.atmosphere);
     }
     timer.Mark(GpuTimer::SkyboxEnd);
@@ -830,13 +839,14 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
         ? m_fluidSim.ShouldRender(env, settings.water)
         : (env.State() == EnvironmentState::Tide &&
            env.WaterHeight() + Environment::kMaxWaveHeight > 0.0F);
-    const bool runOpaqueSsr = deferred && settings.UsesHdr() && settings.pbr.debugView == 0 && !inspectSsao && !inspectGi && !inspectWetness &&
+    const bool runOpaqueSsr = deferred && settings.UsesHdr() && settings.pbr.debugView == 0 &&
+                              !inspectSsao && !inspectGi && !inspectWetness && !inspectSsss &&
                               (settings.ssr.opaqueEnabled || settings.ssr.Inspect());
     const bool runWaterSsr = waterVisible && settings.UsesHdr() && settings.water.mode != WaterMode::Legacy &&
-                             settings.pbr.debugView == 0 && !inspectSsao && !inspectGi && !inspectWetness &&
+                             settings.pbr.debugView == 0 && !inspectSsao && !inspectGi && !inspectWetness && !inspectSsss &&
                              (settings.ssr.waterEnabled || settings.ssr.Inspect());
     const bool runWaterRefract = waterVisible && settings.UsesHdr() && settings.water.mode != WaterMode::Legacy &&
-                                 settings.pbr.debugView == 0 && !inspectSsao && !inspectGi && !inspectWetness;
+                                 settings.pbr.debugView == 0 && !inspectSsao && !inspectGi && !inspectWetness && !inspectSsss;
     GLuint sceneColorCopy = 0;
     GLuint sceneDepthCopy = 0;
     if (runOpaqueSsr || runWaterSsr || runWaterRefract || runSsgi) {
@@ -852,7 +862,7 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
         }
     }
     timer.Mark(GpuTimer::SsrEnd);
-    if (runSsgi) {
+    if (runSsgi && !inspectSsss) {
         m_pipeline.DrawSsgi(view, projection, sceneColorCopy, sceneDepthCopy, settings.ssgi, ao);
         if (runWaterSsr || runWaterRefract) {
             // Water sees the updated HDR image. The bounce pass sampled the original opaque copy.
@@ -861,7 +871,7 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     }
     timer.Mark(GpuTimer::SsgiEnd);
 
-    if (useSweWater && (!deferred || settings.gbufferView == 0) && !inspectSsao && !inspectGi) {
+    if (useSweWater && (!deferred || settings.gbufferView == 0) && !inspectSsao && !inspectGi && !inspectSsss) {
         m_fluidSim.Update(game, settings.water, settings.terrain);
     }
     timer.Mark(GpuTimer::FluidSimEnd);
@@ -881,7 +891,7 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
         timer.Mark(GpuTimer::TransparentEnd);
         timer.Mark(GpuTimer::ParticleComputeEnd);
         timer.Mark(GpuTimer::ParticleDrawEnd);
-    } else if ((!deferred || settings.gbufferView == 0) && !inspectSsao && !inspectGi && !inspectWetness) {
+    } else if ((!deferred || settings.gbufferView == 0) && !inspectSsao && !inspectGi && !inspectWetness && !inspectSsss) {
         DrawTransparent(game, camera, view, projection, viewProjection, unjitteredViewProj, beat,
                         m_pipeline.Size().y, settings, sceneColorCopy, sceneDepthCopy, timer);
     } else {
@@ -897,7 +907,7 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
         ? settings.volumetric.mode
         : (settings.volumetric.enabled ? VolumetricMode::ScreenSpace7B : VolumetricMode::Off);
     const bool runVolumetric = settings.UsesHdr() && settings.pbr.enabled && settings.pbr.debugView == 0 && !inspectLtc &&
-                               !inspectSsao && !inspectSsr && !inspectGi && !inspectContact && !inspectWetness &&
+                               !inspectSsao && !inspectSsr && !inspectGi && !inspectContact && !inspectWetness && !inspectSsss &&
                                (volMode != VolumetricMode::Off || settings.volumetric.viewOnly);
     if (runVolumetric) {
         const VolumetricMode activeVolMode = (volMode != VolumetricMode::Off) ? volMode : VolumetricMode::Froxel3D;
@@ -984,7 +994,7 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     }
     timer.Mark(GpuTimer::VolumetricEnd);
     const bool runDof = settings.UsesHdr() && settings.pbr.enabled && settings.pbr.debugView == 0 && !inspectLtc &&
-                        !inspectSsao && !inspectSsr && !inspectGi && !inspectVol && !inspectWetness &&
+                        !inspectSsao && !inspectSsr && !inspectGi && !inspectVol && !inspectWetness && !inspectSsss &&
                         (settings.dof.enabled || settings.dof.viewCoC);
     if (runDof) {
         float focusDist = camera.FocusDistance();
@@ -1021,6 +1031,7 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     const bool runMotionBlur = deferred && settings.UsesHdr() && settings.pbr.debugView == 0 && !inspectLtc &&
                                !inspectSsao && !inspectSsr && !inspectGi && !inspectVol &&
                                !inspectDof && !inspectVel && !inspectReactive && !inspectContact && !inspectWetness &&
+                               !inspectSsss &&
                                (settings.motionBlur.enabled || settings.motionBlur.viewTileVelocity);
     if (runMotionBlur) {
         if (sceneDepthCopy == 0) {
@@ -1077,7 +1088,7 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
         present.colorGrading.lutEnabled = false;
         present.colorGrading.vignetteIntensity = 0.0F;
     }
-    if (settings.pbr.enabled && (settings.pbr.debugView != 0 || inspectSsao || inspectGi || inspectDof || inspectVel || inspectMbTile || inspectContact || inspectWetness || inspectLtc)) {
+    if (settings.pbr.enabled && (settings.pbr.debugView != 0 || inspectSsao || inspectGi || inspectDof || inspectVel || inspectMbTile || inspectContact || inspectWetness || inspectLtc || inspectSsss)) {
         present.exposure = 1.0F;
         present.aces = false;
         present.autoExposure.enabled = false;
@@ -1781,6 +1792,7 @@ void SceneRenderer::DrawOpaque(const Game& game, const Camera& camera, const glm
     m_shader.SetInt("uLit", 1);
     m_shader.SetInt("uPomEnabled", 0);
     m_shader.SetInt("uGround", 0);
+    m_shader.SetFloat("uSssParam", 0.0F);
     if (settings.pbr.enabled) {
         m_pbr.Materials().Bind(m_shader, Surface::Stone);
     }
@@ -1870,6 +1882,8 @@ void SceneRenderer::DrawOpaque(const Game& game, const Camera& camera, const glm
         m_skinnedShader.SetVec3("uEye", camera.Position());
         m_skinnedShader.SetInt("uLit", 1);
         m_skinnedShader.SetVec4("uResonance", glm::vec4{0.0F});
+        // Profile 1 (negative RT3.a): Organic skinned monster subsurface scattering mask.
+        m_skinnedShader.SetFloat("uSssParam", -0.55F);
     }
     for (std::size_t i = 0; i < game.Enemies().size(); ++i) {
         const auto& enemy = game.Enemies()[i];
@@ -2286,6 +2300,7 @@ void SceneRenderer::DrawFungiOpaque(const Game& game, const BeatFrame& beat, con
         m_shader.SetMat4("uPrevModel", prevModel);
         m_shader.SetMat3("uNormalMatrix", glm::inverseTranspose(glm::mat3(model)));
         if (prop.kind == FungiKind::Jelly) {
+            m_shader.SetFloat("uSssParam", 0.0F);
             // Part 0: Moody tinted stem (rely on subtle 0.22 GLB emissive map, zero additive blowout)
             m_shader.SetVec4("uTint", glm::vec4{glm::mix(glm::vec3{0.24F}, prop.color, 0.58F), 1.0F});
             m_shader.SetFloat("uEmission", 0.0F);
@@ -2295,22 +2310,26 @@ void SceneRenderer::DrawFungiOpaque(const Game& game, const BeatFrame& beat, con
             m_shader.SetFloat("uEmission", 0.04F * emScale);
             mesh->DrawSubPart(2, m_shader, m_pbr.Materials(), pbr);
         } else {
-            // Giant Wide-Canopy Non-Emissive Warm-Orange Jelly Umbrella (100% Opaque G-Buffer + Broad Solid Shadow!)
-            // Part 0: Thick creamy-beige organic stalk (emissive = 0)
+            // Giant Wide-Canopy Non-Emissive Warm-Orange Jelly Umbrella (100% Opaque G-Buffer + Broad Solid Shadow + Profile 0 SSSS!)
+            // Part 0: Thick creamy-beige organic stalk (emissive = 0, moderate Profile 0 SSS)
+            m_shader.SetFloat("uSssParam", 0.72F);
             m_shader.SetVec4("uTint", glm::vec4{0.96F, 0.93F, 0.88F, 1.0F});
             m_shader.SetFloat("uEmission", 0.0F);
             mesh->DrawSubPart(0, m_shader, m_pbr.Materials(), pbr);
-            // Part 1: Wide sweeping warm-orange-to-apricot canopy with cream spots (roughness 0.16-0.26, emissive = 0!)
+            // Part 1: Wide sweeping warm-orange-to-apricot canopy with cream spots (roughness 0.16-0.26, emissive = 0, rich Profile 0 SSS!)
+            m_shader.SetFloat("uSssParam", 0.94F);
             m_shader.SetVec4("uTint", glm::vec4{prop.color, 1.0F});
             m_shader.SetFloat("uEmission", 0.0F);
             mesh->DrawSubPart(1, m_shader, m_pbr.Materials(), pbr);
-            // Part 2: Wide warm cream-apricot underside gills (emissive = 0)
+            // Part 2: Wide warm cream-apricot underside gills (emissive = 0, translucent rim Profile 0 SSS)
+            m_shader.SetFloat("uSssParam", 0.86F);
             m_shader.SetVec4("uTint", glm::vec4{0.96F, 0.90F, 0.82F, 1.0F});
             m_shader.SetFloat("uEmission", 0.0F);
             mesh->DrawSubPart(2, m_shader, m_pbr.Materials(), pbr);
         }
     }
     if (!depth) {
+        m_shader.SetFloat("uSssParam", 0.0F);
         m_shader.SetFloat("uEmission", 0.0F);
         m_shader.SetVec4("uTint", glm::vec4{1.0F});
     }

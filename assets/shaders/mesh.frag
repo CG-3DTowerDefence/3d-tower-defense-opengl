@@ -44,6 +44,7 @@ uniform bool uWriteGBuffer;
 uniform bool uGround;
 uniform bool uGlowObject;
 uniform float uAnimationTime;
+uniform float uSssParam; // 0: non-SSS, >0: Profile 0 (Giant Jelly) * mask, <0: Profile 1 (Monster Skin) * -mask.
 layout(binding = 1) uniform sampler2D uGroundEffects;
 
 layout(location = 0) out vec4 FragColor;
@@ -182,7 +183,8 @@ void main() {
             vec2 currNdc = vCurrClip.xy / max(abs(vCurrClip.w), 1e-5) * (vCurrClip.w < 0.0 ? -1.0 : 1.0);
             vec2 prevNdc = vPrevClip.xy / max(abs(vPrevClip.w), 1e-5) * (vPrevClip.w < 0.0 ? -1.0 : 1.0);
             // Previous clip W is the previous view-space distance, including object/skinning motion.
-            OutVelocity = vec4((currNdc - prevNdc) * 0.5, max(vPrevClip.w, 0.0), 0.0);
+            // RT3.a packs signed SSS profile & mask without touching RT3.b (Step 16A TAA disocclusion depth).
+            OutVelocity = vec4((currNdc - prevNdc) * 0.5, max(vPrevClip.w, 0.0), uSssParam);
         } else {
             FragColor = vec4(ShadeSurface(m, vWorldPosition, dxWorld, dyWorld, 1.0, sunVisibility), uTint.a);
         }

@@ -414,7 +414,10 @@ void Run(GLFWwindow* window) {
     char portalProfilePath[1024]{};
     const DWORD portalLength = GetEnvironmentVariableA("TD_STEP19_BENCH", portalProfilePath, sizeof(portalProfilePath));
     const bool profileStep19 = portalLength > 0 && portalLength < sizeof(portalProfilePath);
-    const bool profileDam = profileStep18 || profileStep19;
+    char ssssProfilePath[1024]{};
+    const DWORD ssssLength = GetEnvironmentVariableA("TD_STEP20A_BENCH", ssssProfilePath, sizeof(ssssProfilePath));
+    const bool profileStep20a = ssssLength > 0 && ssssLength < sizeof(ssssProfilePath);
+    const bool profileDam = profileStep18 || profileStep19 || profileStep20a;
     char temporalCapturePath[1024]{};
     const DWORD temporalCaptureLength = GetEnvironmentVariableA("TD_STEP16A_CAPTURE", temporalCapturePath, sizeof(temporalCapturePath));
     const bool captureStep16a = profileStep16a && temporalCaptureLength > 0 && temporalCaptureLength < sizeof(temporalCapturePath);
@@ -426,7 +429,8 @@ void Run(GLFWwindow* window) {
     const DWORD temporalViewLength = GetEnvironmentVariableA("TD_STEP16A_VIEW", temporalViewEnv, sizeof(temporalViewEnv));
     const std::string temporalView = captureStep16a && temporalViewLength < sizeof(temporalViewEnv) ? temporalViewEnv : "";
     const std::filesystem::path temporalCaptureDir = captureStep16a ? temporalCapturePath : "";
-    const std::string bench6aCsvPath = profileStep19 ? std::string(portalProfilePath, portalLength)
+    const std::string bench6aCsvPath = profileStep20a ? std::string(ssssProfilePath, ssssLength)
+        : profileStep19 ? std::string(portalProfilePath, portalLength)
         : profileStep18 ? std::string(fungiProfilePath, fungiLength)
         : profileStep16a ? std::string(temporalProfilePath, temporalLength)
         : profileStep15 ? std::string(vfxProfilePath, vfxLength)
@@ -455,7 +459,10 @@ void Run(GLFWwindow* window) {
                            initPreset == "step19_overview" || initPreset == "step19_portal_oblique_on" ||
                            initPreset == "step19_portal_oblique_off" || initPreset == "step19_portal_b_east" ||
                            initPreset == "step19_routes_v" || initPreset == "step19_f9_tour" ||
-                           initPreset == "step19_emissive_debug";
+                           initPreset == "step19_emissive_debug" ||
+                           initPreset == "step20a_giant_ssss_on" || initPreset == "step20a_giant_ssss_off" ||
+                           initPreset == "step20a_sss_mask" || initPreset == "step20a_sss_delta" ||
+                           initPreset == "step20a_emissive_rt2";
     Game game(bench6aCsvPath.empty() && !vxgiDemo && !ltcDemo && !vfxDemo && !fungiDemo ? Game::kInitialCost : Game::kMaxCost);
     Deployment deployment;
     const MapGrid& grid = game.Grid();
@@ -499,6 +506,17 @@ void Run(GLFWwindow* window) {
     InputCallbacks inputCallbacks(window, input);
     // Install the ImGui callbacks after the game callbacks so its GLFW backend can chain them.
     RenderDebugPanel renderDebug(window);
+    char f1DemoEnv[64]{};
+    const DWORD f1DemoLen = GetEnvironmentVariableA("TD_F1_DEMO", f1DemoEnv, sizeof(f1DemoEnv));
+    const std::string f1Demo = (f1DemoLen > 0 && f1DemoLen < sizeof(f1DemoEnv))
+        ? std::string(f1DemoEnv, f1DemoLen) : std::string();
+    if (!f1Demo.empty()) {
+        renderDebug.SetVisible(true);
+        if (f1Demo == "expert0") renderDebug.SetExpertMode(true, 0);
+        else if (f1Demo == "expert1") renderDebug.SetExpertMode(true, 1);
+        else if (f1Demo == "expert2") renderDebug.SetExpertMode(true, 2);
+        else if (f1Demo == "expert3") renderDebug.SetExpertMode(true, 3);
+    }
 
     std::cout << "WASD move | Q/E or wheel zoom | RMB/MMB drag rotate | F overview\n"
                  "LMB card, tile, then direction | RMB click backs up | Esc cancels or exits\n"
@@ -536,6 +554,7 @@ void Run(GLFWwindow* window) {
         bool enableLtc = false;
         bool step16aEnabled = false;
         VxgiFilter vxgiFilter = VxgiFilter::Isotropic;
+        bool ssssEnabled = true;
     };
     const auto buildVfxScene = [&] {
         game.ForceEnvironment(EnvironmentState::Normal);
@@ -557,7 +576,24 @@ void Run(GLFWwindow* window) {
         camera.Orbit(0.0F, -40.0F);
     };
     const bool profileCombat = profileStep15 || profileStep16a;
-    const std::vector<Bench6aCase> bench6aCases = profileDam
+    const std::vector<Bench6aCase> bench6aCases = profileStep20a
+        ? [] {
+            std::vector<Bench6aCase> cases;
+            for (const auto preset : {QualityPreset::HighPerformance, QualityPreset::ShowcaseUltra}) {
+                for (const bool ssss : {false, true}) {
+                    Bench6aCase c;
+                    c.label = preset == QualityPreset::HighPerformance ? "High / Fungi Old Dam" : "Showcase Ultra / Fungi Old Dam";
+                    c.label += ssss ? " / SSSS On / 2.5K" : " / SSSS Off / 2.5K";
+                    c.preset = preset;
+                    c.env = EnvironmentState::Normal;
+                    c.maximize = true;
+                    c.ssssEnabled = ssss;
+                    cases.push_back(c);
+                }
+            }
+            return cases;
+          }()
+        : profileDam
         ? std::vector<Bench6aCase>{
             {profileStep19 ? "High / Fungi Old Dam 3-Tier + 4 Portals / 2.5K" : "High / Fungi Old Dam / 2.5K",
              QualityPreset::HighPerformance, EnvironmentState::Normal, true},
@@ -738,7 +774,7 @@ void Run(GLFWwindow* window) {
     std::vector<double> b6Atmo, b6GpuCull, b6Shadow, b6SpotShadow, b6Geom, b6HiZ, b6Decal, b6Cull, b6Ssao, b6Def, b6Sky, b6Ssr, b6Ssgi, b6Fluid,
         b6Water, b6Vol, b6Dof, b6Taa, b6Mb, b6Ae, b6Bloom, b6Pres, b6Fxaa, b6Over, b6Total, b6Frame;
     std::vector<double> vxgiInjectSamples, vxgiTraceSamples, cloudSamples, cloudShadowSamples;
-    std::vector<double> vfxComputeSamples, wboitSamples, portalSamples;
+    std::vector<double> vfxComputeSamples, wboitSamples, portalSamples, ssssSamples;
     std::ofstream bench6aOut;
     if (!bench6aCsvPath.empty()) {
         bench6aOut.open(bench6aCsvPath);
@@ -747,7 +783,7 @@ void Run(GLFWwindow* window) {
         }
         bench6aOut << "Scenario,Res,RenderRes,Towers,SpotSlots,Shadow,SpotShadow,Geometry,TileCull,SSAO,DeferredLight,Skybox,SSR,FluidSim,Water,Volumetric,Dof,Bloom,Present,FXAA,Overlay,TotalGPU,Frame_ms,FPS";
         if (profileDam) {
-            bench6aOut << ",SsgiPass,TaaPass,MotionBlurPass,AutoExposurePass,DecalPass,AtmospherePass,GpuCullPass,HiZBuildPass,VxgiInjectPass,VxgiTracePass,CloudPass,CloudShadowPass,VfxComputePass,WboitPass,PortalPass,StaticDrawCalls,TotalSubmeshInst,VisibleSubmeshInst\n";
+            bench6aOut << ",SsgiPass,TaaPass,MotionBlurPass,AutoExposurePass,DecalPass,AtmospherePass,GpuCullPass,HiZBuildPass,VxgiInjectPass,VxgiTracePass,CloudPass,CloudShadowPass,VfxComputePass,WboitPass,PortalPass,SsssPass,StaticDrawCalls,TotalSubmeshInst,VisibleSubmeshInst\n";
         } else if (profileStep16a) {
             bench6aOut << ",TaaPass,SsrPass,Step16A\n";
         } else if (profileStep15) {
@@ -872,6 +908,36 @@ void Run(GLFWwindow* window) {
                 renderSettings.dof.enabled = false;
                 renderSettings.vxgi.filter = VxgiFilter::Directional;
                 camera.SetCinematicPose({0.65F, 3.65F, 4.15F}, {0.45F, 0.55F, -0.55F}, 0.0F);
+            } else if (p == "step20a_giant_ssss_on" || p == "step20a_giant_ssss_off" ||
+                       p == "step20a_sss_mask" || p == "step20a_sss_delta" ||
+                       p == "step20a_emissive_rt2") {
+                renderSettings.dof.enabled = false;
+                renderSettings.autoExposure.enabled = false;
+                renderSettings.exposure = 1.05F;
+                renderSettings.shadows.elevation = 22.0F;
+                renderSettings.shadows.azimuth = 248.0F;
+                renderSettings.ssss.enabled = (p != "step20a_giant_ssss_off");
+                renderSettings.ssss.debugView = (p == "step20a_sss_mask") ? 1
+                                              : (p == "step20a_sss_delta") ? 2 : 0;
+                if (p == "step20a_emissive_rt2") {
+                    renderSettings.gbufferView = 6;
+                }
+                game.TogglePause();
+                // Side-lit 3/4 view framing the centerpiece giant warm-orange jelly umbrella {7,3} (-0.54, 1.85, -0.50)
+                // so the golden-sunlit left flank, razor-sharp wet specular, and deep shadow terminator bisect the cap,
+                // while active skinned monsters march right beside it in the sunlit valley!
+                camera.SetCinematicPose({-1.15F, 3.05F, 3.15F}, {-1.05F, 1.18F, -0.35F}, 0.0F);
+                if (f1Demo == "debug_csm") renderDebug.SelectDebugViewByIndex(renderSettings, 8);
+                else if (f1Demo == "debug_tile") renderDebug.SelectDebugViewByIndex(renderSettings, 12);
+                else if (f1Demo == "debug_gi") renderDebug.SelectDebugViewByIndex(renderSettings, 14);
+                else if (f1Demo == "debug_wet") renderDebug.SelectDebugViewByIndex(renderSettings, 20);
+                else if (f1Demo == "debug_vel") renderDebug.SelectDebugViewByIndex(renderSettings, 25);
+                else if (f1Demo == "debug_cycle_restore") {
+                    // Exercise strict mutual-exclusion transitions in sequence then restore Final Lit!
+                    for (const int viewIdx : {8, 12, 20, 14, 25, 15, 0}) {
+                        renderDebug.SelectDebugViewByIndex(renderSettings, viewIdx);
+                    }
+                }
             } else if (p == "step18_f9_tour" || p == "step19_f9_tour") {
                 cinematic.Toggle(camera);
             }
@@ -1750,6 +1816,9 @@ void Run(GLFWwindow* window) {
                         renderSettings.portal.mode = PortalRenderMode::TruePerspective;
                         renderSettings.portal.obliqueClip = true;
                         renderSettings.portal.resolution = 512;
+                        if (profileStep20a) {
+                            renderSettings.ssss.enabled = c.ssssEnabled;
+                        }
                         camera.ReturnToOverview();
                         camera.Update(1.0F);
                     }
@@ -1847,6 +1916,7 @@ void Run(GLFWwindow* window) {
                     vfxComputeSamples.clear();
                     wboitSamples.clear();
                     portalSamples.clear();
+                    ssssSamples.clear();
                     b6Vol.clear(); b6Dof.clear(); b6Taa.clear(); b6Mb.clear(); b6Ae.clear(); b6Bloom.clear();
                     b6Pres.clear(); b6Fxaa.clear(); b6Over.clear(); b6Total.clear(); b6Frame.clear();
                     bench6aConfigured = true;
@@ -1891,6 +1961,7 @@ void Run(GLFWwindow* window) {
                     vfxComputeSamples.push_back(s.vfxCompute);
                     wboitSamples.push_back(s.wboit);
                     portalSamples.push_back(s.portal);
+                    ssssSamples.push_back(s.path == RenderPath::DeferredPbr ? s.ssss : 0.0);
                     b6Fluid.push_back(s.fluidSim);
                     b6Water.push_back(s.water);
                     b6Vol.push_back(s.volumetric);
@@ -1940,12 +2011,13 @@ void Run(GLFWwindow* window) {
                     if (profileDam) {
                         const auto gStats = renderer.GpuDrivenStatsNow(renderSettings);
                         std::snprintf(extra, sizeof(extra),
-                                      ",%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%d,%d",
+                                      ",%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%d,%d",
                                       median(b6Ssgi), median(b6Taa), median(b6Mb), median(b6Ae), median(b6Decal),
                                       median(b6Atmo), median(b6GpuCull), median(b6HiZ),
                                       median(vxgiInjectSamples), median(vxgiTraceSamples),
                                       median(cloudSamples), median(cloudShadowSamples),
                                       median(vfxComputeSamples), median(wboitSamples), median(portalSamples),
+                                      median(ssssSamples),
                                       gStats.staticDrawCalls, gStats.totalSubmeshInstances, gStats.visibleSubmeshInstances);
                     } else if (profileStep16a) {
                         std::snprintf(extra, sizeof(extra), ",%.3f,%.3f,%s",

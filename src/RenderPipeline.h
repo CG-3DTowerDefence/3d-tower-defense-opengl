@@ -131,6 +131,15 @@ struct FungiSettings {
     float emissionScale = 1.20F;
 };
 
+struct SsssSettings {
+    bool enabled = true;
+    float width = 0.24F;          // World-space scattering radius (world units)
+    float followSurface = 10.0F;  // Depth-aware silhouette/crease rejection
+    float giantStrength = 1.0F;   // Profile 0: giant warm-orange jelly mushroom
+    float monsterStrength = 1.0F; // Profile 1: organic monster skin
+    int debugView = 0;            // 0: Final, 1: SSS Mask, 2: SSS Delta
+};
+
 enum class QualityPreset { Legacy, HighPerformance, ShowcaseUltra, Custom };
 
 struct RenderSettings {
@@ -161,6 +170,7 @@ struct RenderSettings {
     LtcSettings ltc;
     CombatVfxSettings combatVfx;
     FungiSettings fungi;
+    SsssSettings ssss;
     PortalSettings portal;
     PomSettings pom;
     TerrainPbrSettings terrain;
@@ -203,12 +213,14 @@ public:
     void DrawSsao(const glm::mat4& view, const glm::mat4& projection, const SsaoSettings& settings);
     void ResolveScene(const glm::mat4& view, const glm::mat4& viewProjection, const glm::mat4& projection,
                       float depthRange, bool tiled, const SsaoSettings* ssao,
-                      const ContactShadowSettings* contact = nullptr);
+                      const ContactShadowSettings* contact = nullptr, bool splitSpecular = false);
     void Resolve(const GBuffer& geometry, const Framebuffer& colorOnly, const Framebuffer& withDepth,
                  const glm::mat4& view, const glm::mat4& viewProjection, const glm::mat4& projection,
                  glm::vec3 projectionAndRange, bool tiled = false,
                  const SsaoSettings* ssao = nullptr,
-                 const ContactShadowSettings* contact = nullptr) const;
+                 const ContactShadowSettings* contact = nullptr,
+                 bool splitSpecular = false, const Framebuffer* splitTarget = nullptr) const;
+    void DrawSsss(const glm::mat4& projection, const SsssSettings& settings);
     const Shader& DeferredShader(bool tiled = false) const { return tiled ? m_tiledShader : m_deferredShader; }
     void BeginTransparency();
     void PrepareReactiveMask(bool enabled);
@@ -276,6 +288,14 @@ private:
         Texture2D color;
         Framebuffer framebuffer;
     };
+    struct SsssTargets {
+        SsssTargets(int width, int height);
+        Texture2D diffuse;
+        Texture2D specular;
+        Texture2D temp;
+        Framebuffer splitFbo;
+        Framebuffer horizFbo;
+    };
     void UpdateDepthPreview(const glm::mat4& projection, float depthRange);
     void DrawTriangle() const;
 
@@ -286,10 +306,12 @@ private:
     Shader m_ssrShader;
     Shader m_deferredShader;
     Shader m_tiledShader;
+    Shader m_ssssShader;
     Shader m_heatmapShader;
     TileLights m_tiles;
     ScreenEffects m_screenEffects;
     std::unique_ptr<SceneTarget> m_scene;
+    std::unique_ptr<SsssTargets> m_ssss;
     std::unique_ptr<PreviewTarget> m_preview;
     std::unique_ptr<PreviewTarget> m_ldr;
     std::unique_ptr<PreviewTarget> m_fxaaOut;

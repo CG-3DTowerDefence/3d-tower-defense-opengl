@@ -20,6 +20,15 @@ public:
     RenderDebugPanel& operator=(const RenderDebugPanel&) = delete;
 
     void Toggle() { m_visible = !m_visible; }
+    void SetVisible(bool visible) { m_visible = visible; }
+    void SetExpertMode(bool expert, int selectTab = -1) {
+        if (m_expertMode != expert) {
+            m_expertMode = expert;
+            m_layoutModeChanged = true;
+        }
+        m_requestedTab = selectTab;
+    }
+    void SelectDebugViewByIndex(RenderSettings& settings, int index);
     void BeginFrame() const;
     bool CapturesMouse() const;
     bool CapturesKeyboard() const;
@@ -35,5 +44,10 @@ public:
 private:
     bool m_visible = false;
     bool m_expanded = true;
+    bool m_expertMode = false;
+    bool m_layoutModeChanged = true;
+    glm::vec2 m_lastDisplaySize{0.0F};
     int m_previewMode = 0;
+    int m_requestedTab = -1;
+    std::optional<AaMode> m_savedAaMode;
 };

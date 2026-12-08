@@ -58,6 +58,7 @@ void ApplyQualityPreset(RenderSettings& settings, QualityPreset preset) {
     settings.decals.showBounds = false;
     settings.terrain.viewWetness = false;
     settings.gpuDriven.freezeCullFrustum = false;
+    settings.ssss.debugView = 0;
 
     if (preset == QualityPreset::Legacy) {
         settings.path = RenderPath::Legacy;
@@ -100,6 +101,7 @@ void ApplyQualityPreset(RenderSettings& settings, QualityPreset preset) {
         settings.volumetric.enabled = false;
         settings.spotShadows.enabled = false;
         settings.dof.enabled = false;
+        settings.ssss.enabled = false;
         return;
     }
 
@@ -165,6 +167,9 @@ void ApplyQualityPreset(RenderSettings& settings, QualityPreset preset) {
     settings.spotShadows.volumetricShadows = true;
     settings.dof.enabled = true;
     settings.dof.mode = DofMode::AutoFocusTower;
+    settings.ssss.enabled = true;
+    settings.portal.mode = PortalRenderMode::TruePerspective;
+    settings.portal.obliqueClip = true;
 
     if (preset == QualityPreset::HighPerformance) {
         settings.ssgi.rays = 4;
@@ -222,6 +227,7 @@ QualityPreset DetectQualityPreset(const RenderSettings& settings) {
         !settings.motionBlur.enabled &&
         !settings.autoExposure.enabled &&
         !settings.colorGrading.lutEnabled &&
+        !settings.ssss.enabled &&
         settings.water.mode == WaterMode::Legacy &&
         settings.particles.mode == ParticleMode::CpuLegacy) {
         return QualityPreset::Legacy;
@@ -251,6 +257,8 @@ QualityPreset DetectQualityPreset(const RenderSettings& settings) {
         settings.motionBlur.enabled &&
         settings.autoExposure.enabled &&
         settings.colorGrading.lutEnabled &&
+        settings.ssss.enabled &&
+        settings.portal.mode == PortalRenderMode::TruePerspective &&
         settings.water.mode == WaterMode::ShallowWaterTess &&
         settings.particles.mode == ParticleMode::GpuCompute &&
         settings.particles.count == 3072;
@@ -279,6 +287,13 @@ RenderPipeline::SceneTarget::SceneTarget(int width, int height, GLenum colorForm
 RenderPipeline::PreviewTarget::PreviewTarget(glm::ivec2 extent)
     : size(extent), color(size.x, size.y, GL_RGBA8, GL_LINEAR), framebuffer(color) {}
 
+RenderPipeline::SsssTargets::SsssTargets(int width, int height)
+    : diffuse(width, height, GL_RGBA16F, GL_NEAREST),
+      specular(width, height, GL_RGBA16F, GL_NEAREST),
+      temp(width, height, GL_RGBA16F, GL_NEAREST),
+      splitFbo(std::array<GLuint, 2>{diffuse.Id(), specular.Id()}),
+      horizFbo(temp) {}
+
 RenderPipeline::RenderPipeline(const std::filesystem::path& shaderDir)
     : m_present(shaderDir / "fullscreen.vert", shaderDir / "present.frag"),
       m_previewShader(shaderDir / "fullscreen.vert", shaderDir / "depth_preview.frag"),
@@ -288,6 +303,7 @@ RenderPipeline::RenderPipeline(const std::filesystem::path& shaderDir)
       m_deferredShader(shaderDir / "fullscreen.vert", shaderDir / "deferred_light.frag"),
       m_tiledShader(shaderDir / "fullscreen.vert", shaderDir / "deferred_light.frag",
                     "#define TD_TILED_DEFERRED\n"),
+      m_ssssShader(shaderDir / "fullscreen.vert", shaderDir / "ssss_blur.frag"),
       m_heatmapShader(shaderDir / "fullscreen.vert", shaderDir / "tile_heatmap.frag"),
       m_tiles(shaderDir),
       m_screenEffects(shaderDir) {
@@ -306,6 +322,7 @@ void RenderPipeline::BeginScene(int width, int height, const RenderSettings& set
     const glm::ivec2 renderSize = ComputeRenderSize(width, height, settings);
     if (m_size != renderSize) {
         m_scene.reset();
+        m_ssss.reset();
         m_preview.reset();
         m_ldr.reset();
         m_fxaaOut.reset();
@@ -383,23 +400,44 @@ void RenderPipeline::DrawSsao(const glm::mat4& view, const glm::mat4& projection
 void RenderPipeline::ResolveScene(const glm::mat4& view, const glm::mat4& viewProjection,
                                   const glm::mat4& projection, float depthRange,
                                   bool tiled, const SsaoSettings* ssao,
-                                  const ContactShadowSettings* contact) {
+                                  const ContactShadowSettings* contact, bool splitSpecular) {
+    const Framebuffer* splitTarget = nullptr;
+    if (splitSpecular && m_size.x > 0 && m_size.y > 0) {
+        if (!m_ssss) {
+            m_ssss = std::make_unique<SsssTargets>(m_size.x, m_size.y);
+        }
+        splitTarget = &m_ssss->splitFbo;
+    }
     Resolve(*m_geometry, *m_scene->colorOnly, m_scene->framebuffer, view, viewProjection, projection,
-            {projection[2][2], projection[3][2], depthRange}, tiled, ssao, contact);
+            {projection[2][2], projection[3][2], depthRange}, tiled, ssao, contact,
+            splitTarget != nullptr, splitTarget);
 }
 
 void RenderPipeline::Resolve(const GBuffer& geometry, const Framebuffer& colorOnly, const Framebuffer& withDepth,
                              const glm::mat4& view, const glm::mat4& viewProjection, const glm::mat4& projection,
                              glm::vec3 projectionAndRange, bool tiled,
                              const SsaoSettings* ssao,
-                             const ContactShadowSettings* contact) const {
-    glBindFramebuffer(GL_FRAMEBUFFER, colorOnly.Id());
+                             const ContactShadowSettings* contact,
+                             bool splitSpecular, const Framebuffer* splitTarget) const {
+    const bool useSplit = splitSpecular && splitTarget != nullptr;
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-    glClear(GL_COLOR_BUFFER_BIT);
+    if (useSplit) {
+        // Keep the scene clear color intact for sky pixels discarded by both DeferredLight and SsssPass.
+        glBindFramebuffer(GL_FRAMEBUFFER, colorOnly.Id());
+        glClear(GL_COLOR_BUFFER_BIT);
+        glBindFramebuffer(GL_FRAMEBUFFER, splitTarget->Id());
+        constexpr GLfloat zero[4]{0.0F, 0.0F, 0.0F, 0.0F};
+        glClearNamedFramebufferfv(splitTarget->Id(), GL_COLOR, 0, zero);
+        glClearNamedFramebufferfv(splitTarget->Id(), GL_COLOR, 1, zero);
+    } else {
+        glBindFramebuffer(GL_FRAMEBUFFER, colorOnly.Id());
+        glClear(GL_COLOR_BUFFER_BIT);
+    }
     const auto& shader = DeferredShader(tiled);
     shader.Use();
+    shader.SetInt("uSplitSpecular", useSplit ? 1 : 0);
     shader.SetMat4("uInvViewProj", glm::inverse(viewProjection));
     shader.SetMat4("uContactView", view);
     shader.SetMat4("uContactProj", projection);
@@ -434,6 +472,55 @@ void RenderPipeline::Resolve(const GBuffer& geometry, const Framebuffer& colorOn
     }
     geometry.TransferDepth(withDepth);
     glBindFramebuffer(GL_FRAMEBUFFER, withDepth.Id());
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_TRUE);
+}
+
+void RenderPipeline::DrawSsss(const glm::mat4& projection, const SsssSettings& settings) {
+    if (m_size.x <= 0 || m_size.y <= 0 || !m_scene || !m_geometry || !m_ssss) {
+        return;
+    }
+    if (!m_scene->colorOnly) {
+        m_scene->colorOnly = std::make_unique<Framebuffer>(m_scene->color);
+    }
+    glViewport(0, 0, m_size.x, m_size.y);
+    glDisable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);
+    glDisable(GL_BLEND);
+    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+
+    m_ssssShader.Use();
+    glUniform2f(glGetUniformLocation(m_ssssShader.Id(), "uProjectionZ"), projection[2][2], projection[3][2]);
+    glUniform2f(glGetUniformLocation(m_ssssShader.Id(), "uProjScale"), projection[0][0], projection[1][1]);
+    m_ssssShader.SetFloat("uSssWidth", settings.width);
+    m_ssssShader.SetFloat("uFollowSurface", settings.followSurface);
+    m_ssssShader.SetFloat("uGiantStrength", settings.giantStrength);
+    m_ssssShader.SetFloat("uMonsterStrength", settings.monsterStrength);
+
+    glBindTextureUnit(1, m_ssss->specular.Id());
+    glBindTextureUnit(2, m_geometry->DepthTexture());
+    glBindTextureUnit(3, m_geometry->VelocityTexture());
+    glBindTextureUnit(4, m_ssss->diffuse.Id());
+
+    // Pass 1: Horizontal 1D depth-aware separable diffusion (HdrDiffuse -> SsssTemp)
+    glBindFramebuffer(GL_FRAMEBUFFER, m_ssss->horizFbo.Id());
+    glBindTextureUnit(0, m_ssss->diffuse.Id());
+    glUniform2f(glGetUniformLocation(m_ssssShader.Id(), "uDir"), 1.0F, 0.0F);
+    m_ssssShader.SetInt("uCombineSpecular", 0);
+    m_ssssShader.SetInt("uDebugView", 0);
+    DrawTriangle();
+
+    // Pass 2: Vertical 1D diffusion + Specular recombine (SsssTemp + HdrSpecular -> HdrColor)
+    glBindFramebuffer(GL_FRAMEBUFFER, m_scene->colorOnly->Id());
+    glBindTextureUnit(0, m_ssss->temp.Id());
+    glUniform2f(glGetUniformLocation(m_ssssShader.Id(), "uDir"), 0.0F, 1.0F);
+    m_ssssShader.SetInt("uCombineSpecular", 1);
+    m_ssssShader.SetInt("uDebugView", settings.debugView);
+    DrawTriangle();
+
+    const GLuint nulls[5]{};
+    glBindTextures(0, 5, nulls);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_scene->framebuffer.Id());
     glEnable(GL_DEPTH_TEST);
     glDepthMask(GL_TRUE);
 }
