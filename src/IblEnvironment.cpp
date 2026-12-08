@@ -14,18 +14,24 @@ IblEnvironment::FullscreenVao::~FullscreenVao() {
 }
 
 IblEnvironment::IblEnvironment(const std::filesystem::path& shaderDir, const std::filesystem::path& hdrPath)
-    : m_skyViewShader(shaderDir / "fullscreen.vert", shaderDir / "ibl_skyview.frag"),
+    : m_hdrPath(hdrPath),
+      m_environmentShader(shaderDir / "fullscreen.vert", shaderDir / "ibl_environment.frag"),
+      m_integrationShader(shaderDir / "fullscreen.vert", shaderDir / "ibl_brdf.frag"),
+      m_skyViewShader(shaderDir / "fullscreen.vert", shaderDir / "ibl_skyview.frag"),
       m_irradianceShader(shaderDir / "fullscreen.vert", shaderDir / "ibl_irradiance.frag"),
       m_prefilterShader(shaderDir / "fullscreen.vert", shaderDir / "ibl_prefilter.frag") {
-    const auto vertex = shaderDir / "fullscreen.vert";
-    const Shader environment(vertex, shaderDir / "ibl_environment.frag");
-    const Shader integration(vertex, shaderDir / "ibl_brdf.frag");
+    BakeStatic();
+    std::cout << (m_externalHdr ? "IBL source: external HDR\n" : "IBL source: procedural sky\n");
+}
+
+void IblEnvironment::BakeStatic() {
     const Framebuffer colorFace(m_sky);
     const Framebuffer lutTarget(m_lut);
 
     std::unique_ptr<Texture2D> source;
-    if (!hdrPath.empty()) {
-        if (const auto image = DecodeHdrImage(hdrPath)) {
+    m_externalHdr = false;
+    if (!m_hdrPath.empty()) {
+        if (const auto image = DecodeHdrImage(m_hdrPath)) {
             source = std::make_unique<Texture2D>(image.width, image.height, GL_RGBA16F, GL_LINEAR);
             glTextureParameteri(source->Id(), GL_TEXTURE_WRAP_S, GL_REPEAT);
             glTextureSubImage2D(source->Id(), 0, 0, 0, image.width, image.height,
@@ -35,8 +41,11 @@ IblEnvironment::IblEnvironment(const std::filesystem::path& shaderDir, const std
             std::cerr << "Could not decode the configured HDR. Using the procedural sky.\n";
         }
     }
-    std::cout << (m_externalHdr ? "IBL source: external HDR\n" : "IBL source: procedural sky\n");
+    glDeleteQueries(1, &m_precomputeQuery);
+    m_precomputeQuery = 0;
+    m_precomputeMs.reset();
     glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
+    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
     glDisable(GL_FRAMEBUFFER_SRGB);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);
@@ -48,10 +57,10 @@ IblEnvironment::IblEnvironment(const std::filesystem::path& shaderDir, const std
     glBeginQuery(GL_TIME_ELAPSED, query);
     try {
         glBindFramebuffer(GL_FRAMEBUFFER, colorFace.Id());
-        environment.Use();
-        environment.SetInt("uExternalHdr", m_externalHdr);
+        m_environmentShader.Use();
+        m_environmentShader.SetInt("uExternalHdr", m_externalHdr);
         glBindTextureUnit(0, source ? source->Id() : 0);
-        DrawFaces(colorFace, m_sky, environment, kSkySize, 0);
+        DrawFaces(colorFace, m_sky, m_environmentShader, kSkySize, 0);
         // Detach the base level before building its mip chain and sampling it.
         colorFace.AttachFace(m_irradiance, 0, 0);
         glGenerateTextureMipmap(m_sky.Id());
@@ -67,7 +76,7 @@ IblEnvironment::IblEnvironment(const std::filesystem::path& shaderDir, const std
 
         glBindFramebuffer(GL_FRAMEBUFFER, lutTarget.Id());
         glViewport(0, 0, kLutSize, kLutSize);
-        integration.Use();
+        m_integrationShader.Use();
         DrawTriangle();
     } catch (...) {
         glEndQuery(GL_TIME_ELAPSED);

@@ -32,7 +32,6 @@ void LoadDebugFont(ImGuiIO& io) {
 
 const char* CsvPathLabel(RenderPath path, DeferredMode mode) {
     switch (path) {
-        case RenderPath::ForwardPbr: return "Forward PBR";
         case RenderPath::DeferredPbr:
             return mode == DeferredMode::Tiled ? "Deferred Tiled (4B)" : "Deferred Fullscreen (4A)";
         default: return "Legacy";
@@ -41,7 +40,6 @@ const char* CsvPathLabel(RenderPath path, DeferredMode mode) {
 
 const char* DisplayPathLabel(RenderPath path, DeferredMode mode) {
     switch (path) {
-        case RenderPath::ForwardPbr: return "前向 PBR";
         case RenderPath::DeferredPbr:
             return mode == DeferredMode::Tiled ? "瓦片延迟渲染" : "全屏延迟渲染";
         default: return "传统基线 (Legacy)";
@@ -359,9 +357,9 @@ void DrawUnifiedDebugViewCombo(RenderSettings& settings, std::optional<AaMode>& 
 // Persistent Compact Top Bar
 // ============================================================================
 bool DrawTopHeader(RenderSettings& settings, const GpuTimer& timer, const CinematicCamera& cinematic,
-                   CinematicControls& cinematicControls, LevelId currentLevel,
-                   std::optional<LevelId>& requestedLevel, std::optional<AaMode>& savedAaMode,
-                   bool& expertMode) {
+                   CinematicControls& cinematicControls, const std::vector<LevelFile>& levels,
+                   std::string_view activeKey, const char* activeName, std::optional<std::size_t>& requestedLevel,
+                   bool& editorToggle, std::optional<AaMode>& savedAaMode, bool& expertMode) {
     const auto* rendererStr = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
     const double gpuMs = timer.Latest() ? timer.Latest()->total : 0.0;
     ImGui::TextWrapped("%s  |  %.1f FPS  |  GPU %.2f ms",
@@ -374,12 +372,17 @@ bool DrawTopHeader(RenderSettings& settings, const GpuTimer& timer, const Cinema
     const float tourBtnW = ImGui::CalcTextSize(tourLabel).x + 2.0F * ImGui::GetStyle().FramePadding.x + 6.0F;
     const float comboW = std::max(110.0F, avail - tourBtnW - 96.0F);
     ImGui::PushItemWidth(comboW);
-    int levelIdx = static_cast<int>(currentLevel);
-    if (ImGui::Combo("关卡 (F2)", &levelIdx, "经典试验场\0灰蕈旧水坝\0")) {
-        const auto picked = static_cast<LevelId>(levelIdx);
-        if (picked != currentLevel) {
-            requestedLevel = picked;
+    const auto current = std::find_if(levels.begin(), levels.end(), [&](const LevelFile& level) {
+        return level.key == activeKey;
+    });
+    const char* label = current == levels.end() ? activeName : current->label.c_str();
+    if (ImGui::BeginCombo("关卡 (F2)", label)) {
+        for (std::size_t i = 0; i < levels.size(); ++i) {
+            ImGui::PushID(levels[i].key.c_str());
+            if (ImGui::Selectable(levels[i].label.c_str(), levels[i].key == activeKey)) requestedLevel = i;
+            ImGui::PopID();
         }
+        ImGui::EndCombo();
     }
     ImGui::PopItemWidth();
     if (avail >= 310.0F) {
@@ -388,6 +391,8 @@ bool DrawTopHeader(RenderSettings& settings, const GpuTimer& timer, const Cinema
     if (ImGui::Button(tourLabel)) {
         cinematicControls.toggleRequested = true;
     }
+
+    if (ImGui::Button("关卡编辑器 (F3)")) editorToggle = true;
 
     // Quality Preset buttons (auto-wrapping on narrow windows)
     const QualityPreset activePreset = DetectQualityPreset(settings);
@@ -479,7 +484,6 @@ void DrawShowcaseMode(RenderSettings& settings, const GpuTimer& timer,
             settings.clouds.enabled = atmoOn;
             settings.clouds.shadows = atmoOn;
             settings.volumetric.mode = atmoOn ? VolumetricMode::Froxel3D : VolumetricMode::Off;
-            settings.volumetric.enabled = atmoOn;
         }
         ImGui::EndDisabled();
 
@@ -604,7 +608,7 @@ void DrawExpertTabGeometry(RenderSettings& settings, const GpuDrivenStats& stats
         ImGui::EndDisabled();
         ImGui::EndDisabled();
         if (!pbrReady) {
-            ImGui::TextDisabled("地形 PBR 阵列与 POM 需要前向或延迟 PBR 路径。");
+            ImGui::TextDisabled("地形 PBR 阵列与 POM 需要延迟 PBR 路径。");
         }
     }
 
@@ -673,7 +677,7 @@ void DrawExpertTabLighting(RenderSettings& settings, const RenderPipeline& pipel
 
     if (ImGui::CollapsingHeader("渲染路径、PBR 与 IBL 环境光", ImGuiTreeNodeFlags_DefaultOpen)) {
         int path = static_cast<int>(settings.path);
-        if (ImGui::Combo("渲染路径", &path, "传统基线 (Legacy)\0前向 PBR\0延迟 PBR\0")) {
+        if (ImGui::Combo("渲染路径", &path, "传统基线 (Legacy)\0延迟 PBR\0")) {
             settings.path = static_cast<RenderPath>(path);
         }
         ImGui::BeginDisabled(settings.path != RenderPath::DeferredPbr);
@@ -976,7 +980,7 @@ void DrawExpertTabEnvironment(RenderSettings& settings, const PbrRenderer& pbr, 
     if (ImGui::CollapsingHeader("物理水体与潮汐干湿 (SWE / 曲面细分)", ImGuiTreeNodeFlags_DefaultOpen)) {
         auto& water = settings.water;
         int mode = static_cast<int>(water.mode);
-        if (ImGui::Combo("水面模式", &mode, "传统基线 (Legacy)\0深度着色水面\0浅水流体与曲面细分 (SWE)\0")) {
+        if (ImGui::Combo("水面模式", &mode, "传统基线 (Legacy)\0浅水流体与曲面细分 (SWE)\0")) {
             water.mode = static_cast<WaterMode>(mode);
         }
         const bool depthShader = water.mode != WaterMode::Legacy;
@@ -1106,9 +1110,8 @@ void DrawExpertTabEnvironment(RenderSettings& settings, const PbrRenderer& pbr, 
         const bool volAvail = settings.UsesHdr() && settings.path != RenderPath::Legacy;
         ImGui::BeginDisabled(!volAvail);
         int volMode = static_cast<int>(vol.mode);
-        if (ImGui::Combo("体积雾模式", &volMode, "关闭\0屏幕空间光束\0Froxel 3D 体积雾\0")) {
+        if (ImGui::Combo("体积雾模式", &volMode, "关闭\0Froxel 3D 体积雾\0")) {
             vol.mode = static_cast<VolumetricMode>(volMode);
-            vol.enabled = vol.mode != VolumetricMode::Off;
         }
         if (vol.mode == VolumetricMode::Froxel3D) {
             ImGui::Checkbox("启用太阳丁达尔 (CSM)", &vol.sunGodRays);
@@ -1133,15 +1136,6 @@ void DrawExpertTabEnvironment(RenderSettings& settings, const PbrRenderer& pbr, 
             ImGui::SliderFloat("时域混合权重", &vol.temporalWeight, 0.0F, 0.95F, "%.2f",
                                ImGuiSliderFlags_AlwaysClamp);
             ImGui::EndDisabled();
-        } else if (vol.mode == VolumetricMode::ScreenSpace7B) {
-            ImGui::SliderInt("步进次数##vol", &vol.steps, 16, 64, "%d", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat("雾密度", &vol.density, 0.02F, 1.00F, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat("各向异性 (g)##vol", &vol.anisotropy, -0.50F, 0.90F, "%.2f",
-                               ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat("体积光强度", &vol.intensity, 0.0F, 3.00F, "%.2f",
-                               ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat("雾噪声强度##vol", &vol.noiseStrength, 0.0F, 1.00F, "%.2f",
-                               ImGuiSliderFlags_AlwaysClamp);
         }
         ImGui::EndDisabled();
     }
@@ -1267,18 +1261,10 @@ void DrawExpertTabPostAndPerf(RenderSettings& settings, const RenderPipeline& pi
         ImGui::Checkbox("开启水面反射", &ssr.waterEnabled);
         ImGui::EndDisabled();
         ImGui::BeginDisabled(!hdrReady);
-        int traceMode = static_cast<int>(ssr.traceMode);
-        if (ImGui::Combo("SSR 追踪模式", &traceMode, "指数步进追踪\0Hi-Z 层次追踪\0")) {
-            ssr.traceMode = static_cast<SsrTraceMode>(traceMode);
-        }
         ImGui::Checkbox("启用 SSR 置信度平滑", &ssr.smoothConfidence);
         ImGui::SliderFloat("SSR 边缘/厚度柔化", &ssr.confidenceSoftness, 0.35F, 1.75F, "%.2f");
-        if (ssr.traceMode == SsrTraceMode::HiZ13B) {
-            ImGui::SliderInt("最大网格访问数##hizBudget", &ssr.hierarchySteps, 12, 96, "%d",
-                             ImGuiSliderFlags_AlwaysClamp);
-        } else {
-            ImGui::SliderInt("最大步数##expBudget", &ssr.maxSteps, 16, 96, "%d", ImGuiSliderFlags_AlwaysClamp);
-        }
+        ImGui::SliderInt("最大网格访问数##hizBudget", &ssr.hierarchySteps, 12, 96, "%d",
+                         ImGuiSliderFlags_AlwaysClamp);
         ImGui::SliderFloat("最远距离##ssr", &ssr.maxDistance, 4.0F, 36.0F, "%.1f 单位",
                            ImGuiSliderFlags_AlwaysClamp);
         ImGui::SliderFloat("深度厚度##ssr", &ssr.thickness, 0.05F, 1.20F, "%.2f 单位",
@@ -1539,16 +1525,15 @@ void RenderDebugPanel::BeginFrame() const {
 }
 
 bool RenderDebugPanel::CapturesMouse() const {
-    return m_visible && ImGui::GetIO().WantCaptureMouse;
+    return ((m_visible && !m_suppressed) || m_editorActive) && ImGui::GetIO().WantCaptureMouse;
+}
+
+bool RenderDebugPanel::WantsTextInput() const {
+    return ImGui::GetIO().WantTextInput;
 }
 
 bool RenderDebugPanel::CapturesKeyboard() const {
-    return m_visible && ImGui::GetIO().WantCaptureKeyboard;
-}
-
-void RenderDebugPanel::SelectDebugViewByIndex(RenderSettings& settings, int index) {
-    const int clamped = std::clamp(index, 0, static_cast<int>(IM_ARRAYSIZE(kDebugViews)) - 1);
-    ApplyDebugView(settings, kDebugViews[clamped].id, m_savedAaMode);
+    return ((m_visible && !m_suppressed) || m_editorActive) && ImGui::GetIO().WantCaptureKeyboard;
 }
 
 void RenderDebugPanel::Draw(RenderSettings& settings, const RenderPipeline& pipeline, const GpuTimer& timer,
@@ -1556,9 +1541,11 @@ void RenderDebugPanel::Draw(RenderSettings& settings, const RenderPipeline& pipe
                             const PbrRenderer& pbr, int activeLights, int activeParticles, int activeDecals,
                             const GpuDrivenStats& gpuStats, const HiZPyramid* hiz, const Vxgi& voxels, GLuint cloudShadow,
                             int activeLtcLights, int vfxParticles, int vfxEffects, const CinematicCamera& cinematic,
-                            CinematicControls& cinematicControls, LevelId currentLevel,
-                            std::optional<LevelId>& requestedLevel, PortalRenderer* portals) {
-    if (m_visible) {
+                            CinematicControls& cinematicControls, const std::vector<LevelFile>& levels, std::string_view activeKey,
+                            const char* activeName, std::optional<std::size_t>& requestedLevel, bool& editorToggle,
+                            PortalRenderer* portals,
+                            const char* reloadError, float errorOpacity) {
+    if (m_visible && !m_suppressed && !m_editorActive) {
         const auto display = ImGui::GetIO().DisplaySize;
         if (m_lastDisplaySize.x != display.x || m_lastDisplaySize.y != display.y) {
             m_lastDisplaySize = {display.x, display.y};
@@ -1576,8 +1563,8 @@ void RenderDebugPanel::Draw(RenderSettings& settings, const RenderPipeline& pipe
         ImGui::SetNextWindowSizeConstraints({std::min(300.0F, maxWidth), 150.0F}, {maxWidth, maxHeight});
         m_expanded = ImGui::Begin("渲染调试台 (F1)###RenderingDebug");
         if (m_expanded) {
-            if (DrawTopHeader(settings, timer, cinematic, cinematicControls, currentLevel,
-                              requestedLevel, m_savedAaMode, m_expertMode)) {
+            if (DrawTopHeader(settings, timer, cinematic, cinematicControls, levels, activeKey, activeName,
+                              requestedLevel, editorToggle, m_savedAaMode, m_expertMode)) {
                 m_layoutModeChanged = true;
             }
             if (!m_expertMode) {
@@ -1587,28 +1574,24 @@ void RenderDebugPanel::Draw(RenderSettings& settings, const RenderPipeline& pipe
                 DrawUnifiedDebugViewCombo(settings, m_savedAaMode);
                 ImGui::Separator();
                 if (ImGui::BeginTabBar("ExpertSubsystemTabs")) {
-                    const auto tabFlags = [&](int idx) -> ImGuiTabItemFlags {
-                        return (m_requestedTab == idx) ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-                    };
-                    if (ImGui::BeginTabItem("几何与裁剪", nullptr, tabFlags(0))) {
+                    if (ImGui::BeginTabItem("几何与裁剪")) {
                         DrawExpertTabGeometry(settings, gpuStats, hiz, activeDecals);
                         ImGui::EndTabItem();
                     }
-                    if (ImGui::BeginTabItem("光照与阴影", nullptr, tabFlags(1))) {
+                    if (ImGui::BeginTabItem("光照与阴影")) {
                         DrawExpertTabLighting(settings, pipeline, timer, shadowMap, spotShadows, pbr, voxels,
                                               activeLights, activeLtcLights, m_previewMode);
                         ImGui::EndTabItem();
                     }
-                    if (ImGui::BeginTabItem("水体与大气", nullptr, tabFlags(2))) {
+                    if (ImGui::BeginTabItem("水体与大气")) {
                         DrawExpertTabEnvironment(settings, pbr, cloudShadow, activeParticles, portals);
                         ImGui::EndTabItem();
                     }
-                    if (ImGui::BeginTabItem("时域、特效与性能", nullptr, tabFlags(3))) {
+                    if (ImGui::BeginTabItem("时域、特效与性能")) {
                         DrawExpertTabPostAndPerf(settings, pipeline, timer, vfxParticles, vfxEffects,
                                                  cinematic, cinematicControls, m_savedAaMode);
                         ImGui::EndTabItem();
                     }
-                    m_requestedTab = -1;
                     ImGui::EndTabBar();
                 }
             }
@@ -1617,6 +1600,24 @@ void RenderDebugPanel::Draw(RenderSettings& settings, const RenderPipeline& pipe
         if (m_expanded && settings.pbr.calibration && pbr.CalibrationTexture() != 0) {
             DrawCalibrationWindow(pbr.CalibrationTexture());
         }
+    }
+    if (m_visible && !m_suppressed && m_editorActive) {
+        ImGui::SetNextWindowPos({ImGui::GetIO().DisplaySize.x - 12.0F, 12.0F}, ImGuiCond_Always, {1.0F, 0.0F});
+        if (ImGui::Begin("调试台 (F1)###EditorDebugHeader", nullptr,
+                         ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) {
+            if (ImGui::Button("退出编辑并试玩 (F3)")) editorToggle = true;
+        }
+        ImGui::End();
+    }
+    if (!m_suppressed && reloadError && errorOpacity > 0.0F) {
+        const auto textSize = ImGui::CalcTextSize(reloadError);
+        const ImVec2 p{std::max(8.0F, ImGui::GetIO().DisplaySize.x - textSize.x - 28.0F), 12.0F};
+        auto* overlay = ImGui::GetForegroundDrawList();
+        const auto tint = [errorOpacity](float r, float g, float b) {
+            return ImGui::ColorConvertFloat4ToU32({r, g, b, errorOpacity});
+        };
+        overlay->AddRectFilled(p, {p.x + textSize.x + 16.0F, p.y + textSize.y + 12.0F}, tint(.62F, .10F, .14F), 4.0F);
+        overlay->AddText({p.x + 8.0F, p.y + 6.0F}, tint(1.0F, .93F, .93F), reloadError);
     }
     ImGui::Render();
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());

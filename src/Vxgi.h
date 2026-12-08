@@ -1,5 +1,9 @@
 #pragma once
 
+#include "RingSsbo.h"
+
+#include "IRenderModule.h"
+
 #include "RenderTargets.h"
 #include "Shader.h"
 
@@ -15,14 +19,6 @@ enum class GiMode { Off, Ssgi, Vxgi };
 enum class VxgiFilter { Isotropic, Directional };
 enum class VxgiSlice { SharedBase, Isotropic, PositiveX, NegativeX, PositiveY, NegativeY, PositiveZ, NegativeZ };
 
-// Step 16B reference fixture, in world units. The wall is one Mip 0 voxel thick.
-namespace VxgiExperiment {
-inline constexpr glm::vec3 WallMin{-0.75F, 0.0F, -2.5F};
-inline constexpr glm::vec3 WallMax{-0.625F, 1.125F, -0.5F};
-inline constexpr glm::vec3 FanBase{-1.70F, 0.0F, -1.5F};
-inline constexpr glm::vec3 WallColor{0.37F, 0.36F, 0.33F};
-}
-
 struct VxgiSettings {
     VxgiFilter filter = VxgiFilter::Directional;
     VxgiSlice sliceSource = VxgiSlice::Isotropic;
@@ -31,14 +27,16 @@ struct VxgiSettings {
     float distance = 4.5F;
     float normalOffset = 1.5F;
     bool viewOnly = false;
-    bool thinWallExperiment = false;
-    bool experimentSource = true;
     int slice = 8;
     int mip = 0;
 };
 
-class Vxgi {
+class Vxgi : public IRenderModule {
 public:
+    const char* Name() const override { return "Vxgi"; }
+    void OnResize(glm::ivec2) override { m_traceTarget.reset(); }
+    void OnResetHistory() override { ClearProxies(); m_ready = false; m_directionalReady = false; }
+
     explicit Vxgi(const std::filesystem::path& shaders);
     ~Vxgi();
     Vxgi(const Vxgi&) = delete;
@@ -83,8 +81,8 @@ private:
     Texture2D m_slice{256, 128, GL_RGBA8, GL_NEAREST};
     GLuint m_radiance = 0;
     std::array<GLuint, 6> m_vxgiAniso{};
-    GLuint m_proxyBuffer = 0;
-    GLuint m_columnBuffer = 0;
+    RingSsbo m_proxyBuffer;
+    RingSsbo m_columnBuffer;
     bool m_ready = false;
     bool m_directionalReady = false;
     glm::vec3 m_origin{0.0F};

@@ -40,6 +40,7 @@ class MapGrid {
 public:
     static constexpr float kBaseHeight = -0.25F;
     static constexpr float kPitDepth = -0.78F;
+    static constexpr float kMinPitHeight = -0.90F;
 
     MapGrid(int cellsX, int cellsZ, float tileSize);
 

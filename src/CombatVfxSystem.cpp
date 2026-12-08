@@ -43,18 +43,13 @@ CombatVfxSystem::CombatVfxSystem(const std::filesystem::path& shaders)
       m_ice(shaders / "ice_shell.vert", shaders / "ice_shell.frag"),
       m_composite(shaders / "fullscreen.vert", shaders / "wboit_composite.frag") {
     glCreateBuffers(1, &m_pool);
-    glCreateBuffers(1, &m_spawn);
-    glCreateBuffers(1, &m_instances);
     glNamedBufferStorage(m_pool, sizeof(glm::vec4) * 3 * kCapacity, nullptr, 0);
-    glNamedBufferData(m_spawn, sizeof(Burst), nullptr, GL_STREAM_DRAW);
     glCreateVertexArrays(1, &m_vao);
     Reset();
 }
 
 CombatVfxSystem::~CombatVfxSystem() {
     glDeleteVertexArrays(1, &m_vao);
-    glDeleteBuffers(1, &m_instances);
-    glDeleteBuffers(1, &m_spawn);
     glDeleteBuffers(1, &m_pool);
 }
 
@@ -209,7 +204,7 @@ void CombatVfxSystem::Observe(const Game& game, float dt) {
             BurstAt(center + direction * d, direction * 1.8F, {1.0F,0.56F,0.27F}, 0, 14, 0.69F);
         }
     }
-    if (game.CurrentLevel() == LevelId::FungiOldDam && dt > 0.0F) {
+    if (!game.Level().fungiProps.empty() && dt > 0.0F) {
         const auto& props = game.Level().fungiProps;
         const int prevTick = static_cast<int>(std::floor((m_time - dt) * 14.0F));
         const int currTick = static_cast<int>(std::floor(m_time * 14.0F));
@@ -235,6 +230,7 @@ void CombatVfxSystem::Update(const Game& game, bool enabled, GLuint terrain, glm
     if (m_prevTime < 0.0F) {
         Observe(game, 0.0F);
     } else if (dt <= 0.0F) {
+        if (!m_beams.empty()) m_instances.Upload(m_beams.data(), m_beams.size() * sizeof(Beam));
         return;
     }
     m_prevTime = now;
@@ -261,13 +257,17 @@ void CombatVfxSystem::Update(const Game& game, bool enabled, GLuint terrain, glm
         }
         m_beams.push_back(beam);
     }
-    if (!m_beams.empty()) glNamedBufferData(m_instances, static_cast<GLsizeiptr>(m_beams.size() * sizeof(Beam)), m_beams.data(), GL_STREAM_DRAW);
+    if (!m_beams.empty()) m_instances.Upload(m_beams.data(), m_beams.size() * sizeof(Beam));
 
     if (m_bursts.empty() && (dt <= 0.0F || m_count == 0)) return;
     const int spawned = static_cast<int>(m_bursts.size());
-    if (spawned > 0) glNamedBufferData(m_spawn, sizeof(Burst) * spawned, m_bursts.data(), GL_STREAM_DRAW);
+    if (spawned > 0) {
+        m_spawn.Upload(m_bursts.data(), m_bursts.size() * sizeof(Burst));
+        m_spawn.Bind(kSpawns);
+    } else {
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, kSpawns, 0);
+    }
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, kParticles, m_pool);
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, kSpawns, m_spawn);
     m_compute.Use();
     m_compute.SetInt("uStart", m_cursor);
     m_compute.SetInt("uCount", spawned);
@@ -355,7 +355,7 @@ void CombatVfxSystem::Draw(const glm::mat4& view, const glm::mat4& projection, c
     }
     if (!m_beams.empty()) {
         prepare(m_effects);
-        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, kBeams, m_instances);
+        m_instances.Bind(kBeams);
         glDrawArraysInstanced(GL_TRIANGLES, 0, 72, EffectCount());
     }
     glBindVertexArray(0);

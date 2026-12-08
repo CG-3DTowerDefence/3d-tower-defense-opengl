@@ -1,5 +1,7 @@
 #pragma once
 
+#include "IRenderModule.h"
+
 #include "Environment.h"
 #include "RenderTargets.h"
 #include "Shader.h"
@@ -21,8 +23,12 @@ struct CloudSettings {
     int steps = 24;
 };
 
-class VolumetricClouds {
+class VolumetricClouds : public IRenderModule {
 public:
+    const char* Name() const override { return "VolumetricClouds"; }
+    void OnResize(glm::ivec2) override { Invalidate(); }
+    void OnResetHistory() override { Reset(); }
+
     explicit VolumetricClouds(const std::filesystem::path& shaders);
     ~VolumetricClouds();
     VolumetricClouds(const VolumetricClouds&) = delete;
@@ -31,6 +37,7 @@ public:
     void Prepare(const CloudSettings& settings, const Environment& env, glm::vec3 sun, bool paused, GpuTimer& timer);
     void Invalidate() { m_valid = false; }
     void Reset();
+    void RebuildNoise();
     void Draw(GLuint vao, GLuint scene, glm::ivec2 size, const glm::mat4& viewProjection,
               const glm::mat4& prevViewProjection, GLuint transmittance, GLuint skyView,
               glm::vec3 sunRadiance, bool moved, bool paused, const CloudSettings& settings);

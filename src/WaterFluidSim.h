@@ -1,5 +1,9 @@
 #pragma once
 
+#include "RingSsbo.h"
+
+#include "IRenderModule.h"
+
 #include "Game.h"
 #include "RenderPipeline.h"
 #include "RenderTargets.h"
@@ -11,8 +15,12 @@
 #include <vector>
 
 // Compute Shader Virtual-Pipe Shallow Water Equations (256x128) + OpenGL 4.5 Quad Patch Mesh.
-class WaterFluidSim {
+class WaterFluidSim : public IRenderModule {
 public:
+    const char* Name() const override { return "WaterFluidSim"; }
+    void OnResetHistory() override;
+    void OnLevelRebuilt(const Game& game) override;
+
     static constexpr int kSimWidth = 256;
     static constexpr int kSimHeight = 128;
 
@@ -27,6 +35,7 @@ public:
     void Update(const Game& game, const WaterSettings& settings, const TerrainPbrSettings& terrain);
     void DrawPatches() const;
 
+    bool Ready() const { return m_terrainHeight.Id() != 0 && StateTexture() != 0; }
     GLuint TerrainTexture() const { return m_terrainHeight.Id(); }
     GLuint StateTexture() const { return m_state[m_curr].Id(); }
     GLuint WetnessTexture() const { return m_wetness[m_wetCurr].Id(); }
@@ -49,7 +58,7 @@ private:
     std::array<Texture2D, 2> m_state;
     std::array<Texture2D, 2> m_flux;
     std::array<Texture2D, 2> m_wetness;
-    GLuint m_impulseBuffer = 0;
+    RingSsbo m_impulseBuffer;
     GLuint m_patchVao = 0;
     GLuint m_patchVbo = 0;
     GLuint m_patchEbo = 0;

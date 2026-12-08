@@ -1,5 +1,7 @@
 #pragma once
 
+#include "IRenderModule.h"
+
 #include "LevelMap.h"
 #include "RenderTargets.h"
 #include "Shader.h"
@@ -30,8 +32,11 @@ struct PortalVirtualCamera {
     bool valid = false;
 };
 
-class PortalRenderer {
+class PortalRenderer : public IRenderModule {
 public:
+    const char* Name() const override { return "PortalRenderer"; }
+    void OnResetHistory() override { m_slots = {}; m_resolution = 0; }
+
     static constexpr int kMaxSlots = 4; // 2 pairs x 2 ends
 
     explicit PortalRenderer(const std::filesystem::path& shaderDir);

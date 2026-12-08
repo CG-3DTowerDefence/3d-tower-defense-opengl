@@ -104,11 +104,12 @@ void PbrRenderer::DrawSky(const glm::mat4& viewProjection, const glm::vec3& eye,
 
 void PbrRenderer::DrawCalibration(const PbrSettings& settings, glm::vec3 light, bool aces, float exposure,
                                   glm::ivec2 windowPixels, bool deferred, const RenderPipeline& pipeline,
-                                  const LtcAreaLights& ltcLights, const LtcSettings& ltcSettings) {
+                                  LtcAreaLights& ltcLights, const LtcSettings& ltcSettings) {
     if (!m_calibration) {
         m_calibration = std::make_unique<CalibrationTarget>();
     }
     auto& target = *m_calibration;
+    ltcLights.UploadCalibration(ltcSettings);
     glClearColor(0.045F, 0.066F, 0.095F, 1.0F);
     if (deferred) {
         if (!target.geometry) {

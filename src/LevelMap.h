@@ -1,11 +1,13 @@
 #pragma once
 
+#include "Environment.h"
 #include "MapGrid.h"
 #include "TowerPattern.h"
 
 #include <glm/glm.hpp>
 
 #include <array>
+#include <string>
 #include <vector>
 
 inline constexpr TileCoord kEntryCell{0, 5};
@@ -25,6 +27,7 @@ inline constexpr std::array<TileCoord, 1> kResonanceSeeds{{{4, 5}}};
 enum class LevelId : int {
     Classic = 0,
     FungiOldDam = 1,
+    Custom = 2,
 };
 
 enum class FungiKind : int {
@@ -52,16 +55,32 @@ struct PortalPair {
     glm::vec3 color{0.18F, 0.88F, 1.00F};
 };
 
+struct LevelAtmosphere {
+    float sunElevation = 42.0F;
+    float sunAzimuth = 32.0F;
+    EnvironmentState environment = EnvironmentState::Normal;
+    bool springsEnabled = false;
+    bool overrideFogDensity = false;
+    float fogDensity = 0.12F;
+};
+
 struct LevelConfig {
     LevelId id = LevelId::Classic;
-    const char* name = "Classic";
+    std::string name = "Classic";
+    std::string customId;
     TileCoord entryCell = kEntryCell;
     TileCoord goalCell = kGoalCell;
     std::vector<TileCoord> pillarCells;
     std::vector<TileCoord> resonanceSeeds;
-    std::array<TileCoord, 2> springCells{};
+    std::array<TileCoord, 2> springCells{{{-1, -1}, {-1, -1}}};
     std::vector<FungiPropSpec> fungiProps;
     std::vector<PortalPair> portals;
+    LevelAtmosphere defaultAtmosphere;
+};
+
+struct LevelData {
+    LevelConfig config;
+    MapGrid grid;
 };
 
 LevelConfig GetLevelConfig(LevelId id);

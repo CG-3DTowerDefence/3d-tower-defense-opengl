@@ -22,9 +22,11 @@ public:
                  const AtmosphereSettings& atmosphere) const;
     void DrawCalibration(const PbrSettings& settings, glm::vec3 light, bool aces, float exposure,
                          glm::ivec2 windowPixels, bool deferred, const RenderPipeline& pipeline,
-                         const LtcAreaLights& ltcLights, const LtcSettings& ltcSettings);
+                         LtcAreaLights& ltcLights, const LtcSettings& ltcSettings);
     const MaterialLibrary& Materials() const { return m_materials; }
     const IblEnvironment& Ibl() const { return m_ibl; }
+    void RebuildIbl() { m_ibl.BakeStatic(); m_dynamicIblInitialized = false; }
+    SkyAtmosphere& Atmosphere() { return m_atmosphere; }
     const SkyAtmosphere& Atmosphere() const { return m_atmosphere; }
     glm::vec3 UnattenuatedSun(const PbrSettings& settings) const { return m_profile.sun * settings.sunIntensity; }
     bool UsesDynamicIbl() const { return m_useDynamicIbl; }

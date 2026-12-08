@@ -1,5 +1,7 @@
 #pragma once
 
+#include "IRenderModule.h"
+
 #include "Environment.h"
 #include "RenderTargets.h"
 #include "Shader.h"
@@ -20,8 +22,11 @@ struct AtmosphereSettings {
     float sunDiskIntensity = 22.0F;
 };
 
-class SkyAtmosphere {
+class SkyAtmosphere : public IRenderModule {
 public:
+    const char* Name() const override { return "SkyAtmosphere"; }
+    void OnResetHistory() override { m_lutsInitialized = false; m_skyViewInitialized = false; }
+
     explicit SkyAtmosphere(const std::filesystem::path& shaderDir);
 
     // Updates environment-blended physical parameters and dispatches LUT compute passes only when dirty.

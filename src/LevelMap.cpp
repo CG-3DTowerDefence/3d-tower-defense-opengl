@@ -340,6 +340,7 @@ LevelConfig GetLevelConfig(LevelId id) {
         cfg.springCells = {{{1, 1}, {1, 6}}};
         cfg.fungiProps = BuildFungiOldDamProps();
         cfg.portals = BuildFungiOldDamPortals();
+        cfg.defaultAtmosphere = {9.5F, 242.0F, EnvironmentState::Normal, true, true, 0.12F};
         return cfg;
     }
     LevelConfig cfg;

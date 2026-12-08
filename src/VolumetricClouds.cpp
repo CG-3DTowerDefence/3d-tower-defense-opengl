@@ -31,7 +31,6 @@ VolumetricClouds::VolumetricClouds(const std::filesystem::path& shaders)
       m_traceShader(shaders / "fullscreen.vert", shaders / "cloud_trace.frag"),
       m_compositeShader(shaders / "fullscreen.vert", shaders / "cloud_composite.frag") {
     glCreateTextures(GL_TEXTURE_3D, 2, m_noise.data());
-    m_noiseShader.Use();
     for (std::size_t i = 0; i < m_noise.size(); ++i) {
         const int size = i == 0 ? 128 : 32;
         glTextureStorage3D(m_noise[i], 1, GL_RGBA8, size, size, size);
@@ -40,16 +39,25 @@ VolumetricClouds::VolumetricClouds(const std::filesystem::path& shaders)
         glTextureParameteri(m_noise[i], GL_TEXTURE_WRAP_S, GL_REPEAT);
         glTextureParameteri(m_noise[i], GL_TEXTURE_WRAP_T, GL_REPEAT);
         glTextureParameteri(m_noise[i], GL_TEXTURE_WRAP_R, GL_REPEAT);
+    }
+    RebuildNoise();
+    constexpr float white = 1.0F;
+    glClearTexImage(m_white.Id(), 0, GL_RED, GL_FLOAT, &white);
+    constexpr GLint gray[] = {GL_RED, GL_RED, GL_RED, GL_ONE};
+    glTextureParameteriv(m_shadow.Id(), GL_TEXTURE_SWIZZLE_RGBA, gray);
+}
+
+void VolumetricClouds::RebuildNoise() {
+    m_noiseShader.Use();
+    for (std::size_t i = 0; i < m_noise.size(); ++i) {
+        const int size = i == 0 ? 128 : 32;
         m_noiseShader.SetInt("uDetail", i != 0);
         glBindImageTexture(0, m_noise[i], 0, GL_TRUE, 0, GL_WRITE_ONLY, GL_RGBA8);
         glDispatchCompute(size / 4, size / 4, size / 4);
     }
     glMemoryBarrier(kImageBarrier);
     glBindImageTexture(0, 0, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA8);
-    constexpr float white = 1.0F;
-    glClearTexImage(m_white.Id(), 0, GL_RED, GL_FLOAT, &white);
-    constexpr GLint gray[] = {GL_RED, GL_RED, GL_RED, GL_ONE};
-    glTextureParameteriv(m_shadow.Id(), GL_TEXTURE_SWIZZLE_RGBA, gray);
+    glUseProgram(0);
 }
 
 VolumetricClouds::~VolumetricClouds() {

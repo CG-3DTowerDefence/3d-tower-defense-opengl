@@ -12,14 +12,6 @@ constexpr GLuint kLightBufferBinding = 0;
 constexpr int kResonanceLightLimit = 24;
 }
 
-DynamicLights::DynamicLights() {
-    glCreateBuffers(1, &m_buffer);
-}
-
-DynamicLights::~DynamicLights() {
-    glDeleteBuffers(1, &m_buffer);
-}
-
 void DynamicLights::AddPoint(glm::vec3 position, float radius, glm::vec3 color, float intensity) {
     if (intensity > 0.0F) {
         m_lights.push_back({{position, radius}, {color, intensity}, glm::vec4{0.0F}, glm::vec4{0.0F}});
@@ -93,19 +85,12 @@ void DynamicLights::Update(const Game& game, const LightSettings& settings) {
 }
 
 void DynamicLights::Upload() {
-    const auto required = std::max<std::size_t>(1, m_lights.size());
-    if (required > m_capacity) {
-        m_capacity = std::max(required, m_capacity * 2);
-        glNamedBufferData(m_buffer, static_cast<GLsizeiptr>(m_capacity * sizeof(Light)), nullptr, GL_DYNAMIC_DRAW);
-    }
-    if (!m_lights.empty()) {
-        glNamedBufferSubData(m_buffer, 0, static_cast<GLsizeiptr>(m_lights.size() * sizeof(Light)), m_lights.data());
-    }
+    m_buffer.Upload(m_lights.data(), m_lights.size() * sizeof(Light));
     Bind();
 }
 
 void DynamicLights::Bind() const {
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, kLightBufferBinding, m_buffer);
+    m_buffer.Bind(kLightBufferBinding);
 }
 
 void DynamicLights::Configure(const Shader& shader) const {

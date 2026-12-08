@@ -77,15 +77,12 @@ GpuDrivenRenderer::~GpuDrivenRenderer() {
     delBuf(m_vbo);
     delBuf(m_ebo);
     delBuf(m_materialBuffer);
-    delBuf(m_instanceBuffer);
     delBuf(m_drawCmdBuffer);
     delBuf(m_visibleIndexBuffer);
     delBuf(m_pass2CmdBuffer);
     delBuf(m_pass2VisibleIndexBuffer);
     delBuf(m_retestIndexBuffer);
     delBuf(m_retestDispatchBuffer);
-    delBuf(m_shadowCmdBuffer);
-    delBuf(m_shadowIndexBuffer);
     delBuf(m_statsBuffer);
     delTex(m_baseColorArray);
     delTex(m_normalArray);
@@ -242,20 +239,17 @@ void GpuDrivenRenderer::Finalize() {
 
     const auto cmdBytes = static_cast<GLsizeiptr>(m_submeshes.size() * sizeof(DrawElementsIndirectCommand));
     glCreateBuffers(1, &m_drawCmdBuffer);
-    glNamedBufferStorage(m_drawCmdBuffer, cmdBytes, nullptr, GL_DYNAMIC_STORAGE_BIT);
+    glNamedBufferStorage(m_drawCmdBuffer, cmdBytes, nullptr, 0);
 
     glCreateBuffers(1, &m_pass2CmdBuffer);
-    glNamedBufferStorage(m_pass2CmdBuffer, cmdBytes, nullptr, GL_DYNAMIC_STORAGE_BIT);
-
-    glCreateBuffers(1, &m_shadowCmdBuffer);
-    glNamedBufferStorage(m_shadowCmdBuffer, cmdBytes, nullptr, GL_DYNAMIC_STORAGE_BIT);
+    glNamedBufferStorage(m_pass2CmdBuffer, cmdBytes, nullptr, 0);
 
     const CullStatsGpu zeroStats{};
     glCreateBuffers(1, &m_statsBuffer);
     glNamedBufferStorage(m_statsBuffer, sizeof(CullStatsGpu), &zeroStats, GL_DYNAMIC_STORAGE_BIT);
     constexpr std::array<GLuint, 3> emptyDispatch{0, 1, 1};
     glCreateBuffers(1, &m_retestDispatchBuffer);
-    glNamedBufferStorage(m_retestDispatchBuffer, sizeof(emptyDispatch), emptyDispatch.data(), GL_DYNAMIC_STORAGE_BIT);
+    glNamedBufferStorage(m_retestDispatchBuffer, sizeof(emptyDispatch), emptyDispatch.data(), 0);
 
     // Step 13B: 3-frame persistently-mapped coherent ring buffer for zero-stall async stats readback.
     constexpr GLbitfield kReadFlags = GL_MAP_READ_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT;
@@ -294,7 +288,7 @@ bool GpuDrivenRenderer::HasAsset(StaticAssetId id) const {
 
 void GpuDrivenRenderer::EnsureCapacity(std::size_t instanceCount) {
     const std::size_t needed = std::max<std::size_t>(instanceCount, 256U);
-    if (needed <= m_instanceCapacity && m_instanceBuffer != 0) {
+    if (needed <= m_instanceCapacity) {
         return;
     }
     std::size_t newCap = std::max<std::size_t>(m_instanceCapacity * 2U, 512U);
@@ -307,16 +301,9 @@ void GpuDrivenRenderer::EnsureCapacity(std::size_t instanceCount) {
             b = 0;
         }
     };
-    del(m_instanceBuffer);
     del(m_visibleIndexBuffer);
     del(m_pass2VisibleIndexBuffer);
     del(m_retestIndexBuffer);
-    del(m_shadowIndexBuffer);
-
-    glCreateBuffers(1, &m_instanceBuffer);
-    glNamedBufferStorage(m_instanceBuffer,
-                         static_cast<GLsizeiptr>(newCap * sizeof(GpuInstanceInput)),
-                         nullptr, GL_DYNAMIC_STORAGE_BIT);
 
     const auto idxBytes = static_cast<GLsizeiptr>(newCap * sizeof(std::uint32_t));
     glCreateBuffers(1, &m_visibleIndexBuffer);
@@ -328,11 +315,17 @@ void GpuDrivenRenderer::EnsureCapacity(std::size_t instanceCount) {
     glCreateBuffers(1, &m_retestIndexBuffer);
     glNamedBufferStorage(m_retestIndexBuffer, idxBytes, nullptr, 0);
 
-    glCreateBuffers(1, &m_shadowIndexBuffer);
-    glNamedBufferStorage(m_shadowIndexBuffer, idxBytes, nullptr, GL_DYNAMIC_STORAGE_BIT);
-
     m_instanceCapacity = newCap;
     m_hasFrozenCull = false;
+}
+
+void GpuDrivenRenderer::OnResetHistory() {
+    BeginFrame();
+    m_hasFrozenPlanes = false;
+    m_hasFrozenCull = false;
+    m_needsRetest = false;
+    m_lastStatsSerial = m_frameSerial;
+    m_stats = {};
 }
 
 void GpuDrivenRenderer::BeginFrame() {
@@ -470,15 +463,9 @@ void GpuDrivenRenderer::UploadAndCullPass1(const glm::mat4& unjitteredViewProj,
         m_cpuShadowIndices[shadowCursor[smId]++] = i;
     }
 
-    glNamedBufferSubData(m_instanceBuffer, 0,
-                         static_cast<GLsizeiptr>(totalSubInst * sizeof(GpuInstanceInput)),
-                         m_frameInstances.data());
-    glNamedBufferSubData(m_shadowCmdBuffer, 0,
-                         static_cast<GLsizeiptr>(m_cpuShadowCmds.size() * sizeof(DrawElementsIndirectCommand)),
-                         m_cpuShadowCmds.data());
-    glNamedBufferSubData(m_shadowIndexBuffer, 0,
-                         static_cast<GLsizeiptr>(totalSubInst * sizeof(std::uint32_t)),
-                         m_cpuShadowIndices.data());
+    m_instanceBuffer.Upload(m_frameInstances.data(), totalSubInst * sizeof(GpuInstanceInput));
+    m_shadowCmdBuffer.Upload(m_cpuShadowCmds.data(), m_cpuShadowCmds.size() * sizeof(DrawElementsIndirectCommand));
+    m_shadowIndexBuffer.Upload(m_cpuShadowIndices.data(), totalSubInst * sizeof(std::uint32_t));
 
     // When Freeze Cull Frustum is checked, keep the exact frozen Pass 1 culled set (frustum + Hi-Z occlusion)
     // so the user can fly around and visually inspect culled pockets behind high-ground walls/pillars!
@@ -487,12 +474,12 @@ void GpuDrivenRenderer::UploadAndCullPass1(const glm::mat4& unjitteredViewProj,
         return;
     }
 
-    glNamedBufferSubData(m_drawCmdBuffer, 0,
-                         static_cast<GLsizeiptr>(m_cpuCmds.size() * sizeof(DrawElementsIndirectCommand)),
-                         m_cpuCmds.data());
-    glNamedBufferSubData(m_pass2CmdBuffer, 0,
-                         static_cast<GLsizeiptr>(m_cpuCmds.size() * sizeof(DrawElementsIndirectCommand)),
-                         m_cpuCmds.data());
+    const auto commandBytes = m_cpuCmds.size() * sizeof(DrawElementsIndirectCommand);
+    m_cullCommandTemplate.Upload(m_cpuCmds.data(), commandBytes);
+    // These two buffers are GPU outputs; seed them with ordered GPU copies.
+    glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
+    glCopyNamedBufferSubData(m_cullCommandTemplate.Id(), m_drawCmdBuffer, 0, 0, static_cast<GLsizeiptr>(commandBytes));
+    glCopyNamedBufferSubData(m_cullCommandTemplate.Id(), m_pass2CmdBuffer, 0, 0, static_cast<GLsizeiptr>(commandBytes));
 
     const std::uint32_t zero = 0U;
     glClearNamedBufferData(m_statsBuffer, GL_R32UI, GL_RED_INTEGER, GL_UNSIGNED_INT, &zero);
@@ -505,7 +492,7 @@ void GpuDrivenRenderer::UploadAndCullPass1(const glm::mat4& unjitteredViewProj,
     const bool useOcclusion = settings.occlusionCulling && prevHiZ.IsValid();
     m_needsRetest = useOcclusion && !settings.freezeCullFrustum;
     if (useOcclusion) {
-        glNamedBufferSubData(m_retestDispatchBuffer, 0, sizeof(zero), &zero);
+        glClearNamedBufferSubData(m_retestDispatchBuffer, GL_R32UI, 0, sizeof(zero), GL_RED_INTEGER, GL_UNSIGNED_INT, &zero);
     }
     m_cullShader.Use();
     m_cullShader.SetInt("uPass", 1);
@@ -520,7 +507,7 @@ void GpuDrivenRenderer::UploadAndCullPass1(const glm::mat4& unjitteredViewProj,
     if (useOcclusion) {
         glBindTextureUnit(0, prevHiZ.Texture());
     }
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, m_instanceBuffer);
+    m_instanceBuffer.Bind(0);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, m_drawCmdBuffer);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, m_visibleIndexBuffer);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, m_statsBuffer);
@@ -557,7 +544,7 @@ void GpuDrivenRenderer::CullPass2(const glm::mat4& viewProj, const HiZPyramid& c
     m_cullShader.SetInt("uHiZMaxMip", currHiZ.MipCount() - 1);
 
     glBindTextureUnit(0, currHiZ.Texture());
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, m_instanceBuffer);
+    m_instanceBuffer.Bind(0);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, m_pass2CmdBuffer);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, m_pass2VisibleIndexBuffer);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, m_statsBuffer);
@@ -610,7 +597,7 @@ void GpuDrivenRenderer::DrawGeometryInternal(GLuint cmdBuffer, GLuint indexBuffe
     glBindTextureUnit(9, m_mrArray);
     glBindTextureUnit(10, m_emissiveArray);
 
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, m_instanceBuffer);
+    m_instanceBuffer.Bind(0);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, m_materialBuffer);
 
     glVertexArrayVertexBuffer(m_vao, 1, indexBuffer, 0, sizeof(std::uint32_t));
@@ -651,10 +638,10 @@ void GpuDrivenRenderer::DrawShadow(const glm::mat4& lightViewProj) const {
     m_shadowShader.Use();
     m_shadowShader.SetMat4("uViewProjection", lightViewProj);
 
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, m_instanceBuffer);
-    glVertexArrayVertexBuffer(m_vao, 1, m_shadowIndexBuffer, 0, sizeof(std::uint32_t));
+    m_instanceBuffer.Bind(0);
+    glVertexArrayVertexBuffer(m_vao, 1, m_shadowIndexBuffer.Id(), 0, sizeof(std::uint32_t));
     glBindVertexArray(m_vao);
-    glBindBuffer(GL_DRAW_INDIRECT_BUFFER, m_shadowCmdBuffer);
+    glBindBuffer(GL_DRAW_INDIRECT_BUFFER, m_shadowCmdBuffer.Id());
     glMultiDrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_INT, nullptr,
                                 static_cast<GLsizei>(m_submeshes.size()), 0);
     glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);

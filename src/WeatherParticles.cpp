@@ -86,6 +86,15 @@ void WeatherParticles::UpdateCpu(const Environment& environment, const MapGrid& 
                          m_particles.data());
 }
 
+void WeatherParticles::OnResetHistory() {
+    m_particles.clear();
+    m_random.seed(437);
+    m_gpuInitialized = false;
+    m_activeCount = 0;
+    m_previousTime = 0.0F;
+    m_frameCounter = 1;
+}
+
 void WeatherParticles::Simulate(const Environment& environment, const MapGrid& grid,
                                 const ParticleSettings& settings) {
     const EnvironmentState state = environment.State();

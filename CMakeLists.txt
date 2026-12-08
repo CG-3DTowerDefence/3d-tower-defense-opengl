@@ -36,6 +36,7 @@ set(TD_CORE_SOURCES
     src/Game.cpp
     src/HudLayout.cpp
     src/LevelMap.cpp
+    src/LevelJson.cpp
     src/MapGrid.cpp
     src/Picking.cpp
     src/Resonance.cpp
@@ -67,6 +68,7 @@ add_executable(tower_defense
     src/PortalRenderer.cpp
     src/Primitives.cpp
     src/RenderDebugPanel.cpp
+    src/LevelEditor.cpp
     src/RenderPipeline.cpp
     src/RenderTargets.cpp
     src/SceneRenderer.cpp
@@ -74,6 +76,7 @@ add_executable(tower_defense
     src/ScreenEffects.cpp
     src/SelectionCorners.cpp
     src/Shader.cpp
+    src/RingSsbo.cpp
     src/ShadowMap.cpp
     src/ShadowProjection.cpp
     src/SkinnedMesh.cpp
@@ -117,7 +120,6 @@ set(TD_RUNTIME_SHADER_FILES
     dynamic_lights.glsl tile_light_layout.glsl light_cull.comp tile_heatmap.frag
     bloom_downsample.frag bloom_upsample.frag ssao_depth.glsl ssao.frag ssao_bilateral.frag
     weather_particles.comp weather_gpu.vert weather_gpu.frag fxaa.frag ssr.glsl ssr_opaque.frag
-    volumetric_lights.frag volumetric_bilateral.frag volumetric_composite.frag
     swe_flux.comp swe_integrate.comp water_tess.vert water.tesc water.tese
     spot_shadow.glsl spot_shadow_preview.comp dof_bokeh.frag ssgi.frag ssgi_filter.frag tile_pom.glsl
     taa.frag motion_blur_tilemax.frag motion_blur_neighbormax.frag motion_blur.frag
@@ -141,7 +143,9 @@ set(TD_RUNTIME_SHADER_FILES
 list(TRANSFORM TD_RUNTIME_SHADER_FILES PREPEND "${TD_ASSETS}/shaders/")
 add_custom_target(tower_defense_assets
     COMMAND ${CMAKE_COMMAND} -E make_directory
-        "${TD_RUNTIME_ASSETS}/shaders" "${TD_RUNTIME_ASSETS}/models" "${TD_RUNTIME_ASSETS}/audio"
+        "${TD_RUNTIME_ASSETS}/shaders" "${TD_RUNTIME_ASSETS}/models" "${TD_RUNTIME_ASSETS}/audio" "${TD_RUNTIME_ASSETS}/levels"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${TD_ASSETS}/levels/classic.json" "${TD_ASSETS}/levels/fungi_dam.json" "${TD_RUNTIME_ASSETS}/levels"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${TD_RUNTIME_SHADER_FILES} "${TD_RUNTIME_ASSETS}/shaders"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${TD_ASSETS}/LTC-LICENSE.txt" "${TD_RUNTIME_ASSETS}"
@@ -206,6 +210,7 @@ add_test(NAME economy_test COMMAND economy_test)
 add_executable(route_test tests/route_test.cpp ${TD_CORE_SOURCES})
 target_include_directories(route_test PRIVATE src)
 target_link_libraries(route_test PRIVATE glm::glm)
+target_compile_definitions(route_test PRIVATE TD_TEST_LEVEL_DIR="${TD_ASSETS}/levels")
 td_set_warnings(route_test)
 add_test(NAME route_test COMMAND route_test)
 

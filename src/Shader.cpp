@@ -79,7 +79,7 @@ GLuint CompileStage(GLenum stage, const std::string& source,
     return shader;
 }
 
-GLuint LinkStages(std::initializer_list<GLuint> stages) {
+GLuint LinkStages(const std::vector<GLuint>& stages) {
     const GLuint program = glCreateProgram();
     for (const GLuint s : stages) {
         if (s != 0) {
@@ -99,90 +99,103 @@ GLuint LinkStages(std::initializer_list<GLuint> stages) {
 
 } // namespace
 
+Shader* Shader::s_first = nullptr;
+bool Shader::s_reloading = false;
+
 Shader::Shader(const std::filesystem::path& vertexPath,
                const std::filesystem::path& fragmentPath,
-               const std::string& fragmentDefines) {
-    const std::string vertexSource = ReadFile(vertexPath);
-    std::string fragmentSource = ReadFile(fragmentPath);
-    if (!fragmentDefines.empty()) {
-        // GLSL requires #version before any injected variant defines.
-        fragmentSource.insert(fragmentSource.find('\n') + 1, fragmentDefines);
-    }
-
-    const GLuint vertexShader = CompileStage(GL_VERTEX_SHADER, vertexSource, vertexPath);
-    GLuint fragmentShader = 0;
-
-    try {
-        fragmentShader = CompileStage(GL_FRAGMENT_SHADER, fragmentSource, fragmentPath);
-
-        m_program = LinkStages({vertexShader, fragmentShader});
-    } catch (...) {
-        glDeleteShader(vertexShader);
-        if (fragmentShader != 0) {
-            glDeleteShader(fragmentShader);
-        }
-        throw;
-    }
-
-    glDeleteShader(vertexShader);
-    glDeleteShader(fragmentShader);
-}
+               const std::string& fragmentDefines)
+    : Shader({{GL_VERTEX_SHADER, vertexPath, {}}, {GL_FRAGMENT_SHADER, fragmentPath, fragmentDefines}}) {}
 
 Shader::Shader(const std::filesystem::path& vertexPath,
                const std::filesystem::path& tessControlPath,
                const std::filesystem::path& tessEvalPath,
-               const std::filesystem::path& fragmentPath) {
-    const GLuint vs = CompileStage(GL_VERTEX_SHADER, ReadFile(vertexPath), vertexPath);
-    GLuint tcs = 0;
-    GLuint tes = 0;
-    GLuint fs = 0;
-    try {
-        tcs = CompileStage(GL_TESS_CONTROL_SHADER, ReadFile(tessControlPath), tessControlPath);
-        tes = CompileStage(GL_TESS_EVALUATION_SHADER, ReadFile(tessEvalPath), tessEvalPath);
-        fs = CompileStage(GL_FRAGMENT_SHADER, ReadFile(fragmentPath), fragmentPath);
-        m_program = LinkStages({vs, tcs, tes, fs});
-    } catch (...) {
-        glDeleteShader(vs);
-        if (tcs != 0) glDeleteShader(tcs);
-        if (tes != 0) glDeleteShader(tes);
-        if (fs != 0) glDeleteShader(fs);
-        throw;
-    }
-    glDeleteShader(vs);
-    glDeleteShader(tcs);
-    glDeleteShader(tes);
-    glDeleteShader(fs);
+               const std::filesystem::path& fragmentPath)
+    : Shader({{GL_VERTEX_SHADER, vertexPath, {}}, {GL_TESS_CONTROL_SHADER, tessControlPath, {}},
+              {GL_TESS_EVALUATION_SHADER, tessEvalPath, {}}, {GL_FRAGMENT_SHADER, fragmentPath, {}}}) {}
+
+Shader::Shader(const std::filesystem::path& computePath)
+    : Shader(std::vector<Stage>{{GL_COMPUTE_SHADER, computePath, {}}}) {}
+
+Shader::Shader(std::vector<Stage> stages) : m_stages(std::move(stages)), m_program(Build()) {
+    Register();
 }
 
-Shader::Shader(const std::filesystem::path& computePath) {
-    const GLuint compute = CompileStage(GL_COMPUTE_SHADER, ReadFile(computePath), computePath);
+GLuint Shader::Build() const {
+    std::vector<GLuint> compiled;
+    compiled.reserve(m_stages.size());
     try {
-        m_program = LinkStages({compute});
+        for (const auto& stage : m_stages) {
+            auto source = ReadFile(stage.path);
+            if (!stage.defines.empty()) source.insert(source.find('\n') + 1, stage.defines);
+            compiled.push_back(CompileStage(stage.type, source, stage.path));
+        }
+        const GLuint program = LinkStages(compiled);
+        for (GLuint stage : compiled) glDeleteShader(stage);
+        return program;
     } catch (...) {
-        glDeleteShader(compute);
+        for (GLuint stage : compiled) glDeleteShader(stage);
         throw;
     }
-    glDeleteShader(compute);
+}
+
+void Shader::Register() noexcept {
+    m_next = s_first;
+    if (m_next) m_next->m_previous = this;
+    s_first = this;
+}
+
+void Shader::Unregister() noexcept {
+    if (m_previous) m_previous->m_next = m_next;
+    else s_first = m_next;
+    if (m_next) m_next->m_previous = m_previous;
 }
 
 Shader::~Shader() {
-    if (m_program != 0) {
-        glDeleteProgram(m_program);
-    }
+    Unregister();
+    if (m_program != 0) glDeleteProgram(m_program);
 }
 
 Shader::Shader(Shader&& other) noexcept
-    : m_program(std::exchange(other.m_program, 0)), m_uniformLocations(std::move(other.m_uniformLocations)) {}
+    : m_stages(std::move(other.m_stages)), m_program(std::exchange(other.m_program, 0)),
+      m_uniformLocations(std::move(other.m_uniformLocations)) {
+    Register();
+}
 
 Shader& Shader::operator=(Shader&& other) noexcept {
     if (this != &other) {
-        if (m_program != 0) {
-            glDeleteProgram(m_program);
-        }
+        if (m_program != 0) glDeleteProgram(m_program);
         m_program = std::exchange(other.m_program, 0);
+        m_stages = std::move(other.m_stages);
         m_uniformLocations = std::move(other.m_uniformLocations);
     }
     return *this;
+}
+
+bool Shader::ReloadAll(std::string& error) {
+    std::vector<std::pair<Shader*, GLuint>> pending;
+    for (auto* shader = s_first; shader; shader = shader->m_next) {
+        if (shader->m_program) pending.emplace_back(shader, 0);
+    }
+    s_reloading = true;
+    try {
+        for (auto& [shader, program] : pending) program = shader->Build();
+    } catch (const std::exception& failure) {
+        s_reloading = false;
+        for (const auto& entry : pending) {
+            if (entry.second) glDeleteProgram(entry.second);
+        }
+        error = failure.what();
+        return false;
+    }
+    s_reloading = false;
+    glUseProgram(0);
+    for (auto& [shader, program] : pending) {
+        glDeleteProgram(std::exchange(shader->m_program, program));
+        shader->m_uniformLocations.clear();
+    }
+    error.clear();
+    return true;
 }
 
 void Shader::Use() const {

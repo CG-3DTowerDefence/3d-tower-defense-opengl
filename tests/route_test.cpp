@@ -1,8 +1,11 @@
 #include "Deployment.h"
 #include "LevelMap.h"
+#include "LevelJson.h"
 #include "Picking.h"
 
 #include <iostream>
+#include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -19,6 +22,90 @@ void Expect(bool condition, const char* message) {
     if (!condition) {
         std::cerr << "FAIL: " << message << '\n';
         ++failures;
+    }
+}
+
+void TestLevelJson() {
+    const auto dir = std::filesystem::path(TD_TEST_LEVEL_DIR);
+    for (const auto id : {LevelId::Classic, LevelId::FungiOldDam}) {
+        const auto source = ReadLevelJson(LevelJsonPath(dir, id));
+        Expect(source.has_value(), "checked-in level JSON is readable from an independent working directory");
+        if (!source) continue;
+        auto parsed = ParseLevelJson(*source, id);
+        const auto serialized = SerializeLevelJson(parsed);
+        parsed = ParseLevelJson(serialized, id);
+        Expect(SerializeLevelJson(parsed) == serialized, "built-in level serialization is field-lossless");
+        const auto& actual = parsed.config;
+        const auto expected = GetLevelConfig(id);
+        const auto map = CreateLevelMap(id);
+        Expect(actual.id == expected.id && actual.name == expected.name &&
+               actual.entryCell == expected.entryCell && actual.goalCell == expected.goalCell,
+               "level identity, start and goal match the built-in data");
+        Expect(actual.springCells == expected.springCells && actual.pillarCells == expected.pillarCells &&
+               actual.resonanceSeeds == expected.resonanceSeeds, "springs, pillars and resonance seeds match");
+        Expect(actual.portals.size() == expected.portals.size(), "portal count matches");
+        for (std::size_t i = 0; i < actual.portals.size() && i < expected.portals.size(); ++i) {
+            const auto& a = actual.portals[i];
+            const auto& e = expected.portals[i];
+            Expect(a.id == e.id && a.entryCell == e.entryCell && a.exitCell == e.exitCell &&
+                   a.entryFacing == e.entryFacing && a.exitFacing == e.exitFacing &&
+                   a.color == e.color, "portal fields match exactly");
+        }
+        Expect(actual.fungiProps.size() == expected.fungiProps.size(), "fungi count matches");
+        for (std::size_t i = 0; i < actual.fungiProps.size() && i < expected.fungiProps.size(); ++i) {
+            const auto& a = actual.fungiProps[i];
+            const auto& e = expected.fungiProps[i];
+            Expect(a.kind == e.kind && a.cell == e.cell && a.offsetXZ == e.offsetXZ &&
+                   a.scale == e.scale && a.yawRad == e.yawRad && a.color == e.color &&
+                   a.emitPointLight == e.emitPointLight, "fungi fields match exactly");
+        }
+        const auto& a = actual.defaultAtmosphere;
+        const auto& e = expected.defaultAtmosphere;
+        Expect(a.sunElevation == e.sunElevation && a.sunAzimuth == e.sunAzimuth &&
+               a.environment == e.environment && a.springsEnabled == e.springsEnabled &&
+               a.overrideFogDensity == e.overrideFogDensity && a.fogDensity == e.fogDensity,
+               "default atmosphere matches");
+        Game game;
+        game.SetLevel(std::move(parsed));
+        const RouteField builtinRoute(map, expected.goalCell, {}, std::nullopt, expected.portals);
+        Expect(game.Grid().TileSize() == map.TileSize() && game.Grid().CellsX() == map.CellsX() &&
+               game.Grid().CellsZ() == map.CellsZ(), "JSON map dimensions match");
+        for (int z = 0; z < map.CellsZ(); ++z) {
+            for (int x = 0; x < map.CellsX(); ++x) {
+                const TileCoord cell{x, z};
+                const auto tile = game.Grid().At(cell);
+                const auto base = map.At(cell);
+                Expect(tile.kind == base.kind && tile.height == base.height && tile.effect == base.effect &&
+                       tile.boxAllowed == base.boxAllowed, "each JSON terrain cell matches its built-in tile");
+                Expect(game.Routes().Next(cell) == builtinRoute.Next(cell), "JSON route decisions match");
+            }
+        }
+    }
+    LevelData custom{GetLevelConfig(LevelId::Classic), CreateLevelMap()};
+    custom.config.id = LevelId::Custom;
+    custom.config.customId = "custom_test";
+    custom.config.name = "自制关卡 \"测试\"\n第二行";
+    custom.config.springCells = {{{3, 0}, {-1, -1}}};
+    custom.config.defaultAtmosphere.sunElevation = -5.0F;
+    custom.config.defaultAtmosphere.environment = EnvironmentState::Darkness;
+    custom.grid.SetTile({8, 6}, {TileKind::Pit, -0.90F});
+    const auto encoded = SerializeLevelJson(custom);
+    const auto decoded = ParseLevelJson(encoded, LevelId::Custom);
+    Expect(SerializeLevelJson(decoded) == encoded && decoded.config.name == custom.config.name &&
+           decoded.config.springCells == custom.config.springCells &&
+           decoded.config.defaultAtmosphere.sunElevation == -5.0F &&
+           decoded.grid.At({8, 6}).height == -0.90F, "custom JSON preserves special characters, optional springs and edited heights");
+    for (const auto* forbidden : {"CLASSIC.JSON", "fungi_dam", "../custom", "NUL.json"}) {
+        try {
+            CustomLevelKey(forbidden);
+            Expect(false, "editor must reject unsafe and built-in filenames");
+        } catch (const std::runtime_error&) {
+        }
+    }
+    try {
+        ParseLevelJson("{\"tiles\":[", LevelId::Classic);
+        Expect(false, "a malformed edit must be rejected");
+    } catch (const std::runtime_error&) {
     }
 }
 
@@ -175,6 +262,7 @@ void TestCrossHeightPortals() {
 } // namespace
 
 int main() {
+    TestLevelJson();
     TestPlacement();
     TestLiveDetour();
     TestCrossHeightPortals();

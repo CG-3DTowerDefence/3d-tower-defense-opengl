@@ -61,10 +61,6 @@ WaterFluidSim::WaterFluidSim(const std::filesystem::path& shaderDir, const MapGr
         }
     }
 
-    glCreateBuffers(1, &m_impulseBuffer);
-    glNamedBufferStorage(m_impulseBuffer,
-                         static_cast<GLsizeiptr>(kMaxImpulses * sizeof(FluidImpulse)),
-                         nullptr, GL_DYNAMIC_STORAGE_BIT);
 
     // Build coarse quad patch mesh (32x16 quads = 512 patches) for hardware tessellation.
     std::vector<glm::vec3> vertices;
@@ -109,7 +105,6 @@ WaterFluidSim::WaterFluidSim(const std::filesystem::path& shaderDir, const MapGr
 }
 
 WaterFluidSim::~WaterFluidSim() {
-    glDeleteBuffers(1, &m_impulseBuffer);
     glDeleteBuffers(1, &m_patchEbo);
     glDeleteBuffers(1, &m_patchVbo);
     glDeleteVertexArrays(1, &m_patchVao);
@@ -127,16 +122,28 @@ void WaterFluidSim::Reset() {
     m_hasFluid = false;
 }
 
+void WaterFluidSim::OnResetHistory() {
+    Reset();
+    m_previousTime = -1.0F;
+    m_obstacleHash = 0;
+}
+
+void WaterFluidSim::OnLevelRebuilt(const Game& game) {
+    RebuildForLevel(game.Grid(), game.Level().springCells);
+    RefreshTerrainIfNeeded(game);
+}
+
 void WaterFluidSim::RebuildForLevel(const MapGrid& grid, const std::array<TileCoord, 2>& springCells) {
     m_gridMin = {grid.Min().x, grid.Min().z};
     m_gridSize = {grid.Max().x - grid.Min().x, grid.Max().z - grid.Min().z};
-    const glm::vec3 cA = grid.CellCenter(springCells[0]);
-    const glm::vec3 cB = grid.CellCenter(springCells[1]);
-    m_springPosA = {cA.x, cA.z};
-    m_springPosB = {cB.x, cB.z};
+    const auto position = [&](TileCoord cell) {
+        if (!grid.Contains(cell)) return glm::vec2{10000.0F};
+        const auto center = grid.CellCenter(cell);
+        return glm::vec2{center.x, center.z};
+    };
+    m_springPosA = position(springCells[0]);
+    m_springPosB = position(springCells[1]);
     m_obstacleHash = 0;
-    m_previousTime = 0.0F;
-    Reset();
 }
 
 void WaterFluidSim::RefreshTerrainIfNeeded(const Game& game) {
@@ -225,7 +232,7 @@ void WaterFluidSim::Update(const Game& game, const WaterSettings& settings, cons
     if (now < m_previousTime) {
         Reset();
     }
-    const float delta = std::clamp(now - m_previousTime, 0.0F, 0.05F);
+    const float delta = m_previousTime < 0.0F ? 0.0F : std::clamp(now - m_previousTime, 0.0F, 0.05F);
     m_previousTime = now;
 
     const bool tideActive = env.State() == EnvironmentState::Tide;
@@ -258,12 +265,8 @@ void WaterFluidSim::Update(const Game& game, const WaterSettings& settings, cons
         if (m_impulses.size() >= kMaxImpulses) break;
         m_impulses.push_back({{proj.position.x, proj.position.z, 0.30F, 0.045F}, {0.0F, 0.35F, 0.0F, 0.0F}});
     }
-    if (!m_impulses.empty()) {
-        glNamedBufferSubData(m_impulseBuffer, 0,
-                             static_cast<GLsizeiptr>(m_impulses.size() * sizeof(FluidImpulse)),
-                             m_impulses.data());
-    }
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, kImpulseBinding, m_impulseBuffer);
+    m_impulseBuffer.Upload(m_impulses.data(), m_impulses.size() * sizeof(FluidImpulse));
+    m_impulseBuffer.Bind(kImpulseBinding);
 
     constexpr int kSubsteps = 6;
     const float subDt = delta / static_cast<float>(kSubsteps);

@@ -24,7 +24,6 @@ public:
     static constexpr int kMaxSlots = kGridSize * kGridSize;
 
     explicit SpotShadowAtlas(const std::filesystem::path& shaderDir);
-    ~SpotShadowAtlas();
 
     SpotShadowAtlas(const SpotShadowAtlas&) = delete;
     SpotShadowAtlas& operator=(const SpotShadowAtlas&) = delete;
@@ -56,7 +55,7 @@ private:
     static constexpr int kPreviewSize = 256;
     Texture2D m_preview{kPreviewSize, kPreviewSize, GL_RGBA8, GL_LINEAR};
     Shader m_previewShader;
-    GLuint m_ssbo = 0;
+    RingSsbo m_ssbo;
     std::array<SpotShadowEntry, kMaxSlots> m_entries{};
     int m_activeSlots = 0;
 };

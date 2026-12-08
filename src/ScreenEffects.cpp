@@ -154,9 +154,6 @@ ScreenEffects::ScreenEffects(const std::filesystem::path& shaderDir)
       m_ssgi(shaderDir / "fullscreen.vert", shaderDir / "ssgi.frag"),
       m_ssgiBilateral(shaderDir / "fullscreen.vert", shaderDir / "ssgi_filter.frag"),
       m_ssgiComposite(shaderDir / "fullscreen.vert", shaderDir / "ssgi_filter.frag", "#define TD_SSGI_COMPOSITE\n"),
-      m_volumetric(shaderDir / "fullscreen.vert", shaderDir / "volumetric_lights.frag"),
-      m_volumetricBilateral(shaderDir / "fullscreen.vert", shaderDir / "volumetric_bilateral.frag"),
-      m_volumetricComposite(shaderDir / "fullscreen.vert", shaderDir / "volumetric_composite.frag"),
       m_froxelInjectShader(shaderDir / "froxel_inject.comp"),
       m_froxelIntegrateShader(shaderDir / "froxel_integrate.comp"),
       m_froxelApplyShader(shaderDir / "fullscreen.vert", shaderDir / "froxel_apply.frag"),
@@ -227,7 +224,15 @@ ScreenEffects::~ScreenEffects() {
     }
 }
 
-void ScreenEffects::Resize(glm::ivec2 extent) {
+void ScreenEffects::OnResetHistory() {
+    ResetTaaHistory();
+    ResetFroxelHistory();
+    m_taaCurr = 0;
+    m_froxelCurr = 0;
+    m_froxelJitterFrame = 0;
+}
+
+void ScreenEffects::OnResize(glm::ivec2 extent) {
     if (extent.x <= 0 || extent.y <= 0 || extent == m_extent) {
         return;
     }
@@ -236,7 +241,6 @@ void ScreenEffects::Resize(glm::ivec2 extent) {
     }
     m_ao.reset();
     m_gi.reset();
-    m_vol.reset();
     m_taaHistory[0].reset();
     m_taaHistory[1].reset();
     m_taaDebug.reset();
@@ -391,87 +395,6 @@ void ScreenEffects::DrawSsgi(GLuint fullscreenVao, GLuint targetColorOnlyFbo, GL
     glBindVertexArray(0);
 }
 
-void ScreenEffects::DrawVolumetric(GLuint fullscreenVao, GLuint targetColorOnlyFbo, GLuint sceneDepthCopy,
-                                   const glm::mat4& viewProjection, const glm::mat4& projection,
-                                   const glm::vec3& eye, int lightCount, float time, glm::vec2 windDir,
-                                   float envDensityScale, bool darknessMode,
-                                   const VolumetricSettings& settings,
-                                   const SpotShadowAtlas* spotShadows, const SpotShadowSettings& spotSettings) {
-    if (m_extent.x <= 0 || m_extent.y <= 0 || targetColorOnlyFbo == 0 || sceneDepthCopy == 0) {
-        return;
-    }
-    if (!m_vol) {
-        m_vol = std::make_unique<HdrFilterTargets>(HalfSize(m_extent));
-    }
-    const auto halfSize = m_vol->raw.size;
-    BeginFullscreen(fullscreenVao);
-    glBindTextureUnit(15, sceneDepthCopy);
-
-    // 1. Half-resolution volumetric raymarching.
-    m_vol->raw.Bind();
-    m_volumetric.Use();
-    m_volumetric.SetMat4("uInvViewProj", glm::inverse(viewProjection));
-    m_volumetric.SetVec3("uEye", eye);
-    glUniform2f(glGetUniformLocation(m_volumetric.Id(), "uHalfExtent"),
-                static_cast<float>(halfSize.x), static_cast<float>(halfSize.y));
-    m_volumetric.SetInt("uLightCount", lightCount);
-    m_volumetric.SetFloat("uTime", time);
-    glUniform2f(glGetUniformLocation(m_volumetric.Id(), "uWindDir"), windDir.x, windDir.y);
-    m_volumetric.SetInt("uSteps", settings.steps);
-    m_volumetric.SetFloat("uDensity", settings.density);
-    m_volumetric.SetFloat("uAnisotropy", settings.anisotropy);
-    m_volumetric.SetFloat("uIntensity", settings.intensity);
-    m_volumetric.SetFloat("uNoiseStrength", settings.noiseStrength);
-    m_volumetric.SetFloat("uMaxDistance", settings.maxDistance);
-    m_volumetric.SetFloat("uEnvDensityScale", envDensityScale);
-    m_volumetric.SetInt("uDarknessMode", darknessMode);
-    m_volumetric.SetInt("uVolumetricShadows", spotShadows != nullptr && spotSettings.enabled && spotSettings.volumetricShadows);
-    if (spotShadows != nullptr) {
-        spotShadows->BindForSampling(m_volumetric, 10, spotSettings);
-    } else {
-        m_volumetric.SetInt("uSpotShadowsEnabled", 0);
-    }
-    glDrawArrays(GL_TRIANGLES, 0, 3);
-    if (spotShadows != nullptr) {
-        glBindTextureUnit(10, 0);
-    }
-
-    // 2. Separable depth-aware bilateral blur to eliminate IGN jitter noise while preserving silhouettes.
-    m_volumetricBilateral.Use();
-    glUniform2f(glGetUniformLocation(m_volumetricBilateral.Id(), "uProjZ"),
-                projection[2][2], projection[3][2]);
-    m_vol->horizontal.Bind();
-    m_volumetricBilateral.SetInt("uVertical", 0);
-    glBindTextureUnit(0, m_vol->raw.color.Id());
-    glDrawArrays(GL_TRIANGLES, 0, 3);
-
-    m_vol->filtered.Bind();
-    m_volumetricBilateral.SetInt("uVertical", 1);
-    glBindTextureUnit(0, m_vol->horizontal.color.Id());
-    glDrawArrays(GL_TRIANGLES, 0, 3);
-
-    // 3. Depth-aware bilateral upsample & additive HDR composite (or pure View Volumetric Only).
-    glBindFramebuffer(GL_FRAMEBUFFER, targetColorOnlyFbo);
-    glViewport(0, 0, m_extent.x, m_extent.y);
-    if (!settings.viewOnly) {
-        glEnable(GL_BLEND);
-        glBlendEquation(GL_FUNC_ADD);
-        glBlendFunc(GL_ONE, GL_ONE);
-    } else {
-        glDisable(GL_BLEND);
-    }
-    m_volumetricComposite.Use();
-    glUniform2f(glGetUniformLocation(m_volumetricComposite.Id(), "uProjZ"),
-                projection[2][2], projection[3][2]);
-    glBindTextureUnit(0, m_vol->filtered.color.Id());
-    glDrawArrays(GL_TRIANGLES, 0, 3);
-
-    glDisable(GL_BLEND);
-    glBindTextureUnit(0, 0);
-    glBindTextureUnit(15, 0);
-    glBindVertexArray(0);
-}
-
 void ScreenEffects::DrawFroxelVolumetric(GLuint fullscreenVao, GLuint targetColorOnlyFbo, GLuint sceneDepthCopy,
                                          const FroxelParams& params, const VolumetricSettings& settings) {
     if (m_extent.x <= 0 || m_extent.y <= 0 || sceneDepthCopy == 0) {
@@ -616,7 +539,7 @@ ScreenEffects::TaaHistory::TaaHistory(glm::ivec2 size)
 GLuint ScreenEffects::DrawTaa(GLuint fullscreenVao, GLuint currentHdrColor, GLuint velocityTexture,
                               GLuint sceneDepthCopy, const glm::mat4& invCurrViewProj,
                               const glm::mat4& prevViewProj, GLuint reactiveMask, glm::vec2 projectionZ,
-                              glm::vec2 historyUvOffset, glm::vec2 currJitter, bool resetHistory, bool waterActive,
+                              glm::vec2 historyUvOffset, glm::vec2 currJitter, bool resetHistory, bool advanceHistory, bool waterActive,
                               const TaaSettings& settings) {
     if (m_extent.x <= 0 || m_extent.y <= 0 || currentHdrColor == 0 || velocityTexture == 0 || sceneDepthCopy == 0) {
         return 0;
@@ -681,7 +604,9 @@ GLuint ScreenEffects::DrawTaa(GLuint fullscreenVao, GLuint currentHdrColor, GLui
         glNamedFramebufferTexture(fbo, GL_COLOR_ATTACHMENT2, 0, 0);
     }
 
-    if (!settings.viewVelocity) {
+    // A stationary paused frame still resolves current rendering controls against
+    // the last history, without recursively filtering the same image.
+    if (!settings.viewVelocity && (advanceHistory || !m_taaHistoryValid)) {
         m_taaCurr = next;
         m_taaHistoryValid = true;
     }
