@@ -18,9 +18,13 @@ glm::vec3 MapGrid::Min() const {
 }
 
 glm::vec3 MapGrid::Max() const {
-    const auto highest = std::max_element(m_tiles.begin(), m_tiles.end(),
-        [](const Tile& a, const Tile& b) { return a.height < b.height; });
-    return {static_cast<float>(m_cellsX) * m_tileSize * 0.5F, highest->height,
+    float maxH = 0.0F;
+    for (const Tile& t : m_tiles) {
+        if (t.kind != TileKind::Void) {
+            maxH = std::max(maxH, t.height);
+        }
+    }
+    return {static_cast<float>(m_cellsX) * m_tileSize * 0.5F, maxH,
             static_cast<float>(m_cellsZ) * m_tileSize * 0.5F};
 }
 
@@ -41,9 +45,15 @@ const Tile& MapGrid::At(TileCoord cell) const {
 }
 
 void MapGrid::SetTile(TileCoord cell, Tile tile) {
-    const float minimum = tile.kind == TileKind::Pit ? kMinPitHeight : 0.0F;
-    if (!std::isfinite(tile.height) || tile.height < minimum) {
-        throw std::invalid_argument("Invalid tile height");
+    if (tile.kind == TileKind::Void) {
+        tile.height = 0.0F;
+        tile.boxAllowed = false;
+        tile.effect = TileEffect::None;
+    } else {
+        const float minimum = tile.kind == TileKind::Pit ? kMinPitHeight : 0.0F;
+        if (!std::isfinite(tile.height) || tile.height < minimum) {
+            throw std::invalid_argument("Invalid tile height");
+        }
     }
     m_tiles[Index(cell)] = tile;
 }

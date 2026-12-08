@@ -6,6 +6,14 @@
 
 void SceneRenderer::UpdateGroundEffects(const Game& game) {
     const auto& grid = game.Grid();
+    const std::size_t expected = static_cast<std::size_t>(grid.CellsX()) * grid.CellsZ();
+    if (!m_groundEffects || m_groundEffectsSize != glm::ivec2{grid.CellsX(), grid.CellsZ()}) {
+        m_groundEffects = std::make_unique<Texture2D>(grid.CellsX(), grid.CellsZ(), GL_RGBA16F, GL_NEAREST);
+        m_groundEffectsSize = {grid.CellsX(), grid.CellsZ()};
+    }
+    if (m_groundData.size() != expected) {
+        m_groundData.assign(expected, glm::vec4{0.0F});
+    }
     std::size_t index = 0;
     for (int z = 0; z < grid.CellsZ(); ++z) {
         for (int x = 0; x < grid.CellsX(); ++x) {
@@ -17,9 +25,9 @@ void SceneRenderer::UpdateGroundEffects(const Game& game) {
             m_groundData[index++] = {opacity, suppressed, game.ResonanceSpreadProgress(cell), originium};
         }
     }
-    glTextureSubImage2D(m_groundEffects.Id(), 0, 0, 0, grid.CellsX(), grid.CellsZ(), GL_RGBA, GL_FLOAT,
+    glTextureSubImage2D(m_groundEffects->Id(), 0, 0, 0, grid.CellsX(), grid.CellsZ(), GL_RGBA, GL_FLOAT,
                         m_groundData.data());
-    glBindTextureUnit(1, m_groundEffects.Id());
+    glBindTextureUnit(1, m_groundEffects->Id());
 }
 
 void SceneRenderer::DrawResonance(const Game& game) const {

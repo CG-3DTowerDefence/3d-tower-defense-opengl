@@ -2,6 +2,8 @@
 
 #include <array>
 #include <utility>
+#include <algorithm>
+#include <cmath>
 #include <vector>
 
 namespace {
@@ -328,14 +330,245 @@ std::vector<FungiPropSpec> BuildFungiOldDamProps() {
 
 } // namespace
 
+bool LevelConfig::HasPlayableSpawn() const {
+    if (!groundSpawns.empty() || !airSpawns.empty()) return true;
+    for (const auto& ev : spawnEvents) {
+        if (ev.spawnType == SpawnSourceType::Airdrop) return true;
+    }
+    return false;
+}
+
+std::vector<TileCoord> LevelConfig::EffectiveGroundSpawns() const {
+    return groundSpawns;
+}
+
+float NormalizeDegrees(float degrees) {
+    float d = std::fmod(degrees, 360.0F);
+    if (d < 0.0F) d += 360.0F;
+    if (std::abs(d - 360.0F) < 1e-4F || std::abs(d) < 1e-4F) d = 0.0F;
+    return d;
+}
+
+float FungiPropSpec::YawDegrees() const {
+    return NormalizeDegrees(glm::degrees(yawRad));
+}
+
+void FungiPropSpec::SetYawDegrees(float degrees) {
+    yawRad = glm::radians(NormalizeDegrees(degrees));
+}
+
+int LevelConfig::TotalEnemyCount() const {
+    if (!spawnEvents.empty()) {
+        int total = 0;
+        for (const auto& ev : spawnEvents) {
+            total += std::max(1, ev.count);
+        }
+        return total;
+    }
+    return 30;
+}
+
+float LevelConfig::PillarYawAt(std::size_t index) const {
+    if (index < pillarYawDegrees.size()) {
+        return NormalizeDegrees(pillarYawDegrees[index]);
+    }
+    return 0.0F;
+}
+
+float LevelConfig::PillarYawFor(TileCoord cell) const {
+    for (std::size_t i = 0; i < pillarCells.size(); ++i) {
+        if (pillarCells[i] == cell) {
+            return PillarYawAt(i);
+        }
+    }
+    return 0.0F;
+}
+
+void LevelConfig::SyncPillarYaws() {
+    if (pillarYawDegrees.size() < pillarCells.size()) {
+        pillarYawDegrees.resize(pillarCells.size(), 0.0F);
+    } else if (pillarYawDegrees.size() > pillarCells.size()) {
+        pillarYawDegrees.resize(pillarCells.size());
+    }
+}
+
+bool LevelConfig::AddPillar(TileCoord cell, float yawDegrees) {
+    if (std::find(pillarCells.begin(), pillarCells.end(), cell) != pillarCells.end()) {
+        return false;
+    }
+    SyncPillarYaws();
+    pillarCells.push_back(cell);
+    pillarYawDegrees.push_back(NormalizeDegrees(yawDegrees));
+    return true;
+}
+
+bool LevelConfig::RemovePillar(TileCoord cell) {
+    SyncPillarYaws();
+    bool removed = false;
+    for (std::size_t i = pillarCells.size(); i-- > 0;) {
+        if (pillarCells[i] == cell) {
+            pillarCells.erase(pillarCells.begin() + static_cast<std::ptrdiff_t>(i));
+            pillarYawDegrees.erase(pillarYawDegrees.begin() + static_cast<std::ptrdiff_t>(i));
+            removed = true;
+        }
+    }
+    return removed;
+}
+
+bool LevelConfig::RotatePillar(TileCoord cell, float deltaDegrees) {
+    SyncPillarYaws();
+    bool rotated = false;
+    for (std::size_t i = 0; i < pillarCells.size(); ++i) {
+        if (pillarCells[i] == cell) {
+            pillarYawDegrees[i] = NormalizeDegrees(pillarYawDegrees[i] + deltaDegrees);
+            rotated = true;
+        }
+    }
+    return rotated;
+}
+
+std::vector<TileCoord> LevelConfig::EffectiveGoals() const {
+    return goals;
+}
+
+void SyncLevelSpawnsAndGoals(LevelData& level) {
+    auto& cfg = level.config;
+    const auto& grid = level.grid;
+    cfg.SyncPillarYaws();
+    auto removeIfNotKind = [&](std::vector<TileCoord>& list, TileKind kind) {
+        list.erase(std::remove_if(list.begin(), list.end(), [&](TileCoord c) {
+            return !grid.Contains(c) || grid.At(c).kind != kind;
+        }), list.end());
+    };
+    removeIfNotKind(cfg.groundSpawns, TileKind::Start);
+    removeIfNotKind(cfg.goals, TileKind::Goal);
+    cfg.airSpawns.erase(std::remove_if(cfg.airSpawns.begin(), cfg.airSpawns.end(), [&](TileCoord c) {
+        return !grid.Contains(c) || grid.At(c).kind == TileKind::Goal;
+    }), cfg.airSpawns.end());
+
+    for (int z = 0; z < grid.CellsZ(); ++z) {
+        for (int x = 0; x < grid.CellsX(); ++x) {
+            const TileCoord cell{x, z};
+            const auto kind = grid.At(cell).kind;
+            if (kind == TileKind::Start &&
+                std::find(cfg.groundSpawns.begin(), cfg.groundSpawns.end(), cell) == cfg.groundSpawns.end()) {
+                cfg.groundSpawns.push_back(cell);
+            } else if (kind == TileKind::Goal &&
+                       std::find(cfg.goals.begin(), cfg.goals.end(), cell) == cfg.goals.end()) {
+                cfg.goals.push_back(cell);
+            }
+        }
+    }
+    cfg.entryCell = !cfg.groundSpawns.empty() ? cfg.groundSpawns.front()
+                  : (!cfg.airSpawns.empty() ? cfg.airSpawns.front() : kInvalidCell);
+    cfg.goalCell = !cfg.goals.empty() ? cfg.goals.front() : kInvalidCell;
+}
+
+SmartDeleteResult SmartDeleteCells(LevelData& level, const std::vector<TileCoord>& cells) {
+    SmartDeleteResult result;
+    auto& cfg = level.config;
+    auto& grid = level.grid;
+
+    for (const auto cell : cells) {
+        if (!grid.Contains(cell)) continue;
+        result.clearedObjects |= cfg.RemovePillar(cell);
+
+        const auto fBefore = cfg.fungiProps.size();
+        cfg.fungiProps.erase(std::remove_if(cfg.fungiProps.begin(), cfg.fungiProps.end(),
+            [&](const FungiPropSpec& p) { return p.cell == cell; }), cfg.fungiProps.end());
+        result.clearedObjects |= (cfg.fungiProps.size() != fBefore);
+
+        for (auto& spring : cfg.springCells) {
+            if (spring == cell) {
+                spring = kInvalidCell;
+                result.clearedObjects = true;
+            }
+        }
+        if (cfg.springCells[0] == kInvalidCell) std::swap(cfg.springCells[0], cfg.springCells[1]);
+
+        const auto portalBefore = cfg.portals.size();
+        cfg.portals.erase(std::remove_if(cfg.portals.begin(), cfg.portals.end(),
+            [&](const PortalPair& p) { return p.entryCell == cell || p.exitCell == cell; }), cfg.portals.end());
+        result.clearedObjects |= (cfg.portals.size() != portalBefore);
+
+        const auto airBefore = cfg.airSpawns.size();
+        cfg.airSpawns.erase(std::remove(cfg.airSpawns.begin(), cfg.airSpawns.end(), cell), cfg.airSpawns.end());
+        result.clearedObjects |= (cfg.airSpawns.size() != airBefore);
+
+        const auto seedBefore = cfg.resonanceSeeds.size();
+        cfg.resonanceSeeds.erase(std::remove(cfg.resonanceSeeds.begin(), cfg.resonanceSeeds.end(), cell),
+                                 cfg.resonanceSeeds.end());
+        result.clearedObjects |= (cfg.resonanceSeeds.size() != seedBefore);
+
+        Tile tile = grid.At(cell);
+        bool tileChanged = false;
+        if (tile.effect != TileEffect::None) {
+            tile.effect = TileEffect::None;
+            tileChanged = true;
+        }
+        if (tile.boxAllowed) {
+            tile.boxAllowed = false;
+            tileChanged = true;
+        }
+        if (tile.kind == TileKind::Start || tile.kind == TileKind::Goal) {
+            tile.kind = TileKind::Path;
+            tileChanged = true;
+        }
+        if (tileChanged) {
+            grid.SetTile(cell, tile);
+            result.clearedObjects = true;
+        }
+    }
+
+    if (result.clearedObjects) {
+        SyncLevelSpawnsAndGoals(level);
+        return result;
+    }
+
+    for (const auto cell : cells) {
+        if (!grid.Contains(cell)) continue;
+        if (grid.At(cell).kind != TileKind::Void) {
+            grid.SetTile(cell, {TileKind::Void, 0.0F, false, TileEffect::None});
+            result.deletedTerrain = true;
+        }
+    }
+    if (result.deletedTerrain) {
+        SyncLevelSpawnsAndGoals(level);
+    }
+    return result;
+}
+
+std::vector<EnemyTemplate> DefaultEnemyTemplates() {
+    return {
+        EnemyTemplate{
+            "普通红怪", EnemyVisualVariant::RedMonster, {1.00F, 1.00F, 1.00F},
+            1.00F, 4, 1.65F, 1, 1, false, false, 1},
+        EnemyTemplate{
+            "重装黄毛", EnemyVisualVariant::FurMonster, {1.00F, 1.00F, 1.00F},
+            1.15F, 9, 1.15F, 2, 3, true, false, 2},
+        EnemyTemplate{
+            "高速先锋", EnemyVisualVariant::Lamb, {1.00F, 0.86F, 0.56F},
+            0.94F, 3, 2.45F, 1, 1, false, false, 1},
+        EnemyTemplate{
+            "高空飞行怪", EnemyVisualVariant::RedMonster, {0.42F, 0.92F, 1.00F},
+            0.96F, 5, 1.85F, 1, 1, true, true, 1},
+    };
+}
+
 LevelConfig GetLevelConfig(LevelId id) {
     if (id == LevelId::FungiOldDam) {
         LevelConfig cfg;
         cfg.id = LevelId::FungiOldDam;
         cfg.name = "Fungi Old Dam";
+        cfg.displayName = "灰蕈旧水坝";
+        cfg.initialCost = 10;
+        cfg.initialBaseHp = 50;
         cfg.entryCell = kDamEntryCell;
         cfg.goalCell = kDamGoalCell;
+        cfg.groundSpawns = {kDamEntryCell};
+        cfg.goals = {kDamGoalCell};
         cfg.pillarCells = {{5, 5}, {9, 2}};
+        cfg.pillarYawDegrees = {0.0F, 0.0F};
         cfg.resonanceSeeds = {{9, 5}};
         cfg.springCells = {{{1, 1}, {1, 6}}};
         cfg.fungiProps = BuildFungiOldDamProps();
@@ -346,9 +579,15 @@ LevelConfig GetLevelConfig(LevelId id) {
     LevelConfig cfg;
     cfg.id = LevelId::Classic;
     cfg.name = "Classic";
+    cfg.displayName = "经典试验场";
+    cfg.initialCost = 10;
+    cfg.initialBaseHp = 50;
     cfg.entryCell = kEntryCell;
     cfg.goalCell = kGoalCell;
+    cfg.groundSpawns = {kEntryCell};
+    cfg.goals = {kGoalCell};
     cfg.pillarCells = {kPillarCell};
+    cfg.pillarYawDegrees = {0.0F};
     cfg.resonanceSeeds.assign(kResonanceSeeds.begin(), kResonanceSeeds.end());
     cfg.springCells = {{{3, 0}, {12, 0}}};
     return cfg;

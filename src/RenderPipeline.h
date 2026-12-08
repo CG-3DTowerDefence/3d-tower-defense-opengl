@@ -190,6 +190,8 @@ struct RenderSettings {
     bool UsesHdr() const { return offscreen || path == RenderPath::DeferredPbr; }
 };
 
+bool IsDiscreteGpuRenderer(std::string_view renderer);
+bool PreferNativeHighRenderScale();
 void ApplyQualityPreset(RenderSettings& settings, QualityPreset preset);
 QualityPreset DetectQualityPreset(const RenderSettings& settings);
 

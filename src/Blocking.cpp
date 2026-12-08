@@ -46,7 +46,8 @@ void Game::RefreshBlocks() {
 }
 
 bool Game::TryAssignBlock(Enemy& enemy, const Tower& tower) {
-    if (enemy.health <= 0 || enemy.spawnBurstElapsed < kEnemySpawnBurstSeconds ||
+    if (enemy.health <= 0 || enemy.isFlying || enemy.IsAirdropping() ||
+        enemy.spawnBurstElapsed < kEnemySpawnBurstSeconds ||
         enemy.forced || tower.onPad || IsTowerSubmerged(tower) || !CanTowerAct(tower)) {
         return false;
     }
@@ -68,6 +69,10 @@ bool Game::TryAssignBlock(Enemy& enemy, const Tower& tower) {
 }
 
 bool Game::AdvanceBlocking(Enemy& enemy, TileCoord cell, float seconds) {
+    if (enemy.isFlying || enemy.IsAirdropping()) {
+        enemy.blockedBy.reset();
+        return false;
+    }
     const auto tower = std::find_if(m_towers.begin(), m_towers.end(),
         [cell](const Tower& candidate) { return candidate.placement.cell == cell; });
     if (tower == m_towers.end() || !TryAssignBlock(enemy, *tower)) {

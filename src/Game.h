@@ -40,6 +40,8 @@ public:
     static constexpr float kEnemyMeleeInterval = 1.0F;
     static constexpr float kHitFlashSeconds = 0.19F;
     static constexpr float kEnemySpawnBurstSeconds = 0.55F;
+    static constexpr float kAirdropSeconds = 0.55F;
+    static constexpr float kAirdropDropHeight = 5.5F;
     static constexpr int kLambBurstCount = 3;
     static constexpr double kResonanceSpreadSeconds = ResonanceField::kSpreadSeconds;
     static constexpr double kResonanceFillSeconds = 3.0;
@@ -89,7 +91,26 @@ public:
         std::optional<TileCoord> movementTarget;
         int health = kEnemyHealth;
         EnemyArchetype archetype = EnemyArchetype::Regular;
-        int MaxHealth() const { return EnemyStatsOf(archetype).health; }
+        int customMaxHp = 0;
+        float customSpeed = 0.0F;
+        int customAttack = 0;
+        int customGoalDamage = 0;
+        float visualScale = 1.0F;
+        glm::vec3 colorTint{1.0F, 1.0F, 1.0F};
+        std::optional<EnemyVisualVariant> customVisual;
+        std::string customName;
+        bool isFlying = false;
+        float airdropRemaining = 0.0F;
+        float airdropGroundY = 0.0F;
+        TileCoord airdropCell{0, 0};
+        bool IsAirdropping() const { return airdropRemaining > 0.0F; }
+        SpawnPathMode pathMode = SpawnPathMode::FlowField;
+        int targetGoalIndex = -1;
+        std::vector<PathWaypoint> waypoints;
+        std::size_t nextWaypointIndex = 0;
+        float waypointWaitRemaining = 0.0F;
+        std::optional<TileCoord> activeGoalCell;
+        int MaxHealth() const { return customMaxHp > 0 ? customMaxHp : EnemyStatsOf(archetype).health; }
         EnvironmentEffects effects{};
         float originiumTickRemaining = kEnemyOriginiumFirstTick;
         int baseWeight = 1;
@@ -129,6 +150,7 @@ public:
         float fallElapsed = 0.0F;
         bool collapsed = false;
         float hitFlashRemaining = 0.0F;
+        float yawDegrees = 0.0F;
     };
 
     explicit Game(int initialCost = kInitialCost, LevelId level = LevelId::Classic);
@@ -137,6 +159,11 @@ public:
     const LevelConfig& Level() const { return m_levelConfig; }
     TileCoord EntryCell() const { return m_levelConfig.entryCell; }
     TileCoord GoalCell() const { return m_levelConfig.goalCell; }
+    std::vector<TileCoord> GroundSpawns() const { return m_levelConfig.EffectiveGroundSpawns(); }
+    const std::vector<TileCoord>& AirSpawns() const { return m_levelConfig.airSpawns; }
+    std::vector<TileCoord> Goals() const { return m_levelConfig.EffectiveGoals(); }
+    bool IsGoalCell(TileCoord cell) const;
+    float FlyingCruiseHeight(float worldX, float worldZ) const;
     const std::vector<PortalPair>& Portals() const { return m_levelConfig.portals; }
     bool IsPortalCell(TileCoord cell) const;
     const PortalPair* FindPortalEntry(TileCoord cell) const;
@@ -156,15 +183,20 @@ public:
     const RouteField& Routes() const { return m_routes; }
     Phase GetPhase() const { return m_phase; }
     int BaseHealth() const { return m_baseHealth; }
+    int MaxBaseHealth() const { return m_maxBaseHealth; }
     int Kills() const { return m_kills; }
     int Cost() const { return m_cost; }
     int AvailableBoxes() const { return kMaxBoxes - static_cast<int>(m_boxes.size()); }
     float RedeployRemaining(TowerPreset preset) const { return m_redeploy[PresetIndex(preset)]; }
     bool IsPaused() const { return m_paused; }
     int Speed() const { return m_speed; }
-    int Remaining() const { return m_wave.UnspawnedTotal() + static_cast<int>(m_enemies.size()); }
-    int WaveNumber() const { return m_wave.Number(); }
-    int WaveRemaining() const { return m_wave.Pending() + static_cast<int>(m_enemies.size()); }
+    int Remaining() const {
+        return PendingSpawns() + static_cast<int>(m_enemies.size()) +
+               (UsesCustomSpawns() ? 0 : (m_wave.UnspawnedTotal() - m_wave.Pending()));
+    }
+    int WaveNumber() const { return UsesCustomSpawns() ? (m_phase == Phase::Build ? 0 : 1) : m_wave.Number(); }
+    int TotalWaves() const { return UsesCustomSpawns() ? 1 : WaveManager::TotalWaves(); }
+    int WaveRemaining() const { return PendingSpawns() + static_cast<int>(m_enemies.size()); }
     double BuildSeconds() const { return m_wave.BuildSeconds(); }
     bool IsPlaying() const { return m_phase != Phase::Victory && m_phase != Phase::Defeat; }
     const Environment& GetEnvironment() const { return m_environment; }
@@ -253,6 +285,29 @@ private:
     void SetTerrainNotice(const char* notice);
     bool RemoveTowerAt(TileCoord cell);
     bool PadStillAfloat(TileCoord cell) const;
+    struct ScheduledSpawn {
+        float time = 0.0F;
+        SpawnSourceType spawnType = SpawnSourceType::Ground;
+        int spawnIndex = 0;
+        TileCoord dropCell{0, 0};
+        int templateIndex = 0;
+        SpawnPathMode pathMode = SpawnPathMode::FlowField;
+        int targetGoalIndex = -1;
+        std::vector<PathWaypoint> waypoints;
+    };
+    bool UsesCustomSpawns() const { return !m_levelConfig.spawnEvents.empty(); }
+    int PendingSpawns() const {
+        return UsesCustomSpawns()
+            ? static_cast<int>(m_customSpawns.size() - m_customSpawnCursor)
+            : m_wave.Pending();
+    }
+    void RebuildCustomSchedule();
+    RouteField BuildRoutesTo(const std::vector<TileCoord>& targets,
+                             const std::vector<TileCoord>& boxes,
+                             const std::vector<TileCoord>& rocks,
+                             std::optional<TileCoord> candidate = std::nullopt) const;
+    std::optional<TileCoord> ResolveFlyingGoalCell(const Enemy& enemy, TileCoord fromCell) const;
+    std::optional<TileCoord> NextEnemyStep(Enemy& enemy, TileCoord fromCell, bool allowWaitStart);
     RouteField BuildRoutes(const std::vector<TileCoord>& boxes, const std::vector<TileCoord>& rocks,
                            std::optional<TileCoord> candidate = std::nullopt) const;
     bool RoutesAreSafe(const RouteField& routes, std::optional<TileCoord> blocked = std::nullopt) const;
@@ -284,10 +339,16 @@ private:
     std::vector<Projectile> m_projectiles;
     Phase m_phase = Phase::Build;
     WaveManager m_wave;
+    std::vector<ScheduledSpawn> m_customSpawns;
+    std::size_t m_customSpawnCursor = 0;
+    float m_customWaveElapsed = 0.0F;
+    std::size_t m_defaultSpawnRoundRobin = 0;
     std::uint32_t m_nextEnemyId = 1;
     int m_baseHealth = kInitialBaseHealth;
+    int m_maxBaseHealth = kInitialBaseHealth;
     int m_kills = 0;
     int m_initialCost;
+    bool m_ctorCostOverride = false;
     int m_cost;
     double m_costProgress = 0.0;
     std::array<float, kTowerPresets.size()> m_redeploy{};

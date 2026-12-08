@@ -33,15 +33,28 @@ struct TerrainHit {
     std::optional<TileCoord> cell;
 };
 
-TerrainHit PickTerrain(const Ray& ray, const MapGrid& grid) {
+TerrainHit PickTerrain(const Ray& ray, const MapGrid& grid, bool includeVoid = false) {
     TerrainHit hit;
     for (int z = 0; z < grid.CellsZ(); ++z) {
         for (int x = 0; x < grid.CellsX(); ++x) {
             const TileCoord cell{x, z};
+            if (grid.At(cell).kind == TileKind::Void) {
+                continue;
+            }
             const TileBounds bounds = grid.BoundsOf(cell);
             const auto distance = IntersectBox(ray, bounds.min, bounds.max);
             if (distance && *distance < hit.distance) {
                 hit = {*distance, cell};
+            }
+        }
+    }
+    if (includeVoid && std::abs(ray.direction.y) >= 1.0e-6F) {
+        const float planeDist = (0.0F - ray.origin.y) / ray.direction.y;
+        if (planeDist > 0.0F && planeDist < hit.distance) {
+            const glm::vec3 planePoint = ray.origin + ray.direction * planeDist;
+            if (const auto voidCell = grid.WorldToCell(planePoint);
+                voidCell && grid.At(*voidCell).kind == TileKind::Void) {
+                hit = {planeDist, *voidCell};
             }
         }
     }
@@ -105,8 +118,8 @@ std::optional<glm::vec3> IntersectGroundPlane(const Ray& ray, float groundY) {
     return ray.origin + ray.direction * distance;
 }
 
-std::optional<TileCoord> PickTile(const Ray& ray, const MapGrid& grid) {
-    return PickTerrain(ray, grid).cell;
+std::optional<TileCoord> PickTile(const Ray& ray, const MapGrid& grid, bool includeVoid) {
+    return PickTerrain(ray, grid, includeVoid).cell;
 }
 
 namespace {
@@ -183,8 +196,10 @@ InspectionHit PickInspection(const Ray& ray, const Game& game) {
     constexpr float halfWidth = Game::kEnemyHalfWidth;
     for (const auto& enemy : game.Enemies()) {
         const auto base = game.EnemyDisplayPosition(enemy);
-        const auto distance = IntersectBox(ray, base + glm::vec3{-halfWidth, 0.0F, -halfWidth},
-            base + glm::vec3{halfWidth, Game::kEnemyCenterHeight * 2.0F, halfWidth});
+        const float hw = halfWidth * enemy.visualScale;
+        const float hh = Game::kEnemyCenterHeight * 2.0F * enemy.visualScale;
+        const auto distance = IntersectBox(ray, base + glm::vec3{-hw, 0.0F, -hw},
+            base + glm::vec3{hw, hh, hw});
         if (enemy.health > 0 && distance && *distance < closest) {
             closest = *distance;
             enemyId = enemy.id;

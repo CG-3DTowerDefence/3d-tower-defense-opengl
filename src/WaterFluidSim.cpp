@@ -7,8 +7,6 @@ namespace {
 
 constexpr GLuint kImpulseBinding = 3;
 constexpr std::size_t kMaxImpulses = 64;
-constexpr int kPatchCols = 32;
-constexpr int kPatchRows = 16;
 
 std::uint64_t ComputeObstacleHash(const Game& game) {
     std::uint64_t hash = 14695981039346656037ULL;
@@ -32,16 +30,8 @@ WaterFluidSim::WaterFluidSim(const std::filesystem::path& shaderDir, const MapGr
     : m_fluxShader(shaderDir / "swe_flux.comp"),
       m_integrateShader(shaderDir / "swe_integrate.comp"),
       m_wetnessShader(shaderDir / "swe_wetness.comp"),
-      m_terrainHeight(kSimWidth, kSimHeight, GL_RGBA32F, GL_LINEAR),
-      m_state{Texture2D(kSimWidth, kSimHeight, GL_RGBA32F, GL_LINEAR),
-              Texture2D(kSimWidth, kSimHeight, GL_RGBA32F, GL_LINEAR)},
-      m_flux{Texture2D(kSimWidth, kSimHeight, GL_RGBA32F, GL_NEAREST),
-             Texture2D(kSimWidth, kSimHeight, GL_RGBA32F, GL_NEAREST)},
-      m_wetness{Texture2D(kSimWidth, kSimHeight, GL_R16F, GL_LINEAR),
-                Texture2D(kSimWidth, kSimHeight, GL_R16F, GL_LINEAR)},
       m_gridMin(grid.Min().x, grid.Min().z),
-      m_gridSize(grid.Max().x - grid.Min().x, grid.Max().z - grid.Min().z),
-      m_terrainCpu(static_cast<std::size_t>(kSimWidth) * kSimHeight, glm::vec4{0.0F}) {
+      m_gridSize(grid.Max().x - grid.Min().x, grid.Max().z - grid.Min().z) {
     // Pick two real high-ground tiles (left and right halves) for the High-Ground Spring demo.
     bool foundA = false;
     bool foundB = false;
@@ -61,24 +51,57 @@ WaterFluidSim::WaterFluidSim(const std::filesystem::path& shaderDir, const MapGr
         }
     }
 
+    glCreateVertexArrays(1, &m_patchVao);
+    glCreateBuffers(1, &m_patchVbo);
+    glCreateBuffers(1, &m_patchEbo);
+    glVertexArrayVertexBuffer(m_patchVao, 0, m_patchVbo, 0, sizeof(glm::vec3));
+    glVertexArrayElementBuffer(m_patchVao, m_patchEbo);
+    glVertexArrayAttribFormat(m_patchVao, 0, 3, GL_FLOAT, GL_FALSE, 0);
+    glVertexArrayAttribBinding(m_patchVao, 0, 0);
+    glEnableVertexArrayAttrib(m_patchVao, 0);
 
-    // Build coarse quad patch mesh (32x16 quads = 512 patches) for hardware tessellation.
+    AllocateSimTextures(std::min(grid.CellsX() * 16, kMaxSimWidth),
+                        std::min(grid.CellsZ() * 16, kMaxSimHeight));
+    RebuildPatchMesh(grid);
+    Reset();
+}
+
+void WaterFluidSim::AllocateSimTextures(int simWidth, int simHeight) {
+    simWidth = std::clamp(simWidth, 64, kMaxSimWidth);
+    simHeight = std::clamp(simHeight, 64, kMaxSimHeight);
+    if (m_terrainHeight && simWidth == m_simWidth && simHeight == m_simHeight) {
+        return;
+    }
+    m_simWidth = simWidth;
+    m_simHeight = simHeight;
+    m_terrainHeight = std::make_unique<Texture2D>(m_simWidth, m_simHeight, GL_RGBA32F, GL_LINEAR);
+    for (int i = 0; i < 2; ++i) {
+        m_state[i] = std::make_unique<Texture2D>(m_simWidth, m_simHeight, GL_RGBA32F, GL_LINEAR);
+        m_flux[i] = std::make_unique<Texture2D>(m_simWidth, m_simHeight, GL_RGBA32F, GL_NEAREST);
+        m_wetness[i] = std::make_unique<Texture2D>(m_simWidth, m_simHeight, GL_R16F, GL_LINEAR);
+    }
+    m_terrainCpu.assign(static_cast<std::size_t>(m_simWidth) * m_simHeight, glm::vec4{0.0F});
+}
+
+void WaterFluidSim::RebuildPatchMesh(const MapGrid& grid) {
+    const int patchCols = std::clamp(grid.CellsX() * 2, 16, 64);
+    const int patchRows = std::clamp(grid.CellsZ() * 2, 16, 48);
     std::vector<glm::vec3> vertices;
-    vertices.reserve(static_cast<std::size_t>(kPatchCols + 1) * (kPatchRows + 1));
-    for (int r = 0; r <= kPatchRows; ++r) {
-        const float tz = static_cast<float>(r) / static_cast<float>(kPatchRows);
+    vertices.reserve(static_cast<std::size_t>(patchCols + 1) * (patchRows + 1));
+    for (int r = 0; r <= patchRows; ++r) {
+        const float tz = static_cast<float>(r) / static_cast<float>(patchRows);
         const float z = m_gridMin.y + tz * m_gridSize.y;
-        for (int c = 0; c <= kPatchCols; ++c) {
-            const float tx = static_cast<float>(c) / static_cast<float>(kPatchCols);
+        for (int c = 0; c <= patchCols; ++c) {
+            const float tx = static_cast<float>(c) / static_cast<float>(patchCols);
             const float x = m_gridMin.x + tx * m_gridSize.x;
             vertices.emplace_back(x, 0.0F, z);
         }
     }
     std::vector<std::uint32_t> indices;
-    indices.reserve(static_cast<std::size_t>(kPatchCols) * kPatchRows * 4);
-    const std::uint32_t stride = static_cast<std::uint32_t>(kPatchCols + 1);
-    for (int r = 0; r < kPatchRows; ++r) {
-        for (int c = 0; c < kPatchCols; ++c) {
+    indices.reserve(static_cast<std::size_t>(patchCols) * patchRows * 4);
+    const std::uint32_t stride = static_cast<std::uint32_t>(patchCols + 1);
+    for (int r = 0; r < patchRows; ++r) {
+        for (int c = 0; c < patchCols; ++c) {
             const std::uint32_t i0 = static_cast<std::uint32_t>(r) * stride + static_cast<std::uint32_t>(c);
             const std::uint32_t i1 = i0 + 1;
             const std::uint32_t i2 = i0 + stride + 1;
@@ -87,21 +110,10 @@ WaterFluidSim::WaterFluidSim(const std::filesystem::path& shaderDir, const MapGr
         }
     }
     m_patchIndexCount = static_cast<GLsizei>(indices.size());
-
-    glCreateVertexArrays(1, &m_patchVao);
-    glCreateBuffers(1, &m_patchVbo);
-    glCreateBuffers(1, &m_patchEbo);
     glNamedBufferData(m_patchVbo, static_cast<GLsizeiptr>(vertices.size() * sizeof(glm::vec3)),
                       vertices.data(), GL_STATIC_DRAW);
     glNamedBufferData(m_patchEbo, static_cast<GLsizeiptr>(indices.size() * sizeof(std::uint32_t)),
                       indices.data(), GL_STATIC_DRAW);
-    glVertexArrayVertexBuffer(m_patchVao, 0, m_patchVbo, 0, sizeof(glm::vec3));
-    glVertexArrayElementBuffer(m_patchVao, m_patchEbo);
-    glVertexArrayAttribFormat(m_patchVao, 0, 3, GL_FLOAT, GL_FALSE, 0);
-    glVertexArrayAttribBinding(m_patchVao, 0, 0);
-    glEnableVertexArrayAttrib(m_patchVao, 0);
-
-    Reset();
 }
 
 WaterFluidSim::~WaterFluidSim() {
@@ -111,11 +123,12 @@ WaterFluidSim::~WaterFluidSim() {
 }
 
 void WaterFluidSim::Reset() {
+    if (!Ready()) return;
     constexpr float zero[4]{0.0F, 0.0F, 0.0F, 0.0F};
     for (int i = 0; i < 2; ++i) {
-        glClearTexImage(m_state[i].Id(), 0, GL_RGBA, GL_FLOAT, zero);
-        glClearTexImage(m_flux[i].Id(), 0, GL_RGBA, GL_FLOAT, zero);
-        glClearTexImage(m_wetness[i].Id(), 0, GL_RED, GL_FLOAT, zero);
+        glClearTexImage(m_state[i]->Id(), 0, GL_RGBA, GL_FLOAT, zero);
+        glClearTexImage(m_flux[i]->Id(), 0, GL_RGBA, GL_FLOAT, zero);
+        glClearTexImage(m_wetness[i]->Id(), 0, GL_RED, GL_FLOAT, zero);
     }
     m_curr = 0;
     m_wetCurr = 0;
@@ -136,6 +149,10 @@ void WaterFluidSim::OnLevelRebuilt(const Game& game) {
 void WaterFluidSim::RebuildForLevel(const MapGrid& grid, const std::array<TileCoord, 2>& springCells) {
     m_gridMin = {grid.Min().x, grid.Min().z};
     m_gridSize = {grid.Max().x - grid.Min().x, grid.Max().z - grid.Min().z};
+    AllocateSimTextures(std::min(grid.CellsX() * 16, kMaxSimWidth),
+                        std::min(grid.CellsZ() * 16, kMaxSimHeight));
+    RebuildPatchMesh(grid);
+    Reset();
     const auto position = [&](TileCoord cell) {
         if (!grid.Contains(cell)) return glm::vec2{10000.0F};
         const auto center = grid.CellCenter(cell);
@@ -154,30 +171,30 @@ void WaterFluidSim::RefreshTerrainIfNeeded(const Game& game) {
     m_obstacleHash = hash;
     const auto& grid = game.Grid();
 
-    for (int y = 0; y < kSimHeight; ++y) {
-        const float wz = m_gridMin.y + (static_cast<float>(y) + 0.5F) / static_cast<float>(kSimHeight) * m_gridSize.y;
+    for (int y = 0; y < m_simHeight; ++y) {
+        const float wz = m_gridMin.y + (static_cast<float>(y) + 0.5F) / static_cast<float>(m_simHeight) * m_gridSize.y;
         const int cz = std::clamp(static_cast<int>(std::floor((wz - m_gridMin.y) / grid.TileSize())),
                                   0, grid.CellsZ() - 1);
-        for (int x = 0; x < kSimWidth; ++x) {
-            const float wx = m_gridMin.x + (static_cast<float>(x) + 0.5F) / static_cast<float>(kSimWidth) * m_gridSize.x;
+        for (int x = 0; x < m_simWidth; ++x) {
+            const float wx = m_gridMin.x + (static_cast<float>(x) + 0.5F) / static_cast<float>(m_simWidth) * m_gridSize.x;
             const int cx = std::clamp(static_cast<int>(std::floor((wx - m_gridMin.x) / grid.TileSize())),
                                       0, grid.CellsX() - 1);
             const Tile& tile = grid.At({cx, cz});
-            // R = pure ground bed height (never polluted by pillars/boxes/towers)
-            // G = solid obstacle mask (route boxes & standing pillars)
-            // B = deep pit INTERIOR mask (inset by 2 fluid texels from pit rim so rim stays wet & jitter-free)
-            const float bedHeight = tile.height;
+            const float bedHeight = tile.kind == TileKind::Void ? MapGrid::kPitDepth : tile.height;
             float obstacleMask = 0.0F;
             float pitMask = 0.0F;
-            if (tile.kind == TileKind::Pit) {
-                const float insetX = 2.0F * (m_gridSize.x / static_cast<float>(kSimWidth));
-                const float insetZ = 2.0F * (m_gridSize.y / static_cast<float>(kSimHeight));
+            if (tile.kind == TileKind::Void) {
+                pitMask = 1.0F;
+            } else if (tile.kind == TileKind::Pit) {
+                const float insetX = 2.0F * (m_gridSize.x / static_cast<float>(m_simWidth));
+                const float insetZ = 2.0F * (m_gridSize.y / static_cast<float>(m_simHeight));
                 auto isPitAt = [&](float px, float pz) {
                     const int tx = std::clamp(static_cast<int>(std::floor((px - m_gridMin.x) / grid.TileSize())),
                                               0, grid.CellsX() - 1);
                     const int tz = std::clamp(static_cast<int>(std::floor((pz - m_gridMin.y) / grid.TileSize())),
                                               0, grid.CellsZ() - 1);
-                    return grid.At({tx, tz}).kind == TileKind::Pit;
+                    const TileKind k = grid.At({tx, tz}).kind;
+                    return k == TileKind::Pit || k == TileKind::Void;
                 };
                 if (isPitAt(wx - insetX, wz) && isPitAt(wx + insetX, wz) &&
                     isPitAt(wx, wz - insetZ) && isPitAt(wx, wz + insetZ)) {
@@ -202,7 +219,6 @@ void WaterFluidSim::RefreshTerrainIfNeeded(const Game& game) {
                     const glm::vec3 pc = grid.CellCenter(pillar.cell);
                     const float dx = wx - pc.x;
                     const float dz = wz - pc.z;
-                    // Tight inner radius (0.25) inside the octagonal pillar so water hugs the stone walls cleanly.
                     constexpr float r = 0.25F;
                     if (dx * dx + dz * dz <= r * r) {
                         obstacleMask = 1.0F;
@@ -210,11 +226,11 @@ void WaterFluidSim::RefreshTerrainIfNeeded(const Game& game) {
                     }
                 }
             }
-            m_terrainCpu[static_cast<std::size_t>(y) * kSimWidth + x] =
+            m_terrainCpu[static_cast<std::size_t>(y) * m_simWidth + x] =
                 glm::vec4{bedHeight, obstacleMask, pitMask, 0.0F};
         }
     }
-    glTextureSubImage2D(m_terrainHeight.Id(), 0, 0, 0, kSimWidth, kSimHeight,
+    glTextureSubImage2D(m_terrainHeight->Id(), 0, 0, 0, m_simWidth, m_simHeight,
                         GL_RGBA, GL_FLOAT, m_terrainCpu.data());
 }
 
@@ -270,17 +286,17 @@ void WaterFluidSim::Update(const Game& game, const WaterSettings& settings, cons
 
     constexpr int kSubsteps = 6;
     const float subDt = delta / static_cast<float>(kSubsteps);
-    const GLuint groupsX = (kSimWidth + 15) / 16;
-    const GLuint groupsY = (kSimHeight + 15) / 16;
+    const GLuint groupsX = static_cast<GLuint>((m_simWidth + 15) / 16);
+    const GLuint groupsY = static_cast<GLuint>((m_simHeight + 15) / 16);
 
     for (int step = 0; step < kSubsteps; ++step) {
         const int next = 1 - m_curr;
 
         // Pass 1: Update virtual-pipe fluxes.
-        glBindImageTexture(0, m_terrainHeight.Id(), 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA32F);
-        glBindImageTexture(1, m_state[m_curr].Id(), 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA32F);
-        glBindImageTexture(2, m_flux[m_curr].Id(), 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA32F);
-        glBindImageTexture(3, m_flux[next].Id(), 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA32F);
+        glBindImageTexture(0, m_terrainHeight->Id(), 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA32F);
+        glBindImageTexture(1, m_state[m_curr]->Id(), 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA32F);
+        glBindImageTexture(2, m_flux[m_curr]->Id(), 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA32F);
+        glBindImageTexture(3, m_flux[next]->Id(), 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA32F);
         m_fluxShader.Use();
         glUniform2f(glGetUniformLocation(m_fluxShader.Id(), "uGridMin"), m_gridMin.x, m_gridMin.y);
         glUniform2f(glGetUniformLocation(m_fluxShader.Id(), "uGridSize"), m_gridSize.x, m_gridSize.y);
@@ -294,10 +310,10 @@ void WaterFluidSim::Update(const Game& game, const WaterSettings& settings, cons
         glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
 
         // Pass 2: Integrate water height, velocity, spring/tide, pit drain, impulses, and foam.
-        glBindImageTexture(0, m_terrainHeight.Id(), 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA32F);
-        glBindImageTexture(1, m_state[m_curr].Id(), 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA32F);
-        glBindImageTexture(2, m_flux[next].Id(), 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA32F);
-        glBindImageTexture(3, m_state[next].Id(), 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA32F);
+        glBindImageTexture(0, m_terrainHeight->Id(), 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA32F);
+        glBindImageTexture(1, m_state[m_curr]->Id(), 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA32F);
+        glBindImageTexture(2, m_flux[next]->Id(), 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA32F);
+        glBindImageTexture(3, m_state[next]->Id(), 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA32F);
         m_integrateShader.Use();
         glUniform2f(glGetUniformLocation(m_integrateShader.Id(), "uGridMin"), m_gridMin.x, m_gridMin.y);
         glUniform2f(glGetUniformLocation(m_integrateShader.Id(), "uGridSize"), m_gridSize.x, m_gridSize.y);
@@ -318,12 +334,12 @@ void WaterFluidSim::Update(const Game& game, const WaterSettings& settings, cons
     }
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, kImpulseBinding, 0);
 
-    // Step 13A: Update 256x128 GL_R16F dynamic wetness map directly from SWE water depth (m_state[m_curr]).
+    // Update dynamic GL_R16F wetness map directly from SWE water depth (m_state[m_curr]).
     if (terrain.dynamicWetness || terrain.viewWetness) {
         const int wetNext = 1 - m_wetCurr;
-        glBindImageTexture(0, m_state[m_curr].Id(), 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA32F);
-        glBindImageTexture(1, m_wetness[m_wetCurr].Id(), 0, GL_FALSE, 0, GL_READ_ONLY, GL_R16F);
-        glBindImageTexture(2, m_wetness[wetNext].Id(), 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_R16F);
+        glBindImageTexture(0, m_state[m_curr]->Id(), 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA32F);
+        glBindImageTexture(1, m_wetness[m_wetCurr]->Id(), 0, GL_FALSE, 0, GL_READ_ONLY, GL_R16F);
+        glBindImageTexture(2, m_wetness[wetNext]->Id(), 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_R16F);
         m_wetnessShader.Use();
         m_wetnessShader.SetFloat("uDt", delta);
         m_wetnessShader.SetFloat("uDryRate", std::max(terrain.dryRate, 0.005F));

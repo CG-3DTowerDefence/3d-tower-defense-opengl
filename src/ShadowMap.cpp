@@ -93,8 +93,11 @@ void ShadowMap::SetLight(const ShadowSettings& settings, const glm::mat4& view, 
                                   std::sin(shadowElev),
                                   std::cos(shadowElev) * std::sin(azimuth)};
         const float margin = std::max(settings.worldPcfRadius, settings.maxFilterRadius);
+        CascadeSettings effectiveCascades = settings.cascades;
+        const float mapDiag = glm::length(glm::vec2{m_max.x - m_min.x, m_max.z - m_min.z});
+        effectiveCascades.maxDistance = std::max(effectiveCascades.maxDistance, mapDiag * 2.25F);
         m_layout = FitShadows(m_min, m_max, shadowDir, view, projection,
-                              settings.cascades, m_cascaded, m_resolution, margin);
+                              effectiveCascades, m_cascaded, m_resolution, margin);
     }
 }
 

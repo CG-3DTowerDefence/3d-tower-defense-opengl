@@ -72,7 +72,11 @@ float SkinnedEnemyYaw(const Game& game, const Game::Enemy& enemy, glm::vec3 base
 }
 
 glm::mat4 EnemyFrame(const Game& game, const Game::Enemy& enemy, const BeatFrame& beat, bool skinned) {
-    const auto base = game.EnemyDisplayPosition(enemy);
+    auto base = game.EnemyDisplayPosition(enemy);
+    if (enemy.isFlying) {
+        const float t = static_cast<float>(game.GetEnvironment().AnimationTime());
+        base.y += 0.10F * std::sin(t * 3.8F + static_cast<float>(enemy.id) * 1.1F);
+    }
     auto frame = glm::translate(glm::mat4{1.0F}, base);
     if (skinned) {
         frame = glm::rotate(frame, SkinnedEnemyYaw(game, enemy, base), {0.0F, 1.0F, 0.0F});
@@ -105,6 +109,9 @@ glm::mat4 PillarTransform(glm::vec3 base, const Game::Pillar& pillar) {
         const float t = glm::clamp(pillar.fallElapsed / Game::kPillarFallSeconds, 0.0F, 1.0F);
         model = glm::rotate(model, t * t * 1.570796F,
                             {static_cast<float>(step.z), 0.0F, static_cast<float>(-step.x)});
+    }
+    if (std::abs(pillar.yawDegrees) > 1e-3F) {
+        model = glm::rotate(model, glm::radians(pillar.yawDegrees), {0.0F, 1.0F, 0.0F});
     }
     return model;
 }
@@ -198,7 +205,6 @@ SceneRenderer::SceneRenderer(const std::filesystem::path& shaderDir, const std::
       m_particles(shaderDir),
       m_selection(shaderDir),
       m_hud(shaderDir),
-      m_groundEffects(grid.CellsX(), grid.CellsZ(), GL_RGBA16F, GL_NEAREST),
       m_gridTransform(grid.Min().x, grid.Min().z, 1.0F / grid.TileSize()),
       m_groundData(static_cast<std::size_t>(grid.CellsX()) * grid.CellsZ()) {
     m_fallbackWhite = CreateSolidTex1x1(255, 255, 255, 255);
@@ -297,7 +303,8 @@ void SceneRenderer::RebuildMapTextures(const MapGrid& grid) {
     m_terrainData.reserve(static_cast<std::size_t>(grid.CellsX()) * grid.CellsZ());
     for (int z = 0; z < grid.CellsZ(); ++z) {
         for (int x = 0; x < grid.CellsX(); ++x) {
-            m_terrainData.emplace_back(grid.At({x, z}).height, 0.0F);
+            const Tile& tile = grid.At({x, z});
+            m_terrainData.emplace_back(tile.kind == TileKind::Void ? -10.0F : tile.height, 0.0F);
         }
     }
     if (m_terrainTexture != 0) {
@@ -351,6 +358,10 @@ void SceneRenderer::RebuildMapTextures(const MapGrid& grid) {
     glTextureParameteri(m_terrainWeightTexture, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glTextureSubImage2D(m_terrainWeightTexture, 0, 0, 0, grid.CellsX(), grid.CellsZ(),
                         GL_RGBA, GL_UNSIGNED_BYTE, weightBytes.data());
+    if (!m_groundEffects || m_groundEffectsSize != glm::ivec2{grid.CellsX(), grid.CellsZ()}) {
+        m_groundEffects = std::make_unique<Texture2D>(grid.CellsX(), grid.CellsZ(), GL_RGBA16F, GL_NEAREST);
+        m_groundEffectsSize = {grid.CellsX(), grid.CellsZ()};
+    }
 }
 
 void SceneRenderer::ResizeModules(glm::ivec2 renderSize) {
@@ -405,19 +416,32 @@ bool SceneRenderer::UsesFurModel(const Game::Enemy& enemy) const {
     if (m_furModel == nullptr || m_furMesh == nullptr) {
         return false;
     }
+    if (enemy.customVisual.has_value()) {
+        return *enemy.customVisual == EnemyVisualVariant::FurMonster || m_monsterMesh == nullptr;
+    }
     // The second visual type is the medium-weight enemy; if the red model is
     // missing, the fur model stands in for everyone.
     return enemy.baseWeight == 2 || m_monsterMesh == nullptr;
 }
 
 bool SceneRenderer::UsesPinkSheepModel(const Game::Enemy& enemy) const {
-    return m_pinkSheepModel != nullptr && m_pinkSheepMesh != nullptr &&
-           enemy.archetype == EnemyArchetype::Armored;
+    if (m_pinkSheepModel == nullptr || m_pinkSheepMesh == nullptr) {
+        return false;
+    }
+    if (enemy.customVisual.has_value()) {
+        return *enemy.customVisual == EnemyVisualVariant::PinkSheep;
+    }
+    return enemy.archetype == EnemyArchetype::Armored;
 }
 
 bool SceneRenderer::UsesLambModel(const Game::Enemy& enemy) const {
-    return m_sheepModel != nullptr && m_sheepMesh != nullptr &&
-           enemy.archetype == EnemyArchetype::Lamb;
+    if (m_sheepModel == nullptr || m_sheepMesh == nullptr) {
+        return false;
+    }
+    if (enemy.customVisual.has_value()) {
+        return *enemy.customVisual == EnemyVisualVariant::Lamb;
+    }
+    return enemy.archetype == EnemyArchetype::Lamb;
 }
 
 SceneRenderer::~SceneRenderer() {
@@ -535,7 +559,8 @@ void SceneRenderer::PrepareEnemyPose(EnemyPose& pose, const Game& game, const Ga
     pose.lift = LightenLift(game, enemy);
     if (!pose.mesh) {
         pose.model = glm::scale(glm::translate(EnemyFrame(game, enemy, beat, false),
-                                   {0.0F, Game::kEnemyCenterHeight, 0.0F}), kEnemySize);
+                                   {0.0F, Game::kEnemyCenterHeight * enemy.visualScale, 0.0F}),
+                                kEnemySize * enemy.visualScale);
         return;
     }
     const int idleClip = pinkSheep ? m_pinkSheepIdleClip
@@ -550,10 +575,11 @@ void SceneRenderer::PrepareEnemyPose(EnemyPose& pose, const Game& game, const Ga
                           : lamb ? m_sheepAttackClip
                           : fur ? m_furAttackClip
                           : m_attackClip;
-    const float scale = pinkSheep ? kPinkSheepScale
-                      : lamb ? kLambScale
-                      : fur ? kFurMonsterScale
-                      : kMonsterScale;
+    const float baseScale = pinkSheep ? kPinkSheepScale
+                          : lamb ? kLambScale
+                          : fur ? kFurMonsterScale
+                          : kMonsterScale;
+    const float scale = baseScale * enemy.visualScale;
 
     const bool blocked = enemy.blockedBy.has_value();
     const bool moving = enemy.forced.has_value() || enemy.movementTarget.has_value();
@@ -1460,10 +1486,22 @@ void SceneRenderer::UpdateLtcLights(const Game& game, const BeatFrame& beat, con
                   settings.panelPower, 8.0F, settings.twoSided);
     }
     const auto& grid = game.Grid();
-    m_ltc.Add(grid.CellCenter(game.EntryCell()) + glm::vec3{-0.34F, 0.50F, 0},
-              {0, 0, -0.34F}, {0, 0.40F, 0}, {1.0F, 0.14F, 0.08F}, 3.8F, 3.0F, settings.twoSided);
-    m_ltc.Add(grid.CellCenter(game.GoalCell()) + glm::vec3{0.34F, 0.50F, 0},
-              {0, 0, 0.34F}, {0, 0.40F, 0}, {0.16F, 1.0F, 0.38F}, 3.8F, 3.0F, settings.twoSided);
+    for (const auto spawn : game.GroundSpawns()) {
+        if (m_ltc.Count() >= LtcAreaLights::kMaxLights) break;
+        m_ltc.Add(grid.CellCenter(spawn) + glm::vec3{-0.34F, 0.50F, 0},
+                  {0, 0, -0.34F}, {0, 0.40F, 0}, {1.0F, 0.14F, 0.08F}, 3.8F, 3.0F, settings.twoSided);
+    }
+    for (const auto goal : game.Goals()) {
+        if (m_ltc.Count() >= LtcAreaLights::kMaxLights) break;
+        m_ltc.Add(grid.CellCenter(goal) + glm::vec3{0.34F, 0.50F, 0},
+                  {0, 0, 0.34F}, {0, 0.40F, 0}, {0.16F, 1.0F, 0.38F}, 3.8F, 3.0F, settings.twoSided);
+    }
+    for (const auto airSpawn : game.AirSpawns()) {
+        if (m_ltc.Count() >= LtcAreaLights::kMaxLights) break;
+        const auto c = grid.CellCenter(airSpawn);
+        const float y = game.FlyingCruiseHeight(c.x, c.z) - 0.10F;
+        m_ltc.Add({c.x, y, c.z}, {0.36F, 0, 0}, {0, 0, 0.36F}, {0.18F, 0.88F, 1.00F}, 3.4F, 3.2F, true);
+    }
 
     // Inject rectangular LTC area lights at every active portal aperture so wet concrete & water reflect them!
     for (const auto& portal : game.Portals()) {
@@ -1596,7 +1634,7 @@ void SceneRenderer::InjectVoxels(const Game& game, const BeatFrame& beat, const 
         }
     }
     const auto min = grid.Min();
-    m_vxgi.Inject({min.x, -1.0F, min.z}, m_terrainTexture, m_groundEffects.Id(), m_terrainWeightTexture,
+    m_vxgi.Inject({min.x, -1.0F, min.z}, m_terrainTexture, m_groundEffects->Id(), m_terrainWeightTexture,
                   m_terrainMaterials.BaseColorArray(), m_pbr.SunRadiance(settings.pbr), m_shadowMap,
                   settings.shadows, m_lights, settings.vxgi, preview);
 }
@@ -1828,7 +1866,7 @@ void SceneRenderer::DrawOpaque(const Game& game, const Camera& camera, const glm
     glUniform2f(glGetUniformLocation(m_terrainShader.Id(), "uWaterGridMin"), waterMin.x, waterMin.y);
     glUniform2f(glGetUniformLocation(m_terrainShader.Id(), "uWaterGridSize"), waterSize.x, waterSize.y);
     m_terrainMaterials.Bind(7);
-    glBindTextureUnit(1, m_groundEffects.Id());
+    glBindTextureUnit(1, m_groundEffects->Id());
     glBindTextureUnit(10, m_fluidSim.WetnessTexture());
     glBindTextureUnit(11, m_terrainWeightTexture);
     m_map.Draw();
@@ -1865,7 +1903,7 @@ void SceneRenderer::DrawOpaque(const Game& game, const Camera& camera, const glm
     if (useMdi) {
         m_gpuDriven.DrawGeometryPass1(viewProjection, unjitteredViewProj, prevViewProj, settings.pbr.normalStrength);
         glBindTextureUnit(0, m_terrainTexture);
-        glBindTextureUnit(1, m_groundEffects.Id());
+        glBindTextureUnit(1, m_groundEffects->Id());
         m_shader.Use();
     } else {
         m_lastCpuStaticDrawCalls = 0;
@@ -1936,8 +1974,8 @@ void SceneRenderer::DrawOpaque(const Game& game, const Camera& camera, const glm
         const auto& shader = pose.mesh ? m_skinnedShader : m_shader;
         shader.Use();
         const bool empowered = game.IsEmpowered(enemy);
-        const bool originium = game.EnemyAttack(enemy) > 1;
-        shader.SetFloat("uEmission", empowered ? 0.32F : 0.0F);
+        const bool originium = game.EnemyFloor(enemy) == TileEffect::Originium;
+        shader.SetFloat("uEmission", empowered ? 0.32F : (enemy.isFlying ? 0.08F : 0.0F));
         shader.SetFloat("uHitFlash", HitFlash(enemy.hitFlashRemaining));
         shader.SetFloat("uLighten", pose.lift > 0.0F ? 1.0F : 0.0F);
         const auto histIt = m_enemyHistory.find(enemy.id);
@@ -1945,11 +1983,12 @@ void SceneRenderer::DrawOpaque(const Game& game, const Camera& camera, const glm
         const EnemyHistory* prevEnemy = (histIt != m_enemyHistory.end() &&
                                          histIt->second.teleportGeneration == enemy.teleportGeneration)
             ? &histIt->second : nullptr;
+        const glm::vec4 customTint{enemy.colorTint, 1.0F};
         if (pose.mesh) {
-            const auto tint = empowered ? glm::vec4{0.86F, 0.35F, 1.0F, 1.0F}
-                            : originium ? glm::vec4{1.0F, 0.65F, 0.45F, 1.0F}
-                                        : glm::vec4{1.0F};
-            shader.SetVec4("uTint", tint);
+            const auto baseTint = empowered ? glm::vec4{0.86F, 0.35F, 1.0F, 1.0F}
+                                : originium ? glm::vec4{1.0F, 0.65F, 0.45F, 1.0F}
+                                            : glm::vec4{1.0F};
+            shader.SetVec4("uTint", baseTint * customTint);
             shader.SetMat3("uNormalMatrix", glm::inverseTranspose(glm::mat3(pose.model)));
             SetEnemyPose(pose, shader, prevEnemy);
             pose.mesh->DrawMaterials(shader, m_pbr.Materials(), settings.pbr.enabled);
@@ -1959,10 +1998,10 @@ void SceneRenderer::DrawOpaque(const Game& game, const Camera& camera, const glm
             }
             shader.SetFloat("uLightenLift", pose.lift);
             shader.SetFloat("uPrevLightenLift", prevEnemy ? prevEnemy->lift : pose.lift);
-            const auto tint = empowered ? glm::vec4{0.86F, 0.35F, 1.0F, 1.0F}
-                            : originium ? glm::vec4{0.99F, 0.57F, 0.38F, 1.0F}
-                                        : glm::vec4{0.91F, 0.27F, 0.22F, 1.0F};
-            DrawMesh(m_cube, pose.model, tint, nullptr, prevEnemy ? &prevEnemy->model : nullptr);
+            const auto baseTint = empowered ? glm::vec4{0.86F, 0.35F, 1.0F, 1.0F}
+                                : originium ? glm::vec4{0.99F, 0.57F, 0.38F, 1.0F}
+                                            : glm::vec4{0.91F, 0.27F, 0.22F, 1.0F};
+            DrawMesh(m_cube, pose.model, baseTint * customTint, nullptr, prevEnemy ? &prevEnemy->model : nullptr);
         }
     }
     m_shader.Use();
@@ -1984,10 +2023,76 @@ void SceneRenderer::DrawOpaque(const Game& game, const Camera& camera, const glm
     if (settings.pbr.enabled && !(settings.ltc.enabled && settings.ltc.viewOnly)) {
         // Match the visible gate strips to the emitting planes used by LTC.
         m_shader.SetFloat("uEmission", 1.0F);
-        const auto entry = game.Grid().CellCenter(game.EntryCell()) + glm::vec3{-0.35F, 0.5F, 0};
-        const auto goal = game.Grid().CellCenter(game.GoalCell()) + glm::vec3{0.35F, 0.5F, 0};
-        DrawBox(entry, {0.02F, 0.80F, 0.68F}, {1.0F, 0.14F, 0.08F, 1.0F});
-        DrawBox(goal, {0.02F, 0.80F, 0.68F}, {0.16F, 1.0F, 0.38F, 1.0F});
+        for (const auto spawn : game.GroundSpawns()) {
+            const auto entry = game.Grid().CellCenter(spawn) + glm::vec3{-0.35F, 0.5F, 0};
+            DrawBox(entry, {0.02F, 0.80F, 0.68F}, {1.0F, 0.14F, 0.08F, 1.0F});
+        }
+        for (const auto goalCell : game.Goals()) {
+            const auto goal = game.Grid().CellCenter(goalCell) + glm::vec3{0.35F, 0.5F, 0};
+            DrawBox(goal, {0.02F, 0.80F, 0.68F}, {0.16F, 1.0F, 0.38F, 1.0F});
+        }
+        // High-altitude cyan aerial gate rings for air spawns.
+        const float spin = static_cast<float>(game.GetEnvironment().AnimationTime()) * 1.1F;
+        for (const auto airCell : game.AirSpawns()) {
+            const glm::vec3 c = game.Grid().CellCenter(airCell);
+            const float hoverY = game.FlyingCruiseHeight(c.x, c.z) - 0.12F;
+            const glm::mat4 ringBase = glm::rotate(glm::translate(glm::mat4{1.0F}, {c.x, hoverY, c.z}),
+                                                   spin, {0.0F, 1.0F, 0.0F});
+            const glm::vec4 cyan{0.18F, 0.92F, 1.00F, 1.0F};
+            constexpr float r = 0.36F;
+            for (int side = 0; side < 4; ++side) {
+                const float angle = side * 1.5707963F;
+                const glm::mat4 bar = glm::scale(
+                    glm::translate(glm::rotate(ringBase, angle, {0.0F, 1.0F, 0.0F}), {0.0F, 0.0F, r}),
+                    {r * 2.0F, 0.055F, 0.055F});
+                DrawMesh(m_cube, bar, cyan);
+            }
+            // Subtle vertical guide beam from tile top to aerial ring.
+            const float pillarH = std::max(0.1F, hoverY - c.y);
+            DrawBox({c.x, c.y + pillarH * 0.5F, c.z}, {0.045F, pillarH, 0.045F}, {0.14F, 0.72F, 0.96F, 1.0F});
+        }
+        // Glowing cyan aerial halo ring beneath every flying enemy, plus orange-red landing warning ring for airdrops!
+        for (const auto& enemy : game.Enemies()) {
+            if (enemy.IsAirdropping()) {
+                const glm::vec3 ground = game.Grid().CellCenter(enemy.airdropCell);
+                const float progress = 1.0F - enemy.airdropRemaining / Game::kAirdropSeconds;
+                const float outerR = 0.42F;
+                const float innerR = glm::mix(0.40F, 0.14F, progress);
+                const glm::vec4 warnOuter{1.00F, 0.28F, 0.12F, 1.0F};
+                const glm::vec4 warnInner{1.00F, 0.72F, 0.20F, 1.0F};
+                const glm::mat4 baseRing = glm::rotate(
+                    glm::translate(glm::mat4{1.0F}, {ground.x, ground.y + 0.045F, ground.z}),
+                    progress * 1.6F, {0.0F, 1.0F, 0.0F});
+                for (int side = 0; side < 4; ++side) {
+                    const float ang = side * 1.5707963F;
+                    const glm::mat4 outerBar = glm::scale(
+                        glm::translate(glm::rotate(baseRing, ang, {0.0F, 1.0F, 0.0F}), {0.0F, 0.0F, outerR}),
+                        {outerR * 2.0F, 0.042F, 0.055F});
+                    DrawMesh(m_cube, outerBar, warnOuter);
+                    const glm::mat4 innerBar = glm::scale(
+                        glm::translate(glm::rotate(baseRing, ang + 0.785398F, {0.0F, 1.0F, 0.0F}), {0.0F, 0.0F, innerR}),
+                        {innerR * 2.0F, 0.036F, 0.042F});
+                    DrawMesh(m_cube, innerBar, warnInner);
+                }
+                const float beamH = std::max(0.10F, enemy.position.y - ground.y);
+                DrawBox({ground.x, ground.y + beamH * 0.5F, ground.z},
+                        {0.055F, beamH, 0.055F}, {1.00F, 0.44F, 0.16F, 1.0F});
+            }
+            if (!enemy.isFlying) continue;
+            const auto pos = game.EnemyDisplayPosition(enemy);
+            const float bob = 0.10F * std::sin(static_cast<float>(game.GetEnvironment().AnimationTime()) * 3.8F +
+                                               static_cast<float>(enemy.id) * 1.1F);
+            const float haloY = pos.y + bob - 0.06F;
+            const float r = 0.28F * enemy.visualScale;
+            const glm::mat4 haloBase = glm::rotate(glm::translate(glm::mat4{1.0F}, {pos.x, haloY, pos.z}),
+                                                   -spin * 1.8F + static_cast<float>(enemy.id), {0.0F, 1.0F, 0.0F});
+            for (int side = 0; side < 4; ++side) {
+                const glm::mat4 seg = glm::scale(
+                    glm::translate(glm::rotate(haloBase, side * 1.5707963F, {0.0F, 1.0F, 0.0F}), {0.0F, 0.0F, r}),
+                    {r * 1.9F, 0.032F, 0.032F});
+                DrawMesh(m_cube, seg, {0.22F, 0.95F, 1.00F, 1.0F});
+            }
+        }
         m_shader.SetFloat("uEmission", 0.0F);
     }
     if (settings.ltc.enabled && settings.ltc.demo && !settings.ltc.viewOnly) {
@@ -2172,12 +2277,25 @@ void SceneRenderer::DrawTransparent(const Game& game, const Camera& camera, cons
 
 void SceneRenderer::DrawEditorOverlay(const Game& game, const glm::mat4& viewProjection,
                                       const LevelEditorView& editor) const {
+    const GLboolean prevBlend = glIsEnabled(GL_BLEND);
+    const GLboolean prevDepthTest = glIsEnabled(GL_DEPTH_TEST);
+    const GLboolean prevCullFace = glIsEnabled(GL_CULL_FACE);
+    GLboolean prevDepthMask = GL_TRUE;
+    glGetBooleanv(GL_DEPTH_WRITEMASK, &prevDepthMask);
+    GLint prevProgram = 0;
+    glGetIntegerv(GL_CURRENT_PROGRAM, &prevProgram);
+    GLint prevVao = 0;
+    glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &prevVao);
+
     const auto& grid = game.Grid();
     m_shader.Use();
     m_shader.SetMat4("uViewProjection", viewProjection);
     m_shader.SetInt("uPbr", 0);
     m_shader.SetInt("uLit", 0);
     m_shader.SetInt("uWriteGBuffer", 0);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glEnable(GL_DEPTH_TEST);
     if (editor.showRoutes) DrawRoutes(game);
 
     const auto marker = [&](TileCoord cell, const glm::vec4& color) {
@@ -2188,11 +2306,214 @@ void SceneRenderer::DrawEditorOverlay(const Game& game, const glm::mat4& viewPro
             DrawBox(top + glm::vec3{0, 0, border}, {2 * half, 0.022F, 0.036F}, color);
         }
     };
+
+    // True 3D Cube Selection Box: translucent faces (depth-tested, depth-write off) + 12 sharp 3D edges.
+    const auto drawSelectionCube = [&](TileCoord cell, const glm::vec4& faceColor,
+                                       const glm::vec4& edgeColor, float expand, float edgeThick) {
+        const Tile& tile = grid.At(cell);
+        const glm::vec3 center = grid.CellCenter(cell);
+        const float fullHalf = grid.TileSize() * 0.5F;
+        float yBottom = MapGrid::kBaseHeight - 0.14F;
+        float yTop = tile.height;
+        const bool isVoid = (tile.kind == TileKind::Void);
+        if (isVoid) {
+            yBottom = 0.0F;
+            yTop = 0.16F;
+        } else if (tile.kind == TileKind::Pit) {
+            yBottom = std::min(MapGrid::kBaseHeight - 0.14F, tile.height - 0.10F);
+            yTop = 0.04F;
+        } else {
+            yBottom = std::min(MapGrid::kBaseHeight - 0.14F, tile.height - 0.10F);
+            yTop = tile.height;
+        }
+        const float x0 = center.x - fullHalf - expand;
+        const float x1 = center.x + fullHalf + expand;
+        const float z0 = center.z - fullHalf - expand;
+        const float z1 = center.z + fullHalf + expand;
+        const float y0 = yBottom - expand;
+        const float y1 = yTop + expand;
+        const float w = x1 - x0;
+        const float h = std::max(0.04F, y1 - y0);
+        const float d = z1 - z0;
+        const float cx = 0.5F * (x0 + x1);
+        const float cy = 0.5F * (y0 + y1);
+        const float cz = 0.5F * (z0 + z1);
+
+        // Layer 1: translucent 3D box faces (cull back faces + disable depth write)
+        glDepthMask(GL_FALSE);
+        glEnable(GL_CULL_FACE);
+        glCullFace(GL_BACK);
+        glm::vec4 adjustedFace = faceColor;
+        if (isVoid) adjustedFace.a *= 0.65F;
+        DrawBox({cx, cy, cz}, {w, h, d}, adjustedFace);
+
+        // Layer 2: 12 sharp 3D edges (4 bottom + 4 top + 4 vertical corner edges)
+        glDisable(GL_CULL_FACE);
+        const float t = edgeThick;
+        // 4 X-aligned edges
+        DrawBox({cx, y0, z0}, {w + t, t, t}, edgeColor);
+        DrawBox({cx, y0, z1}, {w + t, t, t}, edgeColor);
+        DrawBox({cx, y1, z0}, {w + t, t, t}, edgeColor);
+        DrawBox({cx, y1, z1}, {w + t, t, t}, edgeColor);
+        // 4 Z-aligned edges
+        DrawBox({x0, y0, cz}, {t, t, d + t}, edgeColor);
+        DrawBox({x1, y0, cz}, {t, t, d + t}, edgeColor);
+        DrawBox({x0, y1, cz}, {t, t, d + t}, edgeColor);
+        DrawBox({x1, y1, cz}, {t, t, d + t}, edgeColor);
+        // 4 vertical Y-aligned corner edges
+        DrawBox({x0, cy, z0}, {t, h + t, t}, edgeColor);
+        DrawBox({x1, cy, z0}, {t, h + t, t}, edgeColor);
+        DrawBox({x0, cy, z1}, {t, h + t, t}, edgeColor);
+        DrawBox({x1, cy, z1}, {t, h + t, t}, edgeColor);
+        glDepthMask(GL_TRUE);
+    };
+
+    // 3D selection cubes: electric cyan (#2BBCE8) translucent faces + 12 bright cyan edges.
+    if (!editor.selectedCells.empty()) {
+        for (const auto sel : editor.selectedCells) {
+            if (!grid.Contains(sel)) continue;
+            drawSelectionCube(sel, {0.169F, 0.737F, 0.910F, 0.21F},
+                              {0.26F, 0.92F, 1.00F, 0.98F}, 0.015F, 0.025F);
+        }
+    }
     for (const auto spring : game.Level().springCells) {
         if (grid.Contains(spring)) marker(spring, {0.05F, 0.65F, 1.0F, 1.0F});
     }
-    if (editor.portalAnchor) marker(*editor.portalAnchor, {0.89F, 0.33F, 1.0F, 1.0F});
-    if (editor.hover) marker(*editor.hover, {1.0F, 0.83F, 0.19F, 1.0F});
+    for (const auto airSpawn : game.AirSpawns()) {
+        if (grid.Contains(airSpawn)) marker(airSpawn, {0.18F, 0.95F, 1.00F, 1.0F});
+    }
+    if (editor.previewAirdropCell && grid.Contains(*editor.previewAirdropCell)) {
+        const glm::vec3 c = grid.CellCenter(*editor.previewAirdropCell);
+        const glm::vec4 orangeRed{1.00F, 0.34F, 0.12F, 1.0F};
+        marker(*editor.previewAirdropCell, orangeRed);
+        const glm::mat4 diamond = glm::rotate(
+            glm::translate(glm::mat4{1.0F}, {c.x, c.y + 0.06F, c.z}), 0.785398F, {0.0F, 1.0F, 0.0F});
+        constexpr float r = 0.30F;
+        for (int side = 0; side < 4; ++side) {
+            const glm::mat4 bar = glm::scale(
+                glm::translate(glm::rotate(diamond, side * 1.5707963F, {0.0F, 1.0F, 0.0F}), {0.0F, 0.0F, r}),
+                {r * 2.0F, 0.05F, 0.055F});
+            DrawMesh(m_cube, bar, {1.00F, 0.64F, 0.18F, 1.0F});
+        }
+        DrawBox({c.x, c.y + 0.72F, c.z}, {0.065F, 1.44F, 0.065F}, orangeRed);
+        DrawBox({c.x, c.y + 1.48F, c.z}, {0.22F, 0.22F, 0.22F}, {1.00F, 0.68F, 0.22F, 1.0F});
+    }
+    if (editor.previewOrigin) {
+        const auto pointFor = [&](TileCoord cell) {
+            glm::vec3 p = grid.CellCenter(cell);
+            p.y = editor.previewFlying ? game.FlyingCruiseHeight(p.x, p.z) : (p.y + 0.16F);
+            return p;
+        };
+        std::vector<glm::vec3> pts;
+        pts.push_back(pointFor(*editor.previewOrigin));
+        for (const auto& wp : editor.previewWaypoints) {
+            pts.push_back(pointFor(wp.cell));
+        }
+        if (editor.previewGoal) {
+            pts.push_back(pointFor(*editor.previewGoal));
+        }
+        const glm::vec4 lineColor = editor.previewFlying
+            ? glm::vec4{0.20F, 0.94F, 1.00F, 1.0F}
+            : glm::vec4{1.00F, 0.72F, 0.18F, 1.0F};
+        for (std::size_t i = 0; i + 1 < pts.size(); ++i) {
+            const glm::vec3 a = pts[i];
+            const glm::vec3 b = pts[i + 1];
+            const glm::vec3 delta = b - a;
+            const float len = glm::length(delta);
+            if (len < 1e-4F) continue;
+            const glm::vec3 mid = (a + b) * 0.5F;
+            const float yaw = std::atan2(delta.x, delta.z);
+            const float horiz = std::sqrt(delta.x * delta.x + delta.z * delta.z);
+            const float pitch = -std::atan2(delta.y, std::max(1e-4F, horiz));
+            glm::mat4 beam = glm::translate(glm::mat4{1.0F}, mid);
+            beam = glm::rotate(beam, yaw, {0.0F, 1.0F, 0.0F});
+            beam = glm::rotate(beam, pitch, {1.0F, 0.0F, 0.0F});
+            beam = glm::scale(beam, {0.08F, 0.06F, len});
+            DrawMesh(m_cube, beam, lineColor);
+        }
+        for (std::size_t wi = 0; wi < editor.previewWaypoints.size(); ++wi) {
+            const auto& wp = editor.previewWaypoints[wi];
+            const glm::vec3 p = pointFor(wp.cell);
+            const glm::vec3 g = grid.CellCenter(wp.cell);
+            const bool waits = wp.waitSeconds > 0.0F;
+            const float h = waits ? std::max(0.82F, p.y - g.y + 0.52F) : std::max(0.24F, p.y - g.y);
+            DrawBox({p.x, g.y + h * 0.5F, p.z}, {waits ? 0.14F : 0.10F, h, waits ? 0.14F : 0.10F},
+                    waits ? glm::vec4{1.0F, 0.24F, 0.76F, 1.0F}
+                          : glm::vec4{1.0F, 0.86F, 0.24F, 1.0F});
+            DrawBox({p.x, g.y + h + 0.12F, p.z}, {waits ? 0.28F : 0.20F, waits ? 0.28F : 0.20F, waits ? 0.28F : 0.20F},
+                    waits ? glm::vec4{1.0F, 0.46F, 0.88F, 1.0F} : lineColor);
+            marker(wp.cell, waits ? glm::vec4{1.0F, 0.30F, 0.80F, 1.0F} : lineColor);
+        }
+    }
+    // 3D paste footprint preview (Ctrl+C -> hover -> R rotate -> Ctrl+V)
+    if (!editor.pastePreviewCells.empty()) {
+        for (const auto pc : editor.pastePreviewCells) {
+            if (!grid.Contains(pc)) continue;
+            DrawTileOverlay(grid.CellCenter(pc) + glm::vec3{0.0F, 0.028F, 0.0F},
+                            grid.TileHalfWidth() * 1.90F, {0.95F, 0.60F, 0.22F, 0.30F});
+            marker(pc, {0.98F, 0.70F, 0.28F, 1.0F});
+        }
+    }
+
+    // WYSIWYG 3D portal ghost frame + forward 3D arrow helper
+    const auto drawPortalGhost = [&](TileCoord cell, Facing facing, const glm::vec3& baseColor, bool valid, float alphaScale) {
+        const glm::mat4 frame = PortalRenderer::PortalFrame(grid, cell, facing);
+        const glm::vec3 c = valid ? baseColor : glm::vec3{0.96F, 0.28F, 0.26F};
+        const glm::vec4 postCol{c, 0.88F * alphaScale};
+        const glm::vec4 paneCol{c, 0.32F * alphaScale};
+        const glm::vec4 arrowCol = valid ? glm::vec4{0.98F, 0.72F, 0.24F, 0.96F * alphaScale}
+                                         : glm::vec4{1.00F, 0.30F, 0.26F, 0.92F * alphaScale};
+        auto drawPart = [&](glm::vec3 localPos, glm::vec3 localSize, const glm::vec4& col, float yawLocal = 0.0F) {
+            glm::mat4 m = glm::translate(frame, localPos);
+            if (std::abs(yawLocal) > 1e-4F) {
+                m = glm::rotate(m, yawLocal, {0.0F, 1.0F, 0.0F});
+            }
+            m = glm::scale(m, localSize);
+            DrawMesh(m_cube, m, col);
+        };
+        // Translucent portal arch frame (left/right posts, top/bottom beams, inner energy sheet)
+        drawPart({-0.41F,  0.00F, 0.0F}, {0.08F, 1.06F, 0.11F}, postCol);
+        drawPart({ 0.41F,  0.00F, 0.0F}, {0.08F, 1.06F, 0.11F}, postCol);
+        drawPart({ 0.00F,  0.52F, 0.0F}, {0.90F, 0.09F, 0.12F}, postCol);
+        drawPart({ 0.00F, -0.50F, 0.0F}, {0.90F, 0.07F, 0.12F}, postCol);
+        drawPart({ 0.00F,  0.01F, 0.0F}, {0.74F, 0.94F, 0.03F}, paneCol);
+
+        // Prominent 3D forward direction arrow protruding along +Z (facing direction)
+        drawPart({ 0.00F, -0.06F, 0.34F}, {0.11F, 0.08F, 0.56F}, arrowCol);
+        drawPart({-0.11F, -0.06F, 0.56F}, {0.26F, 0.10F, 0.09F}, arrowCol,  0.785398F);
+        drawPart({ 0.11F, -0.06F, 0.56F}, {0.26F, 0.10F, 0.09F}, arrowCol, -0.785398F);
+        drawPart({ 0.00F, -0.06F, 0.68F}, {0.10F, 0.10F, 0.10F}, arrowCol,  0.785398F);
+    };
+
+    if (editor.portalAnchor && grid.Contains(*editor.portalAnchor)) {
+        marker(*editor.portalAnchor, {0.89F, 0.33F, 1.0F, 1.0F});
+        if (editor.portalAnchorFacing) {
+            drawPortalGhost(*editor.portalAnchor, *editor.portalAnchorFacing, editor.portalPreviewColor, true, 0.95F);
+        }
+    }
+    if (editor.hover && grid.Contains(*editor.hover)) {
+        const glm::vec4 hoverEdge = editor.pickingAirdrop ? glm::vec4{1.00F, 0.38F, 0.14F, 1.0F}
+                                  : editor.pickingWaypoints ? glm::vec4{0.25F, 1.00F, 0.55F, 1.0F}
+                                  : editor.selectMode ? glm::vec4{0.88F, 0.97F, 1.00F, 1.0F}
+                                                      : glm::vec4{1.00F, 0.83F, 0.19F, 1.0F};
+        const glm::vec4 hoverFace{hoverEdge.r, hoverEdge.g, hoverEdge.b, editor.selectMode ? 0.14F : 0.19F};
+        drawSelectionCube(*editor.hover, hoverFace, hoverEdge, 0.022F, 0.028F);
+        if (editor.portalBrushActive) {
+            const bool validPortalTile = IsRouteTile(grid.At(*editor.hover).kind);
+            drawPortalGhost(*editor.hover, editor.portalPreviewFacing, editor.portalPreviewColor, validPortalTile, 0.82F);
+        }
+    }
+
+    // Strictly restore all touched GL state to prevent cross-pass pollution.
+    glDepthMask(prevDepthMask);
+    if (prevCullFace) glEnable(GL_CULL_FACE);
+    else glDisable(GL_CULL_FACE);
+    if (prevDepthTest) glEnable(GL_DEPTH_TEST);
+    else glDisable(GL_DEPTH_TEST);
+    if (prevBlend) glEnable(GL_BLEND);
+    else glDisable(GL_BLEND);
+    glBindVertexArray(static_cast<GLuint>(prevVao));
+    glUseProgram(static_cast<GLuint>(prevProgram));
 }
 
 void SceneRenderer::DrawWorldOverlay(const Game& game, const Deployment& deployment,
@@ -2545,7 +2866,7 @@ void SceneRenderer::RenderPortals(const Game& game, const glm::mat4& mainView,
 
             // 1) Forward terrain (no POM, full 4-layer Height-Lerp PBR + wetness + lightweight CSM + lights)
             glBindTextureUnit(0, m_terrainTexture);
-            glBindTextureUnit(1, m_groundEffects.Id());
+            glBindTextureUnit(1, m_groundEffects->Id());
             m_terrainShader.Use();
             m_terrainShader.SetInt("uWriteGBuffer", 0);
             m_shadowMap.ConfigureLighting(m_terrainShader, portalShadows);
@@ -2690,7 +3011,7 @@ void SceneRenderer::RenderPortals(const Game& game, const glm::mat4& mainView,
                     m_skinnedShader.SetFloat("uEmission", 0.0F);
                     m_skinnedShader.SetFloat("uHitFlash", HitFlash(game.Enemies()[i].hitFlashRemaining));
                     m_skinnedShader.SetFloat("uLighten", pose.lift > 0.0F ? 1.0F : 0.0F);
-                    m_skinnedShader.SetVec4("uTint", glm::vec4{1.0F});
+                    m_skinnedShader.SetVec4("uTint", glm::vec4{game.Enemies()[i].colorTint, 1.0F});
                     m_skinnedShader.SetMat3("uNormalMatrix", glm::inverseTranspose(glm::mat3(pose.model)));
                     SetEnemyPose(pose, m_skinnedShader, nullptr);
                     pose.mesh->DrawMaterials(m_skinnedShader, m_pbr.Materials(), settings.pbr.enabled);
@@ -2930,7 +3251,7 @@ void SceneRenderer::DrawHealthBars(const Game& game, const glm::mat4& view, cons
         const bool lamb = UsesLambModel(enemy);
         const bool fur = !pinkSheep && !lamb && UsesFurModel(enemy);
         const auto model = EnemyFrame(game, enemy, beat, HasSkinnedEnemy());
-        const float barHeight = pinkSheep ? 0.95F : lamb ? 0.82F : fur ? 0.84F : 0.83F;
+        const float barHeight = (pinkSheep ? 0.95F : lamb ? 0.82F : fur ? 0.84F : 0.83F) * enemy.visualScale;
         auto anchor = glm::vec3(model * glm::vec4{0.0F, barHeight, 0.0F, 1.0F});
         anchor.y += LightenLift(game, enemy);
         DrawStatusBar(cameraAxes, anchor, static_cast<float>(enemy.health) / enemy.MaxHealth(),

@@ -12,17 +12,18 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <vector>
 
-// Compute Shader Virtual-Pipe Shallow Water Equations (256x128) + OpenGL 4.5 Quad Patch Mesh.
+// Compute Shader Virtual-Pipe Shallow Water Equations (dynamic sim resolution) + OpenGL 4.5 Quad Patch Mesh.
 class WaterFluidSim : public IRenderModule {
 public:
     const char* Name() const override { return "WaterFluidSim"; }
     void OnResetHistory() override;
     void OnLevelRebuilt(const Game& game) override;
 
-    static constexpr int kSimWidth = 256;
-    static constexpr int kSimHeight = 128;
+    static constexpr int kMaxSimWidth = 512;
+    static constexpr int kMaxSimHeight = 384;
 
     WaterFluidSim(const std::filesystem::path& shaderDir, const MapGrid& grid);
     ~WaterFluidSim();
@@ -35,10 +36,10 @@ public:
     void Update(const Game& game, const WaterSettings& settings, const TerrainPbrSettings& terrain);
     void DrawPatches() const;
 
-    bool Ready() const { return m_terrainHeight.Id() != 0 && StateTexture() != 0; }
-    GLuint TerrainTexture() const { return m_terrainHeight.Id(); }
-    GLuint StateTexture() const { return m_state[m_curr].Id(); }
-    GLuint WetnessTexture() const { return m_wetness[m_wetCurr].Id(); }
+    bool Ready() const { return m_terrainHeight && m_terrainHeight->Id() != 0 && StateTexture() != 0; }
+    GLuint TerrainTexture() const { return m_terrainHeight ? m_terrainHeight->Id() : 0; }
+    GLuint StateTexture() const { return m_state[m_curr] ? m_state[m_curr]->Id() : 0; }
+    GLuint WetnessTexture() const { return m_wetness[m_wetCurr] ? m_wetness[m_wetCurr]->Id() : 0; }
     glm::vec2 GridMin() const { return m_gridMin; }
     glm::vec2 GridSize() const { return m_gridSize; }
     bool ShouldRender(const Environment& env, const WaterSettings& settings) const;
@@ -49,21 +50,25 @@ private:
         glm::vec4 velFoam;
     };
 
+    void AllocateSimTextures(int simWidth, int simHeight);
+    void RebuildPatchMesh(const MapGrid& grid);
     void RefreshTerrainIfNeeded(const Game& game);
 
     Shader m_fluxShader;
     Shader m_integrateShader;
     Shader m_wetnessShader;
-    Texture2D m_terrainHeight;
-    std::array<Texture2D, 2> m_state;
-    std::array<Texture2D, 2> m_flux;
-    std::array<Texture2D, 2> m_wetness;
+    std::unique_ptr<Texture2D> m_terrainHeight;
+    std::array<std::unique_ptr<Texture2D>, 2> m_state;
+    std::array<std::unique_ptr<Texture2D>, 2> m_flux;
+    std::array<std::unique_ptr<Texture2D>, 2> m_wetness;
     RingSsbo m_impulseBuffer;
     GLuint m_patchVao = 0;
     GLuint m_patchVbo = 0;
     GLuint m_patchEbo = 0;
     GLsizei m_patchIndexCount = 0;
 
+    int m_simWidth = 0;
+    int m_simHeight = 0;
     glm::vec2 m_gridMin{0.0F};
     glm::vec2 m_gridSize{16.0F, 8.0F};
     glm::vec2 m_springPosA{-4.5F, -2.5F};

@@ -3,7 +3,9 @@
 #include "PbrRenderer.h"
 #include "PortalRenderer.h"
 #include "SpotShadowAtlas.h"
+#include "UiTheme.h"
 
+#include <GLFW/glfw3.h>
 #include <imgui.h>
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_opengl3.h>
@@ -14,19 +16,40 @@
 
 namespace {
 
+constexpr float kBakedFontPx = 22.0F;
+constexpr float kUiScalePresets[]{0.90F, 1.00F, 1.15F, 1.30F};
+constexpr const char* kUiScaleLabels[]{"90%", "100%", "115%", "130%"};
+
 void LoadDebugFont(ImGuiIO& io) {
-    constexpr float fontSize = 16.0F;
     ImFontConfig config;
     config.Flags |= ImFontFlags_NoLoadError;
-    const ImWchar* ranges = io.Fonts->GetGlyphRangesChineseSimplifiedCommon();
+    config.OversampleH = 2;
+    config.OversampleV = 2;
+    config.PixelSnapH = true;
+    static ImVector<ImWchar> glyphRanges;
+    glyphRanges.clear();
+    ImFontGlyphRangesBuilder builder;
+    builder.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
+    builder.AddText("√×★—·…“”‘’【】（）《》");
+    builder.BuildRanges(&glyphRanges);
+    ImFont* loaded = nullptr;
     for (const char* path : {"C:/Windows/Fonts/msyh.ttc", "C:/Windows/Fonts/msyh.ttf",
                             "C:/Windows/Fonts/simhei.ttf", "C:/Windows/Fonts/Deng.ttf"}) {
-        if (ImFont* font = io.Fonts->AddFontFromFileTTF(path, fontSize, &config, ranges)) {
-            io.FontDefault = font;
-            return;
+        if (ImFont* font = io.Fonts->AddFontFromFileTTF(path, kBakedFontPx, &config, glyphRanges.Data)) {
+            loaded = font;
+            break;
         }
     }
-    config.SizePixels = fontSize;
+    if (loaded) {
+        static constexpr ImWchar kSymbolRanges[]{0x25A0, 0x25FF, 0};
+        ImFontConfig mergeCfg = config;
+        mergeCfg.MergeMode = true;
+        mergeCfg.GlyphOffset = {0.0F, 0.5F};
+        io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/seguisym.ttf", kBakedFontPx * 0.90F, &mergeCfg, kSymbolRanges);
+        io.FontDefault = loaded;
+        return;
+    }
+    config.SizePixels = kBakedFontPx;
     io.FontDefault = io.Fonts->AddFontDefault(&config);
 }
 
@@ -359,18 +382,19 @@ void DrawUnifiedDebugViewCombo(RenderSettings& settings, std::optional<AaMode>& 
 bool DrawTopHeader(RenderSettings& settings, const GpuTimer& timer, const CinematicCamera& cinematic,
                    CinematicControls& cinematicControls, const std::vector<LevelFile>& levels,
                    std::string_view activeKey, const char* activeName, std::optional<std::size_t>& requestedLevel,
-                   bool& editorToggle, std::optional<AaMode>& savedAaMode, bool& expertMode) {
+                   bool& editorToggle, std::optional<AaMode>& savedAaMode, bool& expertMode,
+                   int& uiScaleIndex, bool& showOrientationGizmo) {
     const auto* rendererStr = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
     const double gpuMs = timer.Latest() ? timer.Latest()->total : 0.0;
-    ImGui::TextWrapped("%s  |  %.1f FPS  |  GPU %.2f ms",
-                       rendererStr ? rendererStr : "未知 GPU",
-                       ImGui::GetIO().Framerate, gpuMs);
+    ImGui::TextColored(UiTheme::kAccentCyan, "%s", rendererStr ? rendererStr : "未知 GPU");
+    ImGui::SameLine();
+    ImGui::TextDisabled("|  %.1f FPS  |  GPU %.2f ms", ImGui::GetIO().Framerate, gpuMs);
 
     // Level selector + Cinematic button on one compact line (auto-wraps on very narrow windows)
     const float avail = ImGui::GetContentRegionAvail().x;
     const char* tourLabel = cinematic.Active() ? "停止巡游 (F9)" : "电影巡游 (F9)";
-    const float tourBtnW = ImGui::CalcTextSize(tourLabel).x + 2.0F * ImGui::GetStyle().FramePadding.x + 6.0F;
-    const float comboW = std::max(110.0F, avail - tourBtnW - 96.0F);
+    const float tourBtnW = ImGui::CalcTextSize(tourLabel).x + 2.0F * ImGui::GetStyle().FramePadding.x + 8.0F;
+    const float comboW = std::max(120.0F, avail - tourBtnW - 110.0F);
     ImGui::PushItemWidth(comboW);
     const auto current = std::find_if(levels.begin(), levels.end(), [&](const LevelFile& level) {
         return level.key == activeKey;
@@ -385,14 +409,16 @@ bool DrawTopHeader(RenderSettings& settings, const GpuTimer& timer, const Cinema
         ImGui::EndCombo();
     }
     ImGui::PopItemWidth();
-    if (avail >= 310.0F) {
+    if (avail >= 330.0F) {
         ImGui::SameLine();
     }
     if (ImGui::Button(tourLabel)) {
         cinematicControls.toggleRequested = true;
     }
 
-    if (ImGui::Button("关卡编辑器 (F3)")) editorToggle = true;
+    UiTheme::PushAmberButton();
+    if (ImGui::Button("自制关卡工作台 (F3)")) editorToggle = true;
+    UiTheme::PopAccentButton();
 
     // Quality Preset buttons (auto-wrapping on narrow windows)
     const QualityPreset activePreset = DetectQualityPreset(settings);
@@ -413,8 +439,7 @@ bool DrawTopHeader(RenderSettings& settings, const GpuTimer& timer, const Cinema
             rowWidth = btnW;
         }
         if (isActive) {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18F, 0.49F, 0.72F, 1.0F));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24F, 0.56F, 0.80F, 1.0F));
+            UiTheme::PushCyanActiveButton();
         }
         if (i == 3) {
             ImGui::BeginDisabled(true);
@@ -425,16 +450,40 @@ bool DrawTopHeader(RenderSettings& settings, const GpuTimer& timer, const Cinema
             ApplyQualityPreset(settings, static_cast<QualityPreset>(i));
         }
         if (isActive) {
-            ImGui::PopStyleColor(2);
+            UiTheme::PopAccentButton();
         }
+    }
+
+    // UI Scale preset row (90% / 100% / 115% / 130%)
+    bool layoutChanged = false;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("界面缩放");
+    float scaleRowW = ImGui::CalcTextSize("界面缩放").x;
+    for (int i = 0; i < 4; ++i) {
+        const bool isActive = (uiScaleIndex == i);
+        const float btnW = ImGui::CalcTextSize(kUiScaleLabels[i]).x + 2.0F * style.FramePadding.x + 6.0F;
+        if (scaleRowW + style.ItemSpacing.x + btnW <= rowAvail) {
+            ImGui::SameLine();
+            scaleRowW += style.ItemSpacing.x + btnW;
+        } else {
+            scaleRowW = btnW;
+        }
+        if (isActive) UiTheme::PushCyanActiveButton();
+        if (ImGui::SmallButton(kUiScaleLabels[i])) {
+            uiScaleIndex = i;
+            layoutChanged = true;
+        }
+        if (isActive) UiTheme::PopAccentButton();
     }
 
     const bool prevExpert = expertMode;
     ImGui::Checkbox("展开专家参数", &expertMode);
+    ImGui::SameLine();
+    ImGui::Checkbox("常显 3D 方位罗盘", &showOrientationGizmo);
     if (expertMode != prevExpert) {
-        return true;
+        layoutChanged = true;
     }
-    return false;
+    return layoutChanged;
 }
 
 // ============================================================================
@@ -1494,13 +1543,14 @@ void DrawCalibrationWindow(GLuint texture) {
 
 } // namespace
 
-RenderDebugPanel::RenderDebugPanel(GLFWwindow* window) {
+RenderDebugPanel::RenderDebugPanel(GLFWwindow* window) : m_window(window) {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     auto& io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     LoadDebugFont(io);
+    UiTheme::ApplyTacticalTheme(false);
     if (!ImGui_ImplGlfw_InitForOpenGL(window, true)) {
         ImGui::DestroyContext();
         throw std::runtime_error("Could not initialize the Dear ImGui GLFW backend.");
@@ -1518,14 +1568,42 @@ RenderDebugPanel::~RenderDebugPanel() {
     ImGui::DestroyContext();
 }
 
-void RenderDebugPanel::BeginFrame() const {
+void RenderDebugPanel::BeginFrame() {
     ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplGlfw_NewFrame();
+
+    // High-DPI & 2.5K adaptive font sizing: ~20.5-21px on 2560x1494, compact on 640x360.
+    int winW = 1280;
+    int winH = 720;
+    float contentScaleX = 1.0F;
+    float contentScaleY = 1.0F;
+    if (m_window) {
+        glfwGetWindowSize(m_window, &winW, &winH);
+        glfwGetWindowContentScale(m_window, &contentScaleX, &contentScaleY);
+    }
+    const float dpiScale = std::max(1.0F, std::max(contentScaleX, contentScaleY));
+    float basePx = 16.5F;
+    if (winH < 500 || winW < 780) {
+        basePx = std::clamp(static_cast<float>(winH) / 29.0F, 12.0F, 14.5F);
+    } else {
+        const float resPx = std::clamp(16.5F + (static_cast<float>(winH) - 720.0F) * (4.5F / 720.0F), 16.5F, 21.0F);
+        const float dpiPx = std::clamp(16.0F * dpiScale, 16.5F, 21.0F);
+        basePx = std::max(resPx, dpiPx);
+    }
+    const float userScale = kUiScalePresets[std::clamp(m_uiScaleIndex, 0, 3)];
+    const bool wantCompact = (winW < 840 || winH < 520);
+    if (wantCompact != m_compactTheme) {
+        m_compactTheme = wantCompact;
+        UiTheme::ApplyTacticalTheme(m_compactTheme);
+    }
+    ImGui::GetIO().FontGlobalScale = std::clamp((basePx * userScale) / kBakedFontPx, 0.52F, 1.35F);
+
     ImGui::NewFrame();
 }
 
 bool RenderDebugPanel::CapturesMouse() const {
-    return ((m_visible && !m_suppressed) || m_editorActive) && ImGui::GetIO().WantCaptureMouse;
+    return ((m_visible && !m_suppressed) || m_editorActive || (m_playtestActive && !m_suppressed)) &&
+           ImGui::GetIO().WantCaptureMouse;
 }
 
 bool RenderDebugPanel::WantsTextInput() const {
@@ -1533,7 +1611,8 @@ bool RenderDebugPanel::WantsTextInput() const {
 }
 
 bool RenderDebugPanel::CapturesKeyboard() const {
-    return ((m_visible && !m_suppressed) || m_editorActive) && ImGui::GetIO().WantCaptureKeyboard;
+    return ((m_visible && !m_suppressed) || m_editorActive || (m_playtestActive && !m_suppressed)) &&
+           ImGui::GetIO().WantCaptureKeyboard;
 }
 
 void RenderDebugPanel::Draw(RenderSettings& settings, const RenderPipeline& pipeline, const GpuTimer& timer,
@@ -1544,19 +1623,46 @@ void RenderDebugPanel::Draw(RenderSettings& settings, const RenderPipeline& pipe
                             CinematicControls& cinematicControls, const std::vector<LevelFile>& levels, std::string_view activeKey,
                             const char* activeName, std::optional<std::size_t>& requestedLevel, bool& editorToggle,
                             PortalRenderer* portals,
-                            const char* reloadError, float errorOpacity) {
+                            const char* reloadError, float errorOpacity,
+                            const glm::mat4* cameraView, float gizmoLeftOffset,
+                            bool* returnToEditor, const char* toastText, float toastOpacity, bool toastIsError) {
+    const auto display = ImGui::GetIO().DisplaySize;
+    if (!m_suppressed && cameraView && (m_editorActive || m_showOrientationGizmo)) {
+        const float bottomMargin = m_editorActive ? 22.0F : std::clamp(display.y * 0.22F, 110.0F, 210.0F);
+        UiTheme::DrawOrientationGizmo(*cameraView, display, gizmoLeftOffset, bottomMargin);
+    }
+
+    if (m_playtestActive && !m_editorActive && !m_suppressed && returnToEditor) {
+        ImGui::SetNextWindowPos({display.x - 12.0F, 10.0F}, ImGuiCond_Always, {1.0F, 0.0F});
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {10.0F, 6.0F});
+        if (ImGui::Begin("##PlaytestReturnBar", nullptr,
+                         ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize |
+                             ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                             ImGuiWindowFlags_NoFocusOnAppearing)) {
+            ImGui::TextColored(UiTheme::kAccentCyan, "试玩中");
+            ImGui::SameLine();
+            UiTheme::PushAmberButton();
+            if (ImGui::Button("■ 返回编辑 (F3)")) {
+                *returnToEditor = true;
+            }
+            UiTheme::PopAccentButton();
+        }
+        ImGui::End();
+        ImGui::PopStyleVar();
+    }
+
     if (m_visible && !m_suppressed && !m_editorActive) {
-        const auto display = ImGui::GetIO().DisplaySize;
         if (m_lastDisplaySize.x != display.x || m_lastDisplaySize.y != display.y) {
             m_lastDisplaySize = {display.x, display.y};
             m_layoutModeChanged = true;
         }
-        const float maxHeight = std::clamp(display.y - 72.0F, 150.0F, 780.0F);
-        const float maxWidth = std::clamp(display.x - 24.0F, 300.0F, 920.0F);
+        const float scaleFactor = std::max(1.0F, ImGui::GetFontSize() / 16.0F);
+        const float maxHeight = std::clamp(display.y - 72.0F, 150.0F, std::max(780.0F, display.y - 96.0F));
+        const float maxWidth = std::clamp(display.x - 24.0F, 300.0F, std::min(1080.0F, display.x - 24.0F));
         ImGui::SetNextWindowPos({12, 64}, ImGuiCond_FirstUseEver);
         if (m_layoutModeChanged) {
-            const float targetW = m_expertMode ? 520.0F : 495.0F;
-            const float targetH = m_expertMode ? 680.0F : 392.0F;
+            const float targetW = (m_expertMode ? 550.0F : 530.0F) * scaleFactor;
+            const float targetH = (m_expertMode ? 710.0F : 500.0F) * scaleFactor;
             ImGui::SetNextWindowSize({std::min(targetW, maxWidth), std::min(targetH, maxHeight)}, ImGuiCond_Always);
             m_layoutModeChanged = false;
         }
@@ -1564,7 +1670,8 @@ void RenderDebugPanel::Draw(RenderSettings& settings, const RenderPipeline& pipe
         m_expanded = ImGui::Begin("渲染调试台 (F1)###RenderingDebug");
         if (m_expanded) {
             if (DrawTopHeader(settings, timer, cinematic, cinematicControls, levels, activeKey, activeName,
-                              requestedLevel, editorToggle, m_savedAaMode, m_expertMode)) {
+                              requestedLevel, editorToggle, m_savedAaMode, m_expertMode,
+                              m_uiScaleIndex, m_showOrientationGizmo)) {
                 m_layoutModeChanged = true;
             }
             if (!m_expertMode) {
@@ -1601,22 +1708,34 @@ void RenderDebugPanel::Draw(RenderSettings& settings, const RenderPipeline& pipe
             DrawCalibrationWindow(pbr.CalibrationTexture());
         }
     }
-    if (m_visible && !m_suppressed && m_editorActive) {
-        ImGui::SetNextWindowPos({ImGui::GetIO().DisplaySize.x - 12.0F, 12.0F}, ImGuiCond_Always, {1.0F, 0.0F});
-        if (ImGui::Begin("调试台 (F1)###EditorDebugHeader", nullptr,
-                         ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) {
-            if (ImGui::Button("退出编辑并试玩 (F3)")) editorToggle = true;
-        }
-        ImGui::End();
+    if (!m_suppressed && toastText && toastText[0] != '\0' && toastOpacity > 0.0F) {
+        const float alpha = std::clamp(toastOpacity, 0.0F, 1.0F);
+        const auto textSize = ImGui::CalcTextSize(toastText);
+        const float padX = 14.0F;
+        const float padY = 8.0F;
+        const ImVec2 p{
+            std::max(12.0F, display.x - textSize.x - padX * 2.0F - 16.0F),
+            std::max(12.0F, display.y - textSize.y - padY * 2.0F - 16.0F)};
+        auto* overlay = ImGui::GetForegroundDrawList();
+        const ImVec4 bg = toastIsError ? ImVec4{0.58F, 0.14F, 0.16F, 0.94F * alpha}
+                                       : ImVec4{0.10F, 0.36F, 0.24F, 0.94F * alpha};
+        const ImVec4 bd = toastIsError ? ImVec4{0.94F, 0.35F, 0.35F, alpha}
+                                       : ImVec4{0.27F, 0.84F, 0.53F, alpha};
+        overlay->AddRectFilled(p, {p.x + textSize.x + padX * 2.0F, p.y + textSize.y + padY * 2.0F},
+                               ImGui::ColorConvertFloat4ToU32(bg), 6.0F);
+        overlay->AddRect(p, {p.x + textSize.x + padX * 2.0F, p.y + textSize.y + padY * 2.0F},
+                         ImGui::ColorConvertFloat4ToU32(bd), 6.0F, 0, 1.5F);
+        overlay->AddText({p.x + padX, p.y + padY},
+                         ImGui::ColorConvertFloat4ToU32({0.95F, 0.98F, 0.96F, alpha}), toastText);
     }
     if (!m_suppressed && reloadError && errorOpacity > 0.0F) {
         const auto textSize = ImGui::CalcTextSize(reloadError);
-        const ImVec2 p{std::max(8.0F, ImGui::GetIO().DisplaySize.x - textSize.x - 28.0F), 12.0F};
+        const ImVec2 p{std::max(8.0F, display.x - textSize.x - 28.0F), 12.0F};
         auto* overlay = ImGui::GetForegroundDrawList();
         const auto tint = [errorOpacity](float r, float g, float b) {
             return ImGui::ColorConvertFloat4ToU32({r, g, b, errorOpacity});
         };
-        overlay->AddRectFilled(p, {p.x + textSize.x + 16.0F, p.y + textSize.y + 12.0F}, tint(.62F, .10F, .14F), 4.0F);
+        overlay->AddRectFilled(p, {p.x + textSize.x + 16.0F, p.y + textSize.y + 12.0F}, tint(.62F, .10F, .14F), 6.0F);
         overlay->AddText({p.x + 8.0F, p.y + 6.0F}, tint(1.0F, .93F, .93F), reloadError);
     }
     ImGui::Render();

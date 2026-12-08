@@ -17,10 +17,12 @@ layout(std430, binding = 6) readonly buffer VxgiProxySSBO { Proxy proxies[]; };
 layout(std430, binding = 7) readonly buffer VxgiColumns { uint offsets[]; };
 
 uniform vec3 uVolumeMin;
+uniform vec3 uVolumeExtent;
+uniform ivec2 uMapCells;
 uniform vec3 uSun;
 
 bool InsideMap(ivec2 c) {
-    return all(greaterThanEqual(c, ivec2(0))) && all(lessThan(c, ivec2(16, 8)));
+    return all(greaterThanEqual(c, ivec2(0))) && all(lessThan(c, uMapCells));
 }
 
 float SunVisibility(vec3 p, vec3 n) {
@@ -38,9 +40,10 @@ float SunVisibility(vec3 p, vec3 n) {
         }
     }
     // The view-dependent cascades can miss off-screen cells. Fall back to the world terrain horizon.
+    vec2 cellSize = uVolumeExtent.xz / vec2(max(uMapCells, ivec2(1)));
     for (int i = 1; i <= 8; ++i) {
         vec3 q = surface + uLightDirection * (0.25 * float(i));
-        ivec2 c = ivec2(floor(q.xz - uVolumeMin.xz));
+        ivec2 c = ivec2(floor((q.xz - uVolumeMin.xz) / cellSize));
         if (InsideMap(c) && q.y < texelFetch(uTerrainHeight, c, 0).r) return 0.0;
     }
     return 1.0;
@@ -67,12 +70,13 @@ vec3 IncidentLight(vec3 p, vec3 n) {
 
 void main() {
     ivec3 id = ivec3(gl_GlobalInvocationID);
-    const vec3 kVoxelStep = vec3(0.125, 4.4 / 32.0, 0.125);
-    vec3 p = uVolumeMin + (vec3(id) + 0.5) * kVoxelStep;
-    ivec2 cell = id.xz / 8;
+    vec3 voxelStep = uVolumeExtent / vec3(imageSize(uRadiance));
+    vec2 cellSize = uVolumeExtent.xz / vec2(max(uMapCells, ivec2(1)));
+    vec3 p = uVolumeMin + (vec3(id) + 0.5) * voxelStep;
+    ivec2 cell = clamp(ivec2(floor((p.xz - uVolumeMin.xz) / cellSize)), ivec2(0), uMapCells - 1);
     float height = texelFetch(uTerrainHeight, cell, 0).r;
     // The surfaces at exact grid heights belong to the voxels immediately below them.
-    bool top = p.y <= height + 0.001 && p.y > height - kVoxelStep.y;
+    bool top = p.y <= height + 0.001 && p.y > height - voxelStep.y;
     bool solid = p.y <= height + 0.001 && (top || p.y >= -0.375);
     vec3 n = vec3(0, 1, 0);
     vec3 color = vec3(0), emission = vec3(0);
@@ -80,9 +84,9 @@ void main() {
     if (solid && !top) {
         const ivec2 dirs[4] = ivec2[4](ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1));
         for (int i = 0; i < 4; ++i) {
-            ivec2 adjacent = id.xz + dirs[i];
-            ivec2 tile = adjacent / 8;
-            if (any(lessThan(adjacent, ivec2(0))) || !InsideMap(tile) ||
+            vec2 adjPos = p.xz + vec2(dirs[i]) * voxelStep.xz;
+            ivec2 tile = ivec2(floor((adjPos - uVolumeMin.xz) / cellSize));
+            if (!InsideMap(tile) ||
                 (tile != cell && p.y > texelFetch(uTerrainHeight, tile, 0).r + 0.02)) {
                 n = vec3(dirs[i].x, 0, dirs[i].y);
                 surface = true;
@@ -92,7 +96,7 @@ void main() {
     }
     if (surface) {
         vec4 weights = texelFetch(uTerrainWeights, cell, 0);
-        vec2 uv = fract(p.xz - uVolumeMin.xz);
+        vec2 uv = fract((p.xz - uVolumeMin.xz) / cellSize);
         for (int layer = 0; layer < 4; ++layer) {
             if (weights[layer] > 0.005) color += weights[layer] * textureLod(uTerrainColors, vec3(uv, layer), 5.0).rgb;
         }
@@ -103,9 +107,10 @@ void main() {
         }
     }
 
-    uint column = uint(2 * (cell.y * 16 + cell.x));
+    uint column = uint(2 * (cell.y * uMapCells.x + cell.x));
     uint first = offsets[column];
     uint count = offsets[column + 1u];
+    float shell = max(voxelStep.x, max(voxelStep.y, voxelStep.z));
     for (uint j = 0; j < count; ++j) {
         Proxy proxy = proxies[offsets[first + j]];
         if (any(lessThan(p, proxy.minAndShape.xyz)) || any(greaterThan(p, proxy.maxPoint.xyz))) continue;
@@ -127,7 +132,7 @@ void main() {
             wall = min(side, face.y);
         }
         solid = true;
-        if (wall <= 0.125) {
+        if (wall <= shell) {
             surface = true;
             n = normal;
             color = proxy.color.rgb;

@@ -20,13 +20,13 @@ void main() {
     vec2 uv = (vec2(p) + 0.5) / vec2(full);
     vec4 homogeneous = uInvViewProjection * vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
     vec3 world = homogeneous.xyz / homogeneous.w;
-    vec3 boxUv = (world - uVolumeMin) / VxgiExtent;
+    vec3 boxUv = (world - uVolumeMin) / uVolumeExtent;
     if (any(lessThan(boxUv, vec3(0))) || any(greaterThanEqual(boxUv, vec3(1)))) return;
     vec4 packedNormal = texelFetch(uNormalRoughness, p, 0);
     vec3 n = normalize(packedNormal.xyz);
     vec4 albedoAo = texelFetch(uAlbedoAo, p, 0);
     float metal = texelFetch(uEmissiveMetallic, p, 0).a;
-    vec3 origin = world + n * (uTrace.w * VoxelSize);
+    vec3 origin = world + n * (uTrace.w * VxgiVoxelSize());
     vec3 diffuse = VxgiDiffuse(origin, n, uTrace.z) * albedoAo.rgb * (1.0 - metal) * uTrace.x;
     vec3 specular = vec3(0);
     if (uTrace.y > 0.0) {

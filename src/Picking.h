@@ -23,7 +23,8 @@ std::optional<glm::vec3> IntersectGroundPlane(const Ray& ray,
                                               float groundY = 0.0F);
 
 // Returns the nearest visible tile, including the sides of raised tiles.
-std::optional<TileCoord> PickTile(const Ray& ray, const MapGrid& grid);
+// When includeVoid is true (editor mode), rays hitting empty Void slots on the y=0 plane also resolve.
+std::optional<TileCoord> PickTile(const Ray& ray, const MapGrid& grid, bool includeVoid = false);
 std::optional<TileCoord> PickStructure(const Ray& ray, const Game& game);
 
 struct InspectionHit {

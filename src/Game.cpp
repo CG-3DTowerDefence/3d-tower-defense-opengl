@@ -30,12 +30,131 @@ Game::Game(int initialCost, LevelId level)
     : m_levelConfig(GetLevelConfig(level)),
       m_grid(CreateLevelMap(level)),
       m_environment(m_grid, m_levelConfig.entryCell),
-      m_routes(m_grid, m_levelConfig.goalCell, m_boxes, std::nullopt, m_levelConfig.portals),
-      m_initialCost(std::clamp(initialCost, 0, kMaxCost)), m_cost(m_initialCost) {
-    for (const auto cell : m_levelConfig.pillarCells) {
-        m_pillars.push_back(Pillar{cell});
+      m_routes(m_grid, m_levelConfig.EffectiveGoals(), m_boxes, std::nullopt, m_levelConfig.portals),
+      m_baseHealth(std::clamp(m_levelConfig.initialBaseHp, 1, 999)),
+      m_maxBaseHealth(std::clamp(m_levelConfig.initialBaseHp, 1, 999)),
+      m_initialCost(std::clamp(initialCost, 0, kMaxCost)),
+      m_ctorCostOverride(initialCost != kInitialCost),
+      m_cost(m_initialCost) {
+    for (std::size_t i = 0; i < m_levelConfig.pillarCells.size(); ++i) {
+        Pillar pillar{m_levelConfig.pillarCells[i]};
+        pillar.yawDegrees = m_levelConfig.PillarYawAt(i);
+        m_pillars.push_back(pillar);
     }
+    RebuildCustomSchedule();
     ResetResonance();
+}
+
+bool Game::IsGoalCell(TileCoord cell) const {
+    const auto goals = Goals();
+    return std::find(goals.begin(), goals.end(), cell) != goals.end();
+}
+
+float Game::FlyingCruiseHeight(float worldX, float worldZ) const {
+    const glm::vec3 gridMin = m_grid.Min();
+    const float tile = m_grid.TileSize();
+    const int cx = std::clamp(static_cast<int>(std::floor((worldX - gridMin.x) / tile)), 0, m_grid.CellsX() - 1);
+    const int cz = std::clamp(static_cast<int>(std::floor((worldZ - gridMin.z) / tile)), 0, m_grid.CellsZ() - 1);
+    float maxH = 0.0F;
+    for (int dz = -1; dz <= 1; ++dz) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            const TileCoord neighbor{cx + dx, cz + dz};
+            if (m_grid.Contains(neighbor)) {
+                maxH = std::max(maxH, m_grid.At(neighbor).height);
+            }
+        }
+    }
+    return maxH + 0.95F;
+}
+
+void Game::RebuildCustomSchedule() {
+    m_customSpawns.clear();
+    m_customSpawnCursor = 0;
+    m_customWaveElapsed = 0.0F;
+    m_defaultSpawnRoundRobin = 0;
+    for (const auto& ev : m_levelConfig.spawnEvents) {
+        const int count = std::max(1, ev.count);
+        const float interval = std::max(0.05F, ev.interval);
+        const float startTime = std::max(0.0F, ev.spawnTime);
+        for (int i = 0; i < count; ++i) {
+            m_customSpawns.push_back(ScheduledSpawn{
+                startTime + interval * static_cast<float>(i),
+                ev.spawnType,
+                ev.spawnIndex,
+                ev.dropCell,
+                ev.templateIndex,
+                ev.pathMode,
+                ev.targetGoalIndex,
+                ev.waypoints});
+        }
+    }
+    std::stable_sort(m_customSpawns.begin(), m_customSpawns.end(),
+        [](const ScheduledSpawn& a, const ScheduledSpawn& b) { return a.time < b.time; });
+}
+
+std::optional<TileCoord> Game::ResolveFlyingGoalCell(const Enemy& enemy, TileCoord fromCell) const {
+    const auto goals = Goals();
+    if (goals.empty()) {
+        return std::nullopt;
+    }
+    if (enemy.targetGoalIndex >= 0 && enemy.targetGoalIndex < static_cast<int>(goals.size())) {
+        const TileCoord chosen = goals[static_cast<std::size_t>(enemy.targetGoalIndex)];
+        return chosen == fromCell ? std::nullopt : std::optional<TileCoord>(chosen);
+    }
+    if (IsGoalCell(fromCell)) {
+        return std::nullopt;
+    }
+    const glm::vec3 fromPos = m_grid.CellCenter(fromCell);
+    TileCoord best = goals.front();
+    float bestDistSq = std::numeric_limits<float>::infinity();
+    for (const auto goal : goals) {
+        const glm::vec3 p = m_grid.CellCenter(goal);
+        const float dx = p.x - fromPos.x;
+        const float dz = p.z - fromPos.z;
+        const float d2 = dx * dx + dz * dz;
+        if (d2 < bestDistSq) {
+            bestDistSq = d2;
+            best = goal;
+        }
+    }
+    return best;
+}
+
+std::optional<TileCoord> Game::NextEnemyStep(Enemy& enemy, TileCoord fromCell, bool allowWaitStart) {
+    if (enemy.pathMode == SpawnPathMode::Waypoints) {
+        while (enemy.nextWaypointIndex < enemy.waypoints.size()) {
+            const auto& wp = enemy.waypoints[enemy.nextWaypointIndex];
+            if (fromCell == wp.cell) {
+                if (allowWaitStart && wp.waitSeconds > 0.0F) {
+                    enemy.waypointWaitRemaining = wp.waitSeconds;
+                }
+                ++enemy.nextWaypointIndex;
+                continue;
+            }
+            const RouteField wpRoutes = BuildRoutesTo({wp.cell}, m_boxes, m_rocks);
+            if (const auto next = NextEnemyCell(fromCell, wpRoutes)) {
+                return next;
+            }
+            // Waypoint unreachable (e.g., blocked by a box or placed off-route) -> skip and fall back.
+            ++enemy.nextWaypointIndex;
+        }
+    }
+
+    const auto goals = Goals();
+    if (enemy.targetGoalIndex >= 0 && enemy.targetGoalIndex < static_cast<int>(goals.size())) {
+        const TileCoord targetGoal = goals[static_cast<std::size_t>(enemy.targetGoalIndex)];
+        if (fromCell == targetGoal) {
+            return std::nullopt;
+        }
+        const RouteField goalRoutes = BuildRoutesTo({targetGoal}, m_boxes, m_rocks);
+        if (const auto next = NextEnemyCell(fromCell, goalRoutes)) {
+            return next;
+        }
+    }
+    if (IsGoalCell(fromCell)) {
+        return std::nullopt;
+    }
+    return NextEnemyCell(fromCell, m_routes);
 }
 
 bool Game::IsPortalCell(TileCoord cell) const {
@@ -60,7 +179,17 @@ void Game::SetLevel(LevelId id) {
 void Game::SetLevel(LevelData level) {
     m_levelConfig = std::move(level.config);
     m_grid = std::move(level.grid);
-    m_environment.Reconfigure(m_grid, m_levelConfig.entryCell);
+    m_maxBaseHealth = std::clamp(m_levelConfig.initialBaseHp, 1, 999);
+    if (!m_ctorCostOverride) {
+        m_initialCost = std::clamp(m_levelConfig.initialCost, 0, kMaxCost);
+    }
+    const auto spawns = m_levelConfig.EffectiveGroundSpawns();
+    TileCoord lightSeed = kInvalidCell;
+    if (!spawns.empty() && m_grid.Contains(spawns.front())) lightSeed = spawns.front();
+    else if (!m_levelConfig.airSpawns.empty() && m_grid.Contains(m_levelConfig.airSpawns.front())) {
+        lightSeed = m_levelConfig.airSpawns.front();
+    }
+    m_environment.Reconfigure(m_grid, lightSeed);
     Reset();
 }
 
@@ -231,9 +360,12 @@ bool Game::RetreatBox(TileCoord cell) {
 void Game::ApplyRoutes(RouteField routes) {
     m_routes = std::move(routes);
     for (auto& enemy : m_enemies) {
+        if (enemy.isFlying || enemy.IsAirdropping()) {
+            continue;
+        }
         const auto cell = m_grid.WorldToCell(enemy.position);
         if (!enemy.forced && cell && enemy.movementTarget != cell &&
-            enemy.movementTarget != NextEnemyCell(*cell, m_routes)) {
+            enemy.movementTarget != NextEnemyStep(enemy, *cell, false)) {
             // Turn at the center of the occupied cell to avoid cutting a blocked corner.
             enemy.movementTarget = cell;
         }
@@ -324,8 +456,8 @@ void Game::Advance(float deltaSeconds) {
     if (m_baseHealth == 0) {
         m_phase = Phase::Defeat;
         m_projectiles.clear();
-    } else if (m_wave.Pending() == 0 && m_enemies.empty()) {
-        m_phase = m_wave.PrepareNext() ? Phase::Intermission : Phase::Victory;
+    } else if (PendingSpawns() == 0 && m_enemies.empty()) {
+        m_phase = (!UsesCustomSpawns() && m_wave.PrepareNext()) ? Phase::Intermission : Phase::Victory;
         m_projectiles.clear();
     } else {
         FireTowers(deltaSeconds);
@@ -374,27 +506,133 @@ void Game::UpdateTowerEffects(float deltaSeconds) {
 }
 
 void Game::SpawnEnemies(float deltaSeconds) {
-    m_wave.TickSpawns(deltaSeconds);
-    while (const auto* spawn = m_wave.TakeSpawn()) {
-        Enemy enemy{m_nextEnemyId++, m_grid.CellCenter(m_levelConfig.entryCell), m_routes.Next(m_levelConfig.entryCell)};
-        enemy.archetype = spawn->archetype;
-        enemy.health = enemy.MaxHealth();
-        enemy.baseWeight = spawn->weight;
-        enemy.pitImmune = spawn->pitImmune;
-        m_enemies.push_back(enemy);
+    if (!UsesCustomSpawns()) {
+        m_wave.TickSpawns(deltaSeconds);
+        const auto groundSpawns = GroundSpawns();
+        const auto& airSpawns = AirSpawns();
+        while (const auto* spawn = m_wave.TakeSpawn()) {
+            const bool airOnly = groundSpawns.empty() && !airSpawns.empty();
+            const TileCoord spawnCell = !groundSpawns.empty()
+                ? groundSpawns[m_defaultSpawnRoundRobin++ % groundSpawns.size()]
+                : (airOnly ? airSpawns[m_defaultSpawnRoundRobin++ % airSpawns.size()] : kInvalidCell);
+            if (!m_grid.Contains(spawnCell)) {
+                continue;
+            }
+            Enemy enemy{m_nextEnemyId++, m_grid.CellCenter(spawnCell), std::nullopt};
+            enemy.archetype = spawn->archetype;
+            enemy.health = enemy.MaxHealth();
+            enemy.baseWeight = spawn->weight;
+            enemy.pitImmune = spawn->pitImmune || airOnly;
+            enemy.isFlying = airOnly;
+            if (airOnly) {
+                enemy.position.y = FlyingCruiseHeight(enemy.position.x, enemy.position.z);
+                enemy.movementTarget = ResolveFlyingGoalCell(enemy, spawnCell);
+            } else {
+                enemy.movementTarget = m_routes.Next(spawnCell);
+            }
+            m_enemies.push_back(std::move(enemy));
+        }
+        return;
+    }
+
+    m_customWaveElapsed += deltaSeconds;
+    const auto groundSpawns = GroundSpawns();
+    const auto& airSpawns = AirSpawns();
+    const auto defaultTemplates = DefaultEnemyTemplates();
+    const auto& templates = m_levelConfig.enemyTemplates.empty()
+        ? defaultTemplates : m_levelConfig.enemyTemplates;
+
+    while (m_customSpawnCursor < m_customSpawns.size() &&
+           m_customSpawns[m_customSpawnCursor].time <= m_customWaveElapsed) {
+        const auto& item = m_customSpawns[m_customSpawnCursor++];
+        const std::size_t tplIdx = static_cast<std::size_t>(
+            std::clamp(item.templateIndex, 0, static_cast<int>(templates.size()) - 1));
+        const EnemyTemplate& tpl = templates[tplIdx];
+
+        const bool isAirdrop = (item.spawnType == SpawnSourceType::Airdrop);
+        bool flying = tpl.isFlying || (item.spawnType == SpawnSourceType::Air);
+        TileCoord spawnCell = kInvalidCell;
+        if (isAirdrop) {
+            spawnCell = m_grid.Contains(item.dropCell) ? item.dropCell : kInvalidCell;
+        } else if (item.spawnType == SpawnSourceType::Air && !airSpawns.empty()) {
+            const std::size_t idx = static_cast<std::size_t>(
+                std::clamp(item.spawnIndex, 0, static_cast<int>(airSpawns.size()) - 1));
+            spawnCell = airSpawns[idx];
+        } else if (!groundSpawns.empty()) {
+            const std::size_t idx = static_cast<std::size_t>(
+                std::clamp(item.spawnIndex, 0, static_cast<int>(groundSpawns.size()) - 1));
+            spawnCell = groundSpawns[idx];
+        } else if (!airSpawns.empty()) {
+            const std::size_t idx = static_cast<std::size_t>(
+                std::clamp(item.spawnIndex, 0, static_cast<int>(airSpawns.size()) - 1));
+            spawnCell = airSpawns[idx];
+            flying = true;
+        }
+        if (!m_grid.Contains(spawnCell)) {
+            continue;
+        }
+
+        Enemy enemy{m_nextEnemyId++, m_grid.CellCenter(spawnCell), std::nullopt};
+        enemy.archetype = EnemyArchetype::Regular;
+        enemy.customMaxHp = std::max(1, tpl.maxHp);
+        enemy.health = enemy.customMaxHp;
+        enemy.customSpeed = std::clamp(tpl.moveSpeed, 0.25F, 8.0F);
+        enemy.customAttack = std::max(1, tpl.attackDamage);
+        enemy.customGoalDamage = std::max(1, tpl.goalDamage);
+        enemy.baseWeight = std::clamp(tpl.baseWeight, 1, 3);
+        enemy.pitImmune = tpl.pitImmune || flying;
+        enemy.visualScale = std::clamp(tpl.scale, 0.5F, 2.0F);
+        enemy.colorTint = tpl.colorTint;
+        enemy.customVisual = tpl.visualVariant;
+        enemy.customName = tpl.name;
+        enemy.isFlying = flying;
+        enemy.pathMode = item.pathMode;
+        enemy.targetGoalIndex = item.targetGoalIndex;
+        enemy.waypoints = item.waypoints;
+        enemy.nextWaypointIndex = 0;
+        enemy.waypointWaitRemaining = 0.0F;
+
+        const auto goals = Goals();
+        if (enemy.targetGoalIndex >= 0 && enemy.targetGoalIndex < static_cast<int>(goals.size())) {
+            enemy.activeGoalCell = goals[static_cast<std::size_t>(enemy.targetGoalIndex)];
+        }
+
+        if (isAirdrop) {
+            const glm::vec3 groundCenter = m_grid.CellCenter(spawnCell);
+            enemy.airdropCell = spawnCell;
+            enemy.airdropGroundY = flying ? FlyingCruiseHeight(groundCenter.x, groundCenter.z) : groundCenter.y;
+            enemy.airdropRemaining = kAirdropSeconds;
+            enemy.position = {groundCenter.x, enemy.airdropGroundY + kAirdropDropHeight, groundCenter.z};
+            enemy.movementTarget.reset();
+        } else if (enemy.isFlying) {
+            enemy.position.y = FlyingCruiseHeight(enemy.position.x, enemy.position.z);
+            if (enemy.pathMode == SpawnPathMode::Waypoints && !enemy.waypoints.empty()) {
+                enemy.movementTarget = enemy.waypoints.front().cell;
+            } else {
+                enemy.movementTarget = ResolveFlyingGoalCell(enemy, spawnCell);
+            }
+        } else {
+            if (enemy.pathMode == SpawnPathMode::Waypoints && !enemy.waypoints.empty() &&
+                enemy.waypoints.front().cell == spawnCell) {
+                enemy.movementTarget = spawnCell;
+            } else {
+                enemy.movementTarget = NextEnemyStep(enemy, spawnCell, false);
+            }
+        }
+        m_enemies.push_back(std::move(enemy));
     }
 }
 
 void Game::QueueDeathBurst(const Enemy& enemy) {
-    if (enemy.archetype == EnemyArchetype::Armored) {
+    if (enemy.customMaxHp == 0 && enemy.archetype == EnemyArchetype::Armored) {
         m_pendingBursts.push_back(enemy.position);
     }
 }
 
 void Game::SpawnDeathBursts() {
     for (const glm::vec3& origin : m_pendingBursts) {
-        const TileCoord originCell = m_grid.WorldToCell(origin).value_or(m_levelConfig.entryCell);
-        const auto target = NextEnemyCell(originCell, m_routes);
+        const auto originCell = m_grid.WorldToCell(origin);
+        const auto target = originCell ? NextEnemyCell(*originCell, m_routes) : std::nullopt;
         for (int i = 0; i < kLambBurstCount; ++i) {
             const float angle = 2.0F * kPi * static_cast<float>(i) /
                                 static_cast<float>(kLambBurstCount) + 0.45F;
@@ -422,80 +660,192 @@ void Game::MoveEnemies(float deltaSeconds) {
                                                enemy.spawnBurstElapsed + deltaSeconds);
             continue;
         }
-        const bool slowed = enemy.slowedRemaining > 0.0F;
-        enemy.slowedRemaining = std::max(0.0F, enemy.slowedRemaining - deltaSeconds);
-        float remaining = enemy.forced ? AdvanceForcedMotion(enemy, deltaSeconds) : deltaSeconds;
-        while (remaining > 0.0F && enemy.movementTarget && enemy.health > 0) {
-            const TileCoord target = *enemy.movementTarget;
-            const glm::vec3 center = m_grid.CellCenter(target);
-            const glm::vec3 offset = center - enemy.position;
-            const float distance = glm::length(offset);
-            constexpr float epsilon = 0.00005F;
-            auto arriveAtTarget = [&]() {
-                if (const auto* portal = FindPortalEntry(target)) {
-                    enemy.blockedBy.reset();
-                    enemy.position = m_grid.CellCenter(portal->exitCell);
-                    ++enemy.teleportGeneration;
-                    enemy.movementTarget = NextEnemyCell(portal->exitCell, m_routes);
-                } else {
-                    enemy.position = center;
-                    enemy.movementTarget = NextEnemyCell(target, m_routes);
-                }
-            };
-            if (distance <= epsilon) {
-                arriveAtTarget();
+        float moveDelta = deltaSeconds;
+        if (enemy.airdropRemaining > 0.0F) {
+            const float dropStep = std::min(moveDelta, enemy.airdropRemaining);
+            enemy.airdropRemaining = std::max(0.0F, enemy.airdropRemaining - dropStep);
+            moveDelta -= dropStep;
+            const float progress = 1.0F - enemy.airdropRemaining / kAirdropSeconds;
+            enemy.position.y = enemy.airdropGroundY + kAirdropDropHeight * (1.0F - progress * progress);
+            if (enemy.airdropRemaining > 0.0F) {
                 continue;
             }
-            const glm::vec3 direction = offset / distance;
-            // Sample just ahead so crossing a boundary changes effects in either direction.
-            const auto cell = enemy.blockedBy.value_or(
-                m_grid.WorldToCell(enemy.position + direction * epsilon).value_or(target));
-            if (AdvanceBlocking(enemy, cell, remaining)) {
-                break;
-            }
-            const auto effect = m_grid.At(cell).effect;
-            float speed = EnemyStatsOf(enemy.archetype).speed * (slowed ? kSlowSpeed : 1.0F);
-            if (m_environment.State() == EnvironmentState::Freeze) {
-                speed *= kFrozenEnemySpeed;
-            } else if (IsFlooded(cell)) {
-                speed *= kFloodedSpeed;
-            } else if (m_environment.IsDark(cell)) {
-                speed *= kDarkSpeed;
-            }
-            if (effect == TileEffect::Haste) {
-                speed *= kHasteEnemySpeed;
-            }
-            const float toBorder = m_grid.TileSize() * 0.5F -
-                                   glm::dot(enemy.position - m_grid.CellCenter(cell), direction);
-            const float step = std::min({distance, std::max(epsilon, toBorder), speed * remaining});
-            const float spent = step / speed;
-            AdvanceEnemyFloor(enemy, effect, spent);
-            remaining -= spent;
-            if (distance - step <= epsilon) {
-                arriveAtTarget();
+            const glm::vec3 landedCenter = m_grid.CellCenter(enemy.airdropCell);
+            enemy.position = {landedCenter.x, enemy.airdropGroundY, landedCenter.z};
+            if (enemy.isFlying) {
+                if (enemy.pathMode == SpawnPathMode::Waypoints && !enemy.waypoints.empty()) {
+                    enemy.movementTarget = enemy.waypoints.front().cell;
+                } else {
+                    enemy.movementTarget = ResolveFlyingGoalCell(enemy, enemy.airdropCell);
+                }
             } else {
-                enemy.position += direction * step;
+                if (enemy.pathMode == SpawnPathMode::Waypoints && !enemy.waypoints.empty() &&
+                    enemy.waypoints.front().cell == enemy.airdropCell) {
+                    enemy.movementTarget = enemy.airdropCell;
+                } else {
+                    enemy.movementTarget = NextEnemyStep(enemy, enemy.airdropCell, false);
+                }
+                if (const auto* tower = FindTower(enemy.airdropCell)) {
+                    TryAssignBlock(enemy, *tower);
+                }
             }
         }
+        const bool slowed = enemy.slowedRemaining > 0.0F;
+        enemy.slowedRemaining = std::max(0.0F, enemy.slowedRemaining - deltaSeconds);
+        const float baseSpeed = enemy.customSpeed > 0.0F
+            ? enemy.customSpeed : EnemyStatsOf(enemy.archetype).speed;
+
+        if (enemy.isFlying) {
+            float remaining = moveDelta;
+            while (remaining > 0.0F && enemy.health > 0 && (enemy.movementTarget || enemy.waypointWaitRemaining > 0.0F)) {
+                if (enemy.waypointWaitRemaining > 0.0F) {
+                    const float waited = std::min(remaining, enemy.waypointWaitRemaining);
+                    enemy.waypointWaitRemaining -= waited;
+                    remaining -= waited;
+                    const float targetY = FlyingCruiseHeight(enemy.position.x, enemy.position.z);
+                    enemy.position.y += (targetY - enemy.position.y) * std::min(1.0F, waited * 8.0F);
+                    if (enemy.waypointWaitRemaining > 0.0F || !enemy.movementTarget) {
+                        break;
+                    }
+                }
+                const TileCoord target = *enemy.movementTarget;
+                const glm::vec3 center = m_grid.CellCenter(target);
+                const glm::vec2 offsetXZ{center.x - enemy.position.x, center.z - enemy.position.z};
+                const float distance = glm::length(offsetXZ);
+                constexpr float epsilon = 0.001F;
+                auto arriveFlying = [&]() {
+                    enemy.position.x = center.x;
+                    enemy.position.z = center.z;
+                    if (enemy.pathMode == SpawnPathMode::Waypoints &&
+                        enemy.nextWaypointIndex < enemy.waypoints.size() &&
+                        enemy.waypoints[enemy.nextWaypointIndex].cell == target) {
+                        enemy.waypointWaitRemaining = std::max(0.0F, enemy.waypoints[enemy.nextWaypointIndex].waitSeconds);
+                        ++enemy.nextWaypointIndex;
+                        if (enemy.nextWaypointIndex < enemy.waypoints.size()) {
+                            enemy.movementTarget = enemy.waypoints[enemy.nextWaypointIndex].cell;
+                        } else {
+                            enemy.movementTarget = ResolveFlyingGoalCell(enemy, target);
+                        }
+                    } else {
+                        enemy.movementTarget.reset();
+                    }
+                };
+                if (distance <= epsilon) {
+                    arriveFlying();
+                    continue;
+                }
+                float speed = baseSpeed * (slowed ? kSlowSpeed : 1.0F);
+                if (m_environment.State() == EnvironmentState::Freeze) {
+                    speed *= kFrozenEnemySpeed;
+                }
+                const float step = std::min(distance, speed * remaining);
+                const float spent = step / speed;
+                remaining -= spent;
+                const glm::vec2 dirXZ = offsetXZ / distance;
+                enemy.position.x += dirXZ.x * step;
+                enemy.position.z += dirXZ.y * step;
+                const float targetY = FlyingCruiseHeight(enemy.position.x, enemy.position.z);
+                enemy.position.y += (targetY - enemy.position.y) * std::min(1.0F, spent * 8.0F);
+                if (distance - step <= epsilon) {
+                    arriveFlying();
+                }
+            }
+        } else {
+            float remaining = enemy.forced ? AdvanceForcedMotion(enemy, moveDelta) : moveDelta;
+            while (remaining > 0.0F && enemy.health > 0 && (enemy.movementTarget || enemy.waypointWaitRemaining > 0.0F)) {
+                if (enemy.waypointWaitRemaining > 0.0F) {
+                    const float waited = std::min(remaining, enemy.waypointWaitRemaining);
+                    enemy.waypointWaitRemaining -= waited;
+                    remaining -= waited;
+                    if (const auto cell = m_grid.WorldToCell(enemy.position)) {
+                        if (!AdvanceBlocking(enemy, *cell, waited)) {
+                            AdvanceEnemyFloor(enemy, m_grid.At(*cell).effect, waited);
+                        }
+                    }
+                    if (enemy.waypointWaitRemaining > 0.0F || !enemy.movementTarget) {
+                        break;
+                    }
+                }
+                const TileCoord target = *enemy.movementTarget;
+                const glm::vec3 center = m_grid.CellCenter(target);
+                const glm::vec3 offset = center - enemy.position;
+                const float distance = glm::length(offset);
+                constexpr float epsilon = 0.00005F;
+                auto arriveAtTarget = [&]() {
+                    if (const auto* portal = FindPortalEntry(target)) {
+                        enemy.blockedBy.reset();
+                        enemy.position = m_grid.CellCenter(portal->exitCell);
+                        ++enemy.teleportGeneration;
+                        enemy.movementTarget = NextEnemyStep(enemy, portal->exitCell, true);
+                    } else {
+                        enemy.position = center;
+                        enemy.movementTarget = NextEnemyStep(enemy, target, true);
+                    }
+                };
+                if (distance <= epsilon) {
+                    arriveAtTarget();
+                    continue;
+                }
+                const glm::vec3 direction = offset / distance;
+                // Sample just ahead so crossing a boundary changes effects in either direction.
+                const auto cell = enemy.blockedBy.value_or(
+                    m_grid.WorldToCell(enemy.position + direction * epsilon).value_or(target));
+                if (AdvanceBlocking(enemy, cell, remaining)) {
+                    break;
+                }
+                const auto effect = m_grid.At(cell).effect;
+                float speed = baseSpeed * (slowed ? kSlowSpeed : 1.0F);
+                if (m_environment.State() == EnvironmentState::Freeze) {
+                    speed *= kFrozenEnemySpeed;
+                } else if (IsFlooded(cell)) {
+                    speed *= kFloodedSpeed;
+                } else if (m_environment.IsDark(cell)) {
+                    speed *= kDarkSpeed;
+                }
+                if (effect == TileEffect::Haste) {
+                    speed *= kHasteEnemySpeed;
+                }
+                const float toBorder = m_grid.TileSize() * 0.5F -
+                                       glm::dot(enemy.position - m_grid.CellCenter(cell), direction);
+                const float step = std::min({distance, std::max(epsilon, toBorder), speed * remaining});
+                const float spent = step / speed;
+                AdvanceEnemyFloor(enemy, effect, spent);
+                remaining -= spent;
+                if (distance - step <= epsilon) {
+                    arriveAtTarget();
+                } else {
+                    enemy.position += direction * step;
+                }
+            }
+        }
+
+        const auto curCell = m_grid.WorldToCell(enemy.position);
+        const bool reachedGoal = !enemy.IsAirdropping() && !enemy.movementTarget &&
+                                 enemy.waypointWaitRemaining <= 0.0F &&
+                                 curCell && IsGoalCell(*curCell);
         if (enemy.health == 0) {
             ++m_kills;
             QueueDeathBurst(enemy);
-        } else if (!enemy.movementTarget && m_grid.WorldToCell(enemy.position) == m_levelConfig.goalCell) {
-            breachDamage += EnemyAttack(enemy);
+        } else if (reachedGoal) {
+            breachDamage += (enemy.customGoalDamage > 0 ? enemy.customGoalDamage : EnemyAttack(enemy));
         }
     }
 
     const auto removed = std::remove_if(m_enemies.begin(), m_enemies.end(),
         [this](const Enemy& enemy) {
-            return enemy.health == 0 || (!enemy.movementTarget && m_grid.WorldToCell(enemy.position) == m_levelConfig.goalCell);
+            const auto curCell = m_grid.WorldToCell(enemy.position);
+            return enemy.health == 0 ||
+                   (!enemy.IsAirdropping() && !enemy.movementTarget &&
+                    enemy.waypointWaitRemaining <= 0.0F &&
+                    curCell && IsGoalCell(*curCell));
         });
     m_baseHealth = std::max(0, m_baseHealth - breachDamage);
     m_enemies.erase(removed, m_enemies.end());
 }
 
 void Game::DamageEnemy(Enemy& enemy, int damage) {
-    enemy.health = std::max(0, enemy.health -
-        std::max(1, damage - EnemyStatsOf(enemy.archetype).armor));
+    const int armor = enemy.customMaxHp > 0 ? 0 : EnemyStatsOf(enemy.archetype).armor;
+    enemy.health = std::max(0, enemy.health - std::max(1, damage - armor));
     enemy.hitFlashRemaining = kHitFlashSeconds;
 }
 
@@ -626,6 +976,9 @@ void Game::FireTowers(float deltaSeconds) {
 }
 
 bool Game::CoversEnemy(const TowerPlacement& tower, const Enemy& enemy) const {
+    if ((enemy.isFlying || enemy.IsAirdropping()) && !StatsOf(tower.preset).canTargetAir) {
+        return false;
+    }
     const auto cell = m_grid.WorldToCell(enemy.position);
     return cell && CoversCell(tower, *cell);
 }
@@ -636,8 +989,10 @@ void Game::Reset() {
     m_pads.clear();
     m_rocks.clear();
     m_pillars.clear();
-    for (const auto cell : m_levelConfig.pillarCells) {
-        m_pillars.push_back(Pillar{cell});
+    for (std::size_t i = 0; i < m_levelConfig.pillarCells.size(); ++i) {
+        Pillar pillar{m_levelConfig.pillarCells[i]};
+        pillar.yawDegrees = m_levelConfig.PillarYawAt(i);
+        m_pillars.push_back(pillar);
     }
     m_enemies.clear();
     m_pendingBursts.clear();
@@ -645,8 +1000,9 @@ void Game::Reset() {
     m_projectiles.clear();
     m_phase = Phase::Build;
     m_wave = {};
+    RebuildCustomSchedule();
     m_nextEnemyId = 1;
-    m_baseHealth = kInitialBaseHealth;
+    m_baseHealth = m_maxBaseHealth;
     m_kills = 0;
     m_cost = m_initialCost;
     m_costProgress = 0.0;
@@ -661,5 +1017,5 @@ void Game::Reset() {
         m_environment.Force(m_levelConfig.defaultAtmosphere.environment);
     }
     ResetResonance();
-    m_routes = RouteField(m_grid, m_levelConfig.goalCell, m_boxes, std::nullopt, m_levelConfig.portals);
+    m_routes = BuildRoutes(m_boxes, m_rocks);
 }

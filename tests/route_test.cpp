@@ -259,6 +259,477 @@ void TestCrossHeightPortals() {
     Expect(dam.BaseHealth() < initHp, "teleported enemy reaches the Tier-2 east terrace goal");
 }
 
+void TestMultiSpawnAirAndJsonRoundTrip() {
+    LevelData custom{LevelConfig{}, MapGrid{16, 8, 1.0F}};
+    auto& cfg = custom.config;
+    auto& grid = custom.grid;
+    cfg.id = LevelId::Custom;
+    cfg.customId = "multi_air_test";
+    cfg.name = "多口空袭验证";
+    for (int z = 0; z < 8; ++z) {
+        for (int x = 0; x < 16; ++x) {
+            grid.SetTile({x, z}, {TileKind::Build, 0.0F});
+        }
+    }
+    // Two parallel horizontal lanes (z=2 and z=5) plus a vertical cross-road at x=6 and x=12,
+    // a high-ground platform at z=1 (height 1.5), and a pit at {5, 1} directly on the air lane.
+    for (int x = 0; x < 16; ++x) {
+        grid.SetTile({x, 2}, {TileKind::Path, 0.0F, x == 8});
+        grid.SetTile({x, 5}, {TileKind::Path, 0.0F, false});
+    }
+    for (int z = 2; z <= 5; ++z) {
+        grid.SetTile({6, z}, {TileKind::Path, 0.0F, false});
+        grid.SetTile({12, z}, {TileKind::Path, 0.0F, false});
+    }
+    grid.SetTile({2, 1}, {TileKind::Build, 1.50F});   // High-ground air spawn!
+    grid.SetTile({5, 1}, {TileKind::Pit, MapGrid::kPitDepth}); // Pit under air lane!
+    grid.SetTile({8, 0}, {TileKind::Build, 1.20F});   // High ground for Fan anti-air!
+    grid.SetTile({0, 2}, {TileKind::Start, 0.0F});
+    grid.SetTile({0, 5}, {TileKind::Start, 0.0F});
+    grid.SetTile({15, 2}, {TileKind::Goal, 0.0F});
+    grid.SetTile({15, 5}, {TileKind::Goal, 0.0F});
+
+    cfg.entryCell = {0, 2};
+    cfg.goalCell = {15, 2};
+    cfg.groundSpawns = {{0, 2}, {0, 5}};
+    cfg.airSpawns = {{2, 1}}; // 2 ground + 1 air = 3 spawns vs 2 goals (M != N)
+    cfg.goals = {{15, 2}, {15, 5}};
+    cfg.enemyTemplates = {
+        EnemyTemplate{"紫色巨型Boss", EnemyVisualVariant::FurMonster, {0.78F, 0.22F, 1.0F},
+                      1.65F, 18, 2.2F, 3, 3, true, false, 5},
+        EnemyTemplate{"高空青龙", EnemyVisualVariant::RedMonster, {0.25F, 0.95F, 1.0F},
+                      0.95F, 3, 2.5F, 1, 1, true, true, 2},
+    };
+    cfg.spawnEvents = {
+        SpawnEvent{0.0F, 1, 1.0F, SpawnSourceType::Ground, 0, {0, 0}, 0,
+                   SpawnPathMode::Waypoints, 1, {{{6, 2}, 1.0F}}},
+        SpawnEvent{0.1F, 1, 1.0F, SpawnSourceType::Air, 0, {0, 0}, 1,
+                   SpawnPathMode::Waypoints, 0, {{{8, 1}, 1.6F}}},
+    };
+
+    // 1) Lossless JSON round-trip
+    const auto encoded = SerializeLevelJson(custom);
+    const auto decoded = ParseLevelJson(encoded, LevelId::Custom);
+    Expect(SerializeLevelJson(decoded) == encoded, "multi-spawn/air/template/event JSON round-trip is lossless");
+    Expect(decoded.config.groundSpawns.size() == 2U && decoded.config.airSpawns.size() == 1U &&
+           decoded.config.goals.size() == 2U, "JSON preserves M!=N spawns, air spawns, and goals");
+    Expect(decoded.config.enemyTemplates.size() == 2U && decoded.config.enemyTemplates[0].maxHp == 18 &&
+           decoded.config.enemyTemplates[1].isFlying, "JSON preserves custom enemy templates");
+    Expect(decoded.config.spawnEvents.size() == 2U && decoded.config.spawnEvents[0].waypoints.size() == 1U &&
+           decoded.config.spawnEvents[0].waypoints[0].waitSeconds == 1.0F, "JSON preserves spawn timeline & waypoints");
+
+    // 2) Live simulation: ground boss pauses at waypoint and reaches target goal #1 with goalDamage=5;
+    //    flying enemy ignores ground Line tower, pit, and displacement, and reaches goal #0 with goalDamage=2!
+    Game game(Game::kMaxCost);
+    game.SetLevel(decoded);
+    game.ForceEnvironment(EnvironmentState::Normal);
+    Expect(game.TotalWaves() == 1 && game.Remaining() == 2, "custom timeline exposes 1 wave and 2 scheduled enemies");
+    // Place a ground Line tower facing north on {6, 1} / {4, 2} to verify it ignores the flying enemy!
+    Expect(game.PlaceTower({{5, 2}, TowerPreset::Line, Facing::North}) == Placement::Allowed,
+           "ground Line tower placed facing north toward air lane");
+    game.StartWave();
+    bool sawBossWait = false;
+    bool sawFlyingHigh = false;
+    bool flyingDisplacementRejected = false;
+    const int initBase = game.BaseHealth();
+    for (int step = 0; step < 1200; ++step) {
+        game.Update(0.02F);
+        for (const auto& e : game.Enemies()) {
+            if (!e.isFlying && e.waypointWaitRemaining > 0.5F) {
+                sawBossWait = true;
+            }
+            if (e.isFlying) {
+                if (e.position.y > 1.8F) sawFlyingHigh = true;
+                if (game.TryDisplaceEnemy(e.id, {1, 0}) == Game::Displacement::Unavailable) {
+                    flyingDisplacementRejected = true;
+                }
+                Expect(!e.blockedBy.has_value(), "flying enemy is never blocked by ground towers");
+            }
+        }
+        if (game.GetPhase() == Game::Phase::Victory) break;
+    }
+    Expect(sawBossWait, "ground Boss paused at waypoint {6,2} for waitSeconds");
+    Expect(sawFlyingHigh && flyingDisplacementRejected, "flying enemy cruises overhead and ignores displacement");
+    Expect(game.GetPhase() == Game::Phase::Victory && game.BaseHealth() == initBase - 7,
+           "Boss (5 dmg) + Flying (2 dmg) both breached their respective goals untouched by non-anti-air Line tower");
+
+    // 3) Anti-air verification: Fan tower on high ground {8, 0} shoots down the flying enemy!
+    game.Reset();
+    game.ForceEnvironment(EnvironmentState::Normal);
+    Expect(game.PlaceTower({{8, 0}, TowerPreset::Fan, Facing::South}) == Placement::Allowed,
+           "high-ground Fan tower placed covering flying waypoint {8,1}");
+    game.StartWave();
+    for (int step = 0; step < 1200 && game.GetPhase() != Game::Phase::Victory; ++step) {
+        game.Update(0.02F);
+    }
+    Expect(game.Kills() >= 1 && game.BaseHealth() == initBase - 5,
+           "anti-air Fan tower kills the 3-HP flying enemy so only the Boss breaches");
+}
+
+void TestAirdropSpawnAndJsonRoundTrip() {
+    LevelData custom{LevelConfig{}, MapGrid{16, 8, 1.0F}};
+    auto& cfg = custom.config;
+    auto& grid = custom.grid;
+    cfg.id = LevelId::Custom;
+    cfg.customId = "airdrop_test";
+    cfg.name = "空降兵验证";
+    for (int z = 0; z < 8; ++z) {
+        for (int x = 0; x < 16; ++x) {
+            grid.SetTile({x, z}, {TileKind::Build, 0.0F});
+        }
+    }
+    for (int x = 0; x < 16; ++x) {
+        grid.SetTile({x, 4}, {TileKind::Path, 0.0F, false, x == 6 ? TileEffect::Originium : TileEffect::None});
+    }
+    grid.SetTile({0, 4}, {TileKind::Start, 0.0F});
+    grid.SetTile({15, 4}, {TileKind::Goal, 0.0F});
+    cfg.entryCell = {0, 4};
+    cfg.goalCell = {15, 4};
+    cfg.groundSpawns = {{0, 4}};
+    cfg.goals = {{15, 4}};
+    cfg.enemyTemplates = {
+        EnemyTemplate{"空降突击兵", EnemyVisualVariant::RedMonster, {1.0F, 0.45F, 0.20F},
+                      1.15F, 12, 2.2F, 2, 1, false, false, 3},
+    };
+    SpawnEvent dropEv;
+    dropEv.spawnTime = 0.0F;
+    dropEv.count = 1;
+    dropEv.interval = 1.0F;
+    dropEv.spawnType = SpawnSourceType::Airdrop;
+    dropEv.dropCell = {6, 4}; // Originium floor tile!
+    dropEv.templateIndex = 0;
+    dropEv.pathMode = SpawnPathMode::Waypoints;
+    dropEv.targetGoalIndex = 0;
+    dropEv.waypoints = {{{10, 4}, 2.5F}};
+    cfg.spawnEvents = {dropEv};
+
+    // 1) Lossless JSON round-trip for Airdrop + dropCell
+    const auto encoded = SerializeLevelJson(custom);
+    const auto decoded = ParseLevelJson(encoded, LevelId::Custom);
+    Expect(SerializeLevelJson(decoded) == encoded, "airdrop LevelJson round-trip is lossless");
+    Expect(decoded.config.spawnEvents.size() == 1U &&
+           decoded.config.spawnEvents[0].spawnType == SpawnSourceType::Airdrop &&
+           decoded.config.spawnEvents[0].dropCell == TileCoord{6, 4} &&
+           decoded.config.spawnEvents[0].waypoints[0].waitSeconds == 2.5F,
+           "airdrop spawnType, dropCell, and waypoint waitSeconds are preserved");
+
+    // 2) Live Airdrop physics: starts at groundY + 5.5, ignores blocking & Originium floor during 0.55s dive,
+    //    then lands onto ground, pauses 2.5s at waypoint {10,4}, and breaches goal for 3 damage!
+    Game game(Game::kMaxCost);
+    game.SetLevel(decoded);
+    game.ForceEnvironment(EnvironmentState::Normal);
+    game.StartWave();
+    game.Update(0.02F);
+    Expect(game.Enemies().size() == 1U, "airdrop enemy spawns immediately at t=0");
+    if (!game.Enemies().empty()) {
+        const auto& e = game.Enemies().front();
+        Expect(e.IsAirdropping() && e.position.y > 5.0F, "airdrop enemy starts at ~groundY + 5.5m");
+        Expect(game.EnemyFloor(e) == TileEffect::None, "airdropping enemy ignores ground Originium floor");
+        Expect(game.TryDisplaceEnemy(e.id, {1, 0}) == Game::Displacement::Unavailable,
+               "airdropping enemy cannot be displaced mid-air");
+    }
+    // Advance 0.40s (still mid-air, > Originium first tick 0.30s -> must still have full 12 HP!)
+    for (int i = 0; i < 20; ++i) game.Update(0.02F);
+    Expect(!game.Enemies().empty() && game.Enemies().front().IsAirdropping() &&
+           game.Enemies().front().health == 12 && game.Enemies().front().position.y > 0.5F,
+           "mid-air airdrop enemy stays airborne and takes zero Originium damage before landing");
+
+    // Advance 0.25s more -> lands on {6, 4} at Y = 0.0 and starts marching toward waypoint {10, 4}
+    for (int i = 0; i < 13; ++i) game.Update(0.02F);
+    Expect(!game.Enemies().empty() && !game.Enemies().front().IsAirdropping() &&
+           std::abs(game.Enemies().front().position.y) < 0.05F,
+           "airdrop enemy lands cleanly onto dropCell ground height after 0.55s");
+
+    bool sawWaypointWait = false;
+    const int initBase = game.BaseHealth();
+    for (int step = 0; step < 1200; ++step) {
+        game.Update(0.02F);
+        if (!game.Enemies().empty() && game.Enemies().front().waypointWaitRemaining > 1.8F) {
+            sawWaypointWait = true;
+        }
+        if (game.GetPhase() == Game::Phase::Victory) break;
+    }
+    Expect(sawWaypointWait, "landed airdrop enemy pauses for 2.5s at waypoint {10,4}");
+    Expect(game.GetPhase() == Game::Phase::Victory && game.BaseHealth() == initBase - 3,
+           "landed airdrop enemy completes route and deducts goalDamage=3");
+}
+
+void TestCustomMapDimensions() {
+    // 1) 8x6 Mini-map: centered world coordinates, picking, routing, and JSON round-trip.
+    {
+        LevelData mini{LevelConfig{}, MapGrid{8, 6, 1.0F}};
+        auto& cfg = mini.config;
+        auto& grid = mini.grid;
+        cfg.id = LevelId::Custom;
+        cfg.customId = "mini_8x6";
+        cfg.name = "迷你8x6地图";
+        for (int z = 0; z < 6; ++z) {
+            for (int x = 0; x < 8; ++x) {
+                grid.SetTile({x, z}, {TileKind::Build, 0.0F});
+            }
+        }
+        for (int x = 0; x < 8; ++x) {
+            grid.SetTile({x, 3}, {TileKind::Path, 0.0F, x == 4});
+        }
+        grid.SetTile({0, 3}, {TileKind::Start, 0.0F});
+        grid.SetTile({7, 3}, {TileKind::Goal, 0.0F});
+        cfg.entryCell = {0, 3};
+        cfg.goalCell = {7, 3};
+        cfg.groundSpawns = {{0, 3}};
+        cfg.goals = {{7, 3}};
+
+        Expect(std::abs(grid.Min().x + 4.0F) < 1e-4F && std::abs(grid.Min().z + 3.0F) < 1e-4F,
+               "8x6 mini map centers around (0, 0) with min=(-4, -3)");
+        const auto encoded = SerializeLevelJson(mini);
+        const auto decoded = ParseLevelJson(encoded, LevelId::Custom);
+        Expect(SerializeLevelJson(decoded) == encoded &&
+               decoded.grid.CellsX() == 8 && decoded.grid.CellsZ() == 6,
+               "8x6 mini map JSON round-trip preserves dimensions losslessly");
+
+        Game game(Game::kMaxCost);
+        game.SetLevel(decoded);
+        Expect(game.Routes().DistanceToGoal({0, 3}) == 7, "8x6 mini map route distance is exact");
+        const glm::vec3 cellCenter = game.Grid().CellCenter({7, 3});
+        const Ray ray{cellCenter + glm::vec3{0.0F, 3.0F, 0.0F}, {0.0F, -1.0F, 0.0F}};
+        Expect(PickTile(ray, game.Grid()) == TileCoord{7, 3}, "3D picking hits exact edge tile on 8x6 map");
+    }
+
+    // 2) 24x16 Large map: cross-height portal, picking at far corners, routing, resonance, and JSON round-trip.
+    {
+        LevelData large{LevelConfig{}, MapGrid{24, 16, 1.0F}};
+        auto& cfg = large.config;
+        auto& grid = large.grid;
+        cfg.id = LevelId::Custom;
+        cfg.customId = "large_24x16";
+        cfg.name = "巨型24x16沙盘";
+        for (int z = 0; z < 16; ++z) {
+            for (int x = 0; x < 24; ++x) {
+                grid.SetTile({x, z}, {TileKind::Build, x < 10 ? 1.40F : 0.0F});
+            }
+        }
+        for (int x = 0; x <= 9; ++x) grid.SetTile({x, 4}, {TileKind::Path, 1.40F});
+        for (int x = 10; x < 24; ++x) grid.SetTile({x, 12}, {TileKind::Path, 0.0F});
+        grid.SetTile({0, 4}, {TileKind::Start, 1.40F});
+        grid.SetTile({23, 12}, {TileKind::Goal, 0.0F});
+        cfg.entryCell = {0, 4};
+        cfg.goalCell = {23, 12};
+        cfg.groundSpawns = {{0, 4}};
+        cfg.goals = {{23, 12}};
+        cfg.portals = {PortalPair{0, {9, 4}, {10, 12}, Facing::East, Facing::East, {0.15F, 0.90F, 1.0F}}};
+        cfg.resonanceSeeds = {{14, 12}};
+        cfg.springCells = {{{2, 2}, {2, 14}}};
+
+        Expect(std::abs(grid.Min().x + 12.0F) < 1e-4F && std::abs(grid.Min().z + 8.0F) < 1e-4F,
+               "24x16 large map centers around (0, 0) with min=(-12, -8)");
+        const auto encoded = SerializeLevelJson(large);
+        const auto decoded = ParseLevelJson(encoded, LevelId::Custom);
+        Expect(SerializeLevelJson(decoded) == encoded &&
+               decoded.grid.CellsX() == 24 && decoded.grid.CellsZ() == 16 &&
+               decoded.config.portals.size() == 1U,
+               "24x16 large map with cross-height portal JSON round-trip is lossless");
+
+        Game game(Game::kMaxCost);
+        game.SetLevel(decoded);
+        Expect(game.Routes().ReachesGoal({0, 4}) && game.Routes().DistanceToGoal({0, 4}) == 23,
+               "24x16 large map routes across high-ground portal (9 + 1 + 13 = 23 steps)");
+        const glm::vec3 farCorner = game.Grid().CellCenter({23, 15});
+        const Ray ray{farCorner + glm::vec3{0.0F, 4.0F, 0.0F}, {0.0F, -1.0F, 0.0F}};
+        Expect(PickTile(ray, game.Grid()) == TileCoord{23, 15}, "3D picking hits far corner {23,15} on 24x16 map");
+        Expect(game.HasResonance({14, 12}), "ResonanceField dynamically allocates and tracks cells on 24x16 map");
+    }
+
+    // 3) Out-of-range dimensions must be rejected by LevelJson.
+    try {
+        LevelData bad{LevelConfig{}, MapGrid{4, 4, 1.0F}};
+        bad.config.id = LevelId::Custom;
+        bad.config.customId = "too_small";
+        bad.grid.SetTile({0, 0}, {TileKind::Start, 0.0F});
+        bad.grid.SetTile({3, 3}, {TileKind::Goal, 0.0F});
+        bad.config.groundSpawns = {{0, 0}};
+        bad.config.goals = {{3, 3}};
+        ParseLevelJson(SerializeLevelJson(bad), LevelId::Custom);
+        Expect(false, "LevelJson must reject dimensions smaller than 6x6");
+    } catch (const std::runtime_error&) {
+    }
+}
+
+void TestLevelMetadataAndCustomLibrary() {
+    // 1) Round-trip metadata (displayName, initialCost, initialBaseHp) + persistent yawDegrees on pillars & fungi.
+    LevelData custom{LevelConfig{}, MapGrid{10, 8, 1.0F}};
+    auto& cfg = custom.config;
+    auto& grid = custom.grid;
+    cfg.id = LevelId::Custom;
+    cfg.customId = "meta_test";
+    cfg.name = "meta_test";
+    cfg.displayName = "高坝突袭·测试";
+    cfg.initialCost = 24;
+    cfg.initialBaseHp = 18;
+    for (int z = 0; z < 8; ++z) {
+        for (int x = 0; x < 10; ++x) grid.SetTile({x, z}, {TileKind::Build, 0.0F});
+    }
+    for (int x = 0; x < 10; ++x) grid.SetTile({x, 4}, {TileKind::Path, 0.0F});
+    grid.SetTile({0, 4}, {TileKind::Start, 0.0F});
+    grid.SetTile({9, 4}, {TileKind::Goal, 0.0F});
+    cfg.entryCell = {0, 4};
+    cfg.goalCell = {9, 4};
+    cfg.groundSpawns = {{0, 4}};
+    cfg.goals = {{9, 4}};
+    cfg.AddPillar({4, 3}, 90.0F);
+    cfg.AddPillar({6, 3}, 270.0F);
+    FungiPropSpec shroom;
+    shroom.kind = FungiKind::StainedGlass;
+    shroom.cell = {5, 2};
+    shroom.scale = 1.35F;
+    shroom.SetYawDegrees(135.0F);
+    cfg.fungiProps.push_back(shroom);
+    cfg.enemyTemplates = DefaultEnemyTemplates();
+    cfg.spawnEvents.push_back(SpawnEvent{0.5F, 7, 1.0F, SpawnSourceType::Ground, 0, {0, 0}, 0,
+                                         SpawnPathMode::FlowField, -1, {}});
+
+    const auto encoded = SerializeLevelJson(custom);
+    const auto decoded = ParseLevelJson(encoded, LevelId::Custom);
+    Expect(decoded.config.displayName == "高坝突袭·测试" &&
+           decoded.config.EffectiveDisplayName() == "高坝突袭·测试" &&
+           decoded.config.initialCost == 24 && decoded.config.initialBaseHp == 18,
+           "JSON preserves displayName, initialCost, and initialBaseHp");
+    Expect(decoded.config.pillarCells.size() == 2U &&
+           std::abs(decoded.config.PillarYawAt(0) - 90.0F) < 1e-3F &&
+           std::abs(decoded.config.PillarYawAt(1) - 270.0F) < 1e-3F,
+           "JSON preserves persistent pillar yawDegrees");
+    Expect(decoded.config.fungiProps.size() == 1U &&
+           std::abs(decoded.config.fungiProps[0].YawDegrees() - 135.0F) < 1e-2F,
+           "JSON preserves persistent mushroom yawDegrees");
+
+    Game game;
+    game.SetLevel(decoded);
+    Expect(game.Cost() == 24 && game.BaseHealth() == 18 && game.MaxBaseHealth() == 18,
+           "Game applies custom level initialCost and initialBaseHp on SetLevel/Reset");
+    Expect(game.Pillars().size() == 2U && std::abs(game.Pillars()[0].yawDegrees - 90.0F) < 1e-3F,
+           "Game::Pillar carries persistent yawDegrees from level config");
+
+    // 2) Custom directory discovery, save, delete, and autosave draft round-trip (including disconnected draft).
+    const auto tmpRoot = std::filesystem::temp_directory_path() / "td_custom_lib_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tmpRoot, ec);
+    const auto savedKey = SaveCustomLevel(tmpRoot, custom, "gaoba_raid");
+    Expect(savedKey == "gaoba_raid" &&
+           std::filesystem::is_regular_file(CustomLevelsDirectory(tmpRoot) / "gaoba_raid.json"),
+           "SaveCustomLevel writes into assets/levels/custom/<key>.json");
+    const auto discovered = DiscoverLevelFiles(tmpRoot);
+    Expect(discovered.size() == 3U && discovered[0].readOnly && discovered[1].readOnly &&
+           !discovered[2].readOnly && discovered[2].key == "gaoba_raid" &&
+           discovered[2].displayName == "高坝突袭·测试" &&
+           discovered[2].cols == 10 && discovered[2].rows == 8 && discovered[2].enemyCount == 7,
+           "DiscoverLevelFiles lists built-in read-only templates and custom library metadata");
+
+    // Autosave supports even disconnected mid-edit drafts!
+    LevelData disconnected = custom;
+    disconnected.grid.SetTile({5, 4}, {TileKind::Build, 0.75F});
+    SaveAutosaveDraft(tmpRoot, disconnected);
+    Expect(HasAutosaveDraft(tmpRoot), "Autosave writes .autosave.json in custom directory");
+    const auto recovered = LoadAutosaveDraft(tmpRoot);
+    Expect(recovered.has_value() && recovered->config.displayName == "高坝突袭·测试",
+           "LoadAutosaveDraft restores half-finished disconnected drafts");
+    ClearAutosaveDraft(tmpRoot);
+    Expect(!HasAutosaveDraft(tmpRoot), "ClearAutosaveDraft removes .autosave.json");
+    Expect(DeleteCustomLevel(tmpRoot, discovered[2].path) &&
+           !std::filesystem::exists(discovered[2].path),
+           "DeleteCustomLevel removes custom JSON safely");
+    std::filesystem::remove_all(tmpRoot, ec);
+}
+
+void TestEmptySpawnsVoidAndTwoStageDelete() {
+    // 1) Deleting the last ground spawn & last goal leaves EffectiveGroundSpawns/EffectiveGoals truly empty (no ghost fallback)
+    //    and JSON Serialize -> Parse -> Serialize is idempotent preserving [].
+    LevelData draft{LevelConfig{}, MapGrid{8, 6, 1.0F}};
+    draft.config.id = LevelId::Custom;
+    draft.config.customId = "void_and_empty";
+    draft.config.name = "虚空与空出入口测试";
+    draft.config.displayName = "虚空与空出入口测试";
+    for (int z = 0; z < 6; ++z) {
+        for (int x = 0; x < 8; ++x) draft.grid.SetTile({x, z}, {TileKind::Build, 0.0F});
+    }
+    for (int x = 0; x < 8; ++x) draft.grid.SetTile({x, 3}, {TileKind::Path, 0.0F});
+    draft.grid.SetTile({0, 3}, {TileKind::Start, 0.0F});
+    draft.grid.SetTile({7, 3}, {TileKind::Goal, 0.0F});
+    draft.config.AddPillar({3, 2}, 90.0F);
+    FungiPropSpec shroom;
+    shroom.kind = FungiKind::Jelly;
+    shroom.cell = {4, 2};
+    draft.config.fungiProps.push_back(shroom);
+    SyncLevelSpawnsAndGoals(draft);
+    Expect(draft.config.EffectiveGroundSpawns().size() == 1U && draft.config.EffectiveGoals().size() == 1U,
+           "initial draft has 1 ground spawn and 1 goal");
+
+    // Delete last spawn and last goal via Stage 1 of SmartDeleteCells
+    const auto delDoors = SmartDeleteCells(draft, {{0, 3}, {7, 3}});
+    Expect(delDoors.clearedObjects && !delDoors.deletedTerrain,
+           "first X on start/goal clears markers without deleting underlying terrain");
+    Expect(draft.config.EffectiveGroundSpawns().empty() && draft.config.EffectiveGoals().empty() &&
+           draft.config.entryCell == kInvalidCell && draft.config.goalCell == kInvalidCell &&
+           !draft.config.HasPlayableSpawn(),
+           "deleting last spawn/goal empties arrays and invalidates legacy coords with zero ghost fallback");
+
+    // Game & RouteField must handle empty spawns & goals safely without crashing.
+    {
+        Game emptyGame;
+        emptyGame.SetLevel(draft);
+        Expect(emptyGame.GroundSpawns().empty() && emptyGame.Goals().empty() &&
+               !emptyGame.Routes().ReachesGoal({0, 3}),
+               "Game and RouteField safely handle empty spawns and goals");
+        emptyGame.StartWave();
+        emptyGame.Update(0.1F);
+        Expect(emptyGame.Enemies().empty(), "empty spawns safely spawn zero enemies");
+    }
+
+    // 2) Two-stage smart delete on cells with pillar/mushroom:
+    //    Stage 1 clears pillar & mushroom while preserving solid terrain;
+    //    Stage 2 converts clean solid terrain cells to TileKind::Void;
+    //    Undo snapshot restores exact state.
+    const LevelData undoBeforeStage1 = draft;
+    const auto stage1 = SmartDeleteCells(draft, {{3, 2}, {4, 2}});
+    Expect(stage1.clearedObjects && !stage1.deletedTerrain &&
+           draft.config.pillarCells.empty() && draft.config.fungiProps.empty() &&
+           draft.grid.At({3, 2}).kind == TileKind::Build && draft.grid.At({4, 2}).kind == TileKind::Build,
+           "two-stage delete stage 1 removes objects and preserves solid terrain");
+
+    const LevelData undoBeforeStage2 = draft;
+    const auto stage2 = SmartDeleteCells(draft, {{3, 2}, {4, 2}});
+    Expect(!stage2.clearedObjects && stage2.deletedTerrain &&
+           draft.grid.At({3, 2}).kind == TileKind::Void && draft.grid.At({4, 2}).kind == TileKind::Void,
+           "two-stage delete stage 2 carves clean terrain cells into TileKind::Void");
+
+    // 3) JSON Serialize -> Parse -> Serialize round-trip preserves empty arrays [] AND "void" tiles losslessly.
+    const auto encoded = SerializeLevelJson(draft);
+    const auto decoded = ParseLevelJson(encoded, LevelId::Custom);
+    Expect(SerializeLevelJson(decoded) == encoded &&
+           decoded.config.EffectiveGroundSpawns().empty() &&
+           decoded.config.EffectiveGoals().empty() &&
+           decoded.grid.At({3, 2}).kind == TileKind::Void &&
+           decoded.grid.At({4, 2}).kind == TileKind::Void,
+           "JSON round-trip is idempotent for empty groundSpawns/goals [] and TileKind::Void");
+
+    // 4) Void tile gameplay & picking: impassable, undeployable, gameplay pick skips Void, editor pick hits Void!
+    Game voidGame(Game::kMaxCost);
+    voidGame.SetLevel(decoded);
+    Expect(voidGame.CheckPlacement({3, 2}, TowerPreset::Line) == Placement::Blocked &&
+           voidGame.CheckPlacement({3, 2}, TowerPreset::Fan) == Placement::Blocked &&
+           !voidGame.Routes().ReachesGoal({3, 2}),
+           "Void tile rejects tower deployment and is impassable to ground units");
+    const glm::vec3 voidCenter = voidGame.Grid().CellCenter({3, 2});
+    const Ray downRay{voidCenter + glm::vec3{0.0F, 3.0F, 0.0F}, {0.0F, -1.0F, 0.0F}};
+    Expect(!PickTile(downRay, voidGame.Grid(), false).has_value() &&
+           PickTile(downRay, voidGame.Grid(), true) == TileCoord{3, 2},
+           "gameplay picking ignores Void while editor picking resolves Void cell on y=0 plane");
+
+    // Undo verification restores exact stage 2 -> stage 1 -> original objects.
+    draft = undoBeforeStage2;
+    Expect(draft.grid.At({3, 2}).kind == TileKind::Build, "undo stage 2 restores solid terrain from Void");
+    draft = undoBeforeStage1;
+    Expect(draft.config.pillarCells.size() == 1U && draft.config.fungiProps.size() == 1U,
+           "undo stage 1 restores removed pillar and mushroom");
+}
+
 } // namespace
 
 int main() {
@@ -266,5 +737,10 @@ int main() {
     TestPlacement();
     TestLiveDetour();
     TestCrossHeightPortals();
+    TestMultiSpawnAirAndJsonRoundTrip();
+    TestAirdropSpawnAndJsonRoundTrip();
+    TestCustomMapDimensions();
+    TestLevelMetadataAndCustomLibrary();
+    TestEmptySpawnsVoidAndTwoStageDelete();
     return failures == 0 ? 0 : 1;
 }
