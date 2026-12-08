@@ -46,7 +46,8 @@ void Game::RefreshBlocks() {
 }
 
 bool Game::TryAssignBlock(Enemy& enemy, const Tower& tower) {
-    if (enemy.health <= 0 || enemy.forced || tower.onPad || IsTowerSubmerged(tower) || !CanTowerAct(tower)) {
+    if (enemy.health <= 0 || enemy.spawnBurstElapsed < kEnemySpawnBurstSeconds ||
+        enemy.forced || tower.onPad || IsTowerSubmerged(tower) || !CanTowerAct(tower)) {
         return false;
     }
     const auto cell = tower.placement.cell;

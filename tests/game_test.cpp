@@ -127,6 +127,59 @@ void TestPlayableVictory() {
            "a defended base can win both waves");
 }
 
+void TestPinkSheepBurst() {
+    Game game(Game::kMaxCost);
+    game.ForceEnvironment(EnvironmentState::Normal);
+    game.StartWave();
+
+    std::uint32_t armoredId = 0;
+    for (int frame = 0; frame < 20000 && armoredId == 0; ++frame) {
+        game.Update(1.0F / 60.0F);
+        for (const auto& enemy : game.Enemies()) {
+            if (enemy.archetype == EnemyArchetype::Armored) {
+                armoredId = enemy.id;
+                break;
+            }
+        }
+    }
+    Expect(armoredId != 0, "wave two contains a pink sheep");
+    const auto* armored = game.FindEnemy(armoredId);
+    if (armored == nullptr) {
+        return;
+    }
+    const glm::vec3 burstOrigin = armored->position;
+    Expect(game.ApplyDamage(armoredId, 999), "the pink sheep can be defeated");
+    game.Update(1.0F / 60.0F);
+
+    int lambs = 0;
+    bool animated = false;
+    bool fromOrigin = true;
+    for (const auto& enemy : game.Enemies()) {
+        if (enemy.archetype != EnemyArchetype::Lamb) {
+            continue;
+        }
+        ++lambs;
+        animated |= enemy.spawnBurstElapsed < Game::kEnemySpawnBurstSeconds;
+        fromOrigin &= glm::distance(enemy.spawnOrigin, burstOrigin) < 1.0e-5F;
+    }
+    Expect(lambs == Game::kLambBurstCount, "a pink sheep death bursts exactly three lambs");
+    Expect(animated, "burst lambs play their spawn animation");
+    Expect(fromOrigin, "burst lambs share the pink sheep death origin");
+
+    const auto lamb = std::find_if(game.Enemies().begin(), game.Enemies().end(),
+        [](const Game::Enemy& enemy) { return enemy.archetype == EnemyArchetype::Lamb; });
+    if (lamb != game.Enemies().end()) {
+        const std::uint32_t lambId = lamb->id;
+        const glm::vec3 before = lamb->position;
+        for (int frame = 0; frame < 60; ++frame) {
+            game.Update(1.0F / 60.0F);
+        }
+        const auto* after = game.FindEnemy(lambId);
+        Expect(after != nullptr && glm::distance(after->position, before) > 0.01F,
+               "burst lambs join the route after their pop animation");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -134,6 +187,7 @@ int main() {
     TestFrostSlowAndRefund();
     TestFanSplash();
     TestPlayableVictory();
+    TestPinkSheepBurst();
     using Placement = Game::Placement;
     constexpr TowerPreset line = TowerPreset::Line;
     constexpr TowerPreset fan = TowerPreset::Fan;

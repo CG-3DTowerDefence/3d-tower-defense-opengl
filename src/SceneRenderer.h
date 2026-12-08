@@ -161,9 +161,12 @@ private:
     void SetEnemyPose(const EnemyPose& pose, const Shader& shader, const EnemyHistory* prev = nullptr) const;
     void UpdateMotionHistory(const Game& game, const BeatFrame& beat);
     bool HasSkinnedEnemy() const {
-        return m_monsterMesh != nullptr || m_furMesh != nullptr;
+        return m_monsterMesh != nullptr || m_furMesh != nullptr ||
+               m_pinkSheepMesh != nullptr || m_sheepMesh != nullptr;
     }
     bool UsesFurModel(const Game::Enemy& enemy) const;
+    bool UsesPinkSheepModel(const Game::Enemy& enemy) const;
+    bool UsesLambModel(const Game::Enemy& enemy) const;
 
     RenderPipeline m_pipeline;
     DynamicLights m_lights;
@@ -202,6 +205,10 @@ private:
     int m_attackClip = -1;
     std::unique_ptr<SkinnedModel> m_furModel;
     std::unique_ptr<SkinnedMesh> m_furMesh;
+    std::unique_ptr<SkinnedModel> m_pinkSheepModel;
+    std::unique_ptr<SkinnedMesh> m_pinkSheepMesh;
+    std::unique_ptr<SkinnedModel> m_sheepModel;
+    std::unique_ptr<SkinnedMesh> m_sheepMesh;
     std::vector<EnemyPose> m_enemyPoses;
     std::unordered_map<int, EnemyHistory> m_enemyHistory;
     std::unordered_map<std::uint64_t, glm::mat4> m_towerPrevModels;
@@ -227,6 +234,12 @@ private:
     int m_furIdleClip = -1;
     int m_furWalkClip = -1;
     int m_furAttackClip = -1;
+    int m_pinkSheepIdleClip = -1;
+    int m_pinkSheepWalkClip = -1;
+    int m_pinkSheepAttackClip = -1;
+    int m_sheepIdleClip = -1;
+    int m_sheepWalkClip = -1;
+    int m_sheepAttackClip = -1;
     struct StaticAssets {
         std::unique_ptr<StaticMesh> towerLinear;
         std::unique_ptr<StaticMesh> towerFan;

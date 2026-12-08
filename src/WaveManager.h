@@ -3,7 +3,7 @@
 #include <array>
 #include <cstddef>
 
-enum class EnemyArchetype { Regular, Swift, Armored };
+enum class EnemyArchetype { Regular, Swift, Armored, Lamb };
 
 struct EnemyStats {
     const char* name;
@@ -15,7 +15,8 @@ struct EnemyStats {
 constexpr EnemyStats EnemyStatsOf(EnemyArchetype type) {
     switch (type) {
         case EnemyArchetype::Swift: return {"Swift enemy", 15, 2.65F, 0};
-        case EnemyArchetype::Armored: return {"Armored enemy", 26, 1.55F, 1};
+        case EnemyArchetype::Armored: return {"Pink sheep", 26, 1.55F, 1};
+        case EnemyArchetype::Lamb: return {"Lamb", 8, 2.35F, 0};
         default: return {"Regular enemy", 20, 2.0F, 0};
     }
 }

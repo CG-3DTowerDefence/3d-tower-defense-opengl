@@ -39,6 +39,8 @@ public:
     static constexpr float kDisplacementCooldown = 1.40F;
     static constexpr float kEnemyMeleeInterval = 1.0F;
     static constexpr float kHitFlashSeconds = 0.19F;
+    static constexpr float kEnemySpawnBurstSeconds = 0.55F;
+    static constexpr int kLambBurstCount = 3;
     static constexpr double kResonanceSpreadSeconds = ResonanceField::kSpreadSeconds;
     static constexpr double kResonanceFillSeconds = 3.0;
     static constexpr double kResonanceRecoverySeconds = 2.0;
@@ -101,6 +103,9 @@ public:
         float hitFlashRemaining = 0.0F;
         float slowedRemaining = 0.0F;
         std::uint32_t teleportGeneration = 0;
+        // Death-burst lambs spend this long popping out before they move or block.
+        float spawnBurstElapsed = kEnemySpawnBurstSeconds;
+        glm::vec3 spawnOrigin{0.0F};
     };
 
     struct FallingEnemy {
@@ -173,6 +178,8 @@ public:
     bool DemoLightening() const { return m_demoLightening; }
     void ToggleDemoLightening() { m_demoLightening = !m_demoLightening; }
     bool SetEnemyWeightReduction(std::uint32_t id, int reduction);
+    // Apply direct damage after armor; used by projectiles and deterministic gameplay tests.
+    bool ApplyDamage(std::uint32_t id, int damage);
     Displacement TryDisplaceEnemy(std::uint32_t id, TileCoord direction);
     TileEffect EnemyFloor(const Enemy& enemy) const;
     int EnemyAttack(const Enemy& enemy) const;
@@ -222,6 +229,9 @@ private:
     StructureOccupancy StructuresAt(TileCoord cell) const;
     void SpawnEnemies(float deltaSeconds);
     void MoveEnemies(float deltaSeconds);
+    static void DamageEnemy(Enemy& enemy, int damage);
+    void QueueDeathBurst(const Enemy& enemy);
+    void SpawnDeathBursts();
     bool TryAssignBlock(Enemy& enemy, const Tower& tower);
     bool AdvanceBlocking(Enemy& enemy, TileCoord cell, float seconds);
     void ReleaseBlocks(TileCoord tower);
@@ -269,6 +279,7 @@ private:
     ResonanceField m_resonance;
     std::vector<Tower> m_towers;
     std::vector<Enemy> m_enemies;
+    std::vector<glm::vec3> m_pendingBursts;
     std::vector<FallingEnemy> m_fallingEnemies;
     std::vector<Projectile> m_projectiles;
     Phase m_phase = Phase::Build;

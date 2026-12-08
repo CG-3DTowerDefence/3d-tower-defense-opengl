@@ -289,6 +289,9 @@ void Game::FinishCollapse(Pillar& pillar) {
         return cell == near || cell == landing;
     });
     const bool crushed = dead != m_enemies.end();
+    for (auto it = dead; it != m_enemies.end(); ++it) {
+        QueueDeathBurst(*it);
+    }
     m_kills += static_cast<int>(m_enemies.end() - dead);
     m_enemies.erase(dead, m_enemies.end());
 
