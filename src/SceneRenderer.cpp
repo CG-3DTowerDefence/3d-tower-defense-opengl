@@ -216,7 +216,7 @@ SceneRenderer::SceneRenderer(const std::filesystem::path& shaderDir, const std::
 
     auto model = std::make_unique<SkinnedModel>();
     std::string error;
-    const auto modelPath = shaderDir.parent_path() / "models" / "monster.glb";
+    const auto modelPath = shaderDir.parent_path() / "models" / "chiikawa.glb";
     if (model->Load(modelPath, error)) {
         m_idleClip = model->FindClip("Idle");
         m_walkClip = model->FindClip("Walk");
@@ -224,12 +224,12 @@ SceneRenderer::SceneRenderer(const std::filesystem::path& shaderDir, const std::
         m_monsterModel = std::move(model);
         m_monsterMesh = std::make_unique<SkinnedMesh>(*m_monsterModel, modelPath.parent_path());
     } else {
-        std::cerr << "Monster model disabled: " << error << '\n';
+        std::cerr << "First enemy model disabled: " << error << '\n';
     }
 
     auto fur = std::make_unique<SkinnedModel>();
     error.clear();
-    const auto furPath = shaderDir.parent_path() / "models" / "furmonster.glb";
+    const auto furPath = shaderDir.parent_path() / "models" / "zhang_xiaozhen.glb";
     if (fur->Load(furPath, error)) {
         m_furIdleClip = fur->FindClip("Idle");
         m_furWalkClip = fur->FindClip("Walk");
@@ -237,7 +237,7 @@ SceneRenderer::SceneRenderer(const std::filesystem::path& shaderDir, const std::
         m_furModel = std::move(fur);
         m_furMesh = std::make_unique<SkinnedMesh>(*m_furModel, furPath.parent_path());
     } else {
-        std::cerr << "Fur monster model disabled: " << error << '\n';
+        std::cerr << "Second enemy model disabled: " << error << '\n';
     }
 
     const auto loadExtraSkinned = [&](const char* filename, const char* label,
@@ -1590,8 +1590,8 @@ void SceneRenderer::InjectVoxels(const Game& game, const BeatFrame& beat, const 
         const bool pinkSheep = UsesPinkSheepModel(enemy);
         const bool lamb = UsesLambModel(enemy);
         const bool furry = !pinkSheep && !lamb && UsesFurModel(enemy);
-        const float radius = pinkSheep ? 0.45F : lamb ? 0.28F : furry ? 0.30F : 0.23F;
-        const float height = pinkSheep ? 0.72F : lamb ? 0.58F : furry ? 0.68F : 0.72F;
+        const float radius = pinkSheep ? 0.45F : lamb ? 0.28F : furry ? 0.38F : 0.23F;
+        const float height = pinkSheep ? 0.72F : lamb ? 0.58F : furry ? 0.62F : 0.72F;
         const glm::vec3 color = pinkSheep ? glm::vec3{0.88F, 0.52F, 0.61F}
                               : lamb ? glm::vec3{0.90F, 0.86F, 0.83F}
                               : furry ? glm::vec3{0.72F, 0.46F, 0.06F}
@@ -3180,7 +3180,7 @@ void SceneRenderer::DrawSelection(const Game& game, const Deployment& deployment
                          pinkSheep ? 0.36F : lamb ? 0.28F : fur ? 0.36F : Game::kEnemyCenterHeight,
                          0.0F},
                  pinkSheep ? glm::vec3{0.92F} : lamb ? glm::vec3{0.62F} :
-                 fur ? glm::vec3{0.76F} : kEnemySize);
+                 fur ? glm::vec3{0.95F} : kEnemySize);
         }
         return;
     }
