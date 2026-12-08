@@ -133,6 +133,43 @@ int main() {
         }
     }
 
+    std::size_t extraBones = 0;
+    std::size_t extraClips = 0;
+    std::size_t extraVertices = 0;
+    for (const char* filename : {"pink_sheep.glb", "sheep.glb"}) {
+        SkinnedModel extra;
+        std::string extraError;
+        const std::string extraPath = std::string(TD_ASSET_DIR) + "/models/" + filename;
+        if (!extra.Load(extraPath, extraError)) {
+            std::cerr << "FAIL: " << extraError << '\n';
+            ++g_failures;
+            continue;
+        }
+        extraVertices += extra.Vertices().size();
+        extraBones += extra.Bones().size();
+        extraClips += extra.Clips().size();
+        Expect(!extra.Vertices().empty(), "extra skinned model has vertices");
+        Expect(!extra.Indices().empty(), "extra skinned model has indices");
+        Expect(!extra.Bones().empty(), "extra skinned model has bones");
+        Expect(HasValidTangentFrames(extra), "extra skinned model tangents are valid");
+        Expect(extra.FindClip("Idle") >= 0, "extra skinned model has Idle");
+        Expect(extra.FindClip("Walk") >= 0, "extra skinned model has Walk");
+        Expect(extra.FindClip("Attack") >= 0, "extra skinned model has Attack");
+        std::vector<glm::mat4> extraJoints;
+        for (const char* clipName : {"Idle", "Walk", "Attack"}) {
+            const int clip = extra.FindClip(clipName);
+            if (clip < 0) {
+                continue;
+            }
+            extra.ComputeJointMatrices(clip, 0.37F, extraJoints);
+            Expect(extraJoints.size() == extra.Bones().size(),
+                   "extra joint matrix count matches bones");
+            for (const glm::mat4& matrix : extraJoints) {
+                Expect(MatrixFinite(matrix), "extra joint matrix is finite");
+            }
+        }
+    }
+
     const char* staticAssets[] = {
         "tower_linear.glb",
         "tower_fan.glb",
@@ -233,10 +270,13 @@ int main() {
     if (g_failures == 0) {
         std::cout << "model_test: OK (red " << model.Vertices().size()
                   << " vertices, fur " << fur.Vertices().size()
+                  << " vertices, extra " << extraVertices
                   << " vertices, 11 static models " << totalStaticVertices
                   << " vertices / " << totalStaticImages << " 256x256 PBR PNGs, "
-                  << model.Bones().size() << " + " << fur.Bones().size() << " bones, "
-                  << model.Clips().size() << " + " << fur.Clips().size() << " clips)\n";
+                  << model.Bones().size() << " + " << fur.Bones().size() << " + "
+                  << extraBones << " bones, "
+                  << model.Clips().size() << " + " << fur.Clips().size() << " + "
+                  << extraClips << " clips)\n";
         return 0;
     }
 

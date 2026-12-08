@@ -17,6 +17,9 @@ namespace {
 constexpr glm::vec3 kEnemySize{Game::kEnemyHalfWidth * 2.0F, 0.60F, Game::kEnemyHalfWidth * 2.0F};
 constexpr float kMonsterScale = 0.90F;
 constexpr float kFurMonsterScale = 0.80F;
+constexpr float kPinkSheepScale = 1.0F;
+constexpr float kLambScale = 0.80F;
+constexpr float kPi = 3.14159265358979323846F;
 constexpr glm::vec3 kRockSize{0.62F, 0.44F, 0.54F};
 constexpr float kPadThickness = 0.13F;
 constexpr float kPillarWidth = Game::kPillarRadius * 2.0F;
@@ -75,7 +78,19 @@ glm::mat4 EnemyFrame(const Game& game, const Game::Enemy& enemy, const BeatFrame
         frame = glm::rotate(frame, SkinnedEnemyYaw(game, enemy, base), {0.0F, 1.0F, 0.0F});
     }
     const float offset = 0.5F + static_cast<float>(enemy.id % 7) * 0.019F;
-    return frame * BeatDeformation(beat, offset);
+    glm::mat4 result = frame * BeatDeformation(beat, offset);
+    if (enemy.spawnBurstElapsed < Game::kEnemySpawnBurstSeconds) {
+        const float t = glm::clamp(enemy.spawnBurstElapsed / Game::kEnemySpawnBurstSeconds,
+                                   0.0F, 1.0F);
+        const float smooth = t * t * (3.0F - 2.0F * t);
+        const float hop = std::sin(t * kPi) * 0.30F;
+        const glm::vec3 burstOffset = (enemy.spawnOrigin - base) * (1.0F - smooth) +
+                                      glm::vec3{0.0F, hop, 0.0F};
+        const float pop = std::max(0.02F, smooth * (1.0F + 0.24F * std::sin(t * kPi)));
+        result = glm::translate(glm::mat4{1.0F}, burstOffset) * result *
+                 glm::scale(glm::mat4{1.0F}, glm::vec3{pop});
+    }
+    return result;
 }
 
 glm::mat4 RockTransform(glm::vec3 base) {
@@ -218,6 +233,28 @@ SceneRenderer::SceneRenderer(const std::filesystem::path& shaderDir, const std::
     } else {
         std::cerr << "Fur monster model disabled: " << error << '\n';
     }
+
+    const auto loadExtraSkinned = [&](const char* filename, const char* label,
+                                      std::unique_ptr<SkinnedModel>& model,
+                                      std::unique_ptr<SkinnedMesh>& mesh,
+                                      int& idle, int& walk, int& attack) {
+        auto extra = std::make_unique<SkinnedModel>();
+        std::string loadErr;
+        const auto path = shaderDir.parent_path() / "models" / filename;
+        if (extra->Load(path, loadErr)) {
+            idle = extra->FindClip("Idle");
+            walk = extra->FindClip("Walk");
+            attack = extra->FindClip("Attack");
+            model = std::move(extra);
+            mesh = std::make_unique<SkinnedMesh>(*model, path.parent_path());
+        } else {
+            std::cerr << label << " model disabled: " << loadErr << '\n';
+        }
+    };
+    loadExtraSkinned("pink_sheep.glb", "Pink sheep", m_pinkSheepModel, m_pinkSheepMesh,
+                     m_pinkSheepIdleClip, m_pinkSheepWalkClip, m_pinkSheepAttackClip);
+    loadExtraSkinned("sheep.glb", "Lamb", m_sheepModel, m_sheepMesh,
+                     m_sheepIdleClip, m_sheepWalkClip, m_sheepAttackClip);
 
     const auto loadStatic = [&](StaticAssetId assetId, const char* filename) -> std::unique_ptr<StaticMesh> {
         StaticModel asset;
@@ -373,6 +410,16 @@ bool SceneRenderer::UsesFurModel(const Game::Enemy& enemy) const {
     return enemy.baseWeight == 2 || m_monsterMesh == nullptr;
 }
 
+bool SceneRenderer::UsesPinkSheepModel(const Game::Enemy& enemy) const {
+    return m_pinkSheepModel != nullptr && m_pinkSheepMesh != nullptr &&
+           enemy.archetype == EnemyArchetype::Armored;
+}
+
+bool SceneRenderer::UsesLambModel(const Game::Enemy& enemy) const {
+    return m_sheepModel != nullptr && m_sheepMesh != nullptr &&
+           enemy.archetype == EnemyArchetype::Lamb;
+}
+
 SceneRenderer::~SceneRenderer() {
     glDeleteTextures(1, &m_terrainTexture);
     if (m_terrainWeightTexture != 0) {
@@ -474,25 +521,48 @@ void SceneRenderer::DrawTower(const glm::mat4& model, TowerPreset preset, float 
 void SceneRenderer::PrepareEnemyPose(EnemyPose& pose, const Game& game, const Game::Enemy& enemy,
                                      const BeatFrame& beat) const {
     const Environment& environment = game.GetEnvironment();
-    const bool fur = UsesFurModel(enemy);
-    const auto* skinnedModel = fur ? m_furModel.get() : m_monsterModel.get();
-    pose.mesh = fur ? m_furMesh.get() : m_monsterMesh.get();
+    const bool pinkSheep = UsesPinkSheepModel(enemy);
+    const bool lamb = UsesLambModel(enemy);
+    const bool fur = !pinkSheep && !lamb && UsesFurModel(enemy);
+    const auto* skinnedModel = pinkSheep ? m_pinkSheepModel.get()
+                              : lamb ? m_sheepModel.get()
+                              : fur ? m_furModel.get()
+                              : m_monsterModel.get();
+    pose.mesh = pinkSheep ? m_pinkSheepMesh.get()
+              : lamb ? m_sheepMesh.get()
+              : fur ? m_furMesh.get()
+              : m_monsterMesh.get();
     pose.lift = LightenLift(game, enemy);
     if (!pose.mesh) {
         pose.model = glm::scale(glm::translate(EnemyFrame(game, enemy, beat, false),
                                    {0.0F, Game::kEnemyCenterHeight, 0.0F}), kEnemySize);
         return;
     }
-    const int idleClip = fur ? m_furIdleClip : m_idleClip;
-    const int walkClip = fur ? m_furWalkClip : m_walkClip;
-    const int attackClip = fur ? m_furAttackClip : m_attackClip;
-    const float scale = fur ? kFurMonsterScale : kMonsterScale;
+    const int idleClip = pinkSheep ? m_pinkSheepIdleClip
+                        : lamb ? m_sheepIdleClip
+                        : fur ? m_furIdleClip
+                        : m_idleClip;
+    const int walkClip = pinkSheep ? m_pinkSheepWalkClip
+                        : lamb ? m_sheepWalkClip
+                        : fur ? m_furWalkClip
+                        : m_walkClip;
+    const int attackClip = pinkSheep ? m_pinkSheepAttackClip
+                          : lamb ? m_sheepAttackClip
+                          : fur ? m_furAttackClip
+                          : m_attackClip;
+    const float scale = pinkSheep ? kPinkSheepScale
+                      : lamb ? kLambScale
+                      : fur ? kFurMonsterScale
+                      : kMonsterScale;
 
     const bool blocked = enemy.blockedBy.has_value();
     const bool moving = enemy.forced.has_value() || enemy.movementTarget.has_value();
+    const bool spawning = enemy.spawnBurstElapsed < Game::kEnemySpawnBurstSeconds;
 
     int clip = idleClip;
-    if (blocked && attackClip >= 0) {
+    if (spawning) {
+        clip = idleClip;
+    } else if (blocked && attackClip >= 0) {
         clip = attackClip;
     } else if (moving && walkClip >= 0) {
         clip = walkClip;
@@ -1479,11 +1549,17 @@ void SceneRenderer::InjectVoxels(const Game& game, const BeatFrame& beat, const 
             glm::vec3{0}, !pillar.fallStep);
     }
     for (const auto& enemy : game.Enemies()) {
-        const bool furry = UsesFurModel(enemy);
-        const float radius = furry ? 0.30F : 0.23F;
-        const glm::vec3 color = furry ? glm::vec3{0.72F, 0.46F, 0.06F} : glm::vec3{0.66F, 0.075F, 0.055F};
+        const bool pinkSheep = UsesPinkSheepModel(enemy);
+        const bool lamb = UsesLambModel(enemy);
+        const bool furry = !pinkSheep && !lamb && UsesFurModel(enemy);
+        const float radius = pinkSheep ? 0.45F : lamb ? 0.28F : furry ? 0.30F : 0.23F;
+        const float height = pinkSheep ? 0.72F : lamb ? 0.58F : furry ? 0.68F : 0.72F;
+        const glm::vec3 color = pinkSheep ? glm::vec3{0.88F, 0.52F, 0.61F}
+                              : lamb ? glm::vec3{0.90F, 0.86F, 0.83F}
+                              : furry ? glm::vec3{0.72F, 0.46F, 0.06F}
+                              : glm::vec3{0.66F, 0.075F, 0.055F};
         add(EnemyFrame(game, enemy, beat, true), {-radius, 0, -radius},
-            {radius, furry ? 0.68F : 0.72F, radius}, color,
+            {radius, height, radius}, color,
             glm::vec3{0.35F * HitFlash(enemy.hitFlashRemaining)}, true);
     }
     for (int z = 0; z < grid.CellsZ(); ++z) {
@@ -2774,10 +2850,15 @@ void SceneRenderer::DrawSelection(const Game& game, const Deployment& deployment
     constexpr glm::mat4 identity{1.0F};
     if (const auto id = deployment.InspectedEnemy()) {
         if (const auto* enemy = game.FindEnemy(*id)) {
-            const bool fur = UsesFurModel(*enemy);
+            const bool pinkSheep = UsesPinkSheepModel(*enemy);
+            const bool lamb = UsesLambModel(*enemy);
+            const bool fur = !pinkSheep && !lamb && UsesFurModel(*enemy);
             auto frame = EnemyFrame(game, *enemy, beat, HasSkinnedEnemy());
             frame[3].y += LightenLift(game, *enemy);
-            draw(frame, {0.0F, fur ? 0.36F : Game::kEnemyCenterHeight, 0.0F},
+            draw(frame, {0.0F,
+                         pinkSheep ? 0.36F : lamb ? 0.28F : fur ? 0.36F : Game::kEnemyCenterHeight,
+                         0.0F},
+                 pinkSheep ? glm::vec3{0.92F} : lamb ? glm::vec3{0.62F} :
                  fur ? glm::vec3{0.76F} : kEnemySize);
         }
         return;
@@ -2845,9 +2926,12 @@ void SceneRenderer::DrawHealthBars(const Game& game, const glm::mat4& view, cons
         }
     }
     for (const Game::Enemy& enemy : game.Enemies()) {
-        const bool fur = UsesFurModel(enemy);
+        const bool pinkSheep = UsesPinkSheepModel(enemy);
+        const bool lamb = UsesLambModel(enemy);
+        const bool fur = !pinkSheep && !lamb && UsesFurModel(enemy);
         const auto model = EnemyFrame(game, enemy, beat, HasSkinnedEnemy());
-        auto anchor = glm::vec3(model * glm::vec4{0.0F, fur ? 0.84F : 0.83F, 0.0F, 1.0F});
+        const float barHeight = pinkSheep ? 0.95F : lamb ? 0.82F : fur ? 0.84F : 0.83F;
+        auto anchor = glm::vec3(model * glm::vec4{0.0F, barHeight, 0.0F, 1.0F});
         anchor.y += LightenLift(game, enemy);
         DrawStatusBar(cameraAxes, anchor, static_cast<float>(enemy.health) / enemy.MaxHealth(),
                       game.IsEmpowered(enemy) ? glm::vec4{0.89F, 0.53F, 1.0F, 1.0F}

@@ -21,6 +21,8 @@ constexpr float kProjectileSpeed = 10.0F;
 constexpr float kSlowSeconds = 1.5F;
 constexpr float kSlowSpeed = 0.62F;
 constexpr float kSplashRadius = 0.90F;
+constexpr float kPi = 3.14159265358979323846F;
+constexpr float kLambBurstRadius = 0.20F;
 
 } // namespace
 
@@ -318,6 +320,7 @@ void Game::Advance(float deltaSeconds) {
     SpawnEnemies(deltaSeconds);
     MoveProjectiles(deltaSeconds);
     MoveEnemies(deltaSeconds);
+    SpawnDeathBursts();
     if (m_baseHealth == 0) {
         m_phase = Phase::Defeat;
         m_projectiles.clear();
@@ -382,10 +385,43 @@ void Game::SpawnEnemies(float deltaSeconds) {
     }
 }
 
+void Game::QueueDeathBurst(const Enemy& enemy) {
+    if (enemy.archetype == EnemyArchetype::Armored) {
+        m_pendingBursts.push_back(enemy.position);
+    }
+}
+
+void Game::SpawnDeathBursts() {
+    for (const glm::vec3& origin : m_pendingBursts) {
+        const TileCoord originCell = m_grid.WorldToCell(origin).value_or(m_levelConfig.entryCell);
+        const auto target = NextEnemyCell(originCell, m_routes);
+        for (int i = 0; i < kLambBurstCount; ++i) {
+            const float angle = 2.0F * kPi * static_cast<float>(i) /
+                                static_cast<float>(kLambBurstCount) + 0.45F;
+            const glm::vec3 offset{std::cos(angle) * kLambBurstRadius, 0.0F,
+                                   std::sin(angle) * kLambBurstRadius};
+            Enemy lamb{m_nextEnemyId++, origin + offset, target};
+            lamb.archetype = EnemyArchetype::Lamb;
+            lamb.health = lamb.MaxHealth();
+            lamb.baseWeight = 1;
+            // Small stagger so the three lambs pop out one after another.
+            lamb.spawnBurstElapsed = -0.06F * static_cast<float>(i);
+            lamb.spawnOrigin = origin;
+            m_enemies.push_back(lamb);
+        }
+    }
+    m_pendingBursts.clear();
+}
+
 void Game::MoveEnemies(float deltaSeconds) {
     int breachDamage = 0;
     for (Enemy& enemy : m_enemies) {
         enemy.blockedFeedback = std::max(0.0F, enemy.blockedFeedback - deltaSeconds);
+        if (enemy.spawnBurstElapsed < kEnemySpawnBurstSeconds) {
+            enemy.spawnBurstElapsed = std::min(kEnemySpawnBurstSeconds,
+                                               enemy.spawnBurstElapsed + deltaSeconds);
+            continue;
+        }
         const bool slowed = enemy.slowedRemaining > 0.0F;
         enemy.slowedRemaining = std::max(0.0F, enemy.slowedRemaining - deltaSeconds);
         float remaining = enemy.forced ? AdvanceForcedMotion(enemy, deltaSeconds) : deltaSeconds;
@@ -443,6 +479,7 @@ void Game::MoveEnemies(float deltaSeconds) {
         }
         if (enemy.health == 0) {
             ++m_kills;
+            QueueDeathBurst(enemy);
         } else if (!enemy.movementTarget && m_grid.WorldToCell(enemy.position) == m_levelConfig.goalCell) {
             breachDamage += EnemyAttack(enemy);
         }
@@ -454,6 +491,22 @@ void Game::MoveEnemies(float deltaSeconds) {
         });
     m_baseHealth = std::max(0, m_baseHealth - breachDamage);
     m_enemies.erase(removed, m_enemies.end());
+}
+
+void Game::DamageEnemy(Enemy& enemy, int damage) {
+    enemy.health = std::max(0, enemy.health -
+        std::max(1, damage - EnemyStatsOf(enemy.archetype).armor));
+    enemy.hitFlashRemaining = kHitFlashSeconds;
+}
+
+bool Game::ApplyDamage(std::uint32_t id, int damage) {
+    const auto found = std::find_if(m_enemies.begin(), m_enemies.end(),
+        [id](const Enemy& enemy) { return enemy.id == id && enemy.health > 0; });
+    if (found == m_enemies.end()) {
+        return false;
+    }
+    DamageEnemy(*found, damage);
+    return true;
 }
 
 void Game::MoveProjectiles(float deltaSeconds) {
@@ -487,9 +540,7 @@ void Game::MoveProjectiles(float deltaSeconds) {
                 HitPillar(*shot->pillar, *shot);
             } else {
                 const auto hitEnemy = [](Enemy& target, int damage) {
-                    target.health = std::max(0, target.health -
-                        std::max(1, damage - EnemyStatsOf(target.archetype).armor));
-                    target.hitFlashRemaining = kHitFlashSeconds;
+                    DamageEnemy(target, damage);
                 };
                 hitEnemy(*enemy, shot->damage);
                 if (shot->source.preset == TowerPreset::Fan) {
@@ -511,6 +562,11 @@ void Game::MoveProjectiles(float deltaSeconds) {
         }
     }
 
+    for (const Enemy& enemy : m_enemies) {
+        if (enemy.health == 0) {
+            QueueDeathBurst(enemy);
+        }
+    }
     const auto killed = std::remove_if(m_enemies.begin(), m_enemies.end(),
         [](const Enemy& enemy) { return enemy.health == 0; });
     m_kills += static_cast<int>(m_enemies.end() - killed);
@@ -584,6 +640,7 @@ void Game::Reset() {
         m_pillars.push_back(Pillar{cell});
     }
     m_enemies.clear();
+    m_pendingBursts.clear();
     m_fallingEnemies.clear();
     m_projectiles.clear();
     m_phase = Phase::Build;
