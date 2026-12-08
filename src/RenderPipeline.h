@@ -11,6 +11,8 @@
 #include "Vxgi.h"
 #include "VolumetricClouds.h"
 #include "LtcAreaLights.h"
+#include "CombatVfxSystem.h"
+#include "PortalRenderer.h"
 #include "SkyAtmosphere.h"
 #include "GpuDrivenRenderer.h"
 
@@ -50,6 +52,10 @@ struct SsrSettings {
     bool opaqueEnabled = false;
     bool waterEnabled = false;
     bool viewOnly = false;
+    bool smoothConfidence = true;
+    bool viewConfidence = false;
+    float confidenceSoftness = 1.0F;
+    bool Inspect() const { return viewOnly || viewConfidence; }
     SsrTraceMode traceMode = SsrTraceMode::HiZ13B;
     int maxSteps = 48;
     int hierarchySteps = 28;
@@ -119,6 +125,12 @@ struct TerrainPbrSettings {
     bool viewWetness = false;       // Debug view: wetness heatmap
 };
 
+struct FungiSettings {
+    float jellySss = 1.25F;
+    float glassDispersion = 1.65F;
+    float emissionScale = 1.20F;
+};
+
 enum class QualityPreset { Legacy, HighPerformance, ShowcaseUltra, Custom };
 
 struct RenderSettings {
@@ -127,6 +139,7 @@ struct RenderSettings {
     bool wireframe = false;
     float exposure = 1.0F;
     bool autoRenderScale = true;
+    bool collectTileHistogram = false;
     float renderScale = 1.0F;
     bool useStaticModels = true;
     ShadowSettings shadows;
@@ -146,6 +159,9 @@ struct RenderSettings {
     VxgiSettings vxgi;
     CloudSettings clouds;
     LtcSettings ltc;
+    CombatVfxSettings combatVfx;
+    FungiSettings fungi;
+    PortalSettings portal;
     PomSettings pom;
     TerrainPbrSettings terrain;
     ContactShadowSettings contactShadows;
@@ -177,12 +193,13 @@ public:
 
     void BeginScene(int width, int height, const RenderSettings& settings, bool bloom);
     GLuint SceneFramebuffer() const { return m_scene ? m_scene->framebuffer.Id() : 0; }
+    GLuint SceneDepth() const { return m_scene ? m_scene->depth.Id() : 0; }
     GLuint FullscreenVao() const { return m_fullscreenVao; }
     GLuint CopyGBufferDepth();
     GLuint GBufferDepth() const { return m_geometry ? m_geometry->DepthTexture() : 0; }
     void BeginDecalPass() const;
     void EndDecalPass() const;
-    void CullScene(const glm::mat4& view, const glm::mat4& projection, int lightCount);
+    void CullScene(const glm::mat4& view, const glm::mat4& projection, int lightCount, bool collectHistogram);
     void DrawSsao(const glm::mat4& view, const glm::mat4& projection, const SsaoSettings& settings);
     void ResolveScene(const glm::mat4& view, const glm::mat4& viewProjection, const glm::mat4& projection,
                       float depthRange, bool tiled, const SsaoSettings* ssao,
@@ -194,6 +211,9 @@ public:
                  const ContactShadowSettings* contact = nullptr) const;
     const Shader& DeferredShader(bool tiled = false) const { return tiled ? m_tiledShader : m_deferredShader; }
     void BeginTransparency();
+    void PrepareReactiveMask(bool enabled);
+    GLuint ReactiveMask() const { return m_reactiveActive ? m_reactiveMask->Id() : 0; }
+    void SetReactiveOutput(bool enabled) const;
     GLuint CopySceneColor(bool generateMipmaps = true);
     GLuint CopySceneDepth(bool usesHdr);
     void DrawOpaqueSsr(const glm::mat4& view, const glm::mat4& projection, const glm::vec3& eye,
@@ -214,6 +234,7 @@ public:
     void DrawDof(const glm::mat4& projection, float focusDistance, float intensity,
                  GLuint sceneDepthCopy, const DofSettings& settings);
     void DrawTaa(const glm::mat4& invCurrViewProj, const glm::mat4& prevViewProj,
+                 glm::vec2 projectionZ, glm::vec2 historyUvOffset, glm::vec2 currJitter,
                  bool resetHistory, bool waterActive, GLuint sceneDepthCopy,
                  const TaaSettings& settings);
     void ResetTaaHistory() { m_screenEffects.ResetTaaHistory(); }
@@ -238,6 +259,7 @@ public:
     GLuint SsaoPreviewTexture(bool raw) const { return m_screenEffects.SsaoTexture(raw); }
     glm::ivec2 Size() const { return m_size; }
     glm::ivec2 DisplaySize() const { return m_displaySize; }
+    TileLights::Histogram ReadTileHistogram() const { return m_tiles.ReadHistogram(); }
     glm::ivec2 TileGrid() const { return TileLights::GridFor(m_size); }
 
 private:
@@ -275,6 +297,8 @@ private:
     std::unique_ptr<GBuffer> m_geometry;
     std::unique_ptr<Texture2D> m_colorCopy;
     std::unique_ptr<Texture2D> m_depthCopy;
+    std::unique_ptr<Texture2D> m_reactiveMask;
+    bool m_reactiveActive = false;
     glm::ivec2 m_size{0};
     glm::ivec2 m_displaySize{0};
     GLenum m_outputFormat = GL_RGBA8;

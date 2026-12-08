@@ -3,6 +3,8 @@
 layout(binding = 0) uniform sampler2D uCurrentColor;
 layout(binding = 1) uniform sampler2D uHistoryColor;
 layout(binding = 2) uniform sampler2D uVelocity;
+layout(binding = 3) uniform sampler2D uReactiveMask;
+layout(binding = 4) uniform sampler2D uHistoryDepth;
 layout(binding = 15) uniform sampler2D uSceneDepth;
 
 uniform vec2 uExtent;
@@ -15,7 +17,16 @@ uniform int uHistoryValid;    // 0 on first frame / resize / reset / teleport
 uniform int uViewVelocity;    // 1 = visualize RT3 motion vectors
 uniform int uWaterActive;     // 1 = gentle current-frame boost for translucent water
 
-out vec4 FragColor;
+uniform int uTemporalRejection;
+uniform vec2 uProjectionZ;
+uniform vec2 uHistoryUvOffset;
+uniform vec2 uCurrJitter;
+uniform float uReactiveScale;
+uniform float uDisocclusionScale;
+
+layout(location = 0) out vec4 FragColor;
+layout(location = 1) out float HistoryDepth;
+layout(location = 2) out vec4 RejectionDebug;
 
 float Luma(vec3 c) {
     return dot(max(c, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722));
@@ -96,22 +107,41 @@ void main() {
     // 1. 3x3 Closest-Depth Velocity Dilation (keeps moving monster silhouettes crisp).
     float closestDepth = 1.0;
     ivec2 closestOffset = ivec2(0);
-    for (int dy = -1; dy <= 1; ++dy) {
-        for (int dx = -1; dx <= 1; ++dx) {
-            ivec2 p = clamp(pixel + ivec2(dx, dy), ivec2(0), extentI - 1);
-            float d = texelFetch(uSceneDepth, p, 0).r;
-            if (d < closestDepth) {
-                closestDepth = d;
-                closestOffset = ivec2(dx, dy);
+    vec2 velocity = vec2(0.0);
+    if (uTemporalRejection == 0 || uViewVelocity != 0) {
+        for (int dy = -1; dy <= 1; ++dy) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                ivec2 p = clamp(pixel + ivec2(dx, dy), ivec2(0), extentI - 1);
+                float d = texelFetch(uSceneDepth, p, 0).r;
+                if (d < closestDepth) {
+                    closestDepth = d;
+                    closestOffset = ivec2(dx, dy);
+                }
             }
         }
+        velocity = closestDepth >= 0.99999 ? ReprojectSkyVelocity(uv)
+                 : texelFetch(uVelocity, clamp(pixel + closestOffset, ivec2(0), extentI - 1), 0).rg;
     }
 
-    vec2 velocity = vec2(0.0);
-    if (closestDepth >= 0.99999) {
-        velocity = ReprojectSkyVelocity(uv);
-    } else {
-        velocity = texelFetch(uVelocity, clamp(pixel + closestOffset, ivec2(0), extentI - 1), 0).rg;
+    float rawDepth = texelFetch(uSceneDepth, pixel, 0).r;
+    bool sky = rawDepth >= 0.99999;
+    HistoryDepth = sky ? 0.0 : uProjectionZ.y / (rawDepth * 2.0 - 1.0 + uProjectionZ.x);
+    float currentReactive = uTemporalRejection != 0 ? texelFetch(uReactiveMask, pixel, 0).r : 0.0;
+    RejectionDebug = vec4(currentReactive, 0.0, 0.0, 1.0);
+    float expectedDepth = 0.0;
+    if (uTemporalRejection != 0 && uViewVelocity == 0) {
+        vec3 motion = texelFetch(uVelocity, pixel, 0).rgb;
+        // Use this surface's motion for depth validation. A dilated foreground vector
+        // can follow an occluder and miss the background it just uncovered.
+        velocity = sky ? ReprojectSkyVelocity(uv + uCurrJitter * 0.5) : motion.xy;
+        expectedDepth = motion.z;
+        if (!sky && expectedDepth <= 0.0) {
+            vec2 undistortedUv = uv + uCurrJitter * 0.5;
+            vec4 world = uInvCurrViewProj * vec4(undistortedUv * 2.0 - 1.0, rawDepth * 2.0 - 1.0, 1.0);
+            vec4 prev = uPrevViewProj * (world / world.w);
+            expectedDepth = prev.w;
+            if (prev.w > 0.0) velocity = undistortedUv - (prev.xy / prev.w * 0.5 + 0.5);
+        }
     }
 
     // Debug view: visualize RT3 velocity vectors (pure black = static (0,0), vivid color = moving).
@@ -128,15 +158,35 @@ void main() {
 
     vec3 currCenter = max(texelFetch(uCurrentColor, pixel, 0).rgb, vec3(0.0));
     if (uHistoryValid == 0) {
-        FragColor = vec4(currCenter, 1.0);
+        FragColor = vec4(currCenter, currentReactive);
         return;
     }
 
-    vec2 prevUv = uv - velocity;
+    vec2 prevUv = uv - velocity + (uTemporalRejection != 0 ? uHistoryUvOffset : vec2(0.0));
     if (prevUv.x < 0.0 || prevUv.x > 1.0 || prevUv.y < 0.0 || prevUv.y > 1.0) {
-        FragColor = vec4(currCenter, 1.0);
+        RejectionDebug.g = 1.0;
+        FragColor = vec4(currCenter, currentReactive);
         return;
     }
+
+    float disoccluded = 0.0;
+    float reactive = currentReactive;
+    if (uTemporalRejection != 0) {
+        float previousDepth = texture(uHistoryDepth, prevUv).r;
+        if (sky) {
+            disoccluded = previousDepth > 0.0 ? 1.0 : 0.0;
+        } else if (previousDepth <= 0.0 || expectedDepth <= 0.0) {
+            disoccluded = 1.0;
+        } else {
+            float tolerance = 0.035 + 0.008 * max(expectedDepth, previousDepth);
+            disoccluded = smoothstep(tolerance, tolerance * 2.5, abs(expectedDepth - previousDepth));
+        }
+        // Also reject the history at a pixel a ribbon occupied one frame ago.
+        reactive = max(reactive, texture(uHistoryColor, prevUv).a);
+        RejectionDebug.rg = vec2(currentReactive, disoccluded);
+    }
+    float reactiveWeight = clamp(reactive * uReactiveScale, 0.0, 1.0);
+    float depthWeight = clamp(disoccluded * uDisocclusionScale, 0.0, 1.0);
 
     // 2. Gather 3x3 neighborhood in compressed YCoCg space for Variance Clipping + CAS sharpening.
     vec3 m1 = vec3(0.0);
@@ -162,6 +212,7 @@ void main() {
     vec3 meanYcc = m1 / 9.0;
     vec3 sigmaYcc = sqrt(max(m2 / 9.0 - meanYcc * meanYcc, vec3(0.0)));
     float gamma = clamp(uGamma, 0.5, 2.5);
+    gamma = mix(gamma, min(gamma, 0.75), max(reactiveWeight, depthWeight));
     vec3 boxMin = meanYcc - gamma * sigmaYcc;
     vec3 boxMax = meanYcc + gamma * sigmaYcc;
 
@@ -175,8 +226,9 @@ void main() {
     vec3 currComp = CompressHdr(currCenter);
     float velPixels = length(velocity * uExtent);
     float motionAtten = clamp(velPixels * 0.035, 0.0, 0.25);
-    float waterAtten = (uWaterActive != 0) ? 0.08 : 0.0;
+    float waterAtten = (uWaterActive != 0 && uTemporalRejection == 0) ? 0.08 : 0.0;
     float feedback = clamp(uFeedback - motionAtten - waterAtten, 0.55, 0.96);
+    feedback *= (1.0 - reactiveWeight) * (1.0 - depthWeight);
     vec3 resolvedComp = mix(currComp, clippedHistComp, feedback);
 
     // 5. Optional lightweight CAS / Unsharp sharpening clamped to 3x3 neighborhood (zero ringing).
@@ -190,5 +242,5 @@ void main() {
     if (any(isnan(resolvedHdr)) || any(isinf(resolvedHdr))) {
         resolvedHdr = currCenter;
     }
-    FragColor = vec4(max(resolvedHdr, vec3(0.0)), 1.0);
+    FragColor = vec4(max(resolvedHdr, vec3(0.0)), currentReactive);
 }

@@ -49,7 +49,7 @@ uniform vec2 uWaterGridSize = vec2(16.0, 8.0);
 layout(location = 0) out vec4 FragColor;
 layout(location = 1) out vec4 OutNormalRoughness;
 layout(location = 2) out vec4 OutEmissiveMetallic;
-layout(location = 3) out vec2 OutVelocity;
+layout(location = 3) out vec4 OutVelocity;
 
 const float kMaterialUvScale = 0.62;
 
@@ -336,8 +336,8 @@ void main() {
 
             if (effects.x > 0.0) {
                 vec4 pattern = ResonancePattern(vec4(effects.xy, uAnimationTime, effects.z), grid);
-                m.base.rgb *= 1.0 - 0.38 * pattern.a;
-                m.emission += 3.2 * pattern.a * pattern.rgb;
+                m.base.rgb *= 1.0 - 0.50 * pattern.a;
+                m.emission += 0.36 * pattern.a * pattern.rgb;
             }
             if (effects.w > 0.0) {
                 float veins = smoothstep(0.76, 0.98, sin(grid.x * 39.0 + sin(grid.y * 21.0) * 1.7) *
@@ -375,7 +375,7 @@ void main() {
                 FragColor = vec4(0.0, 0.0, 0.0, 1.0);
                 OutNormalRoughness = vec4(geometricNormal, 1.0);
                 OutEmissiveMetallic = vec4(heat, 0.0);
-                OutVelocity = vec2(0.0);
+                OutVelocity = vec4(0.0);
             } else {
                 FragColor = vec4(heat, 1.0);
             }
@@ -388,7 +388,8 @@ void main() {
             OutEmissiveMetallic = vec4(m.emission, m.metallic);
             vec2 currNdc = vCurrClip.xy / max(abs(vCurrClip.w), 1e-5) * (vCurrClip.w < 0.0 ? -1.0 : 1.0);
             vec2 prevNdc = vPrevClip.xy / max(abs(vPrevClip.w), 1e-5) * (vPrevClip.w < 0.0 ? -1.0 : 1.0);
-            OutVelocity = (currNdc - prevNdc) * 0.5;
+            // Previous clip W is the previous view-space distance, including object/skinning motion.
+            OutVelocity = vec4((currNdc - prevNdc) * 0.5, max(vPrevClip.w, 0.0), 0.0);
         } else {
             FragColor = vec4(ShadeSurface(m, vWorldPosition, dxWorld, dyWorld, 1.0, sunVisibility), uTint.a);
         }

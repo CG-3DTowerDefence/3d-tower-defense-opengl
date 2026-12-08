@@ -20,6 +20,7 @@ uniform int uStorm;
 out vec2 vLocal;
 out vec3 vColor;
 out float vAlpha;
+flat out float vSpeed;
 
 void main() {
     const vec2 corners[6] = vec2[6](
@@ -56,6 +57,7 @@ void main() {
 
     float fadeIn = smoothstep(1.0, 0.88, life);
     float fadeOut = smoothstep(0.0, 0.16, life);
+    vSpeed = length(velocity);
     vLocal = corner;
     vColor = p.colorSeed.rgb;
     vAlpha = fadeIn * fadeOut * (uStorm != 0 ? 0.86 : mix(0.50, 0.94, p.colorSeed.w));

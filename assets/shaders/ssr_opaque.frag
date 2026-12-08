@@ -18,6 +18,7 @@ uniform int uIblSpecular;
 uniform float uSsrMaxRoughness;
 uniform float uSsrIntensity;
 uniform int uSsrViewOnly;
+uniform int uSsrViewConfidence;
 
 out vec4 FragColor;
 
@@ -34,14 +35,14 @@ void main() {
     float depth = texelFetch(uSceneDepth, pixel, 0).r;
 
     if (depth >= 0.99999) {
-        FragColor = vec4(uSsrViewOnly != 0 ? vec3(0.0) : baseLit, 1.0);
+        FragColor = vec4((uSsrViewOnly != 0 || uSsrViewConfidence != 0) ? vec3(0.0) : baseLit, 1.0);
         return;
     }
 
     vec4 normalRoughness = texelFetch(uNormalRoughness, pixel, 0);
     float roughness = clamp(normalRoughness.a, 0.045, 1.0);
     if (roughness >= uSsrMaxRoughness) {
-        FragColor = vec4(uSsrViewOnly != 0 ? vec3(0.0) : baseLit, 1.0);
+        FragColor = vec4((uSsrViewOnly != 0 || uSsrViewConfidence != 0) ? vec3(0.0) : baseLit, 1.0);
         return;
     }
 
@@ -51,9 +52,13 @@ void main() {
     vec3 normalVS = SafeUnit(mat3(uView) * worldNormal, vec3(0.0, 1.0, 0.0));
 
     vec4 ssr = TraceSsr(fragPosVS, normalVS, roughness);
-    float roughFade = 1.0 - smoothstep(uSsrMaxRoughness * 0.62, uSsrMaxRoughness, roughness);
-    float blend = clamp(ssr.a * roughFade * uSsrIntensity, 0.0, 1.0);
+    float confidence = ssr.a * SsrRoughnessFade(roughness, uSsrMaxRoughness);
+    float blend = clamp(confidence * uSsrIntensity, 0.0, 1.0);
 
+    if (uSsrViewConfidence != 0) {
+        FragColor = vec4(vec3(confidence), 1.0);
+        return;
+    }
     if (uSsrViewOnly != 0) {
         FragColor = vec4(ssr.rgb * blend, 1.0);
         return;
@@ -83,6 +88,6 @@ void main() {
     }
     vec3 ssrSpec = ssr.rgb * specWeight;
     // Energy-conserving replacement of IBL specular with SSR where confidence > 0.
-    vec3 result = max(baseLit + (ssrSpec - iblSpec) * blend, vec3(0.0));
+    vec3 result = max(baseLit - iblSpec + mix(iblSpec, ssrSpec, blend), vec3(0.0));
     FragColor = vec4(result, 1.0);
 }

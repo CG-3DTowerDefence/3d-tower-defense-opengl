@@ -6,6 +6,7 @@
 
 namespace {
 
+// Level 1: Classic Test Arena (preserved byte-for-byte identical for 10/10 CTest compatibility).
 constexpr std::array<TileCoord, 6> kMainRoute{{
     kEntryCell, {4, 5}, {4, 2}, {10, 2}, {10, 5}, kGoalCell,
 }};
@@ -18,6 +19,27 @@ constexpr std::array<TileCoord, 8> kObstacles{{
 constexpr std::array<TileCoord, 11> kBoxSites{{
     {4, 4}, {6, 2}, {8, 2}, {5, 1}, {7, 0}, {9, 1},
     {11, 5}, {12, 5}, {10, 6}, {11, 7}, {13, 6},
+}};
+
+// Level 2: Fungi Old Dam (3-tier dramatic vertical drop + 2 paired portals + twin 2-story waterfalls).
+//   Tier 3 (Cols 0..3): Upstream High Dam Crest (Road Y = +1.60, High-Ground Y = +2.20)
+//   Tier 1 (Cols 4..10): Deep River Valley (Road Y = 0.00, Mid Piers Y = +0.75, Pits Y = -0.90)
+//   Tier 2 (Cols 11..15): East Elevated Terrace (Road Y = +0.90, High-Ground Y = +1.50)
+constexpr TileCoord kDamEntryCell{0, 4};
+constexpr TileCoord kDamGoalCell{15, 3};
+
+constexpr std::array<TileCoord, 3> kDamTier3Route{{kDamEntryCell, {3, 4}, {3, 3}}}; // Ends at Portal A Entry {3,3}
+constexpr std::array<TileCoord, 6> kDamValleyMain{{{4, 3}, {4, 2}, {6, 2}, {6, 5}, {10, 5}, {10, 4}}};
+constexpr std::array<TileCoord, 4> kDamValleyNorth{{{4, 2}, {4, 1}, {10, 1}, {10, 4}}};
+constexpr std::array<TileCoord, 5> kDamValleySouth{{{4, 3}, {4, 6}, {9, 6}, {9, 5}, {10, 5}}};
+constexpr std::array<TileCoord, 3> kDamTier2Main{{{11, 2}, {11, 3}, kDamGoalCell}};
+constexpr std::array<TileCoord, 4> kDamTier2South{{{12, 3}, {12, 5}, {14, 5}, {14, 3}}};
+
+constexpr std::array<TileCoord, 10> kDamBoxSites{{
+    {5, 1}, {7, 1}, {9, 1},
+    {5, 6}, {7, 6}, {9, 6},
+    {6, 3}, {6, 4},
+    {13, 3}, {13, 5},
 }};
 
 template <std::size_t N>
@@ -37,9 +59,7 @@ void AppendRoute(std::vector<TileCoord>& cells, const std::array<TileCoord, N>& 
     }
 }
 
-} // namespace
-
-MapGrid CreateLevelMap() {
+MapGrid CreateClassicMap() {
     MapGrid grid(16, 8, 1.0F);
     std::vector<TileCoord> roads;
     AppendRoute(roads, kMainRoute);
@@ -83,4 +103,260 @@ MapGrid CreateLevelMap() {
         grid.SetTile(cell, tile);
     }
     return grid;
+}
+
+MapGrid CreateFungiOldDamMap() {
+    MapGrid grid(16, 8, 1.0F);
+
+    // -----------------------------------------------------------------------
+    // TIER 3 (Cols 0..3): Upstream High Concrete Dam (Road Y=+1.60, High-Ground Y=+2.20)
+    // -----------------------------------------------------------------------
+    for (int z = 0; z < 8; ++z) {
+        for (int x = 0; x <= 3; ++x) {
+            grid.SetTile({x, z}, {TileKind::Build, 2.20F});
+        }
+    }
+    // Twin upstream spillway troughs at Y=+1.60 dropping across Y=+0.85 concrete lip into Y=0.00 valley!
+    grid.SetTile({0, 1}, {TileKind::Obstacle, 1.60F});
+    grid.SetTile({1, 1}, {TileKind::Obstacle, 1.60F}); // North Spring A
+    grid.SetTile({2, 1}, {TileKind::Obstacle, 1.60F});
+    grid.SetTile({3, 1}, {TileKind::Obstacle, 0.85F}); // Stepped waterfall lip
+    grid.SetTile({0, 6}, {TileKind::Obstacle, 1.60F});
+    grid.SetTile({1, 6}, {TileKind::Obstacle, 1.60F}); // South Spring B
+    grid.SetTile({2, 6}, {TileKind::Obstacle, 1.60F});
+    grid.SetTile({3, 6}, {TileKind::Obstacle, 0.85F}); // Stepped waterfall lip
+    // Giant stained-glass mushroom plinths on the lofty dam corners (Y=+2.20)
+    grid.SetTile({0, 0}, {TileKind::Obstacle, 2.20F});
+    grid.SetTile({0, 7}, {TileKind::Obstacle, 2.20F});
+    // Dam face buttress beside Portal A entry
+    grid.SetTile({3, 2}, {TileKind::Obstacle, 1.60F});
+
+    std::vector<TileCoord> tier3Roads;
+    AppendRoute(tier3Roads, kDamTier3Route);
+    for (const auto cell : tier3Roads) {
+        grid.SetTile(cell, {TileKind::Path, 1.60F});
+    }
+    grid.SetTile(kDamEntryCell, {TileKind::Start, 1.60F});
+
+    // -----------------------------------------------------------------------
+    // TIER 1 (Cols 4..10): Mid-Downstream Deep River Valley (Road Y=0.00, Piers Y=+0.75)
+    // -----------------------------------------------------------------------
+    for (int z = 0; z < 8; ++z) {
+        for (int x = 4; x <= 10; ++x) {
+            grid.SetTile({x, z}, {TileKind::Build, 0.0F});
+        }
+    }
+    // Mid-height dam piers (Y=+0.75) flanking the valley (leave {5,3} open at Y=0.00 so Portal A exit {4,3} has a sweeping vista!)
+    constexpr std::array<TileCoord, 6> kValleyPiers{{
+        {4, 0}, {5, 0}, {9, 0}, {10, 0},
+        {6, 7}, {8, 7},
+    }};
+    for (const auto cell : kValleyPiers) {
+        grid.SetTile(cell, {TileKind::Build, 0.75F});
+    }
+    // Central 1-tile-wide thin concrete dam divider wall ({8,2..4}, Y=+1.05) for Step 16B Directional VXGI!
+    for (int z = 2; z <= 4; ++z) {
+        grid.SetTile({8, z}, {TileKind::Build, 1.05F});
+    }
+    // West side of thin wall ({7,2..4}): glowing mushroom garden plinths (Y=0.00)
+    grid.SetTile({7, 2}, {TileKind::Obstacle, 0.0F});
+    grid.SetTile({7, 3}, {TileKind::Obstacle, 0.0F});
+    grid.SetTile({7, 4}, {TileKind::Obstacle, 0.0F});
+    // South riverbank jelly plinths (Y=0.00)
+    grid.SetTile({5, 7}, {TileKind::Obstacle, 0.0F});
+    grid.SetTile({10, 7}, {TileKind::Obstacle, 0.0F});
+
+    std::vector<TileCoord> valleyRoads;
+    AppendRoute(valleyRoads, kDamValleyMain);
+    AppendRoute(valleyRoads, kDamValleyNorth);
+    AppendRoute(valleyRoads, kDamValleySouth);
+    for (const auto cell : valleyRoads) {
+        grid.SetTile(cell, {TileKind::Path, 0.0F});
+    }
+    // 2 Abyssal Spillway Drain Pits (Y = -0.90) & 2 Collapsible Old Dam Stone Pillars (Y = 0.00)
+    grid.SetTile({5, 4}, {TileKind::Pit, MapGrid::kPitDepth});   // Upstream valley abyssal drain
+    grid.SetTile({10, 6}, {TileKind::Pit, MapGrid::kPitDepth});  // Downstream valley abyssal drain
+    grid.SetTile({5, 5}, {TileKind::Obstacle, 0.0F});            // Collapsible Dam Pillar 1
+    grid.SetTile({9, 2}, {TileKind::Obstacle, 0.0F});            // Collapsible Dam Pillar 2
+
+    // -----------------------------------------------------------------------
+    // TIER 2 (Cols 11..15): East Elevated Dam Terrace (Road Y=+0.90, High-Ground Y=+1.50)
+    // -----------------------------------------------------------------------
+    for (int z = 0; z < 8; ++z) {
+        for (int x = 11; x <= 15; ++x) {
+            grid.SetTile({x, z}, {TileKind::Build, 1.50F});
+        }
+    }
+    // Landmark stained-glass & jelly plinths on East Terrace
+    grid.SetTile({13, 0}, {TileKind::Obstacle, 1.50F});
+    grid.SetTile({14, 6}, {TileKind::Obstacle, 1.50F});
+    grid.SetTile({13, 6}, {TileKind::Obstacle, 0.90F});
+    // Solid concrete pier directly north of Portal B Exit {11,2} -> crisp Oblique Near-Plane Clip demo!
+    grid.SetTile({11, 1}, {TileKind::Obstacle, 1.85F});
+
+    std::vector<TileCoord> tier2Roads;
+    AppendRoute(tier2Roads, kDamTier2Main);
+    AppendRoute(tier2Roads, kDamTier2South);
+    for (const auto cell : tier2Roads) {
+        grid.SetTile(cell, {TileKind::Path, 0.90F});
+    }
+    grid.SetTile(kDamGoalCell, {TileKind::Goal, 0.90F, false, TileEffect::Originium});
+
+    // Box sites (never on portal cells!)
+    for (const auto cell : kDamBoxSites) {
+        Tile tile = grid.At(cell);
+        tile.boxAllowed = tile.kind == TileKind::Path;
+        grid.SetTile(cell, tile);
+    }
+
+    // Gameplay floor effects (Originium, Heal, Haste) across all 3 tiers
+    for (const auto& [cell, effect] : std::array<std::pair<TileCoord, TileEffect>, 5>{{
+        {{5, 3}, TileEffect::Originium},
+        {{6, 5}, TileEffect::Heal},
+        {{2, 4}, TileEffect::Haste},
+        {{12, 2}, TileEffect::Originium},
+        {{13, 3}, TileEffect::Haste},
+    }}) {
+        Tile tile = grid.At(cell);
+        tile.effect = effect;
+        grid.SetTile(cell, tile);
+    }
+    return grid;
+}
+
+std::vector<PortalPair> BuildFungiOldDamPortals() {
+    return {
+        // Portal A (Cyan-Blue): Top Dam Crest (Y=+1.60) -> Foot of High Dam in Valley (Y=0.00)
+        // Exit {4,3} sits directly in front of the solid Y=+1.60 dam wall {3,3} -> ideal Oblique Clip showcase!
+        PortalPair{0, {3, 3}, {4, 3}, Facing::South, Facing::East, {0.14F, 0.88F, 1.00F}},
+        // Portal B (Violet-Gold): Valley End (Y=0.00) -> East Elevated Terrace (Y=+0.90)
+        // Exit {11,2} sits directly in front of the solid Y=+1.85 concrete pier {11,1}!
+        PortalPair{1, {10, 4}, {11, 2}, Facing::West, Facing::South, {0.82F, 0.34F, 1.00F}},
+    };
+}
+
+std::vector<FungiPropSpec> BuildFungiOldDamProps() {
+    std::vector<FungiPropSpec> props;
+    props.reserve(56);
+
+    // 7-hue psychedelic glowing mushroom palette (vivid, high-contrast against dark wet dam stone & umbrella shadows)
+    constexpr glm::vec3 kCyan   {0.16F, 0.94F, 0.91F}; // #28F0E8 电光青
+    constexpr glm::vec3 kMagenta{1.00F, 0.22F, 0.72F}; // #FF38B8 迷幻品红
+    constexpr glm::vec3 kMint   {0.24F, 1.00F, 0.56F}; // #3CFF8F 荧光薄荷绿
+    constexpr glm::vec3 kCoral  {1.00F, 0.42F, 0.36F}; // #FF6A5B 珊瑚蜜桃
+    constexpr glm::vec3 kAmber  {1.00F, 0.78F, 0.22F}; // #FFC838 琥珀金
+    constexpr glm::vec3 kViolet {0.64F, 0.36F, 1.00F}; // #A45CFF 霓虹紫罗兰
+    constexpr glm::vec3 kAzure  {0.29F, 0.66F, 1.00F}; // #4AA8FF 冰海蓝
+
+    // 1. Medium Psychedelic Bioluminescent Jelly Mushrooms (8 specimens across all 7 hues & 3 tiers!)
+    props.push_back({FungiKind::Jelly, {7, 2}, {-0.10F,  0.05F}, 1.18F, 0.40F, kMagenta, true}); // Magenta (west of thin wall, beside giant shadow!)
+    props.push_back({FungiKind::Jelly, {7, 4}, {-0.08F, -0.06F}, 1.12F, 2.20F, kCyan,    true}); // Electric Cyan (west of thin wall, beside giant shadow!)
+    props.push_back({FungiKind::Jelly, {2, 2}, {-0.26F, -0.26F}, 0.78F, 1.15F, kMint,    true}); // Neon Mint (top dam north bank)
+    props.push_back({FungiKind::Jelly, {2, 5}, {-0.26F,  0.26F}, 0.84F, 4.10F, kViolet,  true}); // Neon Violet (top dam south bank)
+    props.push_back({FungiKind::Jelly, {5, 7}, { 0.02F, -0.06F}, 1.24F, 3.05F, kCoral,   true}); // Coral Peach (valley south wet riverbank)
+    props.push_back({FungiKind::Jelly, {10, 7}, {0.06F, -0.04F}, 0.96F, 5.20F, kAmber,   true}); // Amber Gold (valley downstream riverbank)
+    props.push_back({FungiKind::Jelly, {13, 6}, {0.04F,  0.04F}, 0.84F, 0.90F, kAzure,   true}); // Ice Azure (under SE giant umbrella shadow!)
+    props.push_back({FungiKind::Jelly, {1, 0}, {-0.26F,  0.22F}, 0.70F, 1.85F, kAmber,   false});// Amber Glow (under NW giant umbrella shadow!)
+
+    // 2. Giant Wide-Canopy Non-Emissive Warm Mushroom Orange Umbrellas (5 monumental landmarks: emissive = 0, broad crisp shadows!)
+    // Natural warm orange-to-apricot gradient + creamy spots are baked in giant_jelly_cap, so near-white warm tints preserve pure cream spots!
+    props.push_back({FungiKind::StainedGlass, {7, 3}, {-0.04F,  0.00F}, 1.32F, 0.25F, {1.00F, 0.95F, 0.90F}, false}); // Centerpiece Chanterelle Canopy (valley!)
+    props.push_back({FungiKind::StainedGlass, {0, 0}, { 0.08F,  0.08F}, 1.18F, 0.80F, {1.00F, 0.92F, 0.84F}, false}); // Warm Tangerine Canopy (Tier 3 high dam NW)
+    props.push_back({FungiKind::StainedGlass, {0, 7}, { 0.08F, -0.08F}, 1.16F, 2.35F, {0.98F, 0.90F, 0.84F}, false}); // Classic Orange Canopy (Tier 3 high dam SW)
+    props.push_back({FungiKind::StainedGlass, {13, 0}, {0.00F,  0.04F}, 1.18F, 4.20F, {1.00F, 0.94F, 0.88F}, false}); // Warm Apricot-Orange Canopy (Tier 2 NE terrace)
+    props.push_back({FungiKind::StainedGlass, {14, 6}, {-0.04F, 0.00F}, 1.14F, 5.45F, {0.96F, 0.89F, 0.82F}, false}); // Deep Chanterelle Canopy (Tier 2 SE terrace)
+
+    // 3. MDI Psychedelic Glowing Small Jelly Clusters (42 multi-colored clusters in ONE MDI draw call!)
+    // Strategically clustered UNDER giant umbrella cast shadows, along wet river edges & west of the thin dam wall!
+    struct ClusterPlacement { TileCoord cell; glm::vec2 off; float sc; float yaw; glm::vec3 tint; bool light; };
+    constexpr std::array<ClusterPlacement, 42> kClusters{{
+        // Under Giant NW Amber Umbrella {0,0} shadow & Tier-3 north spillway edge
+        {{0, 1}, { 0.12F, -0.22F}, 0.72F, 0.4F, kCyan,    false},
+        {{1, 0}, { 0.28F, -0.28F}, 0.82F, 1.1F, kMagenta, false},
+        {{0, 2}, {-0.30F,  0.26F}, 0.74F, 0.3F, kViolet,  false},
+        {{2, 0}, { 0.28F, -0.28F}, 0.72F, 2.4F, kAmber,   false},
+        {{3, 0}, {-0.26F, -0.28F}, 0.70F, 3.6F, kMint,    false},
+        // Under Giant SW Indigo Umbrella {0,7} shadow & Tier-3 south spillway edge
+        {{0, 6}, { 0.14F,  0.22F}, 0.74F, 2.1F, kMint,    false},
+        {{0, 5}, {-0.30F, -0.26F}, 0.78F, 4.2F, kCoral,   false},
+        {{1, 7}, { 0.26F,  0.26F}, 0.82F, 5.1F, kAmber,   false},
+        {{2, 7}, { 0.26F,  0.24F}, 0.80F, 0.8F, kAzure,   false},
+        {{3, 7}, {-0.24F,  0.26F}, 0.68F, 1.9F, kMagenta, false},
+        {{3, 2}, { 0.26F, -0.26F}, 0.66F, 2.7F, kCoral,   false},
+        {{3, 5}, { 0.26F,  0.26F}, 0.64F, 3.9F, kCyan,    false},
+        // Tier-1 valley north piers & wet northern channel banks
+        {{4, 0}, {-0.28F, -0.28F}, 0.76F, 0.5F, kMagenta, false},
+        {{5, 0}, { 0.28F, -0.28F}, 0.86F, 1.7F, kCyan,    false},
+        {{6, 0}, { 0.05F, -0.22F}, 0.96F, 2.9F, kAmber,   false},
+        {{7, 0}, {-0.18F, -0.15F}, 1.02F, 4.0F, kViolet,  false},
+        {{8, 0}, { 0.14F, -0.20F}, 0.86F, 5.2F, kMint,    false},
+        {{9, 0}, {-0.26F, -0.26F}, 0.78F, 0.9F, kCoral,   false},
+        {{10, 0}, {0.26F, -0.26F}, 0.76F, 2.1F, kAzure,   false},
+        // Lush psychedelic fairy ring UNDER Center Giant Emerald Umbrella {7,3} shadow & west of thin dam wall (VXGI showcase!)
+        {{5, 3}, { 0.28F, -0.28F}, 0.68F, 5.6F, kViolet,  false},
+        {{7, 2}, { 0.26F, -0.26F}, 0.82F, 0.4F, kAmber,   false},
+        {{7, 3}, { 0.30F,  0.26F}, 0.86F, 1.6F, kMagenta, true},
+        {{7, 3}, {-0.30F, -0.24F}, 0.76F, 3.4F, kMint,    false},
+        {{7, 3}, { 0.26F, -0.28F}, 0.72F, 4.8F, kAmber,   false},
+        {{7, 4}, { 0.26F,  0.26F}, 0.78F, 2.8F, kCoral,   false},
+        {{8, 2}, {-0.30F, -0.30F}, 0.60F, 3.9F, kCyan,    false},
+        {{8, 3}, {-0.32F,  0.04F}, 0.62F, 1.2F, kViolet,  false},
+        {{8, 4}, {-0.30F,  0.30F}, 0.60F, 5.0F, kMint,    false},
+        // Valley south wet riverbank (vivid colored SSR reflections on wet stone!)
+        {{4, 7}, {-0.12F,  0.18F}, 0.92F, 0.7F, kViolet,  false},
+        {{6, 7}, { 0.26F,  0.24F}, 0.88F, 1.8F, kMint,    false},
+        {{7, 7}, {-0.10F,  0.22F}, 0.88F, 3.0F, kMagenta, false},
+        {{8, 7}, { 0.26F,  0.24F}, 0.84F, 4.1F, kAzure,   false},
+        {{9, 7}, {-0.12F,  0.18F}, 0.90F, 5.3F, kCoral,   false},
+        // Under Giant NE Coral-Berry Umbrella {13,0} shadow & Tier-2 north terrace
+        {{11, 0}, {-0.26F, -0.28F}, 0.74F, 1.2F, kCyan,    false},
+        {{12, 0}, { 0.26F, -0.26F}, 0.84F, 2.5F, kMint,    false},
+        {{13, 0}, {-0.28F,  0.26F}, 0.76F, 4.3F, kAmber,   false},
+        {{14, 0}, {-0.18F,  0.24F}, 0.78F, 1.9F, kAzure,   false},
+        {{14, 1}, { 0.28F, -0.28F}, 0.70F, 3.7F, kMagenta, false},
+        // Under Giant SE Royal Plum Umbrella {14,6} shadow & Tier-2 south terrace
+        {{11, 7}, {-0.26F,  0.26F}, 0.80F, 4.8F, kCoral,   false},
+        {{12, 7}, { 0.24F,  0.26F}, 0.82F, 0.6F, kViolet,  false},
+        {{14, 6}, {-0.28F, -0.26F}, 0.76F, 2.9F, kCyan,    false},
+        {{15, 7}, { 0.10F,  0.10F}, 0.96F, 2.2F, kAmber,   false},
+    }};
+    for (const auto& c : kClusters) {
+        props.push_back({FungiKind::Cluster, c.cell, c.off, c.sc, c.yaw, c.tint, c.light});
+    }
+    return props;
+}
+
+} // namespace
+
+LevelConfig GetLevelConfig(LevelId id) {
+    if (id == LevelId::FungiOldDam) {
+        LevelConfig cfg;
+        cfg.id = LevelId::FungiOldDam;
+        cfg.name = "Fungi Old Dam";
+        cfg.entryCell = kDamEntryCell;
+        cfg.goalCell = kDamGoalCell;
+        cfg.pillarCells = {{5, 5}, {9, 2}};
+        cfg.resonanceSeeds = {{9, 5}};
+        cfg.springCells = {{{1, 1}, {1, 6}}};
+        cfg.fungiProps = BuildFungiOldDamProps();
+        cfg.portals = BuildFungiOldDamPortals();
+        return cfg;
+    }
+    LevelConfig cfg;
+    cfg.id = LevelId::Classic;
+    cfg.name = "Classic";
+    cfg.entryCell = kEntryCell;
+    cfg.goalCell = kGoalCell;
+    cfg.pillarCells = {kPillarCell};
+    cfg.resonanceSeeds.assign(kResonanceSeeds.begin(), kResonanceSeeds.end());
+    cfg.springCells = {{{3, 0}, {12, 0}}};
+    return cfg;
+}
+
+MapGrid CreateLevelMap() {
+    return CreateClassicMap();
+}
+
+MapGrid CreateLevelMap(LevelId id) {
+    return id == LevelId::FungiOldDam ? CreateFungiOldDamMap() : CreateClassicMap();
 }

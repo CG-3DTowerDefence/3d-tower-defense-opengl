@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Environment.h"
+#include "LevelMap.h"
 #include "RouteField.h"
 #include "ResonanceField.h"
 #include "WaveManager.h"
@@ -99,6 +100,7 @@ public:
         float blockOffset = 0.0F;
         float hitFlashRemaining = 0.0F;
         float slowedRemaining = 0.0F;
+        std::uint32_t teleportGeneration = 0;
     };
 
     struct FallingEnemy {
@@ -124,7 +126,16 @@ public:
         float hitFlashRemaining = 0.0F;
     };
 
-    explicit Game(int initialCost = kInitialCost);
+    explicit Game(int initialCost = kInitialCost, LevelId level = LevelId::Classic);
+
+    LevelId CurrentLevel() const { return m_levelConfig.id; }
+    const LevelConfig& Level() const { return m_levelConfig; }
+    TileCoord EntryCell() const { return m_levelConfig.entryCell; }
+    TileCoord GoalCell() const { return m_levelConfig.goalCell; }
+    const std::vector<PortalPair>& Portals() const { return m_levelConfig.portals; }
+    bool IsPortalCell(TileCoord cell) const;
+    const PortalPair* FindPortalEntry(TileCoord cell) const;
+    void SetLevel(LevelId id);
 
     const MapGrid& Grid() const { return m_grid; }
     const std::vector<Tower>& Towers() const { return m_towers; }
@@ -246,6 +257,7 @@ private:
     void ApplyRoutes(RouteField routes);
     bool CoversEnemy(const TowerPlacement& tower, const Enemy& enemy) const;
 
+    LevelConfig m_levelConfig;
     MapGrid m_grid;
     Environment m_environment;
     std::vector<TileCoord> m_boxes;

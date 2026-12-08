@@ -14,6 +14,41 @@ uniform float uSsrThickness;
 uniform int uSsrHiZEnabled = 0;
 uniform int uSsrHiZMaxMip = 0;
 
+uniform int uSsrSmoothConfidence;
+uniform float uSsrConfidenceSoftness;
+
+float SsrSmoother(float t) {
+    t = clamp(t, 0.0, 1.0);
+    return t * t * t * (t * (6.0 * t - 15.0) + 10.0);
+}
+
+float SsrThicknessFade(float difference, float thickness) {
+    if (uSsrSmoothConfidence == 0)
+        return 1.0 - smoothstep(0.55, 1.0, max(difference, 0.0) / thickness);
+    float start = clamp(1.0 - 0.68 * uSsrConfidenceSoftness, 0.0, 0.90);
+    return 1.0 - SsrSmoother((difference / thickness - start) / (1.0 - start));
+}
+
+float SsrEdgeFade(vec2 hitUv) {
+    vec2 border = min(hitUv, 1.0 - hitUv);
+    if (uSsrSmoothConfidence == 0) return smoothstep(0.0, 0.12, min(border.x, border.y));
+    vec2 fade = border / (0.12 * uSsrConfidenceSoftness);
+    return SsrSmoother(fade.x) * SsrSmoother(fade.y);
+}
+
+float SsrForegroundFade(float receiverZ, float hitZ, float rayZ) {
+    // A nearer hit is legitimate for a ray toward the eye. Fade it only when the
+    // depth rise disagrees with a ray traveling into the scene or nearly sideways.
+    float towardEye = smoothstep(-0.10, 0.28, rayZ);
+    float foreground = SsrSmoother((hitZ - receiverZ - 0.035) / 0.22);
+    return 1.0 - foreground * (1.0 - towardEye);
+}
+
+float SsrRoughnessFade(float roughness, float limit) {
+    if (uSsrSmoothConfidence == 0) return 1.0 - smoothstep(limit * 0.62, limit, roughness);
+    return SsrSmoother((limit - roughness) / (limit * 0.42));
+}
+
 float SsrViewZ(float depth) {
     return -uSsrProjZ.y / (depth * 2.0 - 1.0 + uSsrProjZ.x);
 }
@@ -104,10 +139,9 @@ vec4 TraceSsrExponential(vec3 fragPosVS, vec3 normalVS, vec3 reflectDir, float f
     if (finalSceneZ > fragPosVS.z + 0.04 && reflectDir.z < 0.05) {
         fgFade = 1.0 - smoothstep(0.04, 0.18, finalSceneZ - fragPosVS.z);
     }
-    float thickFade = 1.0 - smoothstep(finalThickness * 0.55, finalThickness, max(finalDiff, 0.0));
-
-    vec2 border = min(hitUv, 1.0 - hitUv);
-    float edgeFade = smoothstep(0.0, 0.12, min(border.x, border.y));
+    if (uSsrSmoothConfidence != 0) fgFade = SsrForegroundFade(fragPosVS.z, finalSceneZ, reflectDir.z);
+    float thickFade = SsrThicknessFade(finalDiff, finalThickness);
+    float edgeFade = SsrEdgeFade(hitUv);
     float distFade = 1.0 - smoothstep(0.65, 1.0, length(hitPos - rayOrigin) / maxDist);
     float confidence = clamp(edgeFade * distFade * facingFade * fgFade * thickFade, 0.0, 1.0);
 
@@ -217,7 +251,8 @@ vec4 TraceSsrHiZ(vec3 fragPosVS, vec3 normalVS, vec3 reflectDir, float facingFad
         if (diff >= -0.001 && diff < adaptiveThickness) {
             hitUv = (vec2(cell) + 0.5) / vec2(fullSize);
             hitT = sampleT;
-            confidence = 1.0 - smoothstep(adaptiveThickness * 0.55, adaptiveThickness, max(diff, 0.0));
+            confidence = SsrThicknessFade(diff, adaptiveThickness);
+            if (uSsrSmoothConfidence != 0) confidence *= SsrForegroundFade(fragPosVS.z, sceneZ, reflectDir.z);
             break;
         }
         // A false hit behind a silhouette doesn't justify skipping finer neighbors.
@@ -228,8 +263,7 @@ vec4 TraceSsrHiZ(vec3 fragPosVS, vec3 normalVS, vec3 reflectDir, float facingFad
         return vec4(0.0);
     }
     float worldT = hitT * c0.w / mix(c1.w, c0.w, hitT);
-    vec2 border = min(hitUv, 1.0 - hitUv);
-    float edgeFade = smoothstep(0.0, 0.12, min(border.x, border.y));
+    float edgeFade = SsrEdgeFade(hitUv);
     float distFade = 1.0 - smoothstep(0.65, 1.0, (worldT * segLen) / maxDist);
     confidence *= edgeFade * distFade * facingFade;
 
@@ -244,6 +278,8 @@ vec4 TraceSsr(vec3 fragPosVS, vec3 normalVS, float roughness) {
 
     // Rays pointing sharply back toward the camera cannot reliably intersect front-facing depth.
     float facingFade = smoothstep(-0.65, 0.05, -reflectDir.z);
+    if (uSsrSmoothConfidence != 0)
+        facingFade = SsrSmoother((0.65 - reflectDir.z) / 0.70);
     if (facingFade <= 0.001) {
         return vec4(0.0);
     }

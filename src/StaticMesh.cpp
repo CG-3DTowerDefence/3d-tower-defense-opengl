@@ -122,3 +122,38 @@ void StaticMesh::DrawMaterials(const Shader& shader, const MaterialLibrary& libr
     shader.SetVec4("uBaseColorFactor", glm::vec4{1.0F});
     shader.SetVec3("uEmissiveFactor", glm::vec3{0.0F});
 }
+
+void StaticMesh::DrawSubPart(int partIndex, const Shader& shader, const MaterialLibrary& library, bool pbr) const {
+    if (partIndex < 0 || static_cast<std::size_t>(partIndex) >= m_parts.size()) {
+        return;
+    }
+    const auto& part = m_parts[static_cast<std::size_t>(partIndex)];
+    glBindVertexArray(m_vertexArray);
+    if (pbr) {
+        library.Bind(shader, part.material);
+    } else {
+        shader.SetVec4("uBaseColorFactor", part.material.factors.baseColor);
+        shader.SetVec3("uEmissiveFactor", part.material.factors.emission);
+    }
+    glDrawElements(GL_TRIANGLES, part.indexCount, GL_UNSIGNED_INT,
+                   reinterpret_cast<const void*>(part.firstIndex * sizeof(std::uint32_t)));
+    glBindVertexArray(0);
+    shader.SetVec4("uBaseColorFactor", glm::vec4{1.0F});
+    shader.SetVec3("uEmissiveFactor", glm::vec3{0.0F});
+}
+
+void StaticMesh::DrawSubPartTextured(int partIndex, GLuint fallbackWhite, GLuint fallbackNormal,
+                                     GLuint fallbackBlack) const {
+    if (partIndex < 0 || static_cast<std::size_t>(partIndex) >= m_parts.size()) {
+        return;
+    }
+    const auto& part = m_parts[static_cast<std::size_t>(partIndex)];
+    glBindTextureUnit(0, part.material.maps[BaseColor] ? part.material.maps[BaseColor] : fallbackWhite);
+    glBindTextureUnit(1, part.material.maps[NormalMap] ? part.material.maps[NormalMap] : fallbackNormal);
+    glBindTextureUnit(2, part.material.maps[MetallicRoughness] ? part.material.maps[MetallicRoughness] : fallbackWhite);
+    glBindTextureUnit(3, part.material.maps[Emissive] ? part.material.maps[Emissive] : fallbackBlack);
+    glBindVertexArray(m_vertexArray);
+    glDrawElements(GL_TRIANGLES, part.indexCount, GL_UNSIGNED_INT,
+                   reinterpret_cast<const void*>(part.firstIndex * sizeof(std::uint32_t)));
+    glBindVertexArray(0);
+}

@@ -33,7 +33,7 @@ flat in uint vMaterialId;
 layout(location = 0) out vec4 OutAlbedoAo;
 layout(location = 1) out vec4 OutNormalRoughness;
 layout(location = 2) out vec4 OutEmissiveMetallic;
-layout(location = 3) out vec2 OutVelocity;
+layout(location = 3) out vec4 OutVelocity;
 
 vec3 SafeUnit(vec3 v, vec3 fallback) {
     float len2 = dot(v, v);
@@ -74,12 +74,12 @@ void main() {
         normal = SafeUnit(mat3(tangent, bitangent, geometricNormal) * tangentNormal, geometricNormal);
     }
 
-    // 4) HDR Emissive (sRGB GL_TEXTURE_2D_ARRAY * emissiveFactor * emissiveStrength)
+    // 4) HDR Emissive (sRGB GL_TEXTURE_2D_ARRAY * emissiveFactor * emissiveStrength * instance tint)
     vec3 emission = mat.emissiveAndStrength.rgb * mat.emissiveAndStrength.a;
     if (mat.texLayers.w >= 0) {
         emission *= texture(uMdiEmissiveArray, vec3(vUv, float(mat.texLayers.w))).rgb;
     }
-    emission += vEmissiveOverride;
+    emission = max(emission * vColorTint.rgb + vEmissiveOverride, vec3(0.0));
 
     float hitFlash = clamp(vColorTint.a, 0.0, 1.0);
     baseRgb *= (1.0 - hitFlash);
@@ -91,5 +91,6 @@ void main() {
 
     vec2 currNdc = vCurrClip.xy / max(abs(vCurrClip.w), 1e-5) * (vCurrClip.w < 0.0 ? -1.0 : 1.0);
     vec2 prevNdc = vPrevClip.xy / max(abs(vPrevClip.w), 1e-5) * (vPrevClip.w < 0.0 ? -1.0 : 1.0);
-    OutVelocity = (currNdc - prevNdc) * 0.5;
+    // Previous clip W is the previous view-space distance, including object/skinning motion.
+    OutVelocity = vec4((currNdc - prevNdc) * 0.5, max(vPrevClip.w, 0.0), 0.0);
 }

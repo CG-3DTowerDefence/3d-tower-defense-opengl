@@ -214,11 +214,11 @@ RouteField Game::BuildRoutes(const std::vector<TileCoord>& boxes, const std::vec
                              std::optional<TileCoord> candidate) const {
     auto blockers = boxes;
     blockers.insert(blockers.end(), rocks.begin(), rocks.end());
-    return RouteField(m_grid, kGoalCell, blockers, candidate);
+    return RouteField(m_grid, m_levelConfig.goalCell, blockers, candidate, m_levelConfig.portals);
 }
 
 bool Game::RoutesAreSafe(const RouteField& routes, std::optional<TileCoord> blocked) const {
-    if (!routes.ReachesGoal(kEntryCell)) {
+    if (!routes.ReachesGoal(m_levelConfig.entryCell)) {
         return false;
     }
     return std::all_of(m_enemies.begin(), m_enemies.end(), [&](const Enemy& enemy) {

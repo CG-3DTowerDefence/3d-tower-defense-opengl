@@ -31,6 +31,7 @@ public:
 
     ShadowMap(const std::filesystem::path& shaderDir, const MapGrid& grid);
     ~ShadowMap();
+    void SetBounds(const MapGrid& grid);
     void SetLight(const ShadowSettings& settings, const glm::mat4& view, const glm::mat4& projection);
     void Begin() const;
     int PassCount() const { return m_cascaded ? kCascadeCount : 1; }

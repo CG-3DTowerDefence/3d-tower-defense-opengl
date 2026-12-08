@@ -8,6 +8,14 @@ layout(binding = 15) uniform sampler2D uGBufferDepth;
 layout(std430, binding = 1) writeonly buffer VisibleTileLights {
     TileLightList tileLists[];
 };
+// Benchmark-only counters, with a separate replay so atomics do not affect timings.
+layout(std430, binding = 3) buffer TileHistogram {
+    uint allTiles[512];
+    uint foregroundTiles[512];
+    uint deepTiles;
+    uint deepAndCrowdedTiles;
+};
+uniform bool uCollectHistogram;
 uniform mat4 uView;
 uniform mat4 uInvProj;
 
@@ -56,10 +64,21 @@ bool OverlapsTile(uint lightIndex) {
     return dot(delta, delta) <= sphere.w * sphere.w;
 }
 
+void RecordTile(uint count, bool foreground, float span) {
+    if (!uCollectHistogram) return;
+    uint bin = min(count, 511u);
+    atomicAdd(allTiles[bin], 1u);
+    if (foreground) atomicAdd(foregroundTiles[bin], 1u);
+    if (foreground && span > 2.0) {
+        atomicAdd(deepTiles, 1u);
+        if (count > 32u) atomicAdd(deepAndCrowdedTiles, 1u);
+    }
+}
+
 void main() {
     uint lane = gl_LocalInvocationIndex;
     uint tile = TileIndex(gl_WorkGroupID.xy, gl_NumWorkGroups.x);
-    if (uLightCount == 0) {
+    if (uLightCount == 0 && !uCollectHistogram) {
         if (lane == 0u) {
             tileLists[tile].count = 0u;
         }
@@ -85,6 +104,7 @@ void main() {
     if (sMinDepthBits > sMaxDepthBits) {
         if (lane == 0u) {
             tileLists[tile].count = 0u;
+            RecordTile(0u, false, 0.0);
         }
         return;
     }
@@ -124,6 +144,7 @@ void main() {
 
     if (lane == 0u) {
         tileLists[tile].count = sVisibleCount;
+        RecordTile(sVisibleCount, true, sTileMax.z - sTileMin.z);
     }
     if (lane < min(sVisibleCount, MaxLightsPerTile)) {
         tileLists[tile].indices[lane] = sVisibleIndices[lane];

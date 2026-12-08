@@ -239,6 +239,7 @@ void ScreenEffects::Resize(glm::ivec2 extent) {
     m_vol.reset();
     m_taaHistory[0].reset();
     m_taaHistory[1].reset();
+    m_taaDebug.reset();
     m_taaHistoryValid = false;
     m_mbTileTarget.reset();
     m_mbNeighborTarget.reset();
@@ -607,25 +608,43 @@ void ScreenEffects::DrawDof(GLuint fullscreenVao, GLuint targetColorOnlyFbo, GLu
     glBindVertexArray(0);
 }
 
+ScreenEffects::TaaHistory::TaaHistory(glm::ivec2 size)
+    : color(size.x, size.y, GL_RGBA16F, GL_LINEAR),
+      depth(size.x, size.y, GL_R32F, GL_NEAREST),
+      framebuffer(std::array<GLuint, 2>{color.Id(), depth.Id()}) {}
+
 GLuint ScreenEffects::DrawTaa(GLuint fullscreenVao, GLuint currentHdrColor, GLuint velocityTexture,
                               GLuint sceneDepthCopy, const glm::mat4& invCurrViewProj,
-                              const glm::mat4& prevViewProj, bool resetHistory, bool waterActive,
+                              const glm::mat4& prevViewProj, GLuint reactiveMask, glm::vec2 projectionZ,
+                              glm::vec2 historyUvOffset, glm::vec2 currJitter, bool resetHistory, bool waterActive,
                               const TaaSettings& settings) {
     if (m_extent.x <= 0 || m_extent.y <= 0 || currentHdrColor == 0 || velocityTexture == 0 || sceneDepthCopy == 0) {
         return 0;
     }
-    if (!m_taaHistory[0] || m_taaHistory[0]->size != m_extent) {
-        m_taaHistory[0] = std::make_unique<Target>(m_extent, GL_RGBA16F, GL_LINEAR);
-        m_taaHistory[1] = std::make_unique<Target>(m_extent, GL_RGBA16F, GL_LINEAR);
+    if (!m_taaHistory[0]) {
+        m_taaHistory[0] = std::make_unique<TaaHistory>(m_extent);
+        m_taaHistory[1] = std::make_unique<TaaHistory>(m_extent);
         m_taaCurr = 0;
         m_taaHistoryValid = false;
     }
-    if (resetHistory) {
+    const bool rejectHistory = settings.temporalRejection || settings.viewRejection;
+    if (resetHistory || settings.viewVelocity || rejectHistory != m_lastTemporalRejection) {
         m_taaHistoryValid = false;
     }
+    m_lastTemporalRejection = rejectHistory;
     const int next = 1 - m_taaCurr;
     BeginFullscreen(fullscreenVao);
-    m_taaHistory[next]->Bind();
+    const GLuint fbo = m_taaHistory[next]->framebuffer.Id();
+    if (settings.viewRejection && !m_taaDebug) {
+        m_taaDebug = std::make_unique<Texture2D>(m_extent.x, m_extent.y, GL_RGBA16F, GL_NEAREST);
+    }
+    constexpr GLenum outputs[]{GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2};
+    if (settings.viewRejection) {
+        glNamedFramebufferTexture(fbo, GL_COLOR_ATTACHMENT2, m_taaDebug->Id(), 0);
+    }
+    glNamedFramebufferDrawBuffers(fbo, settings.viewRejection ? 3 : (rejectHistory ? 2 : 1), outputs);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glViewport(0, 0, m_extent.x, m_extent.y);
     m_taa.Use();
     glUniform2f(glGetUniformLocation(m_taa.Id(), "uExtent"),
                 static_cast<float>(m_extent.x), static_cast<float>(m_extent.y));
@@ -637,6 +656,14 @@ GLuint ScreenEffects::DrawTaa(GLuint fullscreenVao, GLuint currentHdrColor, GLui
     m_taa.SetInt("uHistoryValid", m_taaHistoryValid && !settings.viewVelocity);
     m_taa.SetInt("uViewVelocity", settings.viewVelocity);
     m_taa.SetInt("uWaterActive", waterActive);
+    m_taa.SetInt("uTemporalRejection", rejectHistory);
+    m_taa.SetFloat("uReactiveScale", settings.reactiveScale);
+    m_taa.SetFloat("uDisocclusionScale", settings.disocclusionScale);
+    glUniform2f(glGetUniformLocation(m_taa.Id(), "uProjectionZ"), projectionZ.x, projectionZ.y);
+    glUniform2f(glGetUniformLocation(m_taa.Id(), "uHistoryUvOffset"), historyUvOffset.x, historyUvOffset.y);
+    glUniform2f(glGetUniformLocation(m_taa.Id(), "uCurrJitter"), currJitter.x, currJitter.y);
+    glBindTextureUnit(3, reactiveMask);
+    glBindTextureUnit(4, m_taaHistory[m_taaCurr]->depth.Id());
     glBindTextureUnit(0, currentHdrColor);
     glBindTextureUnit(1, m_taaHistory[m_taaCurr]->color.Id());
     glBindTextureUnit(2, velocityTexture);
@@ -645,14 +672,20 @@ GLuint ScreenEffects::DrawTaa(GLuint fullscreenVao, GLuint currentHdrColor, GLui
     glBindTextureUnit(0, 0);
     glBindTextureUnit(1, 0);
     glBindTextureUnit(2, 0);
+    glBindTextureUnit(3, 0);
+    glBindTextureUnit(4, 0);
     glBindTextureUnit(15, 0);
     glBindVertexArray(0);
+    if (settings.viewRejection) {
+        glNamedFramebufferDrawBuffers(fbo, 2, outputs);
+        glNamedFramebufferTexture(fbo, GL_COLOR_ATTACHMENT2, 0, 0);
+    }
 
     if (!settings.viewVelocity) {
         m_taaCurr = next;
         m_taaHistoryValid = true;
     }
-    return m_taaHistory[next]->color.Id();
+    return settings.viewRejection ? m_taaDebug->Id() : m_taaHistory[next]->color.Id();
 }
 
 void ScreenEffects::DrawMotionBlur(GLuint fullscreenVao, GLuint targetColorOnlyFbo, GLuint hdrColorCopy,

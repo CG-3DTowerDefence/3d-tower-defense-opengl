@@ -79,15 +79,15 @@ void main() {
     if (uSpringEnabled != 0) {
         float dA = length(worldXZ - uSpringPosA);
         float dB = length(worldXZ - uSpringPosB);
-        if (dA < 0.36) {
-            float w = 1.0 - smoothstep(0.0, 0.36, dA);
-            hNew = min(1.8, hNew + 0.52 * w * uSubDt);
-            foam = min(1.0, foam + 0.80 * w * uSubDt);
+        if (dA < 0.48) {
+            float w = 1.0 - smoothstep(0.0, 0.48, dA);
+            hNew = min(1.8, hNew + 1.85 * w * uSubDt);
+            foam = min(1.0, foam + 1.25 * w * uSubDt);
         }
-        if (dB < 0.36) {
-            float w = 1.0 - smoothstep(0.0, 0.36, dB);
-            hNew = min(1.8, hNew + 0.45 * w * uSubDt);
-            foam = min(1.0, foam + 0.72 * w * uSubDt);
+        if (dB < 0.48) {
+            float w = 1.0 - smoothstep(0.0, 0.48, dB);
+            hNew = min(1.8, hNew + 1.75 * w * uSubDt);
+            foam = min(1.0, foam + 1.15 * w * uSubDt);
         }
     }
 

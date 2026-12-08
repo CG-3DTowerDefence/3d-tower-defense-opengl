@@ -15,6 +15,7 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 #include "PartyMode.h"
 #include "Picking.h"
 #include "RenderDebugPanel.h"
+#include "RenderingBenchmark.h"
 #include "SceneRenderer.h"
 
 #include <GLFW/glfw3.h>
@@ -83,7 +84,9 @@ struct Input {
     bool lighteningDown = false;
     bool retreatDown = false;
     bool partyDown = false;
+    bool cinematicDown = false;
     bool debugDown = false;
+    bool levelDown = false;
     bool keyboardCaptured = false;
     std::array<bool, 7> environmentDown{};
 
@@ -389,27 +392,76 @@ void Run(GLFWwindow* window) {
     char vxgiProfilePath[1024]{};
     const DWORD vxgiLength = GetEnvironmentVariableA("TD_STEP14A_BENCH", vxgiProfilePath, sizeof(vxgiProfilePath));
     const bool profileStep14a = vxgiLength > 0 && vxgiLength < sizeof(vxgiProfilePath);
+    char directionalProfilePath[1024]{};
+    const DWORD directionalLength = GetEnvironmentVariableA("TD_STEP16B_BENCH", directionalProfilePath, sizeof(directionalProfilePath));
+    const bool profileStep16b = directionalLength > 0 && directionalLength < sizeof(directionalProfilePath);
+    const bool profileVxgi = profileStep14a || profileStep16b;
     char cloudProfilePath[1024]{};
     const DWORD cloudLength = GetEnvironmentVariableA("TD_STEP14B_BENCH", cloudProfilePath, sizeof(cloudProfilePath));
     const bool profileStep14b = cloudLength > 0 && cloudLength < sizeof(cloudProfilePath);
     char ltcProfilePath[1024]{};
     const DWORD ltcLength = GetEnvironmentVariableA("TD_STEP14C_BENCH", ltcProfilePath, sizeof(ltcProfilePath));
     const bool profileStep14c = ltcLength > 0 && ltcLength < sizeof(ltcProfilePath);
-    const std::string bench6aCsvPath = profileStep14c ? std::string(ltcProfilePath, ltcLength)
+    char vfxProfilePath[1024]{};
+    const DWORD vfxLength = GetEnvironmentVariableA("TD_STEP15_BENCH", vfxProfilePath, sizeof(vfxProfilePath));
+    const bool profileStep15 = vfxLength > 0 && vfxLength < sizeof(vfxProfilePath);
+    char temporalProfilePath[1024]{};
+    const DWORD temporalLength = GetEnvironmentVariableA("TD_STEP16A_BENCH", temporalProfilePath, sizeof(temporalProfilePath));
+    const bool profileStep16a = temporalLength > 0 && temporalLength < sizeof(temporalProfilePath);
+    char fungiProfilePath[1024]{};
+    const DWORD fungiLength = GetEnvironmentVariableA("TD_STEP18_BENCH", fungiProfilePath, sizeof(fungiProfilePath));
+    const bool profileStep18 = fungiLength > 0 && fungiLength < sizeof(fungiProfilePath);
+    char portalProfilePath[1024]{};
+    const DWORD portalLength = GetEnvironmentVariableA("TD_STEP19_BENCH", portalProfilePath, sizeof(portalProfilePath));
+    const bool profileStep19 = portalLength > 0 && portalLength < sizeof(portalProfilePath);
+    const bool profileDam = profileStep18 || profileStep19;
+    char temporalCapturePath[1024]{};
+    const DWORD temporalCaptureLength = GetEnvironmentVariableA("TD_STEP16A_CAPTURE", temporalCapturePath, sizeof(temporalCapturePath));
+    const bool captureStep16a = profileStep16a && temporalCaptureLength > 0 && temporalCaptureLength < sizeof(temporalCapturePath);
+    char temporalCaseEnv[4]{};
+    const DWORD temporalCaseLength = GetEnvironmentVariableA("TD_STEP16A_CASE", temporalCaseEnv, sizeof(temporalCaseEnv));
+    const int temporalCase = captureStep16a && temporalCaseLength == 1 && temporalCaseEnv[0] >= '0' && temporalCaseEnv[0] <= '3'
+        ? temporalCaseEnv[0] - '0' : -1;
+    char temporalViewEnv[16]{};
+    const DWORD temporalViewLength = GetEnvironmentVariableA("TD_STEP16A_VIEW", temporalViewEnv, sizeof(temporalViewEnv));
+    const std::string temporalView = captureStep16a && temporalViewLength < sizeof(temporalViewEnv) ? temporalViewEnv : "";
+    const std::filesystem::path temporalCaptureDir = captureStep16a ? temporalCapturePath : "";
+    const std::string bench6aCsvPath = profileStep19 ? std::string(portalProfilePath, portalLength)
+        : profileStep18 ? std::string(fungiProfilePath, fungiLength)
+        : profileStep16a ? std::string(temporalProfilePath, temporalLength)
+        : profileStep15 ? std::string(vfxProfilePath, vfxLength)
+        : profileStep14c ? std::string(ltcProfilePath, ltcLength)
         : profileStep14b ? std::string(cloudProfilePath, cloudLength)
+        : profileStep16b ? std::string(directionalProfilePath, directionalLength)
         : profileStep14a ? std::string(vxgiProfilePath, vxgiLength)
         : (profileLength > 0 && profileLength < sizeof(profileEnv) ? std::string(profileEnv, profileLength) : std::string());
     char initPresetEnv[64]{};
     const DWORD initPresetLength = GetEnvironmentVariableA("TD_INIT_PRESET", initPresetEnv, sizeof(initPresetEnv));
     const std::string initPreset = initPresetLength > 0 && initPresetLength < sizeof(initPresetEnv)
         ? std::string(initPresetEnv, initPresetLength) : std::string();
+    const bool thinWallDemo = initPreset == "step16b_thin_wall" || initPreset == "step16b_offscreen";
+    char thinWallOutput[1024]{};
+    const DWORD thinWallLength = GetEnvironmentVariableA("TD_STEP16B_CAPTURE", thinWallOutput, sizeof(thinWallOutput));
+    const bool captureThinWall = thinWallDemo && thinWallLength > 0 && thinWallLength < sizeof(thinWallOutput);
+    const std::filesystem::path thinWallDir = captureThinWall ? thinWallOutput : "";
+    int thinWallFrame = 0;
     const bool vxgiDemo = initPreset == "step14a_offscreen" || initPreset == "step14a_no_source";
     const bool ltcDemo = initPreset == "step14c_tide" || initPreset == "step14c_only" ||
                          initPreset == "step14c_calibration";
-    Game game(bench6aCsvPath.empty() && !vxgiDemo && !ltcDemo ? Game::kInitialCost : Game::kMaxCost);
+    const bool vfxDemo = initPreset == "step15_battle" || initPreset == "step15_cinema";
+    const bool fungiDemo = initPreset == "step18_overview" || initPreset == "step18_jelly_closeup" ||
+                           initPreset == "step18_glass_closeup" || initPreset == "step18_thin_wall_vxgi" ||
+                           initPreset == "step18_f9_tour" ||
+                           initPreset == "step19_overview" || initPreset == "step19_portal_oblique_on" ||
+                           initPreset == "step19_portal_oblique_off" || initPreset == "step19_portal_b_east" ||
+                           initPreset == "step19_routes_v" || initPreset == "step19_f9_tour" ||
+                           initPreset == "step19_emissive_debug";
+    Game game(bench6aCsvPath.empty() && !vxgiDemo && !ltcDemo && !vfxDemo && !fungiDemo ? Game::kInitialCost : Game::kMaxCost);
     Deployment deployment;
     const MapGrid& grid = game.Grid();
     Camera camera;
+    CinematicCamera cinematic;
+    CinematicControls cinematicControls;
     glm::vec3 boundsMin = grid.Min();
     boundsMin.y = MapGrid::kBaseHeight;
     camera.SetBounds(boundsMin, grid.Max() + glm::vec3{0.0F, 0.8F, 0.0F});
@@ -421,6 +473,22 @@ void Run(GLFWwindow* window) {
     if (hdrLength > 0 && hdrLength < hdrSetting.size()) {
         hdrSetting.resize(hdrLength);
         hdr = hdrSetting;
+    }
+    char replayScenario[64]{};
+    if (const DWORD sceneLength = GetEnvironmentVariableA("TD_STEP17_SCENE", replayScenario, sizeof(replayScenario))) {
+        char replayVariant[64]{};
+        std::wstring replayOutput(32768, L'\0');
+        const DWORD variantLength = GetEnvironmentVariableA("TD_STEP17_VARIANT", replayVariant, sizeof(replayVariant));
+        const DWORD outputLength = GetEnvironmentVariableW(L"TD_STEP17_OUTPUT", replayOutput.data(),
+                                                            static_cast<DWORD>(replayOutput.size()));
+        if (sceneLength >= sizeof(replayScenario) || variantLength == 0 || variantLength >= sizeof(replayVariant) ||
+            outputLength == 0 || outputLength >= replayOutput.size()) {
+            throw std::invalid_argument("Invalid Step 17 scene, variant or output parameter.");
+        }
+        replayOutput.resize(outputLength);
+        const bool histogram = GetEnvironmentVariableA("TD_STEP17_HISTOGRAM", nullptr, 0) > 0;
+        RunRenderingBenchmark(window, shaderDir, hdr, replayScenario, replayVariant, replayOutput, histogram);
+        return;
     }
     PartyMode party(shaderDir.parent_path() / "audio");
     SceneRenderer renderer(shaderDir, hdr, grid);
@@ -435,7 +503,7 @@ void Run(GLFWwindow* window) {
     std::cout << "WASD move | Q/E or wheel zoom | RMB/MMB drag rotate | F overview\n"
                  "LMB card, tile, then direction | RMB click backs up | Esc cancels or exits\n"
                  "Space start/pause/resume | Enter start | T speed | R restart | L lighten weight 2 | F8 party mode\n"
-                 "Click a placed tower or box to inspect it | X/Delete retreat | F1 rendering debug\n"
+                 "Click a placed tower or box to inspect it | X/Delete retreat | F1 rendering debug | F2 switch level | F9 cinematic\n"
                  "0 automatic | 1 normal | 2 rise | 3 ebb | 4 darkness | 5 freeze | 6 storm | V routes/wind\n";
     std::string title;
     const char* notice = nullptr;
@@ -466,8 +534,59 @@ void Run(GLFWwindow* window) {
         GiMode giMode = GiMode::Ssgi;
         float sunElevation = 49.3F;
         bool enableLtc = false;
+        bool step16aEnabled = false;
+        VxgiFilter vxgiFilter = VxgiFilter::Isotropic;
     };
-    const std::vector<Bench6aCase> bench6aCases = profileStep14c
+    const auto buildVfxScene = [&] {
+        game.ForceEnvironment(EnvironmentState::Normal);
+        game.PlaceTower({{7, 5}, TowerPreset::Line, Facing::North});
+        game.PlaceTower({{2, 4}, TowerPreset::Fan, Facing::South});
+        game.PlaceTower({{1, 4}, TowerPreset::Push, Facing::South});
+        game.PlaceTower({{1, 7}, TowerPreset::Pull, Facing::North});
+        game.PlaceTower({{3, 5}, TowerPreset::Slow, Facing::West});
+        game.ForceEnvironment(EnvironmentState::Freeze);
+        for (const TileCoord cell : {TileCoord{3,4}, {4,4}, {4,5}, {5,5}, {5,4}, {6,2}}) {
+            game.PlaceTower({cell, TowerPreset::Line, Facing::West});
+        }
+        game.StartWave();
+        for (int i = 0; i < 85; ++i) game.Update(1.0F / 60.0F);
+        camera.ReturnToOverview();
+        camera.Update(1.0F);
+        camera.FocusOn(glm::vec3{-3.7F, 0.45F, 0.85F});
+        camera.Update(1.0F);
+        camera.Orbit(0.0F, -40.0F);
+    };
+    const bool profileCombat = profileStep15 || profileStep16a;
+    const std::vector<Bench6aCase> bench6aCases = profileDam
+        ? std::vector<Bench6aCase>{
+            {profileStep19 ? "High / Fungi Old Dam 3-Tier + 4 Portals / 2.5K" : "High / Fungi Old Dam / 2.5K",
+             QualityPreset::HighPerformance, EnvironmentState::Normal, true},
+            {profileStep19 ? "Showcase Ultra / Fungi Old Dam 3-Tier + 4 Portals / 2.5K" : "Showcase Ultra / Fungi Old Dam / 2.5K",
+             QualityPreset::ShowcaseUltra, EnvironmentState::Normal, true},
+          }
+        : profileStep16a
+        ? [&] {
+            std::vector<Bench6aCase> cases;
+            for (const auto preset : {QualityPreset::HighPerformance, QualityPreset::ShowcaseUltra}) {
+                for (const bool enabled : {false, true}) {
+                    Bench6aCase c;
+                    c.label = preset == QualityPreset::HighPerformance ? "High" : "Showcase Ultra";
+                    c.label += enabled ? " / On" : " / Off";
+                    c.preset = preset;
+                    c.env = EnvironmentState::Freeze;
+                    c.maximize = !captureStep16a;
+                    c.step16aEnabled = enabled;
+                    cases.push_back(c);
+                }
+            }
+            return cases;
+          }()
+        : profileStep15
+        ? std::vector<Bench6aCase>{
+            {"High / Combat & Ice", QualityPreset::HighPerformance, EnvironmentState::Freeze, true},
+            {"Showcase Ultra / Combat & Ice", QualityPreset::ShowcaseUltra, EnvironmentState::Freeze, true},
+          }
+        : profileStep14c
         ? [] {
             std::vector<Bench6aCase> cases;
             for (const auto preset : {QualityPreset::HighPerformance, QualityPreset::ShowcaseUltra}) {
@@ -496,6 +615,24 @@ void Run(GLFWwindow* window) {
                     c.sunElevation = scenario == 1 ? 8.0F : 65.0F;
                     c.preset = preset;
                     c.maximize = true;
+                    cases.push_back(c);
+                }
+            }
+            return cases;
+          }()
+        : profileStep16b
+        ? [] {
+            std::vector<Bench6aCase> cases;
+            for (const auto preset : {QualityPreset::HighPerformance, QualityPreset::ShowcaseUltra}) {
+                for (const auto filter : {VxgiFilter::Isotropic, VxgiFilter::Directional}) {
+                    Bench6aCase c;
+                    c.label = preset == QualityPreset::HighPerformance ? "High" : "Showcase Ultra";
+                    c.label += filter == VxgiFilter::Isotropic ? " / Isotropic 14A" : " / Directional 16B";
+                    c.preset = preset;
+                    c.env = EnvironmentState::Normal;
+                    c.maximize = true;
+                    c.giMode = GiMode::Vxgi;
+                    c.vxgiFilter = filter;
                     cases.push_back(c);
                 }
             }
@@ -592,13 +729,16 @@ void Run(GLFWwindow* window) {
             {"High (Perf) / Darkness + SpotShadows + Focus DoF / 2.5K", QualityPreset::HighPerformance, EnvironmentState::Darkness, true, false},
             {"Showcase Ultra / Darkness + SpotShadows + Focus DoF / 2.5K", QualityPreset::ShowcaseUltra, EnvironmentState::Darkness, true, false},
           })))));
-    std::size_t bench6aIndex = 0;
+    if (captureStep16a) std::filesystem::create_directories(temporalCaptureDir);
+    std::size_t bench6aIndex = temporalCase >= 0 ? static_cast<std::size_t>(temporalCase) : 0;
+    const std::size_t bench6aEnd = temporalCase >= 0 ? bench6aIndex + 1 : bench6aCases.size();
     int bench6aFrame = 0;
     bool bench6aConfigured = false;
     bool benchTowersPlaced = false;
     std::vector<double> b6Atmo, b6GpuCull, b6Shadow, b6SpotShadow, b6Geom, b6HiZ, b6Decal, b6Cull, b6Ssao, b6Def, b6Sky, b6Ssr, b6Ssgi, b6Fluid,
         b6Water, b6Vol, b6Dof, b6Taa, b6Mb, b6Ae, b6Bloom, b6Pres, b6Fxaa, b6Over, b6Total, b6Frame;
     std::vector<double> vxgiInjectSamples, vxgiTraceSamples, cloudSamples, cloudShadowSamples;
+    std::vector<double> vfxComputeSamples, wboitSamples, portalSamples;
     std::ofstream bench6aOut;
     if (!bench6aCsvPath.empty()) {
         bench6aOut.open(bench6aCsvPath);
@@ -606,10 +746,18 @@ void Run(GLFWwindow* window) {
             throw std::runtime_error("Could not open the rendering profile output.");
         }
         bench6aOut << "Scenario,Res,RenderRes,Towers,SpotSlots,Shadow,SpotShadow,Geometry,TileCull,SSAO,DeferredLight,Skybox,SSR,FluidSim,Water,Volumetric,Dof,Bloom,Present,FXAA,Overlay,TotalGPU,Frame_ms,FPS";
-        if (profileStep14c) {
+        if (profileDam) {
+            bench6aOut << ",SsgiPass,TaaPass,MotionBlurPass,AutoExposurePass,DecalPass,AtmospherePass,GpuCullPass,HiZBuildPass,VxgiInjectPass,VxgiTracePass,CloudPass,CloudShadowPass,VfxComputePass,WboitPass,PortalPass,StaticDrawCalls,TotalSubmeshInst,VisibleSubmeshInst\n";
+        } else if (profileStep16a) {
+            bench6aOut << ",TaaPass,SsrPass,Step16A\n";
+        } else if (profileStep15) {
+            bench6aOut << ",VfxComputePass,WboitPass,FrozenTowers\n";
+        } else if (profileStep14c) {
             bench6aOut << ",LtcAreaLights\n";
         } else if (profileStep14b) {
             bench6aOut << ",CloudPass,CloudShadowPass\n";
+        } else if (profileStep16b) {
+            bench6aOut << ",VxgiInjectPass,VxgiTracePass,VoxelMiB\n";
         } else if (profileStep14a) {
             bench6aOut << ",SsgiPass,VxgiInjectPass,VxgiTracePass\n";
         } else if (profileStep13b) {
@@ -638,9 +786,101 @@ void Run(GLFWwindow* window) {
     int step13bFreezeDemo = 0; // > 0: freeze cull at low angle, then pull back to inspect culled pockets
     int step13bFreezeFrame = 0;
 
+    auto applyLevelAtmosphere = [&](LevelId id) {
+        if (id == LevelId::FungiOldDam) {
+            renderSettings.shadows.elevation = 9.5F;
+            renderSettings.shadows.azimuth = 242.0F;
+            renderSettings.water.highGroundSpring = true;
+            renderSettings.volumetric.overrideEnvDensity = true;
+            renderSettings.volumetric.manualDensity = 0.12F;
+        } else {
+            renderSettings.shadows.elevation = 42.0F;
+            renderSettings.shadows.azimuth = 32.0F;
+            renderSettings.water.highGroundSpring = false;
+            renderSettings.volumetric.overrideEnvDensity = false;
+        }
+    };
+    auto switchLevel = [&](LevelId id) {
+        game.SetLevel(id);
+        deployment.Cancel();
+        cinematic.Stop(camera);
+        party.Reset();
+        showFields = false;
+        input.leftClick.reset();
+        camera.SetBounds(game.Grid().Min(), game.Grid().Max());
+        camera.ReturnToOverview();
+        camera.Update(1.0F);
+        renderer.RebuildForLevel(game);
+        applyLevelAtmosphere(id);
+        notice = (id == LevelId::FungiOldDam) ? "Level 2: Fungi Old Dam (F2)" : "Level 1: Classic Arena (F2)";
+        noticeTime = 2.6F;
+    };
+
     if (!initPreset.empty()) {
         const auto& p = initPreset;
-        if (ltcDemo) {
+        if (fungiDemo) {
+            ApplyQualityPreset(renderSettings, QualityPreset::ShowcaseUltra);
+            switchLevel(LevelId::FungiOldDam);
+            // Valid placements across all 3 elevation tiers (Tier 3 Y=2.20, Tier 1 Y=0.75/0.00, Tier 2 Y=1.50/0.90)
+            game.PlaceTower({{1, 2}, TowerPreset::Fan, Facing::South});
+            game.PlaceTower({{5, 0}, TowerPreset::Fan, Facing::South});
+            game.PlaceTower({{6, 4}, TowerPreset::Push, Facing::West});
+            game.PlaceTower({{12, 2}, TowerPreset::Fan, Facing::South});
+            game.PlaceTower({{12, 3}, TowerPreset::Slow, Facing::West});
+            game.PlaceBox({5, 1});
+            game.ForceEnvironment(EnvironmentState::Normal, TideDirection::Rising);
+            game.StartWave();
+            const int prepSteps = (p == "step19_portal_oblique_on" || p == "step19_portal_oblique_off" ||
+                                   p == "step19_portal_b_east") ? 72 : 90;
+            for (int step = 0; step < prepSteps; ++step) game.Update(0.08F);
+            if (p == "step18_overview" || p == "step19_overview" || p == "step19_routes_v" ||
+                p == "step19_emissive_debug") {
+                renderSettings.dof.enabled = false;
+                if (p == "step19_routes_v") showFields = true;
+                if (p == "step19_emissive_debug") renderSettings.gbufferView = 6; // G-Buffer RT2 Emissive view!
+                camera.ReturnToOverview();
+                camera.Zoom(0.10F);
+                camera.Update(1.0F);
+            } else if (p == "step19_portal_oblique_on" || p == "step19_portal_oblique_off") {
+                renderSettings.dof.enabled = false;
+                renderSettings.portal.mode = PortalRenderMode::TruePerspective;
+                renderSettings.portal.obliqueClip = (p == "step19_portal_oblique_on");
+                renderSettings.portal.resolution = 512;
+                game.TogglePause();
+                // Position camera cleanly on the Tier-3 high dam (~2.15 m south of Cyan Portal A {3,3}),
+                // unobstructed by enemy HUD bars, looking straight through into the glowing emerald/coral valley!
+                camera.SetCinematicPose({-4.55F, 2.52F, 1.65F}, {-4.50F, 2.16F, -0.50F}, 0.0F);
+            } else if (p == "step19_portal_b_east") {
+                renderSettings.dof.enabled = false;
+                renderSettings.portal.mode = PortalRenderMode::TruePerspective;
+                renderSettings.portal.obliqueClip = true;
+                renderSettings.portal.resolution = 512;
+                game.TogglePause();
+                // Position camera inside the open valley EAST of the thin dam wall {8,4},
+                // looking directly East into Violet Portal B {10,4} (+2.5, 0.56, +0.5) -> Tier-2 East Terrace!
+                camera.SetCinematicPose({1.06F, 0.96F, 0.62F}, {2.50F, 0.56F, 0.50F}, 0.0F);
+            } else if (p == "step18_jelly_closeup") {
+                renderSettings.dof.enabled = false;
+                camera.SetCinematicPose({-2.35F, 1.85F, 2.35F}, {-0.55F, 0.72F, -0.45F}, 0.0F);
+            } else if (p == "step18_glass_closeup") {
+                renderSettings.dof.enabled = true;
+                renderSettings.dof.mode = DofMode::Manual;
+                renderSettings.dof.manualFocusDistance = 3.25F;
+                renderSettings.dof.aperture = 0.85F;
+                camera.SetCinematicPose({-3.25F, 2.45F, -2.10F}, {-0.55F, 1.05F, -0.50F}, 1.0F);
+            } else if (p == "step18_thin_wall_vxgi") {
+                renderSettings.dof.enabled = false;
+                renderSettings.vxgi.filter = VxgiFilter::Directional;
+                camera.SetCinematicPose({0.65F, 3.65F, 4.15F}, {0.45F, 0.55F, -0.55F}, 0.0F);
+            } else if (p == "step18_f9_tour" || p == "step19_f9_tour") {
+                cinematic.Toggle(camera);
+            }
+        } else if (vfxDemo) {
+            ApplyQualityPreset(renderSettings, QualityPreset::ShowcaseUltra);
+            renderSettings.dof.enabled = initPreset == "step15_cinema";
+            buildVfxScene();
+            if (initPreset == "step15_cinema") cinematic.Toggle(camera);
+        } else if (ltcDemo) {
             ApplyQualityPreset(renderSettings, QualityPreset::ShowcaseUltra);
             renderSettings.dof.enabled = false;
             renderSettings.ltc.demo = p != "step14c_only";
@@ -671,7 +911,38 @@ void Run(GLFWwindow* window) {
                 camera.Orbit(0.0F, -120.0F);
                 camera.Zoom(-0.35F);
             }
+        } else if (thinWallDemo) {
+            ApplyQualityPreset(renderSettings, QualityPreset::ShowcaseUltra);
+            auto& vxgi = renderSettings.vxgi;
+            vxgi.thinWallExperiment = true;
+            vxgi.specular = 0.0F;
+            vxgi.viewOnly = true;
+            char mode[16]{};
+            GetEnvironmentVariableA("TD_STEP16B_FILTER", mode, sizeof(mode));
+            vxgi.filter = std::string(mode) == "iso" ? VxgiFilter::Isotropic : VxgiFilter::Directional;
+            GetEnvironmentVariableA("TD_STEP16B_SOURCE", mode, sizeof(mode));
+            vxgi.experimentSource = mode[0] != '0';
+            GetEnvironmentVariableA("TD_STEP16B_VIEW", mode, sizeof(mode));
+            vxgi.viewOnly = std::string(mode) != "context";
+            renderSettings.shadows.enabled = false;
+            renderSettings.lights.enabled = false;
+            renderSettings.dof.enabled = false;
+            renderSettings.ssr.opaqueEnabled = false;
+            renderSettings.autoExposure.enabled = false;
+            renderSettings.exposure = 1.0F;
+            renderSettings.aaMode = AaMode::Off;
+            renderSettings.pbr.sunIntensity = vxgi.viewOnly ? 0.0F : 1.0F;
+            game.StartWave();
+            game.TogglePause();
+            const bool offscreen = initPreset == "step16b_offscreen";
+            camera.SetCinematicPose({-0.6875F, offscreen ? 2.2F : 4.3F, -1.71F},
+                                    {offscreen ? -0.6875F : -1.30F, 0.0F, -1.50F}, 0.0F);
+            if (captureThinWall) {
+                std::filesystem::create_directories(thinWallDir);
+                glfwSetWindowSize(window, 640, 1280);
+            }
         } else if (vxgiDemo) {
+            renderSettings.vxgi.filter = VxgiFilter::Isotropic;
             if (p == "step14a_offscreen") {
                 game.PlaceTower({{6, 3}, TowerPreset::Fan, Facing::East});
             }
@@ -1176,8 +1447,14 @@ void Run(GLFWwindow* window) {
             input.ClearMouse();
         }
         const bool wasInspecting = deployment.InspectedCell() || deployment.InspectedEnemy();
+        std::optional<LevelId> requestedLevel;
+        if (GamePressed(input, KeyDown(window, GLFW_KEY_F2), input.levelDown)) {
+            requestedLevel = game.CurrentLevel() == LevelId::Classic ? LevelId::FungiOldDam : LevelId::Classic;
+        }
+        const bool toggleCinematic = GamePressed(input, KeyDown(window, GLFW_KEY_F9), input.cinematicDown);
+        if (std::exchange(cinematicControls.toggleRequested, false) || toggleCinematic) cinematic.Toggle(camera);
         if (GamePressed(input, KeyDown(window, GLFW_KEY_ESCAPE), input.escapeDown)) {
-            if (deployment.Stage() == DeploymentStage::Idle) {
+            if (!cinematic.Stop(camera) && deployment.Stage() == DeploymentStage::Idle) {
                 glfwSetWindowShouldClose(window, GLFW_TRUE);
             }
             deployment.Cancel();
@@ -1191,8 +1468,14 @@ void Run(GLFWwindow* window) {
         }
 
         camera.SetViewport(framebufferWidth, framebufferHeight);
+        const bool manualCamera = input.orbitDelta != glm::vec2(0) || input.scroll != 0.0 ||
+            (!input.keyboardCaptured && (KeyDown(window, GLFW_KEY_W) || KeyDown(window, GLFW_KEY_A) ||
+                                         KeyDown(window, GLFW_KEY_S) || KeyDown(window, GLFW_KEY_D) ||
+                                         KeyDown(window, GLFW_KEY_Q) || KeyDown(window, GLFW_KEY_E)));
+        if (manualCamera) cinematic.Stop(camera);
         UpdateCamera(window, input, camera, deltaSeconds);
         if (GamePressed(input, KeyDown(window, GLFW_KEY_F), input.overviewDown)) {
+            cinematic.Stop(camera);
             if (deployment.InspectedCell() || deployment.InspectedEnemy()) {
                 deployment.Cancel();
             }
@@ -1203,6 +1486,8 @@ void Run(GLFWwindow* window) {
         if (GamePressed(input, KeyDown(window, GLFW_KEY_R), input.resetDown)) {
             game.Reset();
             renderer.ResetClouds();
+            renderer.ResetCombatVfx();
+            cinematic.Stop(camera);
             party.Reset();
             showFields = false;
             deployment.Cancel();
@@ -1255,7 +1540,9 @@ void Run(GLFWwindow* window) {
                 game.TogglePause();
             }
         }
-        game.Update((profileStep13b || profileStep14b || profileStep14c) ? 1.0F / 60.0F : deltaSeconds);
+        game.Update((profileStep13b || profileStep14b || profileStep14c || profileCombat) ? 1.0F / 60.0F : deltaSeconds);
+        cinematic.Update(camera, profileStep16a ? 1.0F / 60.0F : deltaSeconds, game.IsPaused(), cinematicControls,
+                         game.CurrentLevel());
         deployment.ValidateInspection(game);
         if (MatchEnded(game) && (deployment.Preset() || deployment.Stage() == DeploymentStage::BoxHover ||
                                  deployment.Stage() == DeploymentStage::PadHover)) {
@@ -1385,6 +1672,7 @@ void Run(GLFWwindow* window) {
         const auto selected = deployment.Stage() == DeploymentStage::InspectingTower
             ? deployment.InspectedCell() : std::nullopt;
         if (selected && selected != cameraSelection) {
+            cinematic.Stop(camera);
             camera.FocusOn(game.TowerBase(*selected) + glm::vec3{0.0F, 0.42F, 0.0F});
         } else if (wasInspecting && !deployment.InspectedCell() && !deployment.InspectedEnemy()) {
             camera.ReturnToOverview();
@@ -1392,13 +1680,35 @@ void Run(GLFWwindow* window) {
         cameraSelection = selected;
 
         if (!bench6aCsvPath.empty()) {
-            if (bench6aIndex >= bench6aCases.size()) {
+            if (bench6aIndex >= bench6aEnd) {
                 bench6aOut.close();
                 glfwSetWindowShouldClose(window, GLFW_TRUE);
             } else {
                 const auto& c = bench6aCases[bench6aIndex];
                 if (!bench6aConfigured) {
-                    if (!benchTowersPlaced || profileStep13b || profileStep14b || profileStep14c) {
+                    if (profileDam) {
+                        switchLevel(LevelId::FungiOldDam);
+                        game.PlaceTower({{1, 2}, TowerPreset::Fan, Facing::South});
+                        game.PlaceTower({{5, 3}, TowerPreset::Fan, Facing::South});
+                        game.PlaceTower({{6, 4}, TowerPreset::Push, Facing::West});
+                        game.PlaceTower({{12, 2}, TowerPreset::Fan, Facing::South});
+                        game.PlaceTower({{12, 3}, TowerPreset::Slow, Facing::West});
+                        game.PlaceBox({5, 1});
+                        game.ForceEnvironment(EnvironmentState::Normal, TideDirection::Rising);
+                        game.StartWave();
+                        for (int step = 0; step < 85; ++step) game.Update(0.08F);
+                    } else if (profileCombat) {
+                        game.Reset();
+                        renderer.ResetCombatVfx();
+                        renderer.ResetClouds();
+                        ++renderSettings.water.resetFluidEpoch;
+                        if (profileStep16a) {
+                            cinematic.Stop(camera);
+                            renderer.ResetReplayHistory();
+                        }
+                        buildVfxScene();
+                        if (profileStep16a) cinematic.Toggle(camera);
+                    } else if (!benchTowersPlaced || profileStep13b || profileStep14b || profileStep14c) {
                         if (profileStep13b || profileStep14b || profileStep14c) {
                             game.Reset();
                             renderer.ResetClouds();
@@ -1432,18 +1742,43 @@ void Run(GLFWwindow* window) {
                         glfwMaximizeWindow(window);
                     } else {
                         glfwRestoreWindow(window);
-                        glfwSetWindowSize(window, 1280, 880);
+                        glfwSetWindowSize(window, captureStep16a ? 640 : 1280, captureStep16a ? 360 : 880);
                     }
                     ApplyQualityPreset(renderSettings, c.preset);
-                    renderSettings.ltc.enabled = profileStep14c && c.enableLtc;
+                    if (profileDam) {
+                        applyLevelAtmosphere(LevelId::FungiOldDam);
+                        renderSettings.portal.mode = PortalRenderMode::TruePerspective;
+                        renderSettings.portal.obliqueClip = true;
+                        renderSettings.portal.resolution = 512;
+                        camera.ReturnToOverview();
+                        camera.Update(1.0F);
+                    }
+                    if (profileStep16a) {
+                        renderSettings.taa.temporalRejection = c.step16aEnabled;
+                        renderSettings.ssr.smoothConfidence = c.step16aEnabled;
+                        renderSettings.taa.viewRejection = temporalView == "taa";
+                        renderSettings.ssr.viewConfidence = temporalView == "ssr";
+                        if (captureStep16a) {
+                            // Compare temporal shading with the same exposure and unblurred focus.
+                            renderSettings.autoExposure.enabled = false;
+                            renderSettings.dof.enabled = false;
+                            renderSettings.motionBlur.enabled = false;
+                            cinematicControls.speed = 0.65F;
+                        }
+                    }
+                    if (!profileStep16b && !profileDam) {
+                        renderSettings.ltc.enabled = profileCombat || (profileStep14c && c.enableLtc);
+                        if (!profileCombat) renderSettings.combatVfx = {};
+                    }
                     if (profileStep14b) {
                         renderSettings.shadows.azimuth = 270.0F;
                         renderSettings.shadows.elevation = c.sunElevation;
-                    } else if (!profileStep14c) {
+                    } else if (!profileStep14c && !profileCombat && !profileStep16b && !profileDam) {
                         renderSettings.clouds = {};
                     }
-                    if (profileStep14a) {
+                    if (profileVxgi) {
                         renderSettings.giMode = c.giMode;
+                        renderSettings.vxgi.filter = c.vxgiFilter;
                     } else if (profileStep9a || profileStep9b || profileStep10a || profileStep10b ||
                                profileStep11a || profileStep11b || profileStep12a || profileStep12b ||
                                profileStep13a || profileStep13b) {
@@ -1462,13 +1797,18 @@ void Run(GLFWwindow* window) {
                     }
                     if (!profileStep9a && !profileStep9b && !profileStep10a && !profileStep10b &&
                         !profileStep11a && !profileStep11b && !profileStep12a && !profileStep12b &&
-                        !profileStep13a && !profileStep13b && !profileStep14a && !profileStep14b && !profileStep14c) {
+                        !profileStep13a && !profileStep13b && !profileVxgi && !profileStep14b && !profileStep14c &&
+                        !profileCombat && !profileDam) {
                         renderSettings.giMode = GiMode::Off;
                         renderSettings.pom.enabled = false;
                     }
-                    if ((c.wetEbbScenario || profileStep14b || profileStep14c) && game.IsPaused()) {
-                        game.TogglePause();
-                    } else if (!c.wetEbbScenario && !game.IsPaused()) {
+                    if (!profileCombat && !profileDam) {
+                        if ((c.wetEbbScenario || profileStep14b || profileStep14c) && game.IsPaused()) {
+                            game.TogglePause();
+                        } else if (!c.wetEbbScenario && !game.IsPaused()) {
+                            game.TogglePause();
+                        }
+                    } else if (profileDam && game.IsPaused()) {
                         game.TogglePause();
                     }
                     game.ForceEnvironment(c.env, TideDirection::Rising);
@@ -1487,9 +1827,9 @@ void Run(GLFWwindow* window) {
                         camera.Update(1.0F);
                         camera.Orbit(0.0F, -120.0F);
                         camera.Zoom(-0.35F);
-                    } else if (profileStep13b) {
+                    } else if (profileStep13b || profileDam) {
                         // The paired overview cases use the same default board framing.
-                    } else if (!profileStep12a && !profileStep12b && !game.Towers().empty()) {
+                    } else if (!profileStep12a && !profileStep12b && !profileCombat && !game.Towers().empty()) {
                         camera.FocusOn(game.TowerBase(game.Towers().front().placement.cell) + glm::vec3{0.0F, 0.42F, 0.0F});
                         camera.Update(1.0F);
                     } else if (profileStep12a || profileStep12b) {
@@ -1504,6 +1844,9 @@ void Run(GLFWwindow* window) {
                     vxgiTraceSamples.clear();
                     cloudSamples.clear();
                     cloudShadowSamples.clear();
+                    vfxComputeSamples.clear();
+                    wboitSamples.clear();
+                    portalSamples.clear();
                     b6Vol.clear(); b6Dof.clear(); b6Taa.clear(); b6Mb.clear(); b6Ae.clear(); b6Bloom.clear();
                     b6Pres.clear(); b6Fxaa.clear(); b6Over.clear(); b6Total.clear(); b6Frame.clear();
                     bench6aConfigured = true;
@@ -1518,6 +1861,12 @@ void Run(GLFWwindow* window) {
                     } else if (bench6aFrame == 35) {
                         game.ForceEnvironment(EnvironmentState::Tide, TideDirection::Ebbing);
                     }
+                }
+                if (profileStep16a && bench6aFrame == (captureStep16a ? 74 : 60)) {
+                    game.ForceEnvironment(EnvironmentState::Tide, TideDirection::Rising);
+                }
+                if (profileStep16a && bench6aFrame == (captureStep16a ? 225 : 90)) {
+                    game.ForceEnvironment(EnvironmentState::Tide, TideDirection::Ebbing);
                 }
                 ++bench6aFrame;
                 if (bench6aFrame > 60 && gpuTimer.Latest()) {
@@ -1539,6 +1888,9 @@ void Run(GLFWwindow* window) {
                     vxgiTraceSamples.push_back(s.vxgiTrace);
                     cloudSamples.push_back(s.clouds);
                     cloudShadowSamples.push_back(s.cloudShadow);
+                    vfxComputeSamples.push_back(s.vfxCompute);
+                    wboitSamples.push_back(s.wboit);
+                    portalSamples.push_back(s.portal);
                     b6Fluid.push_back(s.fluidSim);
                     b6Water.push_back(s.water);
                     b6Vol.push_back(s.volumetric);
@@ -1553,7 +1905,7 @@ void Run(GLFWwindow* window) {
                     b6Total.push_back(s.total);
                     b6Frame.push_back(realDeltaSeconds * 1000.0);
                 }
-                if (b6Total.size() >= 60) {
+                if (b6Total.size() >= (captureStep16a ? 220U : 60U)) {
                     auto median = [](std::vector<double>& v) {
                         std::sort(v.begin(), v.end());
                         return v[v.size() / 2];
@@ -1562,7 +1914,7 @@ void Run(GLFWwindow* window) {
                     const double fps = fm > 0.001 ? 1000.0 / fm : 0.0;
                     const glm::ivec2 renderSize = renderer.Pipeline().Size();
                     char line[620];
-                    const char* label = (profileStep11a || profileStep11b || profileStep12a || profileStep12b || profileStep13a || profileStep13b || profileStep14a || profileStep14b || profileStep14c) ? c.label.c_str() :
+                    const char* label = (profileStep11a || profileStep11b || profileStep12a || profileStep12b || profileStep13a || profileStep13b || profileVxgi || profileStep14b || profileStep14c || profileCombat || profileDam) ? c.label.c_str() :
                         (profileStep10b ?
                         (c.preset == QualityPreset::HighPerformance ? "High / Step 10B / 2.5K" :
                                                                     "Showcase Ultra / Step 10B / 2.5K") :
@@ -1584,12 +1936,32 @@ void Run(GLFWwindow* window) {
                                   median(b6Def), median(b6Sky), median(b6Ssr), median(b6Fluid), median(b6Water),
                                   median(b6Vol), median(b6Dof), median(b6Bloom), median(b6Pres), median(b6Fxaa), median(b6Over),
                                   median(b6Total), fm, fps);
-                    char extra[240]{};
-                    if (profileStep14c) {
+                    char extra[260]{};
+                    if (profileDam) {
+                        const auto gStats = renderer.GpuDrivenStatsNow(renderSettings);
+                        std::snprintf(extra, sizeof(extra),
+                                      ",%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%d,%d",
+                                      median(b6Ssgi), median(b6Taa), median(b6Mb), median(b6Ae), median(b6Decal),
+                                      median(b6Atmo), median(b6GpuCull), median(b6HiZ),
+                                      median(vxgiInjectSamples), median(vxgiTraceSamples),
+                                      median(cloudSamples), median(cloudShadowSamples),
+                                      median(vfxComputeSamples), median(wboitSamples), median(portalSamples),
+                                      gStats.staticDrawCalls, gStats.totalSubmeshInstances, gStats.visibleSubmeshInstances);
+                    } else if (profileStep16a) {
+                        std::snprintf(extra, sizeof(extra), ",%.3f,%.3f,%s",
+                                      median(b6Taa), median(b6Ssr), c.step16aEnabled ? "On" : "Off");
+                    } else if (profileStep15) {
+                        const auto frozen = std::count_if(game.Towers().begin(), game.Towers().end(), [](const auto& t) { return t.IsFrozen(); });
+                        std::snprintf(extra, sizeof(extra), ",%.3f,%.3f,%zu",
+                                      median(vfxComputeSamples), median(wboitSamples), static_cast<std::size_t>(frozen));
+                    } else if (profileStep14c) {
                         std::snprintf(extra, sizeof(extra), ",%d", renderer.ActiveLtcLights());
                     } else if (profileStep14b) {
                         std::snprintf(extra, sizeof(extra), ",%.3f,%.3f",
                                       median(cloudSamples), median(cloudShadowSamples));
+                    } else if (profileStep16b) {
+                        std::snprintf(extra, sizeof(extra), ",%.3f,%.3f,%.3f",
+                                      median(vxgiInjectSamples), median(vxgiTraceSamples), renderer.Voxels().TextureMiB());
                     } else if (profileStep14a) {
                         std::snprintf(extra, sizeof(extra), ",%.3f,%.3f,%.3f",
                                       median(b6Ssgi), median(vxgiInjectSamples), median(vxgiTraceSamples));
@@ -1693,13 +2065,87 @@ void Run(GLFWwindow* window) {
         gpuTimer.Poll();
         renderer.Draw(game, camera, deployment, hovered, hud, mouseCaptured ? glm::vec2{-1.0F} : input.cursor,
                       windowWidth, windowHeight, {framebufferWidth, framebufferHeight}, showFields,
-                      party.Frame(), renderSettings, renderDebug.ShowsPreviews(), deltaSeconds, gpuTimer);
+                      party.Frame(), renderSettings, renderDebug.ShowsPreviews(),
+                      profileStep16a ? 1.0F / 60.0F : deltaSeconds, gpuTimer);
         renderDebug.Draw(renderSettings, renderer.Pipeline(), gpuTimer, renderer.Shadows(),
                          renderer.SpotShadows(), renderer.Pbr(),
                          renderer.ActiveLightCount(), renderer.ActiveParticleCount(),
                          renderer.ActiveDecalCount(), renderer.GpuDrivenStatsNow(renderSettings),
-                         &renderer.HiZ(), renderer.Voxels(), renderer.CloudShadowPreview(), renderer.ActiveLtcLights());
+                         &renderer.HiZ(), renderer.Voxels(), renderer.CloudShadowPreview(), renderer.ActiveLtcLights(),
+                         renderer.ActiveVfxParticles(), renderer.ActiveVfxEffects(), cinematic, cinematicControls,
+                         game.CurrentLevel(), requestedLevel, &renderer.Portals());
+        if (requestedLevel && *requestedLevel != game.CurrentLevel()) {
+            switchLevel(*requestedLevel);
+        }
         gpuTimer.End();
+        if (captureThinWall && ++thinWallFrame == 24) {
+            const auto size = renderer.Pipeline().Size();
+            const auto savePpm = [](const std::filesystem::path& path, glm::ivec2 extent,
+                                    const std::vector<unsigned char>& pixels) {
+                std::ofstream file(path, std::ios::binary);
+                file << "P6\n" << extent.x << ' ' << extent.y << "\n255\n";
+                const auto stride = static_cast<std::size_t>(extent.x) * 3;
+                for (int y = extent.y - 1; y >= 0; --y) {
+                    file.write(reinterpret_cast<const char*>(pixels.data() + static_cast<std::size_t>(y) * stride),
+                               static_cast<std::streamsize>(stride));
+                }
+            };
+            glPixelStorei(GL_PACK_ALIGNMENT, 1);
+            const glm::ivec2 display{framebufferWidth, framebufferHeight};
+            std::vector<unsigned char> pixels(static_cast<std::size_t>(display.x) * display.y * 3);
+            glReadPixels(0, 0, display.x, display.y, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
+            savePpm(thinWallDir / "scene.ppm", display, pixels);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, renderer.Pipeline().SceneFramebuffer());
+            const auto count = static_cast<std::size_t>(size.x) * size.y;
+            std::vector<float> samples(count * 3);
+            glReadPixels(0, 0, size.x, size.y, GL_RGB, GL_FLOAT, samples.data());
+            std::ofstream hdrFile(thinWallDir / "indirect.f32", std::ios::binary);
+            hdrFile.write(reinterpret_cast<const char*>(samples.data()), static_cast<std::streamsize>(count * 3 * sizeof(float)));
+            glReadPixels(0, 0, size.x, size.y, GL_DEPTH_COMPONENT, GL_FLOAT, samples.data());
+            std::ofstream depthFile(thinWallDir / "depth.f32", std::ios::binary);
+            depthFile.write(reinterpret_cast<const char*>(samples.data()), static_cast<std::streamsize>(count * sizeof(float)));
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+            std::ofstream meta(thinWallDir / "camera.txt");
+            meta.precision(9);
+            const glm::mat4 vp = camera.Projection() * camera.View();
+            meta << size.x << ' ' << size.y << '\n';
+            for (int column = 0; column < 4; ++column) {
+                for (int row = 0; row < 4; ++row) meta << vp[column][row] << ' ';
+            }
+            meta << '\n';
+            if (renderer.Voxels().HasDirectionalMips()) {
+                auto slice = renderSettings.vxgi;
+                slice.mip = 4;
+                slice.slice = 14;
+                const glm::ivec2 extent{256, 128};
+                pixels.resize(static_cast<std::size_t>(extent.x) * extent.y * 3);
+                for (const auto face : {VxgiSlice::PositiveX, VxgiSlice::NegativeX}) {
+                    slice.sliceSource = face;
+                    renderer.Voxels().Preview(slice);
+                    glMemoryBarrier(GL_TEXTURE_UPDATE_BARRIER_BIT);
+                    glGetTextureImage(renderer.Voxels().SliceTexture(), 0, GL_RGB, GL_UNSIGNED_BYTE,
+                                      static_cast<GLsizei>(pixels.size()), pixels.data());
+                    savePpm(thinWallDir / (face == VxgiSlice::PositiveX ? "pos-x.ppm" : "neg-x.ppm"), extent, pixels);
+                }
+            }
+            glPixelStorei(GL_PACK_ALIGNMENT, 4);
+            glfwSetWindowShouldClose(window, GLFW_TRUE);
+        }
+        if (captureStep16a && bench6aConfigured && (temporalView.empty() || bench6aFrame % 8 == 0)) {
+            // Readback is only for reference frames. Run the CSV benchmark without capture.
+            const auto number = std::to_string(1000 + bench6aFrame).substr(1);
+            const auto path = temporalCaptureDir / (std::to_string(bench6aIndex) + "-" + number + ".ppm");
+            const auto stride = static_cast<std::size_t>(framebufferWidth) * 3;
+            std::vector<char> rgb(stride * static_cast<std::size_t>(framebufferHeight));
+            glPixelStorei(GL_PACK_ALIGNMENT, 1);
+            glReadPixels(0, 0, framebufferWidth, framebufferHeight, GL_RGB, GL_UNSIGNED_BYTE, rgb.data());
+            glPixelStorei(GL_PACK_ALIGNMENT, 4);
+            std::ofstream image(path, std::ios::binary);
+            image << "P6\n" << framebufferWidth << ' ' << framebufferHeight << "\n255\n";
+            for (int y = framebufferHeight - 1; y >= 0; --y) {
+                image.write(rgb.data() + static_cast<std::size_t>(y) * stride, static_cast<std::streamsize>(stride));
+            }
+        }
         glfwSwapBuffers(window);
     }
 

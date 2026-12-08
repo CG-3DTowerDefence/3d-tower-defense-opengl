@@ -21,7 +21,7 @@ float Game::ResonanceSpreadProgress(TileCoord cell) const {
 }
 
 void Game::ResetResonance() {
-    m_resonance.Reset(m_grid, kResonanceSeeds.data(), kResonanceSeeds.size());
+    m_resonance.Reset(m_grid, m_levelConfig.resonanceSeeds.data(), m_levelConfig.resonanceSeeds.size());
 }
 
 void Game::UpdateResonance(float deltaSeconds) {

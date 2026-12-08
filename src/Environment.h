@@ -28,6 +28,7 @@ public:
     void AddTowerLight(const TowerPlacement& tower);
     void ResetLights();
     void Reset();
+    void Reconfigure(const MapGrid& grid, TileCoord beacon);
 
     EnvironmentState State() const { return m_state; }
     TideDirection Tide() const { return m_tide; }

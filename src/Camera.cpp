@@ -130,6 +130,17 @@ glm::vec3 Camera::BackDirection(const Pose& pose) {
             std::cos(pitch) * std::cos(yaw)};
 }
 
+void Camera::SetCinematicPose(const glm::vec3& eye, const glm::vec3& target, float focus) {
+    const glm::vec3 offset = eye - target;
+    const float distance = glm::length(offset);
+    if (distance < 0.10F) return;
+    const glm::vec3 back = offset / distance;
+    m_pose = {target, distance, glm::degrees(std::atan2(back.x, back.z)),
+              glm::degrees(std::asin(std::clamp(back.y, -0.998F, 0.998F)))};
+    m_mode = Mode::Manual;
+    m_cinematicFocus = focus;
+}
+
 glm::vec3 Camera::Position() const {
     return m_pose.target + BackDirection(m_pose) * m_pose.distance;
 }
@@ -148,8 +159,8 @@ float Camera::FocusWeight() const {
         case Mode::Focused: return 1.0F;
         case Mode::Focusing: return glm::mix(m_startFocusWeight, 1.0F, smooth);
         case Mode::Returning: return glm::mix(m_startFocusWeight, 0.0F, smooth);
-        case Mode::Overview:
-        case Mode::Manual: return 0.0F;
+        case Mode::Overview: return 0.0F;
+        case Mode::Manual: return m_cinematicFocus;
     }
     return 0.0F;
 }

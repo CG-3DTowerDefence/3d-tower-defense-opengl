@@ -1,6 +1,7 @@
 #include "RouteField.h"
 
 #include <array>
+#include <cmath>
 
 namespace {
 
@@ -11,13 +12,18 @@ constexpr std::array<TileCoord, 4> kSteps{{{1, 0}, {0, -1}, {0, 1}, {-1, 0}}};
 } // namespace
 
 RouteField::RouteField(const MapGrid& grid, TileCoord goal, const std::vector<TileCoord>& boxes,
-                       std::optional<TileCoord> candidate)
+                       std::optional<TileCoord> candidate, const std::vector<PortalPair>& portals)
     : m_width(grid.CellsX()), m_height(grid.CellsZ()),
-      m_distance(static_cast<std::size_t>(m_width) * m_height, kBlocked) {
+      m_distance(static_cast<std::size_t>(m_width) * m_height, kBlocked),
+      m_heights(static_cast<std::size_t>(m_width) * m_height, 0.0F),
+      m_portals(portals) {
     for (int z = 0; z < m_height; ++z) {
         for (int x = 0; x < m_width; ++x) {
-            if (IsRouteTile(grid.At({x, z}).kind)) {
-                m_distance[Index({x, z})] = kUnreachable;
+            const Tile& tile = grid.At({x, z});
+            const std::size_t idx = Index({x, z});
+            m_heights[idx] = tile.height;
+            if (IsRouteTile(tile.kind)) {
+                m_distance[idx] = kUnreachable;
             }
         }
     }
@@ -30,15 +36,30 @@ RouteField::RouteField(const MapGrid& grid, TileCoord goal, const std::vector<Ti
 
     std::vector<TileCoord> queue;
     queue.reserve(m_distance.size());
-    queue.push_back(goal);
-    m_distance[Index(goal)] = 0;
+    if (Distance(goal) != kBlocked) {
+        queue.push_back(goal);
+        m_distance[Index(goal)] = 0;
+    }
     for (std::size_t i = 0; i < queue.size(); ++i) {
         const TileCoord cell = queue[i];
+        const int cellDist = Distance(cell);
+        const float cellH = m_heights[Index(cell)];
+
+        // 1) Standard 4-neighbor walking edges restricted to walkable height difference <= 0.35.
         for (const auto step : kSteps) {
             const TileCoord neighbor{cell.x + step.x, cell.z + step.z};
-            if (Distance(neighbor) == kUnreachable) {
-                m_distance[Index(neighbor)] = Distance(cell) + 1;
+            if (Distance(neighbor) == kUnreachable &&
+                std::abs(m_heights[Index(neighbor)] - cellH) <= kMaxWalkableStep) {
+                m_distance[Index(neighbor)] = cellDist + 1;
                 queue.push_back(neighbor);
+            }
+        }
+
+        // 2) Directed portal edges (reverse BFS from goal: exitCell -> entryCell with cost 1).
+        for (const auto& portal : m_portals) {
+            if (portal.exitCell == cell && Distance(portal.entryCell) == kUnreachable) {
+                m_distance[Index(portal.entryCell)] = cellDist + 1;
+                queue.push_back(portal.entryCell);
             }
         }
     }
@@ -64,9 +85,16 @@ std::optional<TileCoord> RouteField::Next(TileCoord cell) const {
     if (distance <= 0) {
         return std::nullopt;
     }
+    for (const auto& portal : m_portals) {
+        if (portal.entryCell == cell && Distance(portal.exitCell) == distance - 1) {
+            return portal.exitCell;
+        }
+    }
+    const float cellH = m_heights[Index(cell)];
     for (const auto step : kSteps) {
         const TileCoord neighbor{cell.x + step.x, cell.z + step.z};
-        if (Distance(neighbor) == distance - 1) {
+        if (Distance(neighbor) == distance - 1 &&
+            std::abs(m_heights[Index(neighbor)] - cellH) <= kMaxWalkableStep) {
             return neighbor;
         }
     }

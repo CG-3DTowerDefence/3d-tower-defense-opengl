@@ -36,6 +36,14 @@ Environment::Environment(const MapGrid& grid, TileCoord beacon)
     Reset();
 }
 
+void Environment::Reconfigure(const MapGrid& grid, TileCoord beacon) {
+    m_cellsX = grid.CellsX();
+    m_cellsZ = grid.CellsZ();
+    m_beacon = beacon;
+    m_light.assign(static_cast<std::size_t>(m_cellsX) * m_cellsZ, 0.0F);
+    Reset();
+}
+
 void Environment::Force(EnvironmentState state, TideDirection tide) {
     m_automatic = false;
     SetState(state, tide);

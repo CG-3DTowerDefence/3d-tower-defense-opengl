@@ -8,6 +8,7 @@
 #include "HudRenderer.h"
 #include "Mesh.h"
 #include "PbrRenderer.h"
+#include "PortalRenderer.h"
 #include "RenderPipeline.h"
 #include "SelectionCorners.h"
 #include "Shader.h"
@@ -43,9 +44,21 @@ public:
     const PbrRenderer& Pbr() const { return m_pbr; }
     const HiZPyramid& HiZ() const { return m_hizPyramid; }
     const Vxgi& Voxels() const { return m_vxgi; }
+    PortalRenderer& Portals() { return m_portals; }
     GLuint CloudShadowPreview() const { return m_clouds.ShadowPreview(); }
     int ActiveLtcLights() const { return m_ltc.Count(); }
+    int ActiveVfxParticles() const { return m_vfx.ParticleCount(); }
+    int ActiveVfxEffects() const { return m_vfx.EffectCount(); }
+    void ResetReplayHistory() {
+        m_hasPrevFrame = false;
+        m_haltonIndex = 0;
+        m_autoExposureInitialized = false;
+        m_hizPyramid.Invalidate();
+        m_pipeline.ResetTaaHistory();
+    }
+    void ResetCombatVfx() { m_vfx.Reset(); m_pipeline.ResetTaaHistory(); }
     void ResetClouds() { m_clouds.Reset(); }
+    void RebuildForLevel(const Game& game);
     int ActiveLightCount() const { return m_lights.Count(); }
     int ActiveParticleCount() const { return m_particles.ActiveCount(); }
     int ActiveDecalCount() const { return static_cast<int>(m_frameDecals.size()); }
@@ -62,6 +75,7 @@ private:
         glm::mat4 model{1.0F};
         std::vector<glm::mat4> joints;
         float lift = 0.0F;
+        std::uint32_t teleportGeneration = 0;
     };
     void PrepareEnemyPose(EnemyPose& pose, const Game& game, const Game::Enemy& enemy, const BeatFrame& beat) const;
     struct DecalBox {
@@ -86,13 +100,14 @@ private:
     void DrawShadowCasters(const Game& game, const BeatFrame& beat, const RenderSettings& settings,
                            bool useMdi, const glm::mat4& lightSpace);
     void UpdateGroundEffects(const Game& game);
-    void InjectVoxels(const Game& game, const BeatFrame& beat, const RenderSettings& settings);
+    void InjectVoxels(const Game& game, const BeatFrame& beat, const RenderSettings& settings, bool preview);
     void UpdateLtcLights(const Game& game, const BeatFrame& beat, const LtcSettings& settings);
     void DrawOpaque(const Game& game, const Camera& camera, const glm::mat4& viewProjection,
                     const glm::mat4& unjitteredViewProj, const glm::mat4& prevViewProj,
                     const BeatFrame& beat, const RenderSettings& settings, bool useMdi);
     void DrawTransparent(const Game& game, const Camera& camera, const glm::mat4& view,
                          const glm::mat4& projection, const glm::mat4& viewProjection,
+                         const glm::mat4& unjitteredViewProj,
                          const BeatFrame& beat, int framebufferHeight, const RenderSettings& settings,
                          GLuint sceneColorCopy, GLuint sceneDepthCopy, GpuTimer& timer);
     void DrawWorldOverlay(const Game& game, const Deployment& deployment,
@@ -111,6 +126,18 @@ private:
                    float brightness = 1.0F, const Shader* depth = nullptr,
                    const glm::mat4* prevModel = nullptr) const;
     void DrawStructures(const Game& game, const BeatFrame& beat, const Shader* depth = nullptr, bool pbr = false) const;
+    void DrawFungiOpaque(const Game& game, const BeatFrame& beat, const RenderSettings& settings,
+                         const Shader* depth = nullptr) const;
+    void DrawFungiTranslucent(const Game& game, const Camera& camera, const glm::mat4& viewProjection,
+                              const BeatFrame& beat, const RenderSettings& settings,
+                              GLuint colorCopy, GLuint depthCopy, bool oit) const;
+    void DrawPortalFrames(const Game& game, const RenderSettings& settings, const Shader* depth = nullptr,
+                          std::optional<TileCoord> skipCell = std::nullopt) const;
+    void RenderPortals(const Game& game, const glm::mat4& mainView, const glm::mat4& mainUnjitteredProj,
+                       const glm::vec3& mainEye, const BeatFrame& beat, const RenderSettings& settings);
+    void DrawPortalSurfaces(const Game& game, const glm::mat4& viewProjection,
+                            const glm::mat4& unjitteredViewProj, const RenderSettings& settings) const;
+    void RebuildMapTextures(const MapGrid& grid);
     void DrawFallingEnemies(const Game& game, const Shader* depth = nullptr) const;
     void DrawBeacon(const Game& game, const Shader* depth = nullptr) const;
     void DrawResonance(const Game& game) const;
@@ -151,6 +178,8 @@ private:
     Shader m_waterShader;
     Shader m_waterTessShader;
     Shader m_decalShader;
+    Shader m_jellyShader;
+    Shader m_glassShader;
     std::vector<DecalBox> m_frameDecals;
     std::vector<ScorchMark> m_scorchMarks;
     std::unordered_map<std::uint32_t, glm::vec3> m_prevEnemyPositions;
@@ -160,6 +189,8 @@ private:
     Vxgi m_vxgi;
     VolumetricClouds m_clouds;
     LtcAreaLights m_ltc;
+    CombatVfxSystem m_vfx;
+    PortalRenderer m_portals;
     RenderPath m_cloudPath = RenderPath::Legacy;
     mutable int m_lastCpuStaticDrawCalls = 0;
     mutable int m_lastCpuStaticObjects = 0;
@@ -177,6 +208,7 @@ private:
     std::unordered_map<int, EnemyHistory> m_enemyHistory;
     std::unordered_map<std::uint64_t, glm::mat4> m_towerPrevModels;
     std::unordered_map<std::uint64_t, glm::mat4> m_pillarPrevModels;
+    std::vector<glm::mat4> m_fungiPrevModels;
     glm::mat4 m_prevUnjitteredViewProj{1.0F};
     glm::mat4 m_prevHiZViewProj{1.0F};
     glm::mat4 m_prevView{1.0F};
@@ -186,6 +218,9 @@ private:
     float m_prevAnimTime = 0.0F;
     bool m_hasPrevFrame = false;
     std::uint32_t m_haltonIndex = 0;
+    glm::vec2 m_prevTaaJitter{0.0F};
+    bool m_lastSsrConfidence = false;
+    SsrTraceMode m_lastSsrMode = SsrTraceMode::HiZ13B;
     AaMode m_lastAaMode = AaMode::Off;
     VolumetricMode m_lastVolumetricMode = VolumetricMode::Off;
     int m_lutEnvA = 0;
@@ -204,6 +239,9 @@ private:
         std::unique_ptr<StaticMesh> pillar;
         std::unique_ptr<StaticMesh> rubble;
         std::unique_ptr<StaticMesh> floatPad;
+        std::unique_ptr<StaticMesh> mushroomJelly;
+        std::unique_ptr<StaticMesh> mushroomGlass;
+        std::unique_ptr<StaticMesh> mushroomCluster;
     };
     StaticAssets m_staticAssets;
     bool m_useStaticModels = true;
@@ -222,6 +260,9 @@ private:
     TerrainMaterials m_terrainMaterials;
     GLuint m_terrainTexture = 0;
     GLuint m_terrainWeightTexture = 0;
+    GLuint m_fallbackWhite = 0;
+    GLuint m_fallbackNormal = 0;
+    GLuint m_fallbackBlack = 0;
     Texture2D m_groundEffects;
     glm::vec3 m_gridTransform{};
     std::vector<glm::vec2> m_terrainData;

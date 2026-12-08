@@ -106,16 +106,16 @@ void main() {
     vec3 emissive = vec3(0.0);
 
     if (uDecalType == 0) {
-        // 0: Originium Resonance Energy Cracks (deep violet fracture + HDR pulsing purple-cyan veins)
+        // 0: Originium Resonance Energy Cracks (deep obsidian-violet fracture + subtle mystical fluorescence)
         float edge = VoronoiEdge(decalUv * 4.2 + vec2(uSeed * 3.7, uSeed * 1.9));
         float crack = 1.0 - smoothstep(0.018, 0.085, edge);
         float halo = 1.0 - smoothstep(0.05, 0.22, edge);
         float pulse = 0.78 + 0.22 * sin(uTime * 3.6 + uSeed * 6.28 + radial * 4.0);
-        albedo = mix(vec3(0.09, 0.04, 0.16), vec3(0.24, 0.12, 0.44), crack);
-        albedoAlpha = clamp((crack * 0.78 + halo * 0.28) * baseMask, 0.0, 0.90);
-        roughnessScale = mix(1.0, 0.55, clamp((crack + halo * 0.5) * baseMask, 0.0, 1.0));
-        vec3 veinColor = mix(vec3(0.55, 0.22, 1.35), vec3(0.25, 0.85, 1.45), 0.35 + 0.35 * sin(uTime * 2.0 + decalUv.x * 5.0));
-        emissive = veinColor * (crack * 1.55 + halo * 0.28) * pulse * baseMask;
+        albedo = mix(vec3(0.06, 0.03, 0.12), vec3(0.16, 0.08, 0.32), crack);
+        albedoAlpha = clamp((crack * 0.74 + halo * 0.24) * baseMask, 0.0, 0.85);
+        roughnessScale = mix(1.0, 0.58, clamp((crack + halo * 0.5) * baseMask, 0.0, 1.0));
+        vec3 veinColor = mix(vec3(0.30, 0.14, 0.74), vec3(0.14, 0.44, 0.78), 0.35 + 0.35 * sin(uTime * 2.0 + decalUv.x * 5.0));
+        emissive = veinColor * (crack * 0.36 + halo * 0.06) * pulse * baseMask;
     } else if (uDecalType == 1) {
         // 1: Frost Ice Fractures (crisp white-cyan ice cracks + glossy low roughness for SSR reflections)
         float e1 = VoronoiEdge(decalUv * 5.0 + vec2(uSeed * 2.3, uSeed * 5.1));

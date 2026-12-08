@@ -1,0 +1,377 @@
+#include "CombatVfxSystem.h"
+#include "LevelMap.h"
+
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+
+namespace {
+constexpr GLuint kParticles = 9, kSpawns = 10, kBeams = 11;
+constexpr int kMaxBeams = 256;
+
+glm::vec3 Color(TowerPreset preset) {
+    switch (preset) {
+        case TowerPreset::Line: return {0.08F, 0.52F, 1.0F};
+        case TowerPreset::Fan:  return {1.0F, 0.34F, 0.045F};
+        case TowerPreset::Push: return {0.40F, 0.94F, 1.0F};
+        case TowerPreset::Pull: return {0.49F, 0.20F, 1.0F};
+        case TowerPreset::Slow: return {0.43F, 0.84F, 1.0F};
+    }
+    return {1, 1, 1};
+}
+
+glm::vec3 Unit(glm::vec3 v, glm::vec3 fallback) {
+    return glm::dot(v, v) > 1e-8F ? glm::normalize(v) : fallback;
+}
+}
+
+CombatVfxSystem::Target::Target(glm::ivec2 extent)
+    : size(extent), accum(size.x, size.y, GL_RGBA16F, GL_NEAREST), reveal(size.x, size.y, GL_R16F, GL_NEAREST) {
+    glCreateFramebuffers(1, &fbo);
+    glNamedFramebufferTexture(fbo, GL_COLOR_ATTACHMENT0, accum.Id(), 0);
+    glNamedFramebufferTexture(fbo, GL_COLOR_ATTACHMENT1, reveal.Id(), 0);
+    constexpr GLenum outputs[]{GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
+    glNamedFramebufferDrawBuffers(fbo, 2, outputs);
+}
+
+CombatVfxSystem::Target::~Target() { glDeleteFramebuffers(1, &fbo); }
+
+CombatVfxSystem::CombatVfxSystem(const std::filesystem::path& shaders)
+    : m_compute(shaders / "vfx_particles.comp"),
+      m_particles(shaders / "vfx_particles.vert", shaders / "vfx_effects.frag"),
+      m_effects(shaders / "vfx_effects.vert", shaders / "vfx_effects.frag"),
+      m_ice(shaders / "ice_shell.vert", shaders / "ice_shell.frag"),
+      m_composite(shaders / "fullscreen.vert", shaders / "wboit_composite.frag") {
+    glCreateBuffers(1, &m_pool);
+    glCreateBuffers(1, &m_spawn);
+    glCreateBuffers(1, &m_instances);
+    glNamedBufferStorage(m_pool, sizeof(glm::vec4) * 3 * kCapacity, nullptr, 0);
+    glNamedBufferData(m_spawn, sizeof(Burst), nullptr, GL_STREAM_DRAW);
+    glCreateVertexArrays(1, &m_vao);
+    Reset();
+}
+
+CombatVfxSystem::~CombatVfxSystem() {
+    glDeleteVertexArrays(1, &m_vao);
+    glDeleteBuffers(1, &m_instances);
+    glDeleteBuffers(1, &m_spawn);
+    glDeleteBuffers(1, &m_pool);
+}
+
+void CombatVfxSystem::Reset() {
+    m_prevTime = -1.0F;
+    m_time = 0.0F;
+    m_cursor = m_count = 0;
+    m_expires.fill(0);
+    m_bursts.clear();
+    m_beams.clear();
+    m_timed.clear();
+    m_towers.clear();
+    m_enemies.clear();
+    m_pillars.clear();
+    m_projectiles.clear();
+    glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
+    glClearNamedBufferData(m_pool, GL_RGBA32F, GL_RGBA, GL_FLOAT, nullptr);
+}
+
+void CombatVfxSystem::BurstAt(glm::vec3 p, glm::vec3 velocity, glm::vec3 color, int kind, int count, float life) {
+    for (int i = 0; i < count && m_bursts.size() < kCapacity; ++i) {
+        const float duration = life * (0.56F + 0.44F * static_cast<float>((i * 13) % 23) / 22.0F);
+        const auto seed = static_cast<float>((m_cursor + static_cast<int>(m_bursts.size())) % kCapacity);
+        m_bursts.push_back({{p, static_cast<float>(kind)}, {velocity, duration}, {color, seed}});
+    }
+}
+
+void CombatVfxSystem::Flash(glm::vec3 from, glm::vec3 to, glm::vec3 color, int kind, float width, float life,
+                           std::optional<std::uint32_t> target) {
+    if (m_timed.size() < kMaxBeams) {
+        m_timed.push_back({{{from, static_cast<float>(kind)}, {to, 0}, {color, width}}, m_time, m_time + life, target});
+    }
+}
+
+void CombatVfxSystem::Snapshot(const Game& game) {
+    m_towers.assign(game.Towers().begin(), game.Towers().end());
+    m_enemies.assign(game.Enemies().begin(), game.Enemies().end());
+    m_pillars.assign(game.Pillars().begin(), game.Pillars().end());
+}
+
+void CombatVfxSystem::Observe(const Game& game, float dt) {
+    std::vector<bool> matched(m_projectiles.size(), false);
+    m_nextProjectiles.clear();
+    for (const auto& p : game.Projectiles()) {
+        std::size_t best = m_projectiles.size();
+        float closest = 2.25F;
+        for (std::size_t i = 0; i < m_projectiles.size(); ++i) {
+            const auto& old = m_projectiles[i].projectile;
+            if (matched[i] || p.source.cell != old.source.cell || p.targetId != old.targetId || p.pillar != old.pillar) continue;
+            const float d = glm::dot(p.position - old.position, p.position - old.position);
+            if (d < closest) { closest = d; best = i; }
+        }
+        const auto forward = ForwardStep(p.source.facing);
+        const glm::vec3 facing{forward.x, 0, forward.z};
+        glm::vec3 tail = p.position - facing * 0.24F;
+        if (best < m_projectiles.size()) {
+            matched[best] = true;
+            const auto& old = m_projectiles[best];
+            const glm::vec3 delta = p.position - old.projectile.position;
+            tail = glm::mix(old.trail, p.position, 0.20F);
+            if (glm::length(p.position - tail) > 0.78F) tail = p.position - Unit(delta, facing) * 0.78F;
+        }
+        m_nextProjectiles.push_back({p, tail});
+    }
+    for (std::size_t i = 0; i < m_projectiles.size(); ++i) {
+        if (matched[i]) continue;
+        const auto& p = m_projectiles[i].projectile;
+        const auto enemy = std::find_if(game.Enemies().begin(), game.Enemies().end(),
+            [&](const auto& e) { return e.id == p.targetId; });
+        const glm::vec3 point = enemy != game.Enemies().end() ? game.EnemyDisplayPosition(*enemy) + glm::vec3{0,0.42F,0} : p.position;
+        if (glm::distance(point, p.position) < 0.85F) {
+            const bool frost = p.source.preset == TowerPreset::Slow;
+            BurstAt(point, {0,0.68F,0}, Color(p.source.preset), frost ? 1 : 0, frost ? 28 : 19, 0.55F);
+        }
+    }
+    m_projectiles.swap(m_nextProjectiles);
+
+    for (const auto& tower : game.Towers()) {
+        const auto old = std::find_if(m_towers.begin(), m_towers.end(), [&](const auto& t) { return t.placement.cell == tower.placement.cell; });
+        const auto step = ForwardStep(tower.placement.facing);
+        const glm::vec3 facing{step.x, 0, step.z};
+        const glm::vec3 start = game.TowerBase(tower.placement.cell) + facing * 0.34F + glm::vec3{0,0.63F,0};
+        const auto preset = tower.placement.preset;
+        const auto color = Color(preset);
+        if ((old == m_towers.end() || !old->IsFrozen()) && tower.IsFrozen()) {
+            BurstAt(start, {0,0.55F,0}, Color(TowerPreset::Slow), 1, 25, 0.72F);
+        }
+        if (old == m_towers.end()) continue;
+        const bool shot = tower.cooldown > old->cooldown + 1e-4F;
+        const bool skill = tower.skillCooldown > old->skillCooldown + 1e-4F;
+        if (shot && preset == TowerPreset::Fan) Flash(start, start + facing, color, 1, 1.1F, 0.48F);
+        if (skill && preset == TowerPreset::Push) {
+            Flash(start, start + facing, color, 2, 0.57F, 0.46F);
+            BurstAt(start, facing * 3.0F, color, 4, 28, 0.39F);
+        }
+        if (skill && preset == TowerPreset::Pull) {
+            const Game::Enemy* target = nullptr;
+            float nearest = 25.0F;
+            for (const auto& e : game.Enemies()) {
+                if (!e.forced || !CoversCell(tower.placement, e.forced->source)) continue;
+                const float d = glm::distance(start, e.forced->start);
+                if (d < nearest) { nearest = d; target = &e; }
+            }
+            const glm::vec3 end = target ? game.EnemyDisplayPosition(*target) + glm::vec3{0,0.48F,0} : start + facing * 1.8F;
+            Flash(start, end, color, 3, 0.12F, 0.50F, target ? std::optional{target->id} : std::nullopt);
+        }
+    }
+
+    for (const auto& e : game.Enemies()) {
+        const auto old = std::find_if(m_enemies.begin(), m_enemies.end(), [&](const auto& a) { return a.id == e.id; });
+        if (old == m_enemies.end()) continue;
+        const auto p = game.EnemyDisplayPosition(e) + glm::vec3{0,0.46F,0};
+        if (e.teleportGeneration > old->teleportGeneration) {
+            glm::vec3 warpColor{0.25F, 0.92F, 1.0F};
+            for (const auto& portal : game.Portals()) {
+                if (game.Grid().WorldToCell(e.position) == portal.exitCell) {
+                    warpColor = portal.color;
+                    break;
+                }
+            }
+            const glm::vec3 srcPos = old->position + glm::vec3{0.0F, 0.55F, 0.0F};
+            const glm::vec3 dstPos = e.position + glm::vec3{0.0F, 0.55F, 0.0F};
+            Flash(srcPos, srcPos + glm::vec3{0.0F, 0.65F, 0.0F}, warpColor * 1.4F, 1, 0.68F, 0.48F);
+            Flash(dstPos, dstPos + glm::vec3{0.0F, 0.65F, 0.0F}, warpColor * 1.6F, 1, 0.78F, 0.55F);
+            BurstAt(srcPos, {0.0F, 0.75F, 0.0F}, warpColor * 1.3F, 3, 24, 0.65F);
+            BurstAt(dstPos, {0.0F, 0.95F, 0.0F}, warpColor * 1.5F, 3, 30, 0.78F);
+        }
+        if (e.hitFlashRemaining > old->hitFlashRemaining + 1e-4F || e.health < old->health) {
+            BurstAt(p, {0,0.5F,0}, e.slowedRemaining > old->slowedRemaining ? Color(TowerPreset::Slow) : glm::vec3{0.20F,0.70F,1.0F},
+                    e.slowedRemaining > old->slowedRemaining ? 1 : 0, 12, 0.44F);
+        }
+        if (e.forced && (!old->forced || e.forced->elapsed < old->forced->elapsed) && e.forced->elapsed < 0.12F) {
+            const auto velocity = Unit(e.forced->end - e.forced->start, {0,0,1});
+            const float speed = glm::distance(e.position, old->position) / std::max(dt, 0.005F);
+            BurstAt(p, velocity * std::clamp(speed, 1.8F, 5.2F), {0.43F,0.85F,1.0F}, 4, 22, 0.42F);
+        }
+    }
+    for (const auto& e : m_enemies) {
+        if (std::none_of(game.Enemies().begin(), game.Enemies().end(), [&](const auto& a) { return a.id == e.id; }) &&
+            glm::distance(e.position, game.Grid().CellCenter(game.GoalCell())) > 0.62F) {
+            BurstAt(e.position + glm::vec3{0,0.50F,0}, {0,0.95F,0}, {0.89F,0.39F,1.0F}, 3, 34, 0.83F);
+        }
+    }
+    for (const auto& pillar : game.Pillars()) {
+        const auto old = std::find_if(m_pillars.begin(), m_pillars.end(), [&](const auto& a) { return a.cell == pillar.cell; });
+        if (old == m_pillars.end() || old->collapsed || !pillar.collapsed) continue;
+        const auto falling = pillar.fallStep ? pillar.fallStep : old->fallStep;
+        const glm::vec3 direction = falling ? glm::vec3{falling->x, 0, falling->z} : glm::vec3{0,0,1};
+        const auto center = game.Grid().CellCenter(pillar.cell) + glm::vec3{0,0.13F,0};
+        for (float d : {0.18F,0.68F,1.18F,1.68F}) {
+            BurstAt(center + direction * d, direction * 0.38F, {0.54F,0.43F,0.32F}, 2, 31, 1.85F);
+            BurstAt(center + direction * d, direction * 1.8F, {1.0F,0.56F,0.27F}, 0, 14, 0.69F);
+        }
+    }
+    if (game.CurrentLevel() == LevelId::FungiOldDam && dt > 0.0F) {
+        const auto& props = game.Level().fungiProps;
+        const int prevTick = static_cast<int>(std::floor((m_time - dt) * 14.0F));
+        const int currTick = static_cast<int>(std::floor(m_time * 14.0F));
+        for (int tick = prevTick + 1; tick <= currTick && !props.empty(); ++tick) {
+            const auto& prop = props[static_cast<std::size_t>((tick * 17) % static_cast<int>(props.size()))];
+            if (prop.kind == FungiKind::Cluster && (tick % 3 != 0)) continue;
+            const glm::vec3 base = game.Grid().CellCenter(prop.cell) + glm::vec3{prop.offsetXZ.x, 0.0F, prop.offsetXZ.y};
+            const float h = (prop.kind == FungiKind::StainedGlass ? 1.15F : (prop.kind == FungiKind::Jelly ? 0.80F : 0.35F)) * prop.scale;
+            const float ang = static_cast<float>((tick * 73) % 360) * 0.01745329F;
+            const float rad = 0.16F + 0.34F * static_cast<float>((tick * 29) % 11) / 10.0F;
+            const glm::vec3 spawn = base + glm::vec3{std::cos(ang) * rad, h, std::sin(ang) * rad};
+            BurstAt(spawn, {0.0F, 0.34F, 0.0F}, prop.color * 1.15F, 3, 1, 2.35F);
+        }
+    }
+    Snapshot(game);
+}
+
+void CombatVfxSystem::Update(const Game& game, bool enabled, GLuint terrain, glm::vec3 gridTransform) {
+    const float now = game.GetEnvironment().AnimationTime();
+    if (now < m_prevTime || (!enabled && m_prevTime >= 0.0F)) Reset();
+    if (!enabled) return;
+    const float dt = m_prevTime < 0.0F || game.IsPaused() ? 0.0F : now - m_prevTime;
+    if (m_prevTime < 0.0F) {
+        Observe(game, 0.0F);
+    } else if (dt <= 0.0F) {
+        return;
+    }
+    m_prevTime = now;
+    m_time += dt;
+    if (dt > 0.0F) Observe(game, dt);
+    m_timed.erase(std::remove_if(m_timed.begin(), m_timed.end(), [&](const auto& b) { return b.end <= m_time; }), m_timed.end());
+    m_beams.clear();
+    for (const auto& shot : m_projectiles) {
+        if (m_beams.size() == kMaxBeams) break;
+        const auto type = shot.projectile.source.preset;
+        m_beams.push_back({{shot.trail, 0}, {shot.projectile.position, 0},
+                           {Color(type), type == TowerPreset::Slow ? 0.105F : 0.084F}});
+    }
+    for (const auto& b : m_timed) {
+        if (m_beams.size() == kMaxBeams) break;
+        auto beam = b.beam;
+        beam.toAge.w = (m_time - b.start) / (b.end - b.start);
+        if (b.target) {
+            const auto enemy = std::find_if(game.Enemies().begin(), game.Enemies().end(),
+                                            [&](const auto& e) { return e.id == *b.target; });
+            if (enemy != game.Enemies().end()) {
+                beam.toAge = {game.EnemyDisplayPosition(*enemy) + glm::vec3{0,0.48F,0}, beam.toAge.w};
+            }
+        }
+        m_beams.push_back(beam);
+    }
+    if (!m_beams.empty()) glNamedBufferData(m_instances, static_cast<GLsizeiptr>(m_beams.size() * sizeof(Beam)), m_beams.data(), GL_STREAM_DRAW);
+
+    if (m_bursts.empty() && (dt <= 0.0F || m_count == 0)) return;
+    const int spawned = static_cast<int>(m_bursts.size());
+    if (spawned > 0) glNamedBufferData(m_spawn, sizeof(Burst) * spawned, m_bursts.data(), GL_STREAM_DRAW);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, kParticles, m_pool);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, kSpawns, m_spawn);
+    m_compute.Use();
+    m_compute.SetInt("uStart", m_cursor);
+    m_compute.SetInt("uCount", spawned);
+    m_compute.SetFloat("uDt", dt);
+    m_compute.SetFloat("uSeedTime", m_time);
+    m_compute.SetVec3("uGrid", gridTransform);
+    const auto wind = game.GetEnvironment().WindAt({0,0});
+    m_compute.SetVec3("uWind", {wind.x, 0, wind.y});
+    glBindTextureUnit(3, terrain);
+    glDispatchCompute(kCapacity / 128, 1, 1);
+    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+    glBindTextureUnit(3, 0);
+    for (int i = 0; i < spawned; ++i) {
+        m_expires[(m_cursor + i) % kCapacity] = m_time + m_bursts[i].velocityLife.w;
+    }
+    m_cursor = (m_cursor + spawned) % kCapacity;
+    m_count = static_cast<int>(std::count_if(m_expires.begin(), m_expires.end(), [&](float end) { return end > m_time; }));
+    m_bursts.clear();
+}
+
+void CombatVfxSystem::BeginOit(glm::ivec2 size, GLuint depth, GLuint reactiveMask) {
+    if (!m_target || m_target->size != size) m_target = std::make_unique<Target>(size);
+    auto& t = *m_target;
+    if (t.depth != depth) {
+        t.depth = depth;
+        glNamedFramebufferTexture(t.fbo, GL_DEPTH_ATTACHMENT, depth, 0);
+        if (glCheckNamedFramebufferStatus(t.fbo, GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            throw std::runtime_error("Incomplete WBOIT framebuffer");
+        }
+    }
+    constexpr GLenum outputs[]{GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2};
+    glNamedFramebufferTexture(t.fbo, GL_COLOR_ATTACHMENT2, reactiveMask, 0);
+    glNamedFramebufferDrawBuffers(t.fbo, reactiveMask ? 3 : 2, outputs);
+    constexpr float zero[4]{}, one[4]{1,1,1,1};
+    glClearNamedFramebufferfv(t.fbo, GL_COLOR, 0, zero);
+    glClearNamedFramebufferfv(t.fbo, GL_COLOR, 1, one);
+    glBindFramebuffer(GL_FRAMEBUFFER, t.fbo);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    glDepthMask(GL_FALSE);
+    glEnable(GL_BLEND);
+    glBlendEquation(GL_FUNC_ADD);
+    glBlendFunci(0, GL_ONE, GL_ONE);
+    glBlendFunci(1, GL_ZERO, GL_ONE_MINUS_SRC_COLOR);
+    if (reactiveMask) glBlendEquationi(2, GL_MAX);
+}
+
+void CombatVfxSystem::Resolve(GLuint scene) {
+    glNamedFramebufferDrawBuffers(m_target->fbo, 2,
+                                  std::array<GLenum, 2>{GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1}.data());
+    glNamedFramebufferTexture(m_target->fbo, GL_COLOR_ATTACHMENT2, 0, 0);
+    glBlendEquationi(2, GL_FUNC_ADD);
+    glBindFramebuffer(GL_FRAMEBUFFER, scene);
+    glDisable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    m_composite.Use();
+    glBindTextureUnit(0, m_target->accum.Id());
+    glBindTextureUnit(1, m_target->reveal.Id());
+    glBindVertexArray(m_vao);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glBindTextures(0, 2, nullptr);
+    glBindVertexArray(0);
+    glEnable(GL_DEPTH_TEST);
+}
+
+void CombatVfxSystem::Draw(const glm::mat4& view, const glm::mat4& projection, const glm::vec3& eye,
+                           GLuint depth, bool oit, float glow) const {
+    const auto prepare = [&](const Shader& shader) {
+        shader.Use();
+        shader.SetMat4("uViewProj", projection * view);
+        shader.SetVec3("uEye", eye);
+        shader.SetVec3("uRight", {view[0][0], view[1][0], view[2][0]});
+        shader.SetVec3("uUp", {view[0][1], view[1][1], view[2][1]});
+        shader.SetVec3("uProjZ", {projection[2][2], projection[3][2], 0});
+        shader.SetFloat("uGlow", glow);
+        shader.SetInt("uOit", oit);
+    };
+    glBindTextureUnit(5, depth);
+    glBindVertexArray(m_vao);
+    if (m_count > 0) {
+        prepare(m_particles);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, kParticles, m_pool);
+        glDrawArraysInstanced(GL_TRIANGLES, 0, 6, kCapacity);
+    }
+    if (!m_beams.empty()) {
+        prepare(m_effects);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, kBeams, m_instances);
+        glDrawArraysInstanced(GL_TRIANGLES, 0, 72, EffectCount());
+    }
+    glBindVertexArray(0);
+    glBindTextureUnit(5, 0);
+}
+
+const Shader& CombatVfxSystem::Ice(const glm::mat4& viewProj, const glm::vec3& eye, const glm::vec3& sun,
+                                   GLuint color, GLuint depth, bool oit, const CombatVfxSettings& settings) const {
+    m_ice.Use();
+    m_ice.SetMat4("uViewProj", viewProj);
+    m_ice.SetVec3("uEye", eye);
+    m_ice.SetVec3("uSun", sun);
+    m_ice.SetInt("uOit", oit);
+    m_ice.SetInt("uRefract", settings.refraction && color != 0);
+    m_ice.SetFloat("uDispersion", settings.dispersion);
+    glBindTextureUnit(4, color);
+    glBindTextureUnit(5, depth);
+    return m_ice;
+}

@@ -10,6 +10,26 @@ constexpr glm::ivec3 kSize{128, 32, 64};
 constexpr int kMips = 6;
 constexpr int kColumns = 16 * 8;
 constexpr GLbitfield kImageBarrier = GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT;
+
+void ConfigureVolume(GLuint texture, glm::ivec3 size, int levels) {
+    glTextureStorage3D(texture, levels, GL_RGBA16F, size.x, size.y, size.z);
+    glTextureParameteri(texture, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTextureParameteri(texture, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTextureParameteri(texture, GL_TEXTURE_MAX_LEVEL, levels - 1);
+    for (const GLenum axis : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TEXTURE_WRAP_R}) {
+        glTextureParameteri(texture, axis, GL_CLAMP_TO_BORDER);
+    }
+    constexpr float border[4]{};
+    glTextureParameterfv(texture, GL_TEXTURE_BORDER_COLOR, border);
+}
+
+constexpr double VolumeMiB(int firstMip) {
+    int bytes = 0;
+    for (int mip = firstMip; mip < kMips; ++mip) {
+        bytes += 8 * (kSize.x >> mip) * (kSize.y >> mip) * (kSize.z >> mip);
+    }
+    return bytes / (1024.0 * 1024.0);
+}
 }
 
 Vxgi::TraceTarget::TraceTarget(glm::ivec2 extent)
@@ -17,19 +37,12 @@ Vxgi::TraceTarget::TraceTarget(glm::ivec2 extent)
 
 Vxgi::Vxgi(const std::filesystem::path& shaders)
     : m_inject(shaders / "vxgi_inject.comp"), m_mipmap(shaders / "vxgi_mipmap.comp"),
+      m_anisoMipmap(shaders / "vxgi_aniso_mipmap.comp"),
       m_trace(shaders / "fullscreen.vert", shaders / "vxgi_trace.frag"),
       m_upsample(shaders / "fullscreen.vert", shaders / "vxgi_upsample.frag"),
       m_preview(shaders / "vxgi_preview.comp") {
     glCreateTextures(GL_TEXTURE_3D, 1, &m_radiance);
-    glTextureStorage3D(m_radiance, kMips, GL_RGBA16F, kSize.x, kSize.y, kSize.z);
-    glTextureParameteri(m_radiance, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-    glTextureParameteri(m_radiance, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTextureParameteri(m_radiance, GL_TEXTURE_MAX_LEVEL, kMips - 1);
-    for (const GLenum axis : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TEXTURE_WRAP_R}) {
-        glTextureParameteri(m_radiance, axis, GL_CLAMP_TO_BORDER);
-    }
-    constexpr float border[4]{};
-    glTextureParameterfv(m_radiance, GL_TEXTURE_BORDER_COLOR, border);
+    ConfigureVolume(m_radiance, kSize, kMips);
     glCreateBuffers(1, &m_proxyBuffer);
     glCreateBuffers(1, &m_columnBuffer);
 }
@@ -38,6 +51,7 @@ Vxgi::~Vxgi() {
     glDeleteBuffers(1, &m_columnBuffer);
     glDeleteBuffers(1, &m_proxyBuffer);
     glDeleteTextures(1, &m_radiance);
+    glDeleteTextures(static_cast<GLsizei>(m_vxgiAniso.size()), m_vxgiAniso.data());
 }
 
 void Vxgi::AddProxy(glm::vec3 min, glm::vec3 max, glm::vec3 color, glm::vec3 emission, bool cylinder) {
@@ -46,7 +60,7 @@ void Vxgi::AddProxy(glm::vec3 min, glm::vec3 max, glm::vec3 color, glm::vec3 emi
 
 void Vxgi::Inject(glm::vec3 origin, GLuint height, GLuint effects, GLuint terrainLayers, GLuint terrainColor,
                   const glm::vec3& sun, const ShadowMap& shadows, const ShadowSettings& shadowSettings,
-                  const DynamicLights& lights) {
+                  const DynamicLights& lights, const VxgiSettings& settings, bool preview) {
     m_origin = origin;
     // One range per world XZ tile keeps the compute shader from scanning every proxy in empty columns.
     m_columns.assign(kColumns * 2, 0);
@@ -91,11 +105,43 @@ void Vxgi::Inject(glm::vec3 origin, GLuint height, GLuint effects, GLuint terrai
         glDispatchCompute((extent.x + 7) / 8, (extent.y + 3) / 4, (extent.z + 7) / 8);
         glMemoryBarrier(kImageBarrier);
     }
+    m_directionalReady = settings.filter == VxgiFilter::Directional ||
+                         (preview && settings.sliceSource >= VxgiSlice::PositiveX);
+    if (m_directionalReady) {
+        BuildDirectionalMips();
+    } else if (m_vxgiAniso.front() != 0) {
+        glDeleteTextures(static_cast<GLsizei>(m_vxgiAniso.size()), m_vxgiAniso.data());
+        m_vxgiAniso.fill(0);
+    }
     glBindImageTexture(0, 0, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA16F);
     glBindTextures(0, 6, nullptr);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, 0);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, 0);
     m_ready = true;
+}
+
+void Vxgi::BuildDirectionalMips() {
+    if (m_vxgiAniso.front() == 0) {
+        glCreateTextures(GL_TEXTURE_3D, static_cast<GLsizei>(m_vxgiAniso.size()), m_vxgiAniso.data());
+        for (const GLuint texture : m_vxgiAniso) ConfigureVolume(texture, kSize >> 1, kMips - 1);
+    }
+    m_anisoMipmap.Use();
+    for (int level = 0; level < kMips - 1; ++level) {
+        const glm::ivec3 extent = kSize >> (level + 1);
+        m_anisoMipmap.SetInt("uSourceMip", std::max(0, level - 1));
+        for (std::size_t face = 0; face < m_vxgiAniso.size(); ++face) {
+            const GLuint texture = m_vxgiAniso[face];
+            m_anisoMipmap.SetInt("uFace", static_cast<int>(face));
+            glBindTextureUnit(0, level == 0 ? m_radiance : texture);
+            glBindImageTexture(0, texture, level, GL_TRUE, 0, GL_WRITE_ONLY, GL_RGBA16F);
+            glDispatchCompute((extent.x + 7) / 8, (extent.y + 3) / 4, (extent.z + 3) / 4);
+        }
+        glMemoryBarrier(kImageBarrier);
+    }
+}
+
+double Vxgi::TextureMiB() const {
+    return VolumeMiB(0) + (m_vxgiAniso.front() ? static_cast<double>(m_vxgiAniso.size()) * VolumeMiB(1) : 0.0);
 }
 
 void Vxgi::Trace(GLuint vao, GLuint colorFbo, const GBuffer& geometry, glm::ivec2 size,
@@ -116,7 +162,10 @@ void Vxgi::Trace(GLuint vao, GLuint colorFbo, const GBuffer& geometry, glm::ivec
     m_trace.SetVec3("uVolumeMin", m_origin);
     m_trace.SetVec3("uEye", eye);
     m_trace.SetVec4("uTrace", {settings.diffuse, settings.specular, settings.distance, settings.normalOffset});
+    const bool aniso = settings.filter == VxgiFilter::Directional && m_directionalReady;
+    m_trace.SetInt("uVxgiDirectional", aniso);
     glBindTextureUnit(0, m_radiance);
+    if (aniso) glBindTextures(1, static_cast<GLsizei>(m_vxgiAniso.size()), m_vxgiAniso.data());
     glDrawArrays(GL_TRIANGLES, 0, 3);
 
     glBindFramebuffer(GL_FRAMEBUFFER, colorFbo);
@@ -132,15 +181,22 @@ void Vxgi::Trace(GLuint vao, GLuint colorFbo, const GBuffer& geometry, glm::ivec
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glDisable(GL_BLEND);
     glBindTextureUnit(0, 0);
+    if (aniso) glBindTextures(1, static_cast<GLsizei>(m_vxgiAniso.size()), nullptr);
     geometry.UnbindSamples();
     glBindVertexArray(0);
 }
 
 void Vxgi::Preview(const VxgiSettings& settings) const {
+    if (!m_ready || (settings.sliceSource >= VxgiSlice::PositiveX && !m_directionalReady)) return;
     m_preview.Use();
     m_preview.SetInt("uLayer", settings.slice);
-    m_preview.SetInt("uMip", settings.mip);
-    glBindTextureUnit(0, m_radiance);
+    const int face = static_cast<int>(settings.sliceSource) - static_cast<int>(VxgiSlice::PositiveX);
+    const int firstMip = face >= 0 ? 1 : 0;
+    const int lastMip = settings.sliceSource == VxgiSlice::SharedBase ? 0 : kMips - 1;
+    const int mip = std::clamp(settings.mip, firstMip, lastMip);
+    m_preview.SetInt("uMip", mip - firstMip);
+    m_preview.SetInt("uWorldMip", mip);
+    glBindTextureUnit(0, face >= 0 ? m_vxgiAniso[static_cast<std::size_t>(face)] : m_radiance);
     glBindImageTexture(0, m_slice.Id(), 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA8);
     glDispatchCompute(32, 16, 1);
     glMemoryBarrier(kImageBarrier);

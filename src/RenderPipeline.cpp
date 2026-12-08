@@ -1,6 +1,7 @@
 #include "RenderPipeline.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <cmath>
 #include <glm/gtc/matrix_inverse.hpp>
 
@@ -40,12 +41,18 @@ void ApplyQualityPreset(RenderSettings& settings, QualityPreset preset) {
     settings.vxgi.viewOnly = false;
     settings.clouds = {};
     settings.ltc = {};
+    settings.combatVfx = {};
     settings.water.viewDepth = false;
     settings.water.fluidDebugView = 0;
     settings.fxaa.showEdges = false;
     settings.ssr.viewOnly = false;
     settings.volumetric.viewOnly = false;
     settings.dof.viewCoC = false;
+    settings.vxgi.filter = preset == QualityPreset::Legacy ? VxgiFilter::Isotropic : VxgiFilter::Directional;
+    settings.taa.viewRejection = false;
+    settings.taa.temporalRejection = preset != QualityPreset::Legacy;
+    settings.ssr.viewConfidence = false;
+    settings.ssr.smoothConfidence = preset != QualityPreset::Legacy;
     settings.motionBlur.viewTileVelocity = false;
     settings.contactShadows.viewOnly = false;
     settings.decals.showBounds = false;
@@ -117,6 +124,7 @@ void ApplyQualityPreset(RenderSettings& settings, QualityPreset preset) {
     settings.giMode = GiMode::Vxgi;
     settings.clouds.enabled = true;
     settings.ltc.enabled = true;
+    settings.combatVfx = {true, true, true, 1.0F, 1.0F};
     settings.clouds.shadows = true;
     settings.clouds.steps = preset == QualityPreset::ShowcaseUltra ? 32 : 24;
     settings.pom.enabled = true;
@@ -203,6 +211,7 @@ QualityPreset DetectQualityPreset(const RenderSettings& settings) {
         settings.atmosphere.mode == SkyMode::LegacyHdri &&
         !settings.clouds.enabled && !settings.clouds.shadows &&
         !settings.ltc.enabled &&
+        !settings.combatVfx.enabled && !settings.combatVfx.wboit && !settings.combatVfx.refraction &&
         !settings.gpuDriven.enabled &&
         !settings.shadows.cascaded &&
         !settings.bloom.enabled &&
@@ -227,6 +236,7 @@ QualityPreset DetectQualityPreset(const RenderSettings& settings) {
         settings.atmosphere.dynamicIbl &&
         settings.clouds.enabled && settings.clouds.shadows &&
         settings.ltc.enabled &&
+        settings.combatVfx.enabled && settings.combatVfx.wboit && settings.combatVfx.refraction &&
         settings.gpuDriven.enabled &&
         settings.gpuDriven.occlusionCulling &&
         settings.ssr.traceMode == SsrTraceMode::HiZ13B &&
@@ -303,6 +313,7 @@ void RenderPipeline::BeginScene(int width, int height, const RenderSettings& set
         m_output.reset();
         m_colorCopy.reset();
         m_depthCopy.reset();
+        m_reactiveMask.reset();
         m_size = renderSize;
         m_screenEffects.Resize(m_size);
     }
@@ -359,9 +370,10 @@ void RenderPipeline::EndDecalPass() const {
     }
 }
 
-void RenderPipeline::CullScene(const glm::mat4& view, const glm::mat4& projection, int lightCount) {
+void RenderPipeline::CullScene(const glm::mat4& view, const glm::mat4& projection,
+                               int lightCount, bool collectHistogram) {
     glBindFramebuffer(GL_FRAMEBUFFER, m_scene->colorOnly->Id());
-    m_tiles.Cull(m_geometry->DepthTexture(), m_size, view, projection, lightCount);
+    m_tiles.Cull(m_geometry->DepthTexture(), m_size, view, projection, lightCount, collectHistogram);
 }
 
 void RenderPipeline::DrawSsao(const glm::mat4& view, const glm::mat4& projection, const SsaoSettings& settings) {
@@ -481,6 +493,7 @@ void RenderPipeline::DrawDof(const glm::mat4& projection, float focusDistance, f
 }
 
 void RenderPipeline::DrawTaa(const glm::mat4& invCurrViewProj, const glm::mat4& prevViewProj,
+                             glm::vec2 projectionZ, glm::vec2 historyUvOffset, glm::vec2 currJitter,
                              bool resetHistory, bool waterActive, GLuint sceneDepthCopy,
                              const TaaSettings& settings) {
     if (m_size.x <= 0 || m_size.y <= 0 || !m_scene || !m_geometry || sceneDepthCopy == 0) {
@@ -489,7 +502,8 @@ void RenderPipeline::DrawTaa(const glm::mat4& invCurrViewProj, const glm::mat4& 
     const GLuint currentHdr = CopySceneColor(false);
     const GLuint resolvedTex = m_screenEffects.DrawTaa(
         m_fullscreenVao, currentHdr, m_geometry->VelocityTexture(), sceneDepthCopy,
-        invCurrViewProj, prevViewProj, resetHistory, waterActive, settings);
+        invCurrViewProj, prevViewProj, ReactiveMask(), projectionZ, historyUvOffset, currJitter,
+        resetHistory, waterActive, settings);
     if (resolvedTex != 0) {
         glCopyImageSubData(resolvedTex, GL_TEXTURE_2D, 0, 0, 0, 0,
                            m_scene->color.Id(), GL_TEXTURE_2D, 0, 0, 0, 0,
@@ -503,6 +517,25 @@ void RenderPipeline::DrawTaa(const glm::mat4& invCurrViewProj, const glm::mat4& 
 
 void RenderPipeline::DrawBloom(const BloomSettings& settings) {
     m_screenEffects.DrawBloom(m_fullscreenVao, m_scene->color.Id(), settings);
+}
+
+void RenderPipeline::PrepareReactiveMask(bool enabled) {
+    m_reactiveActive = enabled && m_scene && m_size.x > 0 && m_size.y > 0;
+    if (!m_reactiveActive) return;
+    if (!m_reactiveMask) {
+        m_reactiveMask = std::make_unique<Texture2D>(m_size.x, m_size.y, GL_R8, GL_LINEAR);
+    }
+    constexpr std::uint8_t zero = 0;
+    glClearTexImage(m_reactiveMask->Id(), 0, GL_RED, GL_UNSIGNED_BYTE, &zero);
+}
+
+void RenderPipeline::SetReactiveOutput(bool enabled) const {
+    if (!m_reactiveActive) return;
+    const GLuint fbo = m_scene->framebuffer.Id();
+    constexpr GLenum outputs[]{GL_COLOR_ATTACHMENT0, GL_NONE, GL_COLOR_ATTACHMENT2};
+    glNamedFramebufferTexture(fbo, GL_COLOR_ATTACHMENT2, enabled ? ReactiveMask() : 0, 0);
+    glNamedFramebufferDrawBuffers(fbo, enabled ? 3 : 1, outputs);
+    glBlendEquationi(2, enabled ? GL_MAX : GL_FUNC_ADD);
 }
 
 void RenderPipeline::BeginTransparency() {
@@ -581,6 +614,9 @@ void RenderPipeline::DrawOpaqueSsr(const glm::mat4& view, const glm::mat4& proje
     m_ssrShader.SetFloat("uSsrMaxRoughness", ssr.maxRoughness);
     m_ssrShader.SetFloat("uSsrIntensity", ssr.intensity);
     m_ssrShader.SetInt("uSsrViewOnly", ssr.viewOnly);
+    m_ssrShader.SetInt("uSsrViewConfidence", ssr.viewConfidence);
+    m_ssrShader.SetInt("uSsrSmoothConfidence", ssr.smoothConfidence);
+    m_ssrShader.SetFloat("uSsrConfidenceSoftness", ssr.confidenceSoftness);
 
     m_geometry->BindSamples();
     glBindTextureUnit(10, sceneColorCopy);

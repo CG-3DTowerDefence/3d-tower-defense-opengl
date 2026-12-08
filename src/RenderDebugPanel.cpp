@@ -440,7 +440,15 @@ void DrawAntiAliasingControls(RenderSettings& settings, const RenderPipeline& pi
                            ImGuiSliderFlags_AlwaysClamp);
         ImGui::SliderFloat("锐化强度 (Sharpness)", &taa.sharpness, 0.00F, 0.45F, "%.2f",
                            ImGuiSliderFlags_AlwaysClamp);
-        ImGui::Checkbox("仅查看运动矢量 (View Velocity)", &taa.viewVelocity);
+        if (ImGui::Checkbox("仅查看运动矢量 (View Velocity)", &taa.viewVelocity) && taa.viewVelocity) {
+            taa.viewRejection = false;
+        }
+        ImGui::Checkbox("启用 TAA 反应遮罩与揭露剔除", &taa.temporalRejection);
+        ImGui::SliderFloat("反应遮罩权重 (Reactive Scale)", &taa.reactiveScale, 0.0F, 1.5F, "%.2f");
+        ImGui::SliderFloat("遮挡揭露抑制 (Disocclusion Scale)", &taa.disocclusionScale, 0.0F, 1.0F, "%.2f");
+        if (ImGui::Checkbox("仅查看 TAA 反应/揭露图 (红=反应 / 绿=揭露)", &taa.viewRejection) && taa.viewRejection) {
+            taa.viewVelocity = false;
+        }
         ImGui::EndDisabled();
         if (!taaReady) {
             ImGui::TextDisabled("TAA 需要延迟渲染 (Deferred PBR) 与离屏 HDR。");
@@ -478,7 +486,10 @@ void DrawSsrControls(RenderSettings& settings) {
     if (ImGui::Combo("SSR 追踪模式", &traceMode, "指数步进 (7A)\0Hi-Z 层次追踪 (13B)\0")) {
         ssr.traceMode = static_cast<SsrTraceMode>(traceMode);
     }
-    ImGui::Checkbox("仅查看 SSR", &ssr.viewOnly);
+    if (ImGui::Checkbox("仅查看 SSR", &ssr.viewOnly) && ssr.viewOnly) ssr.viewConfidence = false;
+    if (ImGui::Checkbox("仅查看 SSR 置信度", &ssr.viewConfidence) && ssr.viewConfidence) ssr.viewOnly = false;
+    ImGui::Checkbox("启用 SSR 置信度平滑", &ssr.smoothConfidence);
+    ImGui::SliderFloat("SSR 边缘/厚度柔化", &ssr.confidenceSoftness, 0.35F, 1.75F, "%.2f");
     if (ssr.traceMode == SsrTraceMode::HiZ13B) {
         ImGui::SliderInt("最大网格访问数##hizBudget", &ssr.hierarchySteps, 12, 96, "%d", ImGuiSliderFlags_AlwaysClamp);
     } else {
@@ -550,6 +561,61 @@ void DrawVolumetricControls(RenderSettings& settings) {
     ImGui::PopItemWidth();
 }
 
+void DrawBattleVfxControls(CombatVfxSettings& vfx, int particles, int effects,
+                           const CinematicCamera& cinematic, CinematicControls& controls) {
+    if (!ImGui::CollapsingHeader("战斗特效、折射冰壳与电影镜头 (VFX / WBOIT / F9 · Step 15)")) return;
+    ImGui::Checkbox("启用 GPU 战斗 VFX", &vfx.enabled);
+    ImGui::Checkbox("启用 WBOIT 顺序无关半透明", &vfx.wboit);
+    ImGui::Checkbox("启用折射次表面冰壳", &vfx.refraction);
+    ImGui::PushItemWidth(std::max(92.0F, ImGui::GetContentRegionAvail().x - 155.0F));
+    ImGui::SliderFloat("VFX 发光强度", &vfx.glow, 0.0F, 3.0F);
+    ImGui::SliderFloat("冰壳折射色散强度", &vfx.dispersion, 0.0F, 3.0F);
+    ImGui::Text("活跃粒子 %d / 8192，光束与冲击波 %d", particles, effects);
+    if (ImGui::Button(cinematic.Active() ? "停止电影巡游 (F9)" : "一键电影巡游 (F9)")) {
+        controls.toggleRequested = true;
+    }
+    ImGui::SliderFloat("巡游速度", &controls.speed, 0.25F, 2.5F, "%.2fx");
+    ImGui::Checkbox("暂停时继续巡游", &controls.continuePaused);
+    ImGui::Text("巡游进度 %.1f%%", 100.0F * cinematic.Progress());
+    ImGui::PopItemWidth();
+}
+
+void DrawStep18FungiControls(RenderSettings& settings, PortalRenderer* portals) {
+    if (!ImGui::CollapsingHeader("灰蕈旧水坝与传送门 (Step 18/19)")) {
+        return;
+    }
+    auto& f = settings.fungi;
+    auto& p = settings.portal;
+    ImGui::PushItemWidth(std::max(92.0F, ImGui::GetContentRegionAvail().x - 165.0F));
+    ImGui::SliderFloat("果冻菇次表面透射强度", &f.jellySss, 0.0F, 2.5F, "%.2f",
+                       ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderFloat("小蘑菇自发光倍率", &f.emissionScale, 0.0F, 3.0F, "%.2f",
+                       ImGuiSliderFlags_AlwaysClamp);
+    ImGui::TextDisabled("巨型暖橙伞菇：纯不透明零自发光 PBR (RT2 = 0)");
+    ImGui::Checkbox("水坝涌泉开关 (双泄洪口)", &settings.water.highGroundSpring);
+    ImGui::SeparatorText("实时透视传送门 (Step 19)");
+    int pMode = static_cast<int>(p.mode);
+    if (ImGui::Combo("传送门渲染模式", &pMode, "能量旋涡 (轻量)\0真·门中门实时透视 (Offscreen + 斜裁剪)\0")) {
+        p.mode = static_cast<PortalRenderMode>(pMode);
+    }
+    ImGui::BeginDisabled(p.mode != PortalRenderMode::TruePerspective);
+    ImGui::Checkbox("启用斜近平面裁剪 (Oblique Clip)", &p.obliqueClip);
+    int resIdx = p.resolution <= 256 ? 0 : 1;
+    if (ImGui::Combo("门内分辨率", &resIdx, "256 x 256\0" "512 x 512\0")) {
+        p.resolution = resIdx == 0 ? 256 : 512;
+    }
+    if (portals != nullptr) {
+        ImGui::Combo("门内离屏纹理预览", &p.previewSlot,
+                     "门 A 入口 -> 河谷\0门 A 出口 -> 高坝\0门 B 入口 -> 东岸\0门 B 出口 -> 河谷\0");
+        const GLuint previewTex = portals->PreviewTexture(p.previewSlot);
+        if (previewTex != 0) {
+            ImGui::Image(static_cast<ImTextureID>(previewTex), {168.0F, 168.0F}, {0, 1}, {1, 0});
+        }
+    }
+    ImGui::EndDisabled();
+    ImGui::PopItemWidth();
+}
+
 void DrawLtcControls(LtcSettings& ltc, bool& calibration, int activeLights) {
     if (!ImGui::CollapsingHeader("多边形面光源 (LTC · Step 14C)")) return;
     ImGui::Checkbox("启用 LTC 多边形面光源", &ltc.enabled);
@@ -588,8 +654,8 @@ void DrawCloudControls(CloudSettings& clouds, GLuint shadow) {
     if (clouds.shadows) ImGui::Image(static_cast<ImTextureID>(shadow), {148.0F, 74.0F});
 }
 
-void DrawSsgiAndPomControls(RenderSettings& settings, const Vxgi& voxels) {
-    if (!ImGui::CollapsingHeader("全局光照 (SSGI / VXGI · Step 14A)")) {
+void DrawSsgiAndPomControls(RenderSettings& settings, const Vxgi& voxels, const GpuTimer& timer) {
+    if (!ImGui::CollapsingHeader("全局光照 (SSGI / VXGI)")) {
         return;
     }
     ImGui::PushItemWidth(std::max(94.0F, ImGui::GetContentRegionAvail().x - 155.0F));
@@ -606,15 +672,31 @@ void DrawSsgiAndPomControls(RenderSettings& settings, const Vxgi& voxels) {
             auto& vxgi = settings.vxgi;
             const bool active = deferred && settings.giMode == GiMode::Vxgi;
             ImGui::BeginDisabled(!active);
+            int filter = static_cast<int>(vxgi.filter);
+            if (ImGui::Combo("VXGI 过滤模式", &filter, "各向同性 Mip (14A)\0各向异性 6 方向 Mip (16B)\0")) {
+                vxgi.filter = static_cast<VxgiFilter>(filter);
+            }
+            ImGui::Text("体素纹理显存约 %.2f MiB", voxels.TextureMiB());
+            if (const auto& sample = timer.Latest()) {
+                ImGui::Text("注入与滤波 %.3f ms   锥追踪 %.3f ms", sample->vxgiInject, sample->vxgiTrace);
+            }
             ImGui::Checkbox("仅查看 VXGI 间接光", &vxgi.viewOnly);
             ImGui::SliderFloat("VXGI 漫反射强度", &vxgi.diffuse, 0.0F, 2.0F, "%.2f");
             ImGui::SliderFloat("VXGI 镜面锥强度", &vxgi.specular, 0.0F, 1.0F, "%.2f");
             ImGui::SliderFloat("追踪最大距离##vxgi", &vxgi.distance, 0.5F, 8.0F, "%.2f 单位");
             ImGui::SliderFloat("法线起点偏移", &vxgi.normalOffset, 0.5F, 3.0F, "%.2f 体素");
             ImGui::SliderInt("切片高度 Y", &vxgi.slice, 0, 31);
-            ImGui::SliderInt("Mip 层级##vxgi", &vxgi.mip, 0, 5);
+            int sliceSource = static_cast<int>(vxgi.sliceSource);
+            if (ImGui::Combo("预览方向", &sliceSource, "共享 Mip 0\0各向同性\0+X\0-X\0+Y\0-Y\0+Z\0-Z\0")) {
+                vxgi.sliceSource = static_cast<VxgiSlice>(sliceSource);
+            }
+            const int firstMip = vxgi.sliceSource >= VxgiSlice::PositiveX ? 1 : 0;
+            if (vxgi.sliceSource != VxgiSlice::SharedBase) {
+                vxgi.mip = std::clamp(vxgi.mip, firstMip, 5);
+                ImGui::SliderInt("Mip 层级##vxgi", &vxgi.mip, firstMip, 5);
+            }
             ImGui::EndDisabled();
-            if (active && voxels.Ready()) {
+            if (active && voxels.Ready() && (firstMip == 0 || voxels.HasDirectionalMips())) {
                 voxels.Preview(vxgi);
                 ImGui::TextUnformatted("3D 体素切片预览");
                 ImGui::Image(static_cast<ImTextureID>(voxels.SliceTexture()), ImVec2(240.0F, 120.0F));
@@ -1026,7 +1108,9 @@ void RenderDebugPanel::Draw(RenderSettings& settings, const RenderPipeline& pipe
                             const ShadowMap& shadowMap, const SpotShadowAtlas& spotShadows,
                             const PbrRenderer& pbr, int activeLights, int activeParticles, int activeDecals,
                             const GpuDrivenStats& gpuStats, const HiZPyramid* hiz, const Vxgi& voxels, GLuint cloudShadow,
-                            int activeLtcLights) {
+                            int activeLtcLights, int vfxParticles, int vfxEffects, const CinematicCamera& cinematic,
+                            CinematicControls& cinematicControls, LevelId currentLevel,
+                            std::optional<LevelId>& requestedLevel, PortalRenderer* portals) {
     if (m_visible) {
         const auto display = ImGui::GetIO().DisplaySize;
         const float maxHeight = std::clamp(display.y - 72.0F, 160.0F, 700.0F);
@@ -1036,6 +1120,13 @@ void RenderDebugPanel::Draw(RenderSettings& settings, const RenderPipeline& pipe
         ImGui::SetNextWindowSizeConstraints({360, 160}, {maxWidth, maxHeight});
         m_expanded = ImGui::Begin("渲染调试台 (F1)###RenderingDebug");
         if (m_expanded) {
+            int levelIdx = static_cast<int>(currentLevel);
+            if (ImGui::Combo("当前关卡 (F2)", &levelIdx, "经典试验场 (Classic)\0灰蕈旧水坝 (Fungi Old Dam)\0")) {
+                const auto picked = static_cast<LevelId>(levelIdx);
+                if (picked != currentLevel) {
+                    requestedLevel = picked;
+                }
+            }
             DrawPresetBar(settings);
             ImGui::Separator();
             const bool renderedOffscreen = settings.UsesHdr();
@@ -1064,9 +1155,11 @@ void RenderDebugPanel::Draw(RenderSettings& settings, const RenderPipeline& pipe
             DrawSsrControls(settings);
             DrawVolumetricControls(settings);
             DrawSpotShadowAndDofControls(settings, spotShadows);
-            DrawSsgiAndPomControls(settings, voxels);
+            DrawSsgiAndPomControls(settings, voxels, timer);
             DrawCloudControls(settings.clouds, cloudShadow);
             DrawLtcControls(settings.ltc, settings.pbr.calibration, activeLtcLights);
+            DrawBattleVfxControls(settings.combatVfx, vfxParticles, vfxEffects, cinematic, cinematicControls);
+            DrawStep18FungiControls(settings, portals);
             DrawStep10AControls(settings, pipeline);
             DrawStep10BControls(settings, activeDecals);
             DrawStep11AControls(settings, pbr);
@@ -1107,8 +1200,8 @@ void RenderDebugPanel::Draw(RenderSettings& settings, const RenderPipeline& pipe
                     const auto* rendererStr = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
                     char csv[1400];
                     std::snprintf(csv, sizeof(csv),
-                                  "GPU,Path,Lights,Shadow,SpotShadow,Opaque or Geometry,HiZBuildPass,Tile Cull,SSAO,Deferred Light,Skybox,SSR,Fluid Sim,Water,Transparent,Particle Compute,Particle Draw,Volumetric,Bokeh DoF,Bloom,Present,FXAA,Overlay/HUD,Total GPU,SSGI,TAA,MotionBlur,AutoExposure,DecalPass,AtmospherePass,GpuCullPass,VxgiInjectPass,VxgiTracePass,CloudPass,CloudShadowPass,LtcAreaLights\n"
-                                  "\"%s\",%s,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d",
+                                  "GPU,Path,Lights,Shadow,SpotShadow,Opaque or Geometry,HiZBuildPass,Tile Cull,SSAO,Deferred Light,Skybox,SSR,Fluid Sim,Water,Transparent,Particle Compute,Particle Draw,Volumetric,Bokeh DoF,Bloom,Present,FXAA,Overlay/HUD,Total GPU,SSGI,TAA,MotionBlur,AutoExposure,DecalPass,AtmospherePass,GpuCullPass,VxgiInjectPass,VxgiTracePass,CloudPass,CloudShadowPass,LtcAreaLights,VfxComputePass,WboitPass,PortalPass\n"
+                                  "\"%s\",%s,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%.3f,%.3f,%.3f",
                                   rendererStr ? rendererStr : "Unknown",
                                   CsvPathLabel(sample->path, sample->deferredMode), sample->lightCount, sample->shadow,
                                   sample->spotShadow, sample->opaque, sample->hizBuild,
@@ -1120,7 +1213,7 @@ void RenderDebugPanel::Draw(RenderSettings& settings, const RenderPipeline& pipe
                                   sample->fxaa, sample->overlay, sample->total, sample->ssgi, sample->taa,
                                   sample->motionBlur, sample->autoExposure, sample->decal, sample->atmosphere,
                                   sample->gpuCull, sample->vxgiInject, sample->vxgiTrace, sample->clouds, sample->cloudShadow,
-                                  sample->ltcLights);
+                                  sample->ltcLights, sample->vfxCompute, sample->wboit, sample->portal);
                     ImGui::SetClipboardText(csv);
                 }
                 if (ImGui::BeginTable("gpuPassTimings", 2, ImGuiTableFlags_RowBg)) {
@@ -1142,6 +1235,7 @@ void RenderDebugPanel::Draw(RenderSettings& settings, const RenderPipeline& pipe
                     row("GPU 视锥剔除 (GpuCull)", sample->gpuCull);
                     row("方向光阴影", sample->shadow, sample->shadowLayers > 0);
                     row("聚光灯阴影", sample->spotShadow);
+                    row("实时传送门 (PortalPass)", sample->portal);
                     if (sample->path == RenderPath::DeferredPbr) {
                         row("几何缓冲", sample->opaque);
                         row("Hi-Z 深度金字塔 (HiZBuild)", sample->hizBuild);
@@ -1160,6 +1254,8 @@ void RenderDebugPanel::Draw(RenderSettings& settings, const RenderPipeline& pipe
                     row("云影投影", sample->cloudShadow);
                     row("浅水流体模拟 (SWE)", sample->fluidSim);
                     row("水面", sample->water);
+                    row("战斗特效计算 (VFX)", sample->vfxCompute);
+                    row("冰壳与战斗半透明 (WBOIT)", sample->wboit);
                     row("半透明物体", sample->transparent);
                     row("粒子计算", sample->particleCompute);
                     row("粒子绘制", sample->particleDraw);

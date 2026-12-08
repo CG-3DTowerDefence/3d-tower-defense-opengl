@@ -12,13 +12,15 @@ GpuTimer::~GpuTimer() {
     }
 }
 
-void GpuTimer::Poll() {
+void GpuTimer::Poll(const std::function<void(const Sample&)>& consume, std::uint64_t completedThrough) {
     while (m_pending > 0) {
         const auto& frame = m_frames[m_read];
-        GLuint ready = GL_FALSE;
-        glGetQueryObjectuiv(frame.queries[OverlayEnd], GL_QUERY_RESULT_AVAILABLE, &ready);
-        if (ready != GL_TRUE) {
-            break;
+        // An external fence can certify completion before the driver publishes
+        // availability. Only the benchmark supplies that certified sequence.
+        if (frame.sequence > completedThrough) {
+            GLuint ready = GL_FALSE;
+            glGetQueryObjectuiv(frame.queries[OverlayEnd], GL_QUERY_RESULT_AVAILABLE, &ready);
+            if (ready != GL_TRUE) break;
         }
         std::array<GLuint64, StampCount> timestamps{};
         for (std::size_t i = 0; i < timestamps.size(); ++i) {
@@ -35,7 +37,7 @@ void GpuTimer::Poll() {
                           milliseconds(GpuCullEnd, ShadowEnd),
                           frame.spotSlots > 0 ? milliseconds(ShadowEnd, SpotShadowEnd) : 0.0,
                           frame.vxgi ? milliseconds(CloudShadowEnd, VxgiInjectEnd) : 0.0,
-                          milliseconds(VxgiInjectEnd, RetestHiZStart) + milliseconds(RetestCullEnd, OpaqueEnd),
+                          milliseconds(PortalEnd, RetestHiZStart) + milliseconds(RetestCullEnd, OpaqueEnd),
                           milliseconds(RetestHiZStart, RetestHiZEnd) + milliseconds(OpaqueEnd, HiZBuildEnd),
                           milliseconds(HiZBuildEnd, DecalEnd),
                           milliseconds(DecalEnd, TileCullEnd), milliseconds(TileCullEnd, SsaoEnd),
@@ -46,7 +48,7 @@ void GpuTimer::Poll() {
                           frame.ssgi ? milliseconds(SsrEnd, SsgiEnd) : 0.0,
                           milliseconds(SsgiEnd, FluidSimEnd),
                           milliseconds(FluidSimEnd, WaterEnd),
-                          milliseconds(WaterEnd, TransparentEnd),
+                          milliseconds(VfxComputeEnd, WboitStart) + milliseconds(WboitEnd, TransparentEnd),
                           milliseconds(TransparentEnd, ParticleComputeEnd),
                           milliseconds(ParticleComputeEnd, ParticleDrawEnd),
                           milliseconds(ParticleDrawEnd, VolumetricEnd),
@@ -59,7 +61,11 @@ void GpuTimer::Poll() {
                           milliseconds(PreFxaaEnd, FxaaEnd),
                           milliseconds(PresentEnd, PreFxaaEnd) + milliseconds(FxaaEnd, OverlayEnd),
                           milliseconds(Start, OverlayEnd), frame.offscreen, frame.shadowLayers,
-                          frame.path, frame.deferredMode, frame.lightCount, frame.ltcLights};
+                          frame.path, frame.deferredMode, frame.lightCount, frame.ltcLights,
+                          milliseconds(WaterEnd, VfxComputeEnd), milliseconds(WboitStart, WboitEnd),
+                          milliseconds(VxgiInjectEnd, PortalEnd),
+                          frame.sequence};
+        if (consume) consume(*m_latest);
         m_read = (m_read + 1) % m_frames.size();
         --m_pending;
     }
@@ -67,8 +73,10 @@ void GpuTimer::Poll() {
 
 void GpuTimer::Begin(bool offscreen, int shadowLayers, RenderPath path, DeferredMode deferredMode, int lightCount,
                      int spotSlots, bool ssgi, bool vxgi, bool clouds, int ltcLights) {
+    ++m_sequence;
     m_recording = m_pending < m_frames.size();
     if (m_recording) {
+        m_frames[m_write].sequence = m_sequence;
         m_frames[m_write].offscreen = offscreen;
         m_frames[m_write].shadowLayers = shadowLayers;
         m_frames[m_write].path = path;

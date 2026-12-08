@@ -3,10 +3,10 @@
 四人小组的计算机图形学期末项目：使用 C++17 和 OpenGL 4.5 Core 制作 3D 塔防游戏。
 项目协作约定和待决定事项见 [AGENTS.md](AGENTS.md)。
 
-当前版本完成 **Phase 2–10 两波试玩**及 **Step 1–14C 渲染管线**。在 16×8 立体关卡中按朝向部署五种塔，利用箱子、浮板、推拉、功能地板和五种动态环境守住基地。
+当前版本完成 **Phase 2–10 两波试玩（双关卡：经典试验场 / F2 灰蕈旧水坝）**及 **Step 1–19 渲染管线与基准体系**。在 16×8 立体关卡中按朝向部署五种塔，利用箱子、浮板、推拉、配对传送门、功能地板和五种动态环境守住基地。
 
 - [Windows 启动与构建](#双击运行windows) · [操作与玩法](#两波试玩) · [渲染调试台](#渲染调试step-1) · [测试](#测试)
-- 最新渲染功能见 [Step 13A–14C](#自然湿润地形step-13a)。下方较早阶段的章节保留各阶段实现说明，当前默认设置以 F1 预设为准。
+- 最新渲染功能见 [Step 13A–19](#自然湿润地形step-13a)。下方较早阶段的章节保留各阶段实现说明，当前默认设置以 F1 预设为准。
 
 ## 提交与分支规则
 
@@ -126,7 +126,7 @@ git merge origin/main
 | 右键或中键拖动 / F | 旋转 / 回全景 |
 | 空格 / Enter / R / T | 开波或暂停继续 / 开波 / 重开 / 切换倍速 |
 | 0 / 1 / 2 / 3 / 4 / 5 / 6 | 自动环境 / 常态 / 涨潮 / 退潮 / 黑暗 / 低温 / 源石风暴 |
-| V / F8 / F1 | 路线与风场 / 节拍彩蛋 / 中文渲染调试台 |
+| V / F2 / F8 / F9 / F1 | 路线与风场 / 切换关卡 / 节拍彩蛋 / 一键电影巡游 / 中文渲染调试台 |
 
 测试通关路线可先按 1 固定常态，在第 2 列、第 5 行放朝南的推力塔，利用入口旁的坑。开波后攒费，先在第 2 列、第 8 行放朝北的拉力塔，再在第 3 列、第 5 行放朝南的扇形塔，在第 4 列、第 5 行放朝南的直线塔，在第 6 列、第 6 行和第 13 列、第 6 行放朝西的直线塔。坐标从 1 开始计数。
 
@@ -134,7 +134,7 @@ git merge origin/main
 
 ## 渲染调试（Step 1）
 
-按 **F1** 打开或收起中文渲染调试台。默认 **高画质性能 (High)** 使用自动渲染缩放，**极致画质 (Showcase Ultra)** 使用原生分辨率。两档均开启 HDR、瓦片延迟 PBR、CSM/PCSS、Hi-Z 遮挡剔除与 SSR、自然湿润地形、VXGI、3D 体积云与云影、LTC 面光源，以及水体、体积雾和后处理。**传统兼容 (Legacy)** 提供基线对照，**Forward PBR** 也可在面板里独立选择。
+按 **F1** 打开或收起中文渲染调试台。默认 **高画质性能 (High)** 使用自动渲染缩放，**极致画质 (Showcase Ultra)** 使用原生分辨率。两档均开启 HDR、瓦片延迟 PBR、CSM/PCSS、Hi-Z 遮挡剔除与平滑置信度 SSR、自然湿润地形、六方向各向异性 VXGI、3D 体积云与云影、LTC 面光源、GPU 战斗 VFX / WBOIT / 折射冰壳、TAA 反应遮罩与揭露剔除，以及水体、体积雾和后处理。**传统兼容 (Legacy)** 提供基线对照，**Forward PBR** 也可在面板里独立选择。
 
 暂停并固定机位后切换某项效果，可以直接对比画面和 GPU 耗时。缓冲预览提供线性 HDR 颜色与线性视距。**复制性能数据 (CSV)** 导出一条异步 GPU 时间戳样本，表头使用 ASCII，GPU 总耗时不含交换缓冲与垂直同步等待。
 
@@ -309,6 +309,8 @@ set "TD_STEP12B_BENCH="
 
 在 **F1 → 全局光照 (SSGI / VXGI)** 切换 **关闭 / 屏幕空间 SSGI / 世界空间 VXGI**。VXGI 将地形、功能格和物件代理注入 `128×32×64` 辐射体素，生成六级 Mip，再以六根漫反射锥和可选镜面锥追踪。将发光塔移出画面时，VXGI 仍能从体素取到间接光。面板可查看单独的间接光以及不同 Y 高度、Mip 的体素切片。
 
+Step 16B 在共享 Mip 0 上新增六张方向性 Mip 链。High 和 Showcase Ultra 默认启用六方向过滤，面板可切回 Step 14A 的各向同性过滤，或选择任一方向预览。六方向链额外占用约 1.71 MiB。使用 `TD_INIT_PRESET=step16b_thin_wall` 或 `step16b_offscreen` 可打开只读渲染的薄墙对照场景。
+
 ## 体积云与动态云影（Step 14B）
 
 启动时用 Compute Shader 生成可平铺 Perlin-Worley 3D 云形与细节噪声。物理天空的体积云采用半分辨率 `4×4` Bayer 分帧和历史重投影。五种环境各有不同云层参数，云随游戏风场漂移并随暂停冻结。**F1 → 3D 体积云与动态云影** 可调整覆盖率、密度与银边，或单独检视 `256×256` 云影图。云影作用于 PBR 直射光、水体、Froxel 和 VXGI 的太阳项。
@@ -323,6 +325,44 @@ set "TD_STEP12B_BENCH="
 python tools/blender/make_static_assets.py assets/models pillar.glb float_pad.glb
 ```
 
+## GPU 战斗特效、WBOIT、折射冰壳与电影运镜（Step 15）
+
+在 **F1 → 战斗特效、折射冰壳与电影镜头 (VFX / WBOIT / F9 · Step 15)** 中调整以下功能（`High` 与 `Showcase Ultra` 默认全部开启，`Legacy` 默认关闭）：
+
+- **GPU 战斗 VFX（`CombatVfxSystem`）**：纯渲染层观测战斗事件，不修改逻辑规则；使用 8,192 槽位 Compute 粒子池（`vfx_particles.comp`）与最多 256 条光束/冲击波/拖尾，覆盖五种防御塔射击、受击与石柱倒塌反馈，可调 **VFX 发光强度**。
+- **WBOIT 顺序无关半透明**：使用 `GL_RGBA16F` Accum 与 `GL_R16F` Reveal 双目标（`wboit.glsl`、`wboit_composite.frag`），无需 CPU 排序即可正确混合多层叠加粒子、光束与冰壳；GPU 计时独立列出 `VfxCompute` 与 `Wboit`。
+- **折射次表面冰壳**：低温冻结塔身外包裹带背景折射与 RGB 色散的冰晶外壳（`ice_shell.vert/.frag`），可调 **冰壳折射色散强度**。
+- **一键电影巡游（F9）**：[`CinematicCamera`](src/CinematicCamera.h) 沿 4 段 Catmull-Rom 闭环轨执行 23 秒巡游（低空水面、天际线、建筑近景与战术全景），联动景深焦点，支持调速（`0.25x–2.50x`）与 **暂停时继续巡游**。预设入口支持 `TD_INIT_PRESET=step15_battle` 或 `step15_cinema`。
+
+## TAA 反应遮罩、揭露剔除与 SSR 置信度平滑（Step 16A）
+
+- **TAA 反应遮罩与遮挡揭露剔除**：在 **F1 → 抗锯齿与渲染比例 (FXAA / TAA)** 中控制。水体、战斗 VFX 与天气粒子写入 `GL_R8` `ReactiveMask`，同时 `TaaHistory` 缓存上一帧线性深度；[`taa.frag`](assets/shaders/taa.frag) 通过历史深度比对检测解遮挡（Disocclusion），动态降低历史权重并收紧 YCoCg 方差裁剪，抑制半透明拖影与镜头扫过遮挡物边缘的鬼影。支持调节 **反应遮罩权重**、**遮挡揭露抑制** 及 **仅查看 TAA 反应/揭露图**（红 = 反应 / 绿 = 揭露）。
+- **SSR 置信度平滑**：在 **F1 → 屏幕空间反射 (SSR)** 中提供 **启用 SSR 置信度平滑**、**SSR 边缘/厚度柔化** 与 **仅查看 SSR 置信度**，采用五次平滑曲线（`SsrSmoother`）柔化厚度、屏幕边缘、前景与粗糙度过渡，同步服务于不透明表面与潮汐水面。
+
+## 主题关卡「灰蕈旧水坝」与蘑菇材质体系（Step 18）
+
+按 **`F2`** 或在 **F1** 面板顶部下拉菜单可在 **关卡 1：经典试验场**（默认启动，保持原版规则与 10/10 CTest 零改动）与 **关卡 2：灰蕈旧水坝 (Fungi Old Dam)** 间一键无痛切换，切关时自动重建 SWE 流体高度场、湿润度图、VXGI、贴花、VFX 与时域历史缓冲：
+
+- **三套程序化 `256×256` PBR 蘑菇 `.glb` 资产**（[`tools/blender/make_fungi_assets.py`](tools/blender/make_fungi_assets.py)，支持 Blender 4.5 与纯 Python 零依赖双模式）：
+  - **宽伞盖暖橙巨伞（`mushroom_glass.glb`）**：半径约 `0.86–0.91` 世界单位的饱满波浪伞棚 + 柔和奶油白浅斑 + 粗壮米白菌柄，严格非金属、粗糙度 `0.22–0.30`、**全部件零自发光（G-Buffer `RT2 = 0`）**，纯走不透明 PBR 与 CSM/PCSS 阴影，在地面投下大片深沉清晰的伞状实影。
+  - **中型迷幻果冻菇（`mushroom_jelly.glb`）**：WBOIT 半透明软糯果冻伞盖与温和内发光核（`mushroom_jelly.frag`），呈现饱满宝石质感次表面透光。
+  - **7 朵成簇 MDI 发光小蘑菇（`mushroom_cluster.glb`）**：接入 `GpuDrivenRenderer` 单次 MDI 间接绘制（42 处成簇小菇 + 8 棵中型果冻菇），混搭电光青、迷幻品红、荧光薄荷绿、珊瑚蜜桃、琥珀金、霓虹紫罗兰、冰海蓝 7 种迷幻配色，穿插点缀于巨伞投影下方、湿润河道边与薄坝隔墙西侧；发光强度、局部点光与 VXGI 溢光已压暗至夜色萤火级别，按 `4` 进入黑夜模式仍保持深邃氛围（共鸣地板同步调暗为神秘微荧光）。
+- **F8 节拍同步彩蛋**：开启 `F8` 后，灰蕈旧水坝内全部大蘑菇（`0.75×` 厚重 Q 弹）与中小蘑菇（`1.05×` 活泼弹跳）围绕底面原点 `Y = 0` 同步压扁弹跳，并联动 `ShadowPass` / `SpotShadowPass` 与 `m_fungiPrevModels` 速度历史，保证阴影同步律动且 TAA / 动态模糊无鬼影。
+
+## 真·门中门实时透视传送门、跨高度流场与三层大落差水坝（Step 19）
+
+在 **F1 → 灰蕈旧水坝与传送门 (Step 18/19)** 中实时调试传送门与三层水坝：
+
+- **三层大落差立体地形**：上游高坝（Tier 3，路格 `Y=+1.60` / 高台 `Y=+2.20` + 双泄洪口高落差瀑布）→ 中下游深河谷（Tier 1，河道 `Y=0.00` / 坝墩 `Y=+0.75` / 薄隔墙 `Y=+1.05` + 两口深渊泄水井与可击倒石柱）→ 东岸高台（Tier 2，路格 `Y=+0.90` / 高台 `Y=+1.50`）；同步扩展 VXGI 高度体素（`Y ∈ [-1.0, +3.4]`）、`ShadowMap` 包围盒与关卡 2 专属 `F9` 电影运镜。
+- **配对传送门与跨高度流场寻路**：普通四邻接严格限制高差 `|hA - hB| <= 0.35`（杜绝爬悬崖）；从终点反推流场时加入有向传送边 `exitCell -> entryCell`（代价 `1`），原生支持箱子改道、防堵校验与 `V` 键跨层绿色流向箭头；传送门格禁建塔与箱子。敌人跨门瞬移递增 `teleportGeneration`，渲染层精准重置当帧 `prevModel / prevJoints` 杜绝 TAA 与动态模糊全屏拖尾，并在出入口触发折跃 VFX。
+- **Valve 风格“真·门中门”实时透视（`PortalRenderer`）**：4 槽位 `GL_RGBA16F` 离屏虚拟相机（`V_portal = V_main * M_in_eff * R_180 * inv(M_out)`）配合 **Lengyel (2007) 斜近平面投影裁剪**，精确裁除目标门后方的实心高坝与混凝土墩遮挡；门面着色器（`portal_surface.frag`）使用未抖动裁剪坐标采样防 TAA 抖动并输出高 `ReactiveMask`。面板支持一键切换 **能量旋涡 (轻量) / 真·门中门实时透视**、实时开关 **启用斜近平面裁剪 (Oblique Clip)**、切换 `256/512` 门内分辨率及查看实时 ACES 预览缩略图；`GpuTimer` 新增独立 `PortalPass` 计时项（RTX 5060 2.5K 实测：4 扇 `512×512` 实时门全开时 **High `129.7 FPS` / Showcase Ultra `77.5 FPS`**，`PortalPass` 约 `1.89–2.00 ms`）。
+
+重新生成 3 套蘑菇 `.glb` 资产：
+
+```powershell
+python tools/blender/make_fungi_assets.py -- assets/models
+```
+
 ### 运行渲染基准
 
 Release 构建支持下列环境变量。值为输出 CSV 路径，每次设置一项。程序运行预设场景、记录 GPU 时间戳并自动退出。窗口大小取决于本机最大化后的客户区，CSV 同时记录窗口和实际渲染分辨率。
@@ -333,6 +373,15 @@ Release 构建支持下列环境变量。值为输出 CSV 路径，每次设置�
 | `TD_STEP14A_BENCH` | High 与 Ultra 的 SSGI / VXGI |
 | `TD_STEP14B_BENCH` | High 与 Ultra 的正午、8° 日落、源石风暴 |
 | `TD_STEP14C_BENCH` | High 与 Ultra 涨潮场景下的 LTC 开关 |
+| `TD_STEP15_BENCH` | High 与 Ultra 战斗场景下的 VFX / WBOIT / 折射冰壳对照 |
+| `TD_STEP16A_BENCH` | TAA 反应遮罩/揭露剔除与 SSR 置信度平滑开关对照（可配合 `TD_STEP16A_CAPTURE` 抓帧） |
+| `TD_STEP16B_BENCH` | High 与 Ultra 的各向同性 / 六方向 VXGI |
+| `TD_STEP18_BENCH` | High 与 Ultra 的「灰蕈旧水坝」2.5K 全管线基准 |
+| `TD_STEP19_BENCH` | High 与 Ultra 的三层大落差「灰蕈旧水坝」+ 4 扇实时透视传送门 2.5K 基准（含 `PortalPass`） |
+
+**Step 17 固定分辨率基准**使用 Release 版，运行 `python tools/benchmark_step17.py --exe build/windows-ninja-release/tower_defense.exe --out build/step17`。在 RTX 5060 的 `2560×1494` 最大化帧缓冲下，每组用独立进程以 `1/60 s` 固定步长回放，预热 60 帧后采样连续 180 帧。Legacy、High Fixed 和 Ultra Fixed 都锁定为原生分辨率，High Auto 单独使用 `1309×764`。请保持窗口尺寸，基准会检查每帧实际分辨率。
+
+`profile-step17-scenes.csv` 与 `profile-step17-ablation.csv` 记录含插值的 P50/P95/P99，`raw/` 保存每帧数据、瓦片直方图和实窗日志。CPU 时间为游戏更新加 GL 提交的经过时间，显式 GPU 等待和交换缓冲单独计量。整帧时间包含这些开销，GL 驱动在提交内部的隐式阻塞仍计入提交时间。瓦片直方图单独回放，深瓦片按前景观察空间深度跨度大于 2 个世界单位定义。
 
 ```powershell
 $env:TD_STEP14C_BENCH = Join-Path (Get-Location).Path 'build\profile-step14c.csv'
@@ -342,7 +391,7 @@ Remove-Item Env:TD_STEP14C_BENCH
 
 ## Phase 10 节拍动作彩蛋
 
-- 按 **F8** 开关。开启时，已部署的塔和存活敌人的**身体随节拍垂直压扁/回弹**：重拍压扁约 45%、反拍拉高约 30%，脚底保持贴地，身体变矮变宽，再拉高变窄；不再横向摇摆或倾斜。选中角标和血条跟随模型，鼠标命中继续按原来的包围盒判定。关闭时音乐立即停止，模型在约 0.15 秒内恢复。
+- 按 **F8** 开关。开启时，已部署的塔、存活敌人以及「灰蕈旧水坝」中的全部大中小蘑菇（含同步阴影与门内视图）**随节拍垂直压扁/回弹**：重拍压扁约 45%、反拍拉高约 30%，脚底保持贴地，身体变矮变宽，再拉高变窄；不再横向摇摆或倾斜。选中角标和血条跟随模型，鼠标命中继续按原来的包围盒判定。关闭时音乐立即停止，模型在约 0.15 秒内恢复。
 - 游戏自带获授权的《朋友的酒》DJ 版。构建会把音乐、节拍配置和其他运行资源复制到可执行文件旁的 `assets/`，下载后即可按 F8 播放。将可执行文件与旁边的 `assets/` 一起移动即可保留这些资源。
 - 本机如需换曲，可在运行目录的 `assets/audio/` 放入 `pengyoudejiu.mp3` 或 `pengyoudejiu.wav` 及对应节拍配置。程序优先读取这些本机文件。所有音频都无法播放时，右上角显示静音预览。
 - `assets/audio/party-beat.txt` 首行依次为 BPM 和重拍偏移秒数。后续可选行依次为曲内时间（秒）和该段的新偏移（秒）。当前配置为本地 DJ 版校准，换曲时可改首行并移除原曲的分段偏移。播放器每次循环都从头对拍。
@@ -544,7 +593,7 @@ Enter 开波后，自动时间轴在第 5 秒涨潮、第 11 秒落潮、第 16 
 .\build\windows-ninja-debug\model_test.exe
 ```
 
-`model_test` 会加载 2 个骨骼蒙皮怪物模型（`monster.glb`、`furmonster.glb`）和全部 8 个硬表面静态 PBR 模型（`tower_linear.glb`、`tower_fan.glb`、`tower_pusher.glb`、`tower_puller.glb`、`route_box.glb`、`pillar.glb`、`rubble.glb`、`float_pad.glb`），校验网格、骨骼/动画采样、正交单位切线帧（`|w| == 1`）、严格接地（`|minY| < 1e-3`，浮板顶面 `Y = 0.13`）以及 79 张内嵌 `256×256` PBR PNG 贴图（含 `BaseColor` 不透明校验）。
+`model_test` 会加载 2 个骨骼蒙皮怪物模型（`monster.glb`、`furmonster.glb`）和全部 11 个静态 PBR 模型（8 个硬表面资产 + 3 个「灰蕈旧水坝」蘑菇资产 `mushroom_jelly.glb`、`mushroom_glass.glb`、`mushroom_cluster.glb`），校验网格、骨骼/动画采样、正交单位切线帧（`|w| == 1`）、严格接地（`|minY| < 1e-3`，浮板顶面 `Y = 0.13`）以及 111 张内嵌 `256×256` PBR PNG 贴图（含 `BaseColor` 不透明校验）；`route_test` 同时覆盖跨高度传送门寻路、悬崖阻断、放箱防堵与两级活体传送。
 
 或者用 CTest：
 
@@ -621,7 +670,8 @@ cmake --build --preset windows-ninja-debug
 │   ├── models/
 │   │   ├── monster.glb / furmonster.glb        # 骨骼蒙皮敌人模型
 │   │   ├── tower_{linear,fan,pusher,puller}.glb # 4 种硬表面 PBR 贴图防御塔
-│   │   └── route_box.glb / pillar.glb / rubble.glb / float_pad.glb # 场景静态 PBR 资产
+│   │   ├── route_box.glb / pillar.glb / rubble.glb / float_pad.glb # 场景静态 PBR 资产
+│   │   └── mushroom_{jelly,glass,cluster}.glb  # 「灰蕈旧水坝」3 套程序化蘑菇 PBR 资产
 │   ├── LTC-LICENSE.txt   # LTC 拟合表许可证与论文引用
 │   └── shaders/         # PBR、延迟渲染、Hi-Z、VXGI、体积云、LTC 与后处理着色器
 ├── docs/
@@ -632,23 +682,27 @@ cmake --build --preset windows-ninja-debug
 │   ├── step-04-focus-and-picking.md
 │   └── step-06-skinned-monster.md
 ├── src/
-│   ├── Camera.cpp/.h           # 全景、手动操作与聚焦过渡
+│   ├── Camera.cpp/.h           # 全景、手动操作、聚焦过渡与电影运镜姿态
+│   ├── CinematicCamera.cpp/.h  # F9 23 秒闭环电影巡游轨与 DoF 焦点联动
 │   ├── main.cpp                # 窗口、输入、主循环与性能基准入口
+│   ├── RenderingBenchmark.cpp/.h # Step 17 固定分辨率隔离回放基准与瓦片直方图采集
 │   ├── MapGrid.cpp/.h          # 格子类型、高度、范围与坐标换算
 │   ├── Picking.cpp/.h          # 屏幕射线与立体格子求交
 │   ├── Game.cpp/.h             # 关卡、放塔、战斗、环境与胜负
 │   ├── Deployment.cpp/.h       # 部署状态机、卡面布局和屏幕朝向
 │   ├── TowerPattern.h          # 塔型、朝向和覆盖格
 │   ├── SceneRenderer.cpp/.h    # 完整场景调度、G-Buffer、延迟贴花与后处理编排
-│   ├── RenderPipeline.cpp/.h   # HDR/G-Buffer、SSAO、SSR、SSGI、Froxel、DoF、TAA、MB、AE、3D LUT、Bloom
+│   ├── RenderPipeline.cpp/.h   # HDR/G-Buffer、Reactive Mask、SSAO、SSR、SSGI、Froxel、DoF、TAA、MB、AE、3D LUT、Bloom
 │   ├── PbrRenderer.cpp/.h      # PBR 材质、IBL 与天空渲染
 │   ├── SkyAtmosphere.cpp/.h    # Hillaire (2020) 三 LUT 物理大气散射
 │   ├── GpuDrivenRenderer.cpp/.h # 纯 GL 4.5 Core Mega-Buffer、Compute 剔除与 MDI Texture2DArray
 │   ├── HiZPyramid.cpp/.h       # Min/Max 深度金字塔与调试预览
 │   ├── TerrainMaterials.cpp/.h # 四层程序化自然地形材质
-│   ├── Vxgi.cpp/.h             # 体素辐射度注入、锥追踪与切片
+│   ├── Vxgi.cpp/.h             # 体素辐射度注入、各向同性/六方向 Mip 链、锥追踪与切片
 │   ├── VolumetricClouds.cpp/.h # 3D 云噪声、时域云层与动态云影
 │   ├── LtcAreaLights.cpp/.h    # 矩形面光源与 Heitz 拟合表上传
+│   ├── CombatVfxSystem.cpp/.h  # 8192 槽位 GPU 战斗粒子、光束、WBOIT 与折射次表面冰壳
+│   ├── PortalRenderer.cpp/.h   # 4 槽位离屏虚拟相机、Lengyel (2007) 斜近平面裁剪与门面透视渲染
 │   ├── ShadowMap.cpp/.h / SpotShadowAtlas.cpp/.h # 4 级 CSM/PCSS 与 16 槽位聚光阴影图集
 │   ├── WaterFluidSim.cpp/.h    # Compute SWE 浅水波模拟与曲面细分水体
 │   ├── SkinnedModel.cpp/.h / SkinnedMesh.cpp/.h # glTF 骨骼蒙皮模型与绘制
@@ -657,9 +711,11 @@ cmake --build --preset windows-ninja-debug
 │   └── Shader.cpp/.h / Mesh.cpp/.h / Primitives.cpp/.h # 基础 GL 封装
 ├── tests/                      # 10 个 CTest 单元测试（含 model_test 全资产校验）
 ├── tools/
+│   ├── benchmark_step17.py          # Step 17 多场景/预设/消融自动回放与 P50/P95/P99 汇总脚本
 │   ├── blender/make_monster.py      # 红色角怪生成脚本
 │   ├── blender/make_furmonster.py   # 黄色长毛怪生成脚本
 │   ├── blender/make_static_assets.py # 8 个静态硬表面 PBR 贴图资产生成脚本
+│   ├── blender/make_fungi_assets.py  # 3 个「灰蕈旧水坝」蘑菇 PBR 资产生成脚本
 │   └── inspect_glb.py               # GLB 内容检查
 └── AGENTS.md                   # 项目协作约定、最新状态与待决定事项
 ```

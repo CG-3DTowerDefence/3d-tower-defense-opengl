@@ -40,12 +40,15 @@ uniform int uFluidDebugView;
 uniform int uUseIbl;
 uniform int uWaterSsr;
 uniform float uSsrIntensity;
+uniform float uSsrMaxRoughness;
 uniform int uSsrViewOnly;
+uniform int uSsrViewConfidence;
 uniform int uHasSceneColor;
 uniform float uRefractionStrength;
 uniform float uCausticsIntensity;
 
-out vec4 FragColor;
+layout(location = 0) out vec4 FragColor;
+layout(location = 2) out float Reactive;
 
 float Hash21(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
@@ -132,6 +135,7 @@ vec3 ReconstructWorld(vec2 uv, float depth) {
 }
 
 void main() {
+    Reactive = 0.0;
     if (uDepthMode == 0) {
         ivec2 cell = ivec2(floor((vWorldPosition.xz - uGrid.xy) * uGrid.z));
         cell = clamp(cell, ivec2(0), textureSize(uTerrain, 0) - 1);
@@ -148,6 +152,7 @@ void main() {
         vec3 color = mix(vec3(0.27, 0.80, 0.74), vec3(0.035, 0.36, 0.57), depthMix);
         color += vec3(0.62, 0.86, 0.92) * (0.64 * highlight + 0.22 * angle * angle);
         float alpha = mix(0.23, 0.62, depthMix) * smoothstep(0.0, 0.045, depth);
+        Reactive = 0.10 * smoothstep(0.0, 0.20, alpha);
         FragColor = vec4(color, alpha);
         return;
     }
@@ -253,7 +258,7 @@ void main() {
     // Industry-standard zero-mean symmetric view-space ripple refraction (UE5 style):
     // zero static DC offset eliminates any L-shaped border behind foreground blocks,
     // while grazing-angle viewBoost amplifies lively wave refraction as camera tilts.
-    bool useRefraction = uHasSceneColor != 0 && uSsrViewOnly == 0;
+    bool useRefraction = uHasSceneColor != 0 && uSsrViewOnly == 0 && uSsrViewConfidence == 0;
     vec3 transmittedBody = waterBody;
     if (useRefraction) {
         float refrScale = clamp(uRefractionStrength, 0.0, 1.5);
@@ -319,13 +324,20 @@ void main() {
     // Step 7A Water SSR with gentle wave-perturbed normal.
     vec3 finalReflection = iblReflection;
     vec4 ssr = vec4(0.0);
-    if (uWaterSsr != 0) {
+    float waterRoughness = uSsrSmoothConfidence != 0 ? roughness : 0.03;
+    float roughnessFade = uSsrSmoothConfidence != 0 ? SsrRoughnessFade(waterRoughness, uSsrMaxRoughness) : 1.0;
+    if (uWaterSsr != 0 && roughnessFade > 0.0) {
         vec3 fragPosVS = (uView * vec4(vWorldPosition, 1.0)).xyz;
         vec3 normalVS = SafeUnit(mat3(uView) * N, vec3(0.0, 1.0, 0.0));
-        ssr = TraceSsr(fragPosVS, normalVS, 0.03);
+        ssr = TraceSsr(fragPosVS, normalVS, waterRoughness);
+        ssr.a *= roughnessFade;
         finalReflection = mix(iblReflection, ssr.rgb, clamp(ssr.a * uSsrIntensity, 0.0, 1.0));
     }
 
+    if (uSsrViewConfidence != 0) {
+        FragColor = vec4(vec3(ssr.a), 1.0);
+        return;
+    }
     if (uSsrViewOnly != 0) {
         FragColor = vec4(ssr.rgb * clamp(ssr.a * uSsrIntensity, 0.0, 1.0), 1.0);
         return;
@@ -375,5 +387,7 @@ void main() {
         ? edgeFade
         : clamp(max(mix(0.24, 0.94, depthAlpha), max(fresnel * 0.85, foamMask * 0.82)), 0.0, 0.96) * edgeFade;
 
+    Reactive = mix(0.10, 0.45, max(smoothstep(0.06, 1.2, length(flowVel)), foamMask))
+             * smoothstep(0.0, 0.20, alpha);
     FragColor = vec4(color + areaSpecular * (1.0 - foamMask), alpha);
 }
