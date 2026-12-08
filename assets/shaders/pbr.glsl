@@ -29,10 +29,15 @@ vec3 SafeUnit(vec3 value, vec3 fallbackValue) {
     return norm2 > 1e-10 ? value * inversesqrt(norm2) : fallbackValue;
 }
 
-vec3 CookTorrance(vec3 albedo, float metallic, float roughness, vec3 n, vec3 v, vec3 l) {
+struct LitSplit {
+    vec3 diffuse;
+    vec3 specular;
+};
+
+LitSplit CookTorranceSplit(vec3 albedo, float metallic, float roughness, vec3 n, vec3 v, vec3 l) {
     float nDotL = max(dot(n, l), 0.0);
     if (nDotL <= 0.0) {
-        return vec3(0.0);
+        return LitSplit(vec3(0.0), vec3(0.0));
     }
     vec3 h = SafeUnit(v + l, n);
     float nDotV = max(dot(n, v), 0.001);
@@ -43,5 +48,10 @@ vec3 CookTorrance(vec3 albedo, float metallic, float roughness, vec3 n, vec3 v, 
     vec3 diffuse = (1.0 - f) * (1.0 - metallic) * albedo / PbrPi;
     vec3 specular = f * DistributionGGX(nDotH, alpha) * GeometrySmith(nDotV, nDotL, k) /
                     max(4.0 * nDotV * nDotL, 0.001);
-    return (diffuse + specular) * nDotL;
+    return LitSplit(diffuse * nDotL, specular * nDotL);
+}
+
+vec3 CookTorrance(vec3 albedo, float metallic, float roughness, vec3 n, vec3 v, vec3 l) {
+    LitSplit lit = CookTorranceSplit(albedo, metallic, roughness, n, v, l);
+    return lit.diffuse + lit.specular;
 }

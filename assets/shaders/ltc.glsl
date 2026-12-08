@@ -50,8 +50,8 @@ float LtcPolygonIntegral(vec3 inputPolygon[4], mat3 inverseLobe) {
     return clamp(abs(integral), 0.0, PbrPi);
 }
 
-vec3 LtcLighting(vec3 world, vec3 n, vec3 v, float roughness, vec3 f0, vec3 diffuseAlbedo) {
-    if (uLtcCount == 0 || uLtcIntensity <= 0.0) return vec3(0);
+LitSplit LtcLightingSplit(vec3 world, vec3 n, vec3 v, float roughness, vec3 f0, vec3 diffuseAlbedo) {
+    if (uLtcCount == 0 || uLtcIntensity <= 0.0) return LitSplit(vec3(0.0), vec3(0.0));
     float ndotv = clamp(dot(n, v), 0.0, 1.0);
     vec3 tangentSeed = abs(n.y) < 0.98 ? vec3(0,1,0) : vec3(1,0,0);
     vec3 t1 = SafeUnit(v - n * dot(n, v), normalize(cross(tangentSeed, n)));
@@ -64,7 +64,8 @@ vec3 LtcLighting(vec3 world, vec3 n, vec3 v, float roughness, vec3 f0, vec3 diff
     vec3 fresnel = f0 * amp.x + (1.0 - f0) * amp.y;
     bool hasDiffuse = any(greaterThan(diffuseAlbedo, vec3(0.0)));
 
-    vec3 sum = vec3(0);
+    vec3 diffSum = vec3(0.0);
+    vec3 specSum = vec3(0.0);
     for (int i = 0; i < uLtcCount; ++i) {
         vec4 bounds = ltcLights[i].centerRadius;
         vec3 delta = world - bounds.xyz;
@@ -84,7 +85,14 @@ vec3 LtcLighting(vec3 world, vec3 n, vec3 v, float roughness, vec3 f0, vec3 diff
         // The solid-angle integral already includes geometric falloff. Fade only near the artistic range limit.
         float window = 1.0 - smoothstep(0.55, 1.0, distanceSquared / radiusSquared);
         vec4 radiance = light.colorIntensity;
-        sum += (specular * fresnel + diffuse * diffuseAlbedo) * (radiance.rgb * radiance.w * window / PbrPi);
+        vec3 scale = radiance.rgb * radiance.w * window / PbrPi;
+        diffSum += (diffuse * diffuseAlbedo) * scale;
+        specSum += (specular * fresnel) * scale;
     }
-    return sum * uLtcIntensity;
+    return LitSplit(diffSum * uLtcIntensity, specSum * uLtcIntensity);
+}
+
+vec3 LtcLighting(vec3 world, vec3 n, vec3 v, float roughness, vec3 f0, vec3 diffuseAlbedo) {
+    LitSplit lit = LtcLightingSplit(world, n, v, roughness, f0, diffuseAlbedo);
+    return lit.diffuse + lit.specular;
 }

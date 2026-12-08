@@ -31,20 +31,27 @@ vec3 PbrDebug(PbrSample m) {
     }
 }
 
-vec3 EnvironmentLight(PbrSample m, vec3 v) {
+LitSplit EnvironmentLightSplit(PbrSample m, vec3 v) {
     vec3 f0 = mix(vec3(0.04), m.base.rgb, m.metallic);
     float nDotV = clamp(dot(m.normal, v), 0.001, 1.0);
     vec3 f = FresnelSchlickRoughness(nDotV, f0, m.roughness);
-    vec3 ambient = vec3(0.0);
+    vec3 diff = vec3(0.0);
+    vec3 spec = vec3(0.0);
     if (uIblDiffuse) {
         vec3 kd = (1.0 - f) * (1.0 - m.metallic);
-        ambient += kd * texture(uIrradiance, m.normal).rgb * m.base.rgb / PbrPi;
+        diff = kd * texture(uIrradiance, m.normal).rgb * m.base.rgb / PbrPi;
     }
     if (uIblSpecular) {
         vec3 radiance = textureLod(uPrefiltered, reflect(-v, m.normal), m.roughness * 4.0).rgb;
         vec2 brdf = texture(uBrdfLut, vec2(nDotV, m.roughness)).rg;
-        ambient += radiance * (f0 * brdf.x + brdf.y);
+        spec = radiance * (f0 * brdf.x + brdf.y);
     }
-    return ambient * uEnvironmentRadiance * m.ao;
+    vec3 scale = uEnvironmentRadiance * m.ao;
+    return LitSplit(diff * scale, spec * scale);
+}
+
+vec3 EnvironmentLight(PbrSample m, vec3 v) {
+    LitSplit env = EnvironmentLightSplit(m, v);
+    return env.diffuse + env.specular;
 }
 

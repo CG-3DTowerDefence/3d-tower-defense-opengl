@@ -136,6 +136,7 @@ set(TD_RUNTIME_SHADER_FILES
     wboit_composite.frag ice_shell.vert ice_shell.frag
     mushroom_translucent.vert mushroom_jelly.frag mushroom_glass.frag
     portal_surface.vert portal_surface.frag portal_preview.frag
+    ssss_blur.frag
 )
 list(TRANSFORM TD_RUNTIME_SHADER_FILES PREPEND "${TD_ASSETS}/shaders/")
 add_custom_target(tower_defense_assets

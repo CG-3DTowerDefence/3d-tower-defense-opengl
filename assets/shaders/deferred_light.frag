@@ -25,7 +25,9 @@ uniform int uContactSteps;
 uniform float uContactMaxDistance;
 uniform float uContactThickness;
 uniform float uContactIntensity;
-out vec4 FragColor;
+uniform int uSplitSpecular;
+layout(location = 0) out vec4 FragColor;
+layout(location = 1) out vec4 OutSpecular;
 
 float ComputeContactShadow(vec3 worldPos, vec3 worldNormal, ivec2 extent) {
     vec3 fragPosVS = (uContactView * vec4(worldPos, 1.0)).xyz;
@@ -203,5 +205,11 @@ void main() {
         return;
     }
     surfaceSunVisibility = min(surfaceSunVisibility, contactVis);
-    FragColor = vec4(ShadeSurface(material, world, dx, dy, contactAo, surfaceSunVisibility), 1.0);
+    if (uSplitSpecular != 0) {
+        LitSplit split = ShadeSurfaceSplit(material, world, dx, dy, contactAo, surfaceSunVisibility);
+        FragColor = vec4(split.diffuse, 1.0);
+        OutSpecular = vec4(split.specular, 1.0);
+    } else {
+        FragColor = vec4(ShadeSurface(material, world, dx, dy, contactAo, surfaceSunVisibility), 1.0);
+    }
 }
