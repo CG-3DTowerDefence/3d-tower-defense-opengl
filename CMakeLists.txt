@@ -153,6 +153,8 @@ add_custom_target(tower_defense_assets
         "${TD_ASSETS}/models/monster.glb" "${TD_RUNTIME_ASSETS}/models/monster.glb"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${TD_ASSETS}/models/furmonster.glb"
+        "${TD_ASSETS}/models/chiikawa.glb"
+        "${TD_ASSETS}/models/zhang_xiaozhen.glb"
         "${TD_ASSETS}/models/pink_sheep.glb"
         "${TD_ASSETS}/models/sheep.glb"
         "${TD_ASSETS}/models/tower_linear.glb"

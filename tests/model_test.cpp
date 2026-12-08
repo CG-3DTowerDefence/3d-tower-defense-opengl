@@ -50,7 +50,7 @@ bool HasValidTangentFrames(const ModelT& model) {
 int main() {
     SkinnedModel model;
     std::string error;
-    const std::string path = std::string(TD_ASSET_DIR) + "/models/monster.glb";
+    const std::string path = std::string(TD_ASSET_DIR) + "/models/chiikawa.glb";
     if (!model.Load(path, error)) {
         std::cerr << error << '\n';
         return 1;
@@ -59,7 +59,8 @@ int main() {
     Expect(!model.Vertices().empty(), "model has vertices");
     Expect(!model.Indices().empty(), "model has indices");
     Expect(!model.Bones().empty(), "model has bones");
-    Expect(HasValidTangentFrames(model), "red monster tangents are unit length and orthogonal");
+    Expect(!model.Images().empty(), "first enemy has an embedded face texture");
+    Expect(HasValidTangentFrames(model), "first enemy tangents are unit length and orthogonal");
     Expect(model.Bones().size() <= static_cast<std::size_t>(SkinnedModel::kMaxBones),
            "bone count fits the shader limit");
 
@@ -106,18 +107,18 @@ int main() {
 
     SkinnedModel fur;
     std::string furError;
-    const std::string furPath = std::string(TD_ASSET_DIR) + "/models/furmonster.glb";
+    const std::string furPath = std::string(TD_ASSET_DIR) + "/models/zhang_xiaozhen.glb";
     if (!fur.Load(furPath, furError)) {
         std::cerr << furError << '\n';
         ++g_failures;
     } else {
-        Expect(!fur.Vertices().empty(), "fur model has vertices");
-        Expect(!fur.Indices().empty(), "fur model has indices");
-        Expect(!fur.Bones().empty(), "fur model has bones");
-        Expect(HasValidTangentFrames(fur), "fur monster tangents are unit length and orthogonal");
-        Expect(fur.FindClip("Idle") >= 0, "fur Idle clip exists");
-        Expect(fur.FindClip("Walk") >= 0, "fur Walk clip exists");
-        Expect(fur.FindClip("Attack") >= 0, "fur Attack clip exists");
+        Expect(!fur.Vertices().empty(), "second enemy model has vertices");
+        Expect(!fur.Indices().empty(), "second enemy model has indices");
+        Expect(!fur.Bones().empty(), "second enemy model has bones");
+        Expect(HasValidTangentFrames(fur), "second enemy tangents are unit length and orthogonal");
+        Expect(fur.FindClip("Idle") >= 0, "second enemy Idle clip exists");
+        Expect(fur.FindClip("Walk") >= 0, "second enemy Walk clip exists");
+        Expect(fur.FindClip("Attack") >= 0, "second enemy Attack clip exists");
         std::vector<glm::mat4> furJoints;
         for (const char* name : {"Idle", "Walk", "Attack"}) {
             const int clip = fur.FindClip(name);
@@ -126,9 +127,9 @@ int main() {
             }
             fur.ComputeJointMatrices(clip, 0.37F, furJoints);
             Expect(furJoints.size() == fur.Bones().size(),
-                   "fur joint matrix count matches bones");
+                   "second enemy joint matrix count matches bones");
             for (const glm::mat4& matrix : furJoints) {
-                Expect(MatrixFinite(matrix), "fur joint matrix is finite");
+                Expect(MatrixFinite(matrix), "second enemy joint matrix is finite");
             }
         }
     }
@@ -268,8 +269,8 @@ int main() {
     }
 
     if (g_failures == 0) {
-        std::cout << "model_test: OK (red " << model.Vertices().size()
-                  << " vertices, fur " << fur.Vertices().size()
+        std::cout << "model_test: OK (first " << model.Vertices().size()
+                  << " vertices, second " << fur.Vertices().size()
                   << " vertices, extra " << extraVertices
                   << " vertices, 11 static models " << totalStaticVertices
                   << " vertices / " << totalStaticImages << " 256x256 PBR PNGs, "
