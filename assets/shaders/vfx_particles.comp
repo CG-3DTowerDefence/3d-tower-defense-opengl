@@ -1,0 +1,54 @@
+#version 450 core
+layout(local_size_x=128) in;
+struct Particle { vec4 positionKind; vec4 velocityLife; vec4 colorDuration; };
+layout(std430,binding=9) buffer Pool { Particle particles[]; };
+layout(std430,binding=10) readonly buffer Commands { Particle bursts[]; };
+layout(binding=3) uniform sampler2D uTerrain;
+uniform int uStart, uCount;
+uniform float uDt, uSeedTime;
+uniform vec3 uWind;
+uniform vec3 uGrid;
+
+float Rand(uint x) {
+    x ^= x >> 16u; x *= 2146121005u; x ^= x >> 15u; x *= 2221713035u; x ^= x >> 16u;
+    return float(x & 65535u) / 65535.0;
+}
+void main() {
+    int i = int(gl_GlobalInvocationID.x);
+    int event = (i - uStart + 8192) & 8191;
+    if (event < uCount) {
+        Particle p = bursts[event];
+        uint seed = uint(p.colorDuration.w) + uint(uSeedTime * 673.0) * 8192u;
+        vec3 jitter = vec3(Rand(seed),Rand(seed+13u),Rand(seed+29u))*2.0-1.0;
+        int kind = int(p.positionKind.w);
+        float spread = kind == 2 ? 0.55 : (kind == 3 ? 1.1 : 2.4);
+        p.positionKind.xyz += jitter * (kind == 2 ? 0.16 : 0.04);
+        p.velocityLife.xyz += vec3(jitter.x,abs(jitter.y)*0.85,jitter.z) * spread;
+        p.colorDuration.w = p.velocityLife.w;
+        particles[i] = p;
+        return;
+    }
+    Particle p = particles[i];
+    if (p.velocityLife.w <= 0.0) return;
+    p.velocityLife.w -= uDt;
+    int kind = int(p.positionKind.w);
+    float gravity = kind < 2 ? -8.5 : (kind == 2 ? 0.54 : 0.24);
+    p.velocityLife.y += gravity * uDt;
+    if (kind == 2 || kind == 4) p.velocityLife.xyz += uWind * (0.060 * uDt);
+    p.velocityLife.xyz *= exp(-uDt * (kind == 2 ? 1.4 : 0.85));
+    p.positionKind.xyz += p.velocityLife.xyz * uDt;
+    if (kind < 2) {
+        ivec2 cell = ivec2(floor((p.positionKind.xz - uGrid.xy) * uGrid.z));
+        ivec2 extent = textureSize(uTerrain,0);
+        float floorY = -0.20;
+        if (all(greaterThanEqual(cell,ivec2(0))) && all(lessThan(cell,extent))) {
+            floorY = texelFetch(uTerrain,cell,0).r + 0.035;
+        }
+        if (p.positionKind.y < floorY) {
+            p.positionKind.y = floorY;
+            p.velocityLife.y = abs(p.velocityLife.y) * 0.43;
+            p.velocityLife.xz *= 0.68;
+        }
+    }
+    particles[i] = p;
+}

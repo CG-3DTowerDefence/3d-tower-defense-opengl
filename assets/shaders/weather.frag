@@ -3,7 +3,8 @@
 uniform int uStorm;
 in float vSeed;
 in vec2 vDirection;
-out vec4 FragColor;
+layout(location = 0) out vec4 FragColor;
+layout(location = 2) out float Reactive;
 
 void main() {
     vec2 p = gl_PointCoord * 2.0 - 1.0;
@@ -19,4 +20,5 @@ void main() {
         float shape = 1.0 - smoothstep(0.15, 0.95, length(p));
         FragColor = vec4(0.84, 0.94, 1.0, shape * mix(0.45, 0.93, vSeed));
     }
+    Reactive = (uStorm != 0 ? 0.55 : 0.15) * smoothstep(0.01, 0.35, FragColor.a);
 }

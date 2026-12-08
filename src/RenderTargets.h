@@ -42,6 +42,7 @@ private:
 class Framebuffer {
 public:
     Framebuffer(const Texture2D& color, const Texture2D* depth = nullptr);
+    explicit Framebuffer(const std::array<GLuint, 2>& colors);
     explicit Framebuffer(const std::array<GLuint, 3>& colors);
     Framebuffer(const std::array<GLuint, 3>& colors, const Texture2D& depth);
     Framebuffer(const std::array<GLuint, 4>& colors, const Texture2D& depth);

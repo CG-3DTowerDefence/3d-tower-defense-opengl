@@ -142,6 +142,9 @@ int main() {
         "pillar.glb",
         "rubble.glb",
         "float_pad.glb",
+        "mushroom_jelly.glb",
+        "mushroom_glass.glb",
+        "mushroom_cluster.glb",
     };
     std::size_t totalStaticVertices = 0;
     std::size_t totalStaticImages = 0;
@@ -221,15 +224,16 @@ int main() {
         if (std::strcmp(filename, "float_pad.glb") == 0) {
             Expect(std::abs(bMax.y - 0.13F) < 1.0e-3F, "float_pad top deck sits flush at Y = 0.13");
         }
-        Expect(std::abs(bMin.x) <= 0.65F && std::abs(bMax.x) <= 0.65F &&
-               std::abs(bMin.z) <= 0.65F && std::abs(bMax.z) <= 0.65F,
+        const float maxFootprint = (std::strcmp(filename, "mushroom_glass.glb") == 0) ? 1.05F : 0.65F;
+        Expect(std::abs(bMin.x) <= maxFootprint && std::abs(bMax.x) <= maxFootprint &&
+               std::abs(bMin.z) <= maxFootprint && std::abs(bMax.z) <= maxFootprint,
                "static model footprint fits within tile bounds");
     }
 
     if (g_failures == 0) {
         std::cout << "model_test: OK (red " << model.Vertices().size()
                   << " vertices, fur " << fur.Vertices().size()
-                  << " vertices, 8 static models " << totalStaticVertices
+                  << " vertices, 11 static models " << totalStaticVertices
                   << " vertices / " << totalStaticImages << " 256x256 PBR PNGs, "
                   << model.Bones().size() << " + " << fur.Bones().size() << " bones, "
                   << model.Clips().size() << " + " << fur.Clips().size() << " clips)\n";

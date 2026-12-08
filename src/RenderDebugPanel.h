@@ -1,11 +1,15 @@
 #pragma once
-
+#include "CinematicCamera.h"
 #include "GpuTimer.h"
+#include "LevelMap.h"
 #include "RenderPipeline.h"
+
+#include <optional>
 
 struct GLFWwindow;
 class HiZPyramid;
 class PbrRenderer;
+class PortalRenderer;
 class SpotShadowAtlas;
 
 class RenderDebugPanel {
@@ -24,7 +28,9 @@ public:
               const ShadowMap& shadowMap, const SpotShadowAtlas& spotShadows, const PbrRenderer& pbr,
               int activeLights, int activeParticles, int activeDecals,
               const GpuDrivenStats& gpuStats, const HiZPyramid* hiz, const Vxgi& voxels, GLuint cloudShadow,
-              int activeLtcLights);
+              int activeLtcLights, int vfxParticles, int vfxEffects, const CinematicCamera& cinematic,
+              CinematicControls& cinematicControls, LevelId currentLevel, std::optional<LevelId>& requestedLevel,
+              PortalRenderer* portals = nullptr);
 
 private:
     bool m_visible = false;

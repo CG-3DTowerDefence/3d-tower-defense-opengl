@@ -100,6 +100,10 @@ struct TaaSettings {
     float varianceGamma = 1.15F;
     float sharpness = 0.18F;
     bool viewVelocity = false;
+    bool temporalRejection = true;
+    bool viewRejection = false;
+    float reactiveScale = 1.0F;
+    float disocclusionScale = 1.0F;
 };
 
 struct MotionBlurSettings {
@@ -153,6 +157,7 @@ public:
                  const DofSettings& settings);
     GLuint DrawTaa(GLuint fullscreenVao, GLuint currentHdrColor, GLuint velocityTexture, GLuint sceneDepthCopy,
                    const glm::mat4& invCurrViewProj, const glm::mat4& prevViewProj,
+                   GLuint reactiveMask, glm::vec2 projectionZ, glm::vec2 historyUvOffset, glm::vec2 currJitter,
                    bool resetHistory, bool waterActive, const TaaSettings& settings);
     void ResetTaaHistory() { m_taaHistoryValid = false; }
     void DrawMotionBlur(GLuint fullscreenVao, GLuint targetColorOnlyFbo, GLuint hdrColorCopy,
@@ -219,7 +224,15 @@ private:
     std::unique_ptr<SsaoTargets> m_ao;
     std::unique_ptr<HdrFilterTargets> m_gi;
     std::unique_ptr<HdrFilterTargets> m_vol;
-    std::array<std::unique_ptr<Target>, 2> m_taaHistory;
+    struct TaaHistory {
+        explicit TaaHistory(glm::ivec2 size);
+        Texture2D color;
+        Texture2D depth;
+        Framebuffer framebuffer;
+    };
+    std::array<std::unique_ptr<TaaHistory>, 2> m_taaHistory;
+    bool m_lastTemporalRejection = false;
+    std::unique_ptr<Texture2D> m_taaDebug;
     int m_taaCurr = 0;
     bool m_taaHistoryValid = false;
     std::unique_ptr<Target> m_mbTileTarget;

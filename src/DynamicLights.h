@@ -16,7 +16,7 @@ struct LightSettings {
     bool resonance = true;
     float towerIntensity = 6.5F;
     float projectileIntensity = 3.0F;
-    float resonanceIntensity = 0.85F;
+    float resonanceIntensity = 0.24F;
     int extra = 0;
 };
 

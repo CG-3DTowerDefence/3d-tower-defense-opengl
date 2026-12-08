@@ -24,12 +24,38 @@ constexpr float kSplashRadius = 0.90F;
 
 } // namespace
 
-Game::Game(int initialCost)
-    : m_grid(CreateLevelMap()), m_environment(m_grid, kEntryCell),
-      m_pillars{{kPillarCell}},
-      m_routes(m_grid, kGoalCell, m_boxes),
+Game::Game(int initialCost, LevelId level)
+    : m_levelConfig(GetLevelConfig(level)),
+      m_grid(CreateLevelMap(level)),
+      m_environment(m_grid, m_levelConfig.entryCell),
+      m_routes(m_grid, m_levelConfig.goalCell, m_boxes, std::nullopt, m_levelConfig.portals),
       m_initialCost(std::clamp(initialCost, 0, kMaxCost)), m_cost(m_initialCost) {
+    for (const auto cell : m_levelConfig.pillarCells) {
+        m_pillars.push_back(Pillar{cell});
+    }
     ResetResonance();
+}
+
+bool Game::IsPortalCell(TileCoord cell) const {
+    return std::any_of(m_levelConfig.portals.begin(), m_levelConfig.portals.end(), [cell](const PortalPair& p) {
+        return p.entryCell == cell || p.exitCell == cell;
+    });
+}
+
+const PortalPair* Game::FindPortalEntry(TileCoord cell) const {
+    for (const auto& p : m_levelConfig.portals) {
+        if (p.entryCell == cell) {
+            return &p;
+        }
+    }
+    return nullptr;
+}
+
+void Game::SetLevel(LevelId id) {
+    m_levelConfig = GetLevelConfig(id);
+    m_grid = CreateLevelMap(id);
+    m_environment.Reconfigure(m_grid, m_levelConfig.entryCell);
+    Reset();
 }
 
 const Game::Tower* Game::FindTower(TileCoord cell) const {
@@ -63,11 +89,14 @@ Game::Placement Game::CheckPlacement(TileCoord cell, TowerPreset preset) const {
     if (structures.pad) {
         return CardAvailability(preset);
     }
+    if (IsPortalCell(cell)) {
+        return Placement::Blocked;
+    }
     const bool road = tile.kind == TileKind::Path;
     if (tile.kind != TileKind::Build && !road) {
         return Placement::Blocked;
     }
-    const bool raised = tile.height > 0.0F;
+    const bool raised = !road && tile.height > 0.0F;
     if (preset == TowerPreset::Fan ? (road || !raised) : raised) {
         return Placement::WrongHeight;
     }
@@ -155,7 +184,7 @@ Game::Placement Game::EvaluateBoxPlacement(TileCoord cell, std::optional<RouteFi
         return Placement::Occupied;
     }
     const auto& tile = m_grid.At(cell);
-    if (tile.kind != TileKind::Path || !tile.boxAllowed) {
+    if (tile.kind != TileKind::Path || !tile.boxAllowed || IsPortalCell(cell)) {
         return Placement::BoxSiteRequired;
     }
     if (EnemyOverlaps(cell, kBoxHalfWidth)) {
@@ -340,7 +369,7 @@ void Game::UpdateTowerEffects(float deltaSeconds) {
 void Game::SpawnEnemies(float deltaSeconds) {
     m_wave.TickSpawns(deltaSeconds);
     while (const auto* spawn = m_wave.TakeSpawn()) {
-        Enemy enemy{m_nextEnemyId++, m_grid.CellCenter(kEntryCell), m_routes.Next(kEntryCell)};
+        Enemy enemy{m_nextEnemyId++, m_grid.CellCenter(m_levelConfig.entryCell), m_routes.Next(m_levelConfig.entryCell)};
         enemy.archetype = spawn->archetype;
         enemy.health = enemy.MaxHealth();
         enemy.baseWeight = spawn->weight;
@@ -362,9 +391,19 @@ void Game::MoveEnemies(float deltaSeconds) {
             const glm::vec3 offset = center - enemy.position;
             const float distance = glm::length(offset);
             constexpr float epsilon = 0.00005F;
+            auto arriveAtTarget = [&]() {
+                if (const auto* portal = FindPortalEntry(target)) {
+                    enemy.blockedBy.reset();
+                    enemy.position = m_grid.CellCenter(portal->exitCell);
+                    ++enemy.teleportGeneration;
+                    enemy.movementTarget = NextEnemyCell(portal->exitCell, m_routes);
+                } else {
+                    enemy.position = center;
+                    enemy.movementTarget = NextEnemyCell(target, m_routes);
+                }
+            };
             if (distance <= epsilon) {
-                enemy.position = center;
-                enemy.movementTarget = NextEnemyCell(target, m_routes);
+                arriveAtTarget();
                 continue;
             }
             const glm::vec3 direction = offset / distance;
@@ -393,22 +432,21 @@ void Game::MoveEnemies(float deltaSeconds) {
             AdvanceEnemyFloor(enemy, effect, spent);
             remaining -= spent;
             if (distance - step <= epsilon) {
-                enemy.position = center;
-                enemy.movementTarget = NextEnemyCell(target, m_routes);
+                arriveAtTarget();
             } else {
                 enemy.position += direction * step;
             }
         }
         if (enemy.health == 0) {
             ++m_kills;
-        } else if (!enemy.movementTarget && m_grid.WorldToCell(enemy.position) == kGoalCell) {
+        } else if (!enemy.movementTarget && m_grid.WorldToCell(enemy.position) == m_levelConfig.goalCell) {
             breachDamage += EnemyAttack(enemy);
         }
     }
 
     const auto removed = std::remove_if(m_enemies.begin(), m_enemies.end(),
         [this](const Enemy& enemy) {
-            return enemy.health == 0 || (!enemy.movementTarget && m_grid.WorldToCell(enemy.position) == kGoalCell);
+            return enemy.health == 0 || (!enemy.movementTarget && m_grid.WorldToCell(enemy.position) == m_levelConfig.goalCell);
         });
     m_baseHealth = std::max(0, m_baseHealth - breachDamage);
     m_enemies.erase(removed, m_enemies.end());
@@ -537,7 +575,10 @@ void Game::Reset() {
     m_boxes.clear();
     m_pads.clear();
     m_rocks.clear();
-    m_pillars = {{kPillarCell}};
+    m_pillars.clear();
+    for (const auto cell : m_levelConfig.pillarCells) {
+        m_pillars.push_back(Pillar{cell});
+    }
     m_enemies.clear();
     m_fallingEnemies.clear();
     m_projectiles.clear();
@@ -556,5 +597,5 @@ void Game::Reset() {
     m_terrainNoticeTime = 0.0F;
     m_environment.Reset();
     ResetResonance();
-    m_routes = RouteField(m_grid, kGoalCell, m_boxes);
+    m_routes = RouteField(m_grid, m_levelConfig.goalCell, m_boxes, std::nullopt, m_levelConfig.portals);
 }

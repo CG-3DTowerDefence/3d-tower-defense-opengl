@@ -18,6 +18,8 @@ public:
     void Pan(float right, float forward, float deltaSeconds);
     void Zoom(float amount);
     void Orbit(float deltaX, float deltaY);
+    void SetCinematicPose(const glm::vec3& eye, const glm::vec3& target, float focus);
+    void EndCinematicPose() { m_cinematicFocus = 0.0F; }
 
     Mode GetMode() const { return m_mode; }
     bool IsAnimating() const {
@@ -53,4 +55,5 @@ private:
     float m_elapsed = 0.0F;
     glm::vec3 m_focusAnchor{0.0F};
     float m_startFocusWeight = 0.0F;
+    float m_cinematicFocus = 0.0F;
 };

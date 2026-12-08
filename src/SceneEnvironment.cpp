@@ -54,9 +54,16 @@ void SceneRenderer::DrawRoutes(const Game& game) const {
                 continue;
             }
             const auto anchor = grid.CellCenter(cell) + glm::vec3{0.0F, 0.12F, 0.0F};
-            const float yaw = std::atan2(static_cast<float>(next->x - x), static_cast<float>(next->z - z));
+            float yaw = std::atan2(static_cast<float>(next->x - x), static_cast<float>(next->z - z));
+            glm::vec4 arrowColor{0.47F, 1.0F, 0.62F, 0.91F};
+            if (const auto* portal = game.FindPortalEntry(cell)) {
+                // Point directly into the portal arch rather than diagonally across the map.
+                const TileCoord step = ForwardStep(portal->entryFacing);
+                yaw = std::atan2(static_cast<float>(-step.x), static_cast<float>(-step.z));
+                arrowColor = {portal->color, 0.96F};
+            }
             const auto model = glm::rotate(glm::translate(glm::mat4{1.0F}, anchor), yaw, {0.0F, 1.0F, 0.0F});
-            DrawMesh(m_windArrow, glm::scale(model, glm::vec3{0.65F}), {0.47F, 1.0F, 0.62F, 0.91F});
+            DrawMesh(m_windArrow, glm::scale(model, glm::vec3{0.65F}), arrowColor);
         }
     }
 }
@@ -86,7 +93,7 @@ void SceneRenderer::DrawWater(const Environment& environment, const Camera& came
     const bool sweMode = settings.water.mode == WaterMode::ShallowWaterTess && sceneDepthTexture != 0;
     const bool depthMode = (settings.water.mode == WaterMode::DepthShader || sweMode) && sceneDepthTexture != 0;
     const bool waterSsr = depthMode && sceneColorTexture != 0 &&
-                          (settings.ssr.waterEnabled || settings.ssr.viewOnly);
+                          (settings.ssr.waterEnabled || settings.ssr.Inspect());
     const Shader& shader = sweMode ? m_waterTessShader : m_waterShader;
     shader.Use();
     shader.SetMat4("uViewProjection", viewProjection);
@@ -121,6 +128,7 @@ void SceneRenderer::DrawWater(const Environment& environment, const Camera& came
         shader.SetInt("uUseIbl", settings.pbr.specular);
         shader.SetInt("uWaterSsr", waterSsr);
         shader.SetInt("uSsrViewOnly", settings.ssr.viewOnly);
+        shader.SetInt("uSsrViewConfidence", settings.ssr.viewConfidence);
         shader.SetInt("uHasSceneColor", sceneColorTexture != 0);
         shader.SetFloat("uRefractionStrength", settings.water.refractionStrength);
         shader.SetFloat("uCausticsIntensity", settings.water.causticsIntensity);
@@ -135,7 +143,10 @@ void SceneRenderer::DrawWater(const Environment& environment, const Camera& came
             shader.SetInt("uSsrMaxSteps", useHiZWaterSsr ? settings.ssr.hierarchySteps : settings.ssr.maxSteps);
             shader.SetFloat("uSsrMaxDistance", settings.ssr.maxDistance);
             shader.SetFloat("uSsrThickness", settings.ssr.thickness);
+            shader.SetInt("uSsrSmoothConfidence", settings.ssr.smoothConfidence);
+            shader.SetFloat("uSsrConfidenceSoftness", settings.ssr.confidenceSoftness);
             shader.SetFloat("uSsrIntensity", settings.ssr.intensity);
+            shader.SetFloat("uSsrMaxRoughness", settings.ssr.maxRoughness);
             shader.SetInt("uSsrHiZEnabled", useHiZWaterSsr ? 1 : 0);
             shader.SetInt("uSsrHiZMaxMip", useHiZWaterSsr ? (m_hizPyramid.MipCount() - 1) : 0);
             if (useHiZWaterSsr) {

@@ -21,7 +21,8 @@ enum class StaticAssetId : std::uint32_t {
     Pillar = 5,
     Rubble = 6,
     FloatPad = 7,
-    Count = 8
+    MushroomCluster = 8,
+    Count = 9
 };
 
 struct GpuDrivenSettings {

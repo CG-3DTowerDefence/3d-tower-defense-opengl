@@ -127,6 +127,18 @@ void WaterFluidSim::Reset() {
     m_hasFluid = false;
 }
 
+void WaterFluidSim::RebuildForLevel(const MapGrid& grid, const std::array<TileCoord, 2>& springCells) {
+    m_gridMin = {grid.Min().x, grid.Min().z};
+    m_gridSize = {grid.Max().x - grid.Min().x, grid.Max().z - grid.Min().z};
+    const glm::vec3 cA = grid.CellCenter(springCells[0]);
+    const glm::vec3 cB = grid.CellCenter(springCells[1]);
+    m_springPosA = {cA.x, cA.z};
+    m_springPosB = {cB.x, cB.z};
+    m_obstacleHash = 0;
+    m_previousTime = 0.0F;
+    Reset();
+}
+
 void WaterFluidSim::RefreshTerrainIfNeeded(const Game& game) {
     const std::uint64_t hash = ComputeObstacleHash(game);
     if (hash == m_obstacleHash) {

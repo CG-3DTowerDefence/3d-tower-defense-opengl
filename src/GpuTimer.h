@@ -6,14 +6,17 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <functional>
 #include <optional>
 
 class GpuTimer {
 public:
     enum Stamp { Start, AtmosphereEnd, GpuCullEnd, ShadowEnd, SpotShadowEnd, CloudShadowStart, CloudShadowEnd,
-                 VxgiInjectEnd, RetestHiZStart, RetestHiZEnd,
+                 VxgiInjectEnd, PortalEnd, RetestHiZStart, RetestHiZEnd,
                  RetestCullEnd, OpaqueEnd, HiZBuildEnd, DecalEnd, TileCullEnd, SsaoEnd, DeferredEnd, SkyboxEnd,
-                 CloudTraceEnd, VxgiTraceEnd, SsrEnd, SsgiEnd, FluidSimEnd, WaterEnd, TransparentEnd, ParticleComputeEnd, ParticleDrawEnd,
+                 CloudTraceEnd, VxgiTraceEnd, SsrEnd, SsgiEnd, FluidSimEnd, WaterEnd, VfxComputeEnd,
+                 WboitStart, WboitEnd, TransparentEnd, ParticleComputeEnd, ParticleDrawEnd,
                  VolumetricEnd, DofEnd, TaaEnd, MotionBlurEnd, AutoExposureEnd, BloomEnd,
                  PresentEnd, PreFxaaEnd, FxaaEnd, OverlayEnd, StampCount };
 
@@ -56,6 +59,10 @@ public:
         DeferredMode deferredMode;
         int lightCount;
         int ltcLights;
+        double vfxCompute;
+        double wboit;
+        double portal;
+        std::uint64_t sequence;
     };
 
     GpuTimer();
@@ -63,7 +70,7 @@ public:
     GpuTimer(const GpuTimer&) = delete;
     GpuTimer& operator=(const GpuTimer&) = delete;
 
-    void Poll();
+    void Poll(const std::function<void(const Sample&)>& consume = {}, std::uint64_t completedThrough = 0);
     void Begin(bool offscreen, int shadowLayers, RenderPath path, DeferredMode deferredMode, int lightCount,
                int spotSlots, bool ssgi, bool vxgi, bool clouds, int ltcLights);
     void Mark(Stamp stamp);
@@ -83,11 +90,13 @@ private:
         bool ssgi = false;
         bool vxgi = false;
         bool clouds = false;
+        std::uint64_t sequence = 0;
     };
     std::array<Frame, 4> m_frames;
     std::size_t m_read = 0;
     std::size_t m_write = 0;
     std::size_t m_pending = 0;
     bool m_recording = false;
+    std::uint64_t m_sequence = 0;
     std::optional<Sample> m_latest;
 };

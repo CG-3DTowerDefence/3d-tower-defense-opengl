@@ -51,16 +51,20 @@ add_executable(tower_defense
     src/DynamicLights.cpp
     src/GpuDrivenRenderer.cpp
     src/GpuTimer.cpp
+    src/RenderingBenchmark.cpp
     src/HiZPyramid.cpp
     src/Vxgi.cpp
     src/VolumetricClouds.cpp
     src/LtcAreaLights.cpp
+    src/CombatVfxSystem.cpp
+    src/CinematicCamera.cpp
     src/HudRenderer.cpp
     src/IblEnvironment.cpp
     src/ImageDecode.cpp
     src/PartyMode.cpp
     src/PbrMaterial.cpp
     src/PbrRenderer.cpp
+    src/PortalRenderer.cpp
     src/Primitives.cpp
     src/RenderDebugPanel.cpp
     src/RenderPipeline.cpp
@@ -124,10 +128,14 @@ set(TD_RUNTIME_SHADER_FILES
     gpu_cull.comp mdi_mesh.vert mdi_mesh.frag mdi_shadow.vert
     terrain.frag swe_wetness.comp
     hiz_build.comp hiz_preview.comp
-    vxgi_inject.comp vxgi_mipmap.comp vxgi_preview.comp vxgi.glsl vxgi_trace.frag vxgi_upsample.frag
+    vxgi_inject.comp vxgi_mipmap.comp vxgi_aniso_mipmap.comp vxgi_preview.comp vxgi.glsl vxgi_trace.frag vxgi_upsample.frag
     cloud_noise.comp cloud_density.glsl cloud_board.glsl cloud_shadow.glsl cloud_shadow.comp
     cloud_trace.frag cloud_composite.frag
     ltc.glsl
+    vfx_particles.comp vfx_particles.vert vfx_effects.vert vfx_effects.frag wboit.glsl
+    wboit_composite.frag ice_shell.vert ice_shell.frag
+    mushroom_translucent.vert mushroom_jelly.frag mushroom_glass.frag
+    portal_surface.vert portal_surface.frag portal_preview.frag
 )
 list(TRANSFORM TD_RUNTIME_SHADER_FILES PREPEND "${TD_ASSETS}/shaders/")
 add_custom_target(tower_defense_assets
@@ -148,6 +156,9 @@ add_custom_target(tower_defense_assets
         "${TD_ASSETS}/models/pillar.glb"
         "${TD_ASSETS}/models/rubble.glb"
         "${TD_ASSETS}/models/float_pad.glb"
+        "${TD_ASSETS}/models/mushroom_jelly.glb"
+        "${TD_ASSETS}/models/mushroom_glass.glb"
+        "${TD_ASSETS}/models/mushroom_cluster.glb"
         "${TD_RUNTIME_ASSETS}/models"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${TD_ASSETS}/audio/party-dj.mp3" "${TD_ASSETS}/audio/party-beat.txt" "${TD_ASSETS}/audio/README.md"

@@ -23,6 +23,7 @@ public:
     WaterFluidSim& operator=(const WaterFluidSim&) = delete;
 
     void Reset();
+    void RebuildForLevel(const MapGrid& grid, const std::array<TileCoord, 2>& springCells);
     void Update(const Game& game, const WaterSettings& settings, const TerrainPbrSettings& terrain);
     void DrawPatches() const;
 

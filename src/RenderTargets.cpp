@@ -78,6 +78,16 @@ Framebuffer::Framebuffer(const std::array<GLuint, 3>& colors, const Texture2D& d
     Validate();
 }
 
+Framebuffer::Framebuffer(const std::array<GLuint, 2>& colors)
+    : Framebuffer() {
+    constexpr GLenum outputs[]{GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
+    glNamedFramebufferTexture(m_id, outputs[0], colors[0], 0);
+    glNamedFramebufferTexture(m_id, outputs[1], colors[1], 0);
+    glNamedFramebufferDrawBuffers(m_id, 2, outputs);
+    glNamedFramebufferReadBuffer(m_id, outputs[0]);
+    Validate();
+}
+
 Framebuffer::Framebuffer(const Texture2D* depth) : Framebuffer(nullptr, depth) {}
 
 Framebuffer::Framebuffer() {
@@ -150,7 +160,7 @@ GBuffer::GBuffer(int width, int height)
       m_albedoAo(width, height, GL_RGBA8, GL_NEAREST),
       m_normalRoughness(width, height, GL_RGBA16F, GL_NEAREST),
       m_emissiveMetallic(width, height, GL_RGBA16F, GL_NEAREST),
-      m_velocity(width, height, GL_RG16F, GL_NEAREST),
+      m_velocity(width, height, GL_RGBA16F, GL_NEAREST),
       m_depth(width, height, GL_DEPTH_COMPONENT24, GL_NEAREST),
       m_framebuffer({m_albedoAo.Id(), m_normalRoughness.Id(), m_emissiveMetallic.Id(), m_velocity.Id()}, m_depth),
       m_decalFramebuffer({m_albedoAo.Id(), m_normalRoughness.Id(), m_emissiveMetallic.Id()}) {}

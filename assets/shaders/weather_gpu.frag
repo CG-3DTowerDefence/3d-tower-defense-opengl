@@ -12,7 +12,9 @@ in vec2 vLocal;
 in vec3 vColor;
 in float vAlpha;
 
-out vec4 FragColor;
+flat in float vSpeed;
+layout(location = 0) out vec4 FragColor;
+layout(location = 2) out float Reactive;
 
 float LinearDepth(float d) {
     return uProjZ.y / (d * 2.0 - 1.0 + uProjZ.x);
@@ -55,5 +57,6 @@ void main() {
         // HDR boost triggers soft Step 5A Bloom on Originium Storm dust.
         color *= max(uEmissiveBoost, 0.1) * (0.75 + 0.55 * shape);
     }
+    Reactive = mix(0.10, 0.55, smoothstep(0.7, 9.0, vSpeed)) * smoothstep(0.01, 0.35, alpha);
     FragColor = vec4(color, alpha);
 }

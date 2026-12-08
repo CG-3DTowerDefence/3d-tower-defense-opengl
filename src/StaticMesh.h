@@ -22,6 +22,8 @@ public:
 
     void Draw() const;
     void DrawMaterials(const Shader& shader, const MaterialLibrary& library, bool pbr) const;
+    void DrawSubPart(int partIndex, const Shader& shader, const MaterialLibrary& library, bool pbr) const;
+    void DrawSubPartTextured(int partIndex, GLuint fallbackWhite, GLuint fallbackNormal, GLuint fallbackBlack) const;
     int PartCount() const { return static_cast<int>(m_parts.size()); }
 
 private:

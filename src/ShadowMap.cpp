@@ -35,11 +35,16 @@ ShadowMap::Targets::Targets(int resolution)
 
 ShadowMap::ShadowMap(const std::filesystem::path& shaderDir, const MapGrid& grid)
     : m_staticShader(shaderDir / "mesh.vert", shaderDir / "shadow_depth.frag"),
-      m_skinnedShader(shaderDir / "skinned.vert", shaderDir / "shadow_depth.frag"),
-      m_min(grid.Min() - glm::vec3{grid.TileSize(), 0.0F, grid.TileSize()}),
-      m_max(grid.Max() + glm::vec3{grid.TileSize(), 3.0F, grid.TileSize()}) {
-    m_min.y = MapGrid::kPitDepth - kPitMargin;
+      m_skinnedShader(shaderDir / "skinned.vert", shaderDir / "shadow_depth.frag") {
+    SetBounds(grid);
     EnsureResolution(kResolution);
+}
+
+void ShadowMap::SetBounds(const MapGrid& grid) {
+    m_min = grid.Min() - glm::vec3{grid.TileSize(), 0.0F, grid.TileSize()};
+    m_max = grid.Max() + glm::vec3{grid.TileSize(), 3.2F, grid.TileSize()};
+    m_min.y = MapGrid::kPitDepth - kPitMargin;
+    m_max.y = std::max(m_max.y, 4.8F);
 }
 
 ShadowMap::~ShadowMap() {

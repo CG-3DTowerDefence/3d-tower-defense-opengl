@@ -120,10 +120,63 @@ void TestLiveDetour() {
     Expect(game.BaseHealth() < startingHealth, "rerouted enemies eventually reach the base");
 }
 
+void TestCrossHeightPortals() {
+    Game dam(Game::kMaxCost, LevelId::FungiOldDam);
+    Expect(dam.Portals().size() == 2U, "Fungi Old Dam defines 2 paired cross-height portals");
+    const auto& portalA = dam.Portals()[0];
+    const auto& portalB = dam.Portals()[1];
+
+    // 1) Cross-height route reaches goal strictly via the portals (cannot climb cliffs without portals).
+    Expect(dam.Routes().ReachesGoal(dam.EntryCell()), "Tier-3 entry reaches Tier-2 goal via paired portals");
+    Expect(dam.Routes().Next(portalA.entryCell) == portalA.exitCell, "Portal A entry links directly to valley exit");
+    Expect(dam.Routes().Next(portalB.entryCell) == portalB.exitCell, "Portal B entry links directly to east terrace exit");
+
+    const RouteField noPortals(dam.Grid(), dam.GoalCell(), {}, std::nullopt, {});
+    Expect(!noPortals.ReachesGoal(dam.EntryCell()), "without portals, enemies cannot jump or climb vertical cliffs");
+
+    // 2) Portal cells strictly reject towers and boxes.
+    for (const TileCoord cell : {portalA.entryCell, portalA.exitCell, portalB.entryCell, portalB.exitCell}) {
+        Expect(dam.CheckPlacement(cell, TowerPreset::Line) == Placement::Blocked, "portal cells reject towers");
+        Expect(dam.CheckBoxPlacement(cell) == Placement::BoxSiteRequired, "portal cells reject boxes");
+    }
+
+    // 3) Box rerouting & anti-blocking work across the multi-tier flow field.
+    Expect(dam.PlaceBox({7, 1}) == Placement::Allowed, "blocking north valley branch keeps main/south routes open");
+    Expect(dam.PlaceBox({6, 3}) == Placement::Allowed, "blocking middle valley branch still leaves south channel open");
+    Expect(dam.CheckBoxPlacement({5, 6}) == Placement::RouteBlocked, "closing the last valley channel is rejected");
+    Expect(dam.RetreatBox({7, 1}) && dam.RetreatBox({6, 3}), "retreating boxes restores valley branches");
+
+    // 4) Live enemy walks Tier 3 -> teleports through Portal A -> Valley -> teleports through Portal B -> Tier 2 Goal!
+    dam.ForceEnvironment(EnvironmentState::Normal);
+    dam.StartWave();
+    bool sawGen1Valley = false;
+    bool sawGen2East = false;
+    const int initHp = dam.BaseHealth();
+    for (int frame = 0; frame < 3000; ++frame) {
+        dam.Update(0.02F);
+        for (const auto& e : dam.Enemies()) {
+            if (e.id != 1) continue;
+            if (e.teleportGeneration == 1 && std::abs(e.position.y - 0.0F) < 0.05F) {
+                sawGen1Valley = true;
+            }
+            if (e.teleportGeneration == 2 && std::abs(e.position.y - 0.90F) < 0.05F) {
+                sawGen2East = true;
+            }
+        }
+        if (dam.BaseHealth() < initHp) {
+            break;
+        }
+    }
+    Expect(sawGen1Valley, "enemy teleports from Y=+1.60 dam down to Y=0.00 valley with teleportGeneration == 1");
+    Expect(sawGen2East, "enemy teleports from Y=0.00 valley up to Y=+0.90 east terrace with teleportGeneration == 2");
+    Expect(dam.BaseHealth() < initHp, "teleported enemy reaches the Tier-2 east terrace goal");
+}
+
 } // namespace
 
 int main() {
     TestPlacement();
     TestLiveDetour();
+    TestCrossHeightPortals();
     return failures == 0 ? 0 : 1;
 }
