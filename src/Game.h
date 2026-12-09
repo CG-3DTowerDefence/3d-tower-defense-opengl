@@ -195,17 +195,17 @@ public:
     int Speed() const { return m_speed; }
     int Remaining() const {
         return PendingSpawns() + static_cast<int>(m_enemies.size()) +
-               (UsesCustomSpawns() ? 0 : (m_wave.UnspawnedTotal() - m_wave.Pending()));
+               (UsesLegacyWavePlan() ? m_wave.UnspawnedTotal() - m_wave.Pending() : 0);
     }
     int WaveNumber() const {
-        if (UsesCustomSpawns()) {
-            if (m_phase == Phase::Build) return 0;
+        if (!UsesLegacyWavePlan()) {
+            if (m_phase == Phase::Build || m_waveRuntimes.empty()) return 0;
             return std::max(1, static_cast<int>(m_startedWaves));
         }
         return m_wave.Number();
     }
-    int TotalWaves() const { return UsesCustomSpawns() ? static_cast<int>(m_waveRuntimes.size())
-                                                      : WaveManager::TotalWaves(); }
+    int TotalWaves() const { return UsesLegacyWavePlan() ? WaveManager::TotalWaves()
+                                                        : static_cast<int>(m_waveRuntimes.size()); }
     int WaveRemaining() const { return PendingSpawns() + static_cast<int>(m_enemies.size()); }
     double BuildSeconds() const { return m_wave.BuildSeconds(); }
     bool IsPlaying() const { return m_phase != Phase::Victory && m_phase != Phase::Defeat; }
@@ -223,7 +223,6 @@ public:
     double WaveClock() const { return m_waveClock; }
 
     void ForceEnvironment(EnvironmentState state, TideDirection tide = TideDirection::Rising);
-    void ResumeEnvironmentSchedule();
     bool IsFlooded(TileCoord cell) const;
     bool IsTowerSubmerged(const Tower& tower) const;
     bool IsEmpowered(const Enemy& enemy) const;
@@ -330,7 +329,8 @@ private:
         double clearedAt = -1.0;    // First frame where spawns finished and live == 0.
         double conditionAt = -1.0;  // First frame where the next-wave trigger condition held.
     };
-    bool UsesCustomSpawns() const { return !m_waveRuntimes.empty(); }
+    void LoadLevel(LevelData level, bool useLegacyWavePlan);
+    bool UsesLegacyWavePlan() const { return m_usesLegacyWavePlan && m_waveRuntimes.empty(); }
     void RebuildCustomSchedule();
     void SpawnDueStructuredWaves();
     void RefreshWaveLiveCounts();
@@ -375,6 +375,7 @@ private:
     std::vector<FallingEnemy> m_fallingEnemies;
     std::vector<Projectile> m_projectiles;
     Phase m_phase = Phase::Build;
+    bool m_usesLegacyWavePlan = true;
     WaveManager m_wave;
     std::vector<WaveRuntime> m_waveRuntimes;
     std::vector<Wave> m_effectiveWaves;

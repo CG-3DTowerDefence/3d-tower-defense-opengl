@@ -6,9 +6,6 @@
 namespace {
 
 constexpr float kTransitionSeconds = 2.5F;
-constexpr float kRiseAt = 5.0F;
-constexpr float kEbbAt = 11.0F;
-constexpr float kDarkAt = 16.0F;
 constexpr int kBeaconRadius = 2;
 constexpr int kTowerRadius = 1;
 constexpr int kBeamReach = 5;
@@ -64,36 +61,12 @@ void Environment::Reconfigure(const MapGrid& grid, TileCoord beacon) {
 }
 
 void Environment::Force(EnvironmentState state, TideDirection tide) {
-    m_automatic = false;
     SetState(state, tide);
 }
 
 void Environment::SetTideLevel(float level) {
     m_tideLevel = level;
     m_waterHeight = m_transitionStart = level;
-}
-
-void Environment::ResumeAutomatic() {
-    m_automatic = true;
-    ApplySchedule();
-}
-
-void Environment::BeginWave() {
-    m_waveTime = 0.0F;
-    if (m_automatic) {
-        ApplySchedule();
-    }
-}
-
-void Environment::ApplySchedule() {
-    if (m_waveTime >= kDarkAt) {
-        SetState(EnvironmentState::Darkness, TideDirection::Rising);
-    } else if (m_waveTime >= kRiseAt) {
-        SetState(EnvironmentState::Tide, m_waveTime >= kEbbAt ? TideDirection::Ebbing
-                                                             : TideDirection::Rising);
-    } else {
-        SetState(EnvironmentState::Normal, TideDirection::Rising);
-    }
 }
 
 void Environment::SetState(EnvironmentState state, TideDirection tide) {
@@ -109,14 +82,8 @@ void Environment::SetState(EnvironmentState state, TideDirection tide) {
     m_transitionTime = 0.0F;
 }
 
-void Environment::Update(float deltaSeconds, bool waveRunning) {
+void Environment::Update(float deltaSeconds) {
     m_animationTime += deltaSeconds;
-    if (waveRunning) {
-        m_waveTime += deltaSeconds;
-        if (m_automatic) {
-            ApplySchedule();
-        }
-    }
     if (m_state == EnvironmentState::Tide) {
         m_transitionTime = std::min(kTransitionSeconds, m_transitionTime + deltaSeconds);
         const float t = m_transitionTime / kTransitionSeconds;
@@ -165,8 +132,7 @@ glm::vec2 Environment::WindAt(glm::vec2 worldXZ) const {
 
 void Environment::Reset() {
     m_tideLevel = kHighWater;
-    m_automatic = true;
-    m_waveTime = m_animationTime = 0.0F;
+    m_animationTime = 0.0F;
     m_state = EnvironmentState::Normal;
     m_tide = TideDirection::Rising;
     m_waterHeight = m_transitionStart = kLowWater;

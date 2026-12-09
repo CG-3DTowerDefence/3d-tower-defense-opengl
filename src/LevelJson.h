@@ -25,10 +25,12 @@ struct LevelFile {
     int rows = 8;
     int enemyCount = 30;
     bool readOnly = false;
+    std::size_t builtinNumber = 0;
 };
 
 std::string SerializeLevelJson(const LevelData& level);
 std::vector<LevelFile> DiscoverLevelFiles(const std::filesystem::path& directory);
+std::optional<std::size_t> NextBuiltinLevel(const std::vector<LevelFile>& levels, std::string_view currentKey);
 std::string CustomLevelKey(std::string_view name);
 std::string SaveCustomLevel(const std::filesystem::path& directory, const LevelData& level, std::string_view filename);
 bool DeleteCustomLevel(const std::filesystem::path& directory, const std::filesystem::path& filePath);

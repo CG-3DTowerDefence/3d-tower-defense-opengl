@@ -1,0 +1,206 @@
+{
+  "id": "custom_stage_3",
+  "name": "神出鬼没",
+  "displayName": "神出鬼没",
+  "initialCost": 10,
+  "initialBaseHp": 30,
+  "cols": 10,
+  "rows": 9,
+  "entryCell": [2, 7],
+  "goalCell": [4, 0],
+  "groundSpawns": [
+    [2, 7],
+    [8, 7],
+    [8, 0]
+  ],
+  "airSpawns": [
+    [0, 4]
+  ],
+  "goals": [
+    [4, 0],
+    [5, 0]
+  ],
+  "tiles": [
+    [
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false}
+    ],
+    [
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false}
+    ],
+    [
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "build", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "build", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false}
+    ],
+    [
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false}
+    ],
+    [
+      {"kind": "build", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false}
+    ],
+    [
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "build", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "build", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "pit", "height": -0.779999971, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false}
+    ],
+    [
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "pit", "height": -0.779999971, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false}
+    ],
+    [
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false}
+    ],
+    [
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false}
+    ]
+  ],
+  "portals": [
+    {"id": 3, "entryCell": [6, 6], "exitCell": [2, 1], "entryFacing": "west", "exitFacing": "east", "color": [0.196099997, 0.851000011, 0.501999974]},
+    {"id": 0, "entryCell": [0, 1], "exitCell": [0, 3], "entryFacing": "east", "exitFacing": "west", "color": [0.168599993, 0.737299979, 0.909799993]},
+    {"id": 2, "entryCell": [8, 2], "exitCell": [4, 5], "entryFacing": "north", "exitFacing": "west", "color": [0.949000001, 0.600000024, 0.219600007]}
+  ],
+  "springs": [],
+  "pillars": [],
+  "resonanceSeeds": [],
+  "fungiProps": [],
+  "sceneProps": [
+    {"kind": "boulder_cluster", "cell": [4, 6], "yawDegrees": 0, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "boulder_cluster", "cell": [3, 6], "yawDegrees": 0, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "container", "cell": [1, 4], "yawDegrees": 0, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "container", "cell": [1, 5], "yawDegrees": 0, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "container", "cell": [1, 6], "yawDegrees": 0, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "searchlight", "cell": [1, 8], "yawDegrees": 135, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "searchlight", "cell": [2, 8], "yawDegrees": 135, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "barricade", "cell": [0, 7], "yawDegrees": 135, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "boulder_cluster", "cell": [1, 2], "yawDegrees": 135, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "boulder_cluster", "cell": [0, 2], "yawDegrees": 135, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "originium_crystal", "cell": [3, 2], "yawDegrees": 135, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "container", "cell": [3, 1], "yawDegrees": 135, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "boulder_cluster", "cell": [2, 0], "yawDegrees": 135, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "beacon_tower", "cell": [3, 0], "yawDegrees": 135, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "originium_crystal", "cell": [7, 3], "yawDegrees": 135, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "originium_crystal", "cell": [8, 3], "yawDegrees": 135, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "boulder_cluster", "cell": [7, 2], "yawDegrees": 135, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "beacon_tower", "cell": [9, 5], "yawDegrees": 135, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "container", "cell": [9, 6], "yawDegrees": 135, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "container", "cell": [9, 7], "yawDegrees": 135, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "searchlight", "cell": [9, 3], "yawDegrees": 0, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "container", "cell": [8, 8], "yawDegrees": 0, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "boulder_cluster", "cell": [3, 4], "yawDegrees": 0, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "searchlight", "cell": [0, 6], "yawDegrees": 135, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "searchlight", "cell": [6, 2], "yawDegrees": 45, "scale": 1, "color": [1, 1, 1]}
+  ],
+  "waves": [
+    {
+      "name": "雨幕侦察",
+      "trigger": {"type": "after_time", "delaySeconds": 0},
+      "groups": [
+        {"offsetSeconds": 0, "count": 4, "intervalSeconds": 1.4, "enemyTemplateId": 0, "spawnType": "ground", "spawnIndex": 0},
+        {"offsetSeconds": 3, "count": 2, "intervalSeconds": 1.7, "enemyTemplateId": 3, "spawnType": "air", "spawnIndex": 0, "targetGoalIndex": 0}
+      ]
+    },
+    {
+      "name": "空地夹击",
+      "trigger": {"type": "remaining_at_most", "delaySeconds": 3.5, "maxWaitSeconds": 17, "remainingThreshold": 2},
+      "groups": [
+        {"offsetSeconds": 0, "count": 4, "intervalSeconds": 1.0, "enemyTemplateId": 2, "spawnType": "ground", "spawnIndex": 1},
+        {"offsetSeconds": 1, "count": 1, "intervalSeconds": 1, "enemyTemplateId": 1, "spawnType": "ground", "spawnIndex": 2, "isKeyTarget": true},
+        {"offsetSeconds": 4, "count": 4, "intervalSeconds": 1.5, "enemyTemplateId": 3, "spawnType": "air", "spawnIndex": 0, "targetGoalIndex": 1}
+      ]
+    },
+    {
+      "name": "无声降落",
+      "trigger": {"type": "target_defeated", "delaySeconds": 2, "maxWaitSeconds": 21},
+      "groups": [
+        {"offsetSeconds": 0, "count": 2, "intervalSeconds": 2.2, "enemyTemplateId": 1, "spawnType": "ground", "spawnIndex": 2},
+        {"offsetSeconds": 2, "count": 4, "intervalSeconds": 1.0, "enemyTemplateId": 2, "spawnType": "ground", "spawnIndex": 0},
+        {"offsetSeconds": 3, "count": 3, "intervalSeconds": 1.2, "enemyTemplateId": 0, "spawnType": "airdrop", "spawnIndex": 0, "dropCell": [5, 3]}
+      ]
+    }
+  ],
+  "defaultAtmosphere": {
+    "sunElevation": 6,
+    "sunAzimuth": 208,
+    "environment": "normal",
+    "springsEnabled": false,
+    "overrideFogDensity": true,
+    "fogDensity": 0.699999988,
+    "preset": "neon_rain_night"
+  }
+}

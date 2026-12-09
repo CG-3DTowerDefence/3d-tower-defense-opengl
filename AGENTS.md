@@ -4,11 +4,11 @@
 
 ## 已定稿的玩法与关卡设计（单一事实来源）
 
-- **地图规格与关卡库**：世界坐标以地图中心 `(0, 0)` 对齐（1 格 = 1 世界单位，+Y 向上，+Z 朝南），内置两关锁定 `16 × 8` 保持零回归，自制关卡支持 **`cols ∈ [6, 32]`、`rows ∈ [6, 24]` 任意尺寸**、**`TileKind::Void` 虚空镂空**（浮空岛/断桥/非矩形地形）与 **`TileKind::Fence` 围栏格**（低矮工业护栏：地面干员可部署、敌人不可达），支持多关卡切换（`F2` / `F1` / `F3` 左侧关卡库）：
-  - **关卡 1：经典试验场（默认，只读）**：用于完整回归验证与基础机制演示，10 个无窗口 CTest 均基于此关卡保持零回归。
-  - **关卡 2：灰蕈旧水坝（只读）**：三层大落差立体沙盘（上游高坝 `Y=+1.60` 双泄洪瀑布 → 中游河谷 `Y=0.00` + 薄坝隔墙 + 双深渊排水井 → 东岸高台 `Y=+0.90`），配置 2 对配对传送门与三类程序化发光/果冻蘑菇生态（大橙色宽伞巨菇严格零自发光 `RT2 = 0` + Jimenez SSSS，中小蘑菇呈现夜色萤火局部彩光，全蘑菇支持 `F8` 同步节拍弹跳与阴影律动）。
-  - **自制关卡库（`assets/levels/custom/*.json`）**：支持自定义中文标题 `displayName`、开局费用 `initialCost`（默认 10）、基地生命上限 `initialBaseHp`（自制关默认 30，内置关保持 50）、石柱/蘑菇持久化 `yawDegrees` 以及 `"void"` 虚空格与半成品空出入口 `[]` 草稿无损往返。
-- **配对传送门（最多 8 对 / 16 扇）**：每对占用唯一 `id ∈ [0, 7]`（字母 `A..H`），由 `entryCell/exitCell` 与朝向组成有向跨层边；每对独立 `color`，JSON 的 `"color"` 为可选字段（缺省按配对索引取 8 色默认调色板 `#2BBCE8 / #B65CFF / #F29938 / #32D980 / #F2485B / #FFD447 / #4D7CFF / #FF6BB5`），内置灰蕈旧水坝保留原有两对配色保持零回归；同一 `id` 或重复端点一律拒绝，超过 8 对/非法 id 在解析期报错。
+- **地图规格与关卡库**：世界坐标以地图中心 `(0, 0)` 对齐（1 格 = 1 世界单位，+Y 向上，+Z 朝南），内置与自制关卡均支持 **`cols ∈ [6, 32]`、`rows ∈ [6, 24]` 任意尺寸**、**`TileKind::Void` 虚空镂空**（浮空岛/断桥/非矩形地形）与 **`TileKind::Fence` 围栏格**（低矮工业护栏：地面干员可部署、敌人不可达），支持多关卡切换（`F2` / `F1` / `F3` 左侧关卡库）：
+  - **五张默认内置关（只读）**：`assets/levels/*.json` 按文件名升序编号，顺序为「往昔难忆」「畸症」「神出鬼没」「哨兵」「JT8-3」。启动进入第 1 关，`F2` 在五关内循环。F3 可从内置模板派生自制关。
+  - **历史回归夹具**：「经典试验场」与「灰蕈旧水坝」的 JSON 位于 `tests/fixtures/`，供 `route_test` 核对解析兼容性。旧版两波规则仅用于显式加载的内存测试与演示关卡。
+  - **自制关卡库（`assets/levels/custom/*.json`）**：支持自定义中文标题 `displayName`、开局费用 `initialCost`（默认 10）、基地生命上限 `initialBaseHp`（自制关和新内置关默认 30）、石柱/蘑菇持久化 `yawDegrees` 以及 `"void"` 虚空格与半成品空出入口 `[]` 草稿无损往返。
+- **配对传送门（最多 8 对 / 16 扇）**：每对占用唯一 `id ∈ [0, 7]`（字母 `A..H`），由 `entryCell/exitCell` 与朝向组成有向跨层边；每对独立 `color`，JSON 的 `"color"` 为可选字段（缺省按配对索引取 8 色默认调色板 `#2BBCE8 / #B65CFF / #F29938 / #32D980 / #F2485B / #FFD447 / #4D7CFF / #FF6BB5`），灰蕈旧水坝测试夹具保留原有两对配色；同一 `id` 或重复端点一律拒绝，超过 8 对/非法 id 在解析期报错。
 - **寻路与空间机制**：
   - 确立 **`groundSpawns` 与 `goals` 数组为唯一真相源**（严禁在数组为空时隐式回退旧 `entryCell`/`goalCell` 坐标产生幽灵门）；支持不对等多出入口与多基地（`M ≠ N`）、高台飞行口（`airSpawns`）与空降兵（`SpawnSourceType::Airdrop`，地面橙红预警圈 + 0.55s 高空俯冲 + 落地冲击波 VFX）。
   - 从全部 `goals` 反推多源四邻接流场（普通行走限制高度差 `abs(hA - hB) <= 0.35`，配对传送门通过 `exitCell -> entryCell` 有向边跨高度连通）；支持自定义 `Waypoints` 路径点（含 `waitSeconds` 停留）；`TileKind::Void` 对地面单位不可通行/不可部署且推入即坠落击杀，飞行单位可正常飞越；阻路箱配额制与实时防堵校验。
@@ -35,7 +35,7 @@
 
 ## 资产与数据口径约定
 
-- **关卡氛围数据**。`defaultAtmosphere.preset` 和 `defaultAtmosphere.tideLevel` 是可选 JSON 字段。缺省按旧关卡的参数与环境时间轴运行。五套预设分别为 `clear_daylight`、`neon_rain_night`、`tidal_dam`、`frozen_tundra`、`dusk_ruins`。`MakeAtmospherePreset` 写入初始参数，存档保存微调后的数值。`VisualEnvironment` 与 `VisualWeather` 负责渲染表现，战斗读取原 `Environment::State()`。潮汐预设显式开启涨潮并设置初始水位，流体缺省涌泉取最高的正高度实体格，优先使用关卡中已有的涌泉。
+- **关卡氛围数据**。`defaultAtmosphere.preset` 和 `defaultAtmosphere.tideLevel` 是可选 JSON 字段。缺省读取 JSON 的环境状态和旧版默认参数。局内环境没有快捷键或波次时轴覆盖，F1 保留手动渲染调试。五套预设分别为 `clear_daylight`、`neon_rain_night`、`tidal_dam`、`frozen_tundra`、`dusk_ruins`。`MakeAtmospherePreset` 写入初始参数，存档保存微调后的数值。`VisualEnvironment` 与 `VisualWeather` 负责渲染表现，战斗读取原 `Environment::State()`。潮汐预设显式开启涨潮并设置初始水位，流体缺省涌泉取最高的正高度实体格，优先使用关卡中已有的涌泉。
 - **程序化场景层**。`sceneProps` 支持 `Searchlight`、`Container`、`Barricade`、`OriginiumCrystal`、`IceCrystal`、`BoulderCluster`、`BeaconTower`。`surfaceDecals` 支持 `HazardStripe`、`Crack`、`ScorchCrater`、`OriginiumMark`、`TacticalArrow`。每格每层最多一个，实体格允许摆放，虚空和深坑拒绝。两层均持久化类型、坐标、角度、缩放和可选镜像状态，摆件另存颜色。装饰层对寻路、部署与碰撞透明。
 - **美术基线**。场景网格在 `Primitives.cpp` 生成，贴花形状在 `decal.frag` 定义。保持自然哑光、低频材质与清晰体块，使用克制的自发光和地表印记。
 - **零无许可外部素材**：所有静态模型、蘑菇生态、地形 PBR 阵列、3D LUT 与云噪声均由可复现脚本或启动时程序化生成；`assets/models/*.glb` 严格遵循 `|minY| < 1e-3`、单位法线、合法 `TANGENT (w = ±1)` 与统一 `256×256` PBR PNG（`BaseColor` Alpha = 255，`MR` G=Roughness / B=Metallic）。

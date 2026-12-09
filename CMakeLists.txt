@@ -141,11 +141,13 @@ set(TD_RUNTIME_SHADER_FILES
     ssss_blur.frag
 )
 list(TRANSFORM TD_RUNTIME_SHADER_FILES PREPEND "${TD_ASSETS}/shaders/")
+file(GLOB TD_BUILTIN_LEVEL_FILES CONFIGURE_DEPENDS "${TD_ASSETS}/levels/*.json")
 add_custom_target(tower_defense_assets
     COMMAND ${CMAKE_COMMAND} -E make_directory
         "${TD_RUNTIME_ASSETS}/shaders" "${TD_RUNTIME_ASSETS}/models" "${TD_RUNTIME_ASSETS}/audio" "${TD_RUNTIME_ASSETS}/levels"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${TD_ASSETS}/levels/classic.json" "${TD_ASSETS}/levels/fungi_dam.json" "${TD_RUNTIME_ASSETS}/levels"
+    COMMAND ${CMAKE_COMMAND} -E rm -f
+        "${TD_RUNTIME_ASSETS}/levels/classic.json" "${TD_RUNTIME_ASSETS}/levels/fungi_dam.json"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${TD_BUILTIN_LEVEL_FILES} "${TD_RUNTIME_ASSETS}/levels"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${TD_RUNTIME_SHADER_FILES} "${TD_RUNTIME_ASSETS}/shaders"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${TD_ASSETS}/LTC-LICENSE.txt" "${TD_RUNTIME_ASSETS}"
@@ -214,7 +216,10 @@ add_test(NAME economy_test COMMAND economy_test)
 add_executable(route_test tests/route_test.cpp ${TD_CORE_SOURCES})
 target_include_directories(route_test PRIVATE src)
 target_link_libraries(route_test PRIVATE glm::glm)
-target_compile_definitions(route_test PRIVATE TD_TEST_LEVEL_DIR="${TD_ASSETS}/levels")
+target_compile_definitions(route_test PRIVATE
+    TD_TEST_LEVEL_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+    TD_BUILTIN_LEVEL_DIR="${TD_ASSETS}/levels"
+)
 td_set_warnings(route_test)
 add_test(NAME route_test COMMAND route_test)
 

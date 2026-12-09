@@ -1,0 +1,194 @@
+{
+  "id": "custom_stage_2",
+  "name": "畸症",
+  "displayName": "畸症",
+  "initialCost": 10,
+  "initialBaseHp": 30,
+  "cols": 13,
+  "rows": 8,
+  "entryCell": [0, 1],
+  "goalCell": [7, 5],
+  "groundSpawns": [
+    [0, 1],
+    [0, 2],
+    [0, 3],
+    [2, 6],
+    [9, 0],
+    [12, 6]
+  ],
+  "airSpawns": [],
+  "goals": [
+    [7, 5]
+  ],
+  "tiles": [
+    [
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "start", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false}
+    ],
+    [
+      {"kind": "start", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false}
+    ],
+    [
+      {"kind": "start", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "fence", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "build", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "build", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "fence", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "build", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "fence", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false}
+    ],
+    [
+      {"kind": "start", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "build", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "build", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false}
+    ],
+    [
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "build", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "fence", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "fence", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "fence", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "build", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "build", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false}
+    ],
+    [
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "build", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "goal", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "fence", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false}
+    ],
+    [
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "start", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "build", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "build", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "fence", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "build", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "start", "height": 0, "effect": "none", "boxAllowed": false}
+    ],
+    [
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "fence", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false}
+    ]
+  ],
+  "portals": [],
+  "springs": [],
+  "pillars": [],
+  "resonanceSeeds": [],
+  "fungiProps": [],
+  "sceneProps": [
+    {"kind": "container", "cell": [9, 6], "yawDegrees": 135, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "boulder_cluster", "cell": [4, 5], "yawDegrees": 135, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "boulder_cluster", "cell": [6, 2], "yawDegrees": 135, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "container", "cell": [1, 4], "yawDegrees": 45, "scale": 1, "color": [1, 1, 1]}
+  ],
+  "waves": [
+    {
+      "name": "沿堤试探",
+      "trigger": {"type": "after_time", "delaySeconds": 0},
+      "groups": [
+        {"offsetSeconds": 0, "count": 4, "intervalSeconds": 1.45, "enemyTemplateId": 0, "spawnType": "ground", "spawnIndex": 5},
+        {"offsetSeconds": 3, "count": 4, "intervalSeconds": 1.6, "enemyTemplateId": 0, "spawnType": "ground", "spawnIndex": 4}
+      ]
+    },
+    {
+      "name": "原石侵袭",
+      "trigger": {"type": "after_time", "delaySeconds": 13},
+      "groups": [
+        {"offsetSeconds": 0, "count": 2, "intervalSeconds": 2, "enemyTemplateId": 1, "spawnType": "ground", "spawnIndex": 0},
+        {"offsetSeconds": 2, "count": 4, "intervalSeconds": 1.05, "enemyTemplateId": 2, "spawnType": "ground", "spawnIndex": 1},
+        {"offsetSeconds": 5, "count": 4, "intervalSeconds": 1.25, "enemyTemplateId": 0, "spawnType": "ground", "spawnIndex": 2}
+      ]
+    },
+    {
+      "name": "越堤重装",
+      "trigger": {"type": "previous_wave_cleared", "delaySeconds": 2.5, "maxWaitSeconds": 38},
+      "groups": [
+        {"offsetSeconds": 0, "count": 3, "intervalSeconds": 1.8, "enemyTemplateId": 1, "spawnType": "ground", "spawnIndex": 3},
+        {"offsetSeconds": 2, "count": 4, "intervalSeconds": 0.9, "enemyTemplateId": 2, "spawnType": "ground", "spawnIndex": 5},
+        {"offsetSeconds": 4, "count": 3, "intervalSeconds": 1.25, "enemyTemplateId": 0, "spawnType": "ground", "spawnIndex": 4}
+      ]
+    }
+  ],
+  "defaultAtmosphere": {
+    "sunElevation": 24,
+    "sunAzimuth": 242,
+    "environment": "tide",
+    "springsEnabled": true,
+    "overrideFogDensity": true,
+    "fogDensity": 0.25999999,
+    "preset": "tidal_dam",
+    "tideLevel": 0.239999995
+  }
+}

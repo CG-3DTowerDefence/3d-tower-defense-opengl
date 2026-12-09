@@ -28,9 +28,7 @@ public:
 
     void Force(EnvironmentState state, TideDirection tide = TideDirection::Rising);
     void SetTideLevel(float level);
-    void ResumeAutomatic();
-    void BeginWave();
-    void Update(float deltaSeconds, bool waveRunning);
+    void Update(float deltaSeconds);
     void AddTowerLight(const TowerPlacement& tower);
     void ResetLights();
     void Reset();
@@ -38,7 +36,6 @@ public:
 
     EnvironmentState State() const { return m_state; }
     TideDirection Tide() const { return m_tide; }
-    bool IsAutomatic() const { return m_automatic; }
     float WaterHeight() const { return m_waterHeight; }
     float AnimationTime() const { return m_animationTime; }
     TileCoord Beacon() const { return m_beacon; }
@@ -48,7 +45,6 @@ public:
     glm::vec2 WindAt(glm::vec2 worldXZ) const;
 
 private:
-    void ApplySchedule();
     void SetState(EnvironmentState state, TideDirection tide);
     void AddLight(TileCoord source, TileCoord forward);
 
@@ -58,8 +54,6 @@ private:
     std::vector<float> m_light;
     EnvironmentState m_state = EnvironmentState::Normal;
     TideDirection m_tide = TideDirection::Rising;
-    bool m_automatic = true;
-    float m_waveTime = 0.0F;
     float m_animationTime = 0.0F;
     float m_waterHeight = kLowWater;
     float m_transitionStart = kLowWater;

@@ -224,7 +224,7 @@ void Game::UpdateStructuredWaves(float deltaSeconds) {
 }
 
 int Game::PendingSpawns() const {
-    if (!UsesCustomSpawns()) {
+    if (UsesLegacyWavePlan()) {
         return m_wave.Pending();
     }
     int pending = 0;
@@ -346,10 +346,15 @@ const PortalPair* Game::FindPortalEntry(TileCoord cell) const {
 }
 
 void Game::SetLevel(LevelId id) {
-    SetLevel({GetLevelConfig(id), CreateLevelMap(id)});
+    LoadLevel({GetLevelConfig(id), CreateLevelMap(id)}, true);
 }
 
 void Game::SetLevel(LevelData level) {
+    LoadLevel(std::move(level), false);
+}
+
+void Game::LoadLevel(LevelData level, bool useLegacyWavePlan) {
+    m_usesLegacyWavePlan = useLegacyWavePlan;
     m_levelConfig = std::move(level.config);
     m_grid = std::move(level.grid);
     m_maxBaseHealth = std::clamp(m_levelConfig.initialBaseHp, 1, 999);
@@ -549,8 +554,7 @@ void Game::ApplyRoutes(RouteField routes) {
 
 void Game::StartWave() {
     if (!m_paused && (m_phase == Phase::Build || m_phase == Phase::Intermission)) {
-        m_wave.Begin();
-        m_environment.BeginWave();
+        if (UsesLegacyWavePlan()) m_wave.Begin();
         m_phase = Phase::Wave;
     }
 }
@@ -563,15 +567,6 @@ void Game::ForceEnvironment(EnvironmentState state, TideDirection tide) {
         for (Tower& tower : m_towers) {
             tower.effects.stormTickProgress = 0.0;
         }
-    }
-}
-
-void Game::ResumeEnvironmentSchedule() {
-    m_environment.ResumeAutomatic();
-    ResolvePads();
-    RefreshBlocks();
-    for (Tower& tower : m_towers) {
-        tower.effects.stormTickProgress = 0.0;
     }
 }
 
@@ -604,7 +599,7 @@ void Game::Advance(float deltaSeconds) {
     decayFlash(m_enemies);
     decayFlash(m_towers);
     decayFlash(m_pillars);
-    m_environment.Update(deltaSeconds, m_phase == Phase::Wave);
+    m_environment.Update(deltaSeconds);
     ResolvePads();
     UpdateResonance(deltaSeconds);
     UpdateTowerEffects(deltaSeconds);
@@ -632,7 +627,7 @@ void Game::Advance(float deltaSeconds) {
         m_phase = Phase::Defeat;
         m_projectiles.clear();
     } else if (PendingSpawns() == 0 && m_enemies.empty()) {
-        if (UsesCustomSpawns()) {
+        if (!UsesLegacyWavePlan()) {
             m_phase = (m_nextWave >= m_waveRuntimes.size()) ? Phase::Victory : Phase::Wave;
         } else {
             m_phase = m_wave.PrepareNext() ? Phase::Intermission : Phase::Victory;
@@ -685,7 +680,7 @@ void Game::UpdateTowerEffects(float deltaSeconds) {
 }
 
 void Game::SpawnEnemies(float deltaSeconds) {
-    if (!UsesCustomSpawns()) {
+    if (UsesLegacyWavePlan()) {
         m_wave.TickSpawns(deltaSeconds);
         const auto groundSpawns = GroundSpawns();
         const auto& airSpawns = AirSpawns();
@@ -1202,9 +1197,7 @@ void Game::Reset() {
     m_terrainNotice = nullptr;
     m_terrainNoticeTime = 0.0F;
     m_environment.Reset();
-    if (m_levelConfig.defaultAtmosphere.environment != EnvironmentState::Normal) {
-        m_environment.Force(m_levelConfig.defaultAtmosphere.environment);
-    }
+    m_environment.Force(m_levelConfig.defaultAtmosphere.environment);
     if (m_levelConfig.defaultAtmosphere.tideLevel &&
         m_environment.State() == EnvironmentState::Tide) {
         m_environment.SetTideLevel(*m_levelConfig.defaultAtmosphere.tideLevel);

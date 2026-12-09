@@ -333,7 +333,7 @@ void LevelEditor::Load(LevelData level, std::string_view key, bool readOnly, boo
     m_editRows = m_draft->grid.CellsZ();
     SyncSpawnAndGoalLists();
     m_selectedKey = std::string(key);
-    SetFilename(readOnly ? std::string_view{key} : std::string_view{m_draft->config.customId});
+    SetFilename(m_draft->config.customId);
     SetText(m_name, m_draft->config.EffectiveDisplayName());
     m_undo.clear();
     m_redo.clear();
@@ -3116,7 +3116,7 @@ void LevelEditor::DrawLibraryDrawer(const std::vector<LevelFile>& levels, bool h
                 ImGui::PushStyleColor(ImGuiCol_Header, ImVec4{43.0F / 255.0F, 188.0F / 255.0F, 232.0F / 255.0F, 0.36F});
             }
             char itemLabel[160]{};
-            std::snprintf(itemLabel, sizeof(itemLabel), "%s  [%d×%d]", lf.displayName.c_str(), lf.cols, lf.rows);
+            std::snprintf(itemLabel, sizeof(itemLabel), "%s  [%d×%d]", lf.label.c_str(), lf.cols, lf.rows);
             if (ImGui::Selectable(itemLabel, selected)) {
                 if (lf.key != m_selectedKey) {
                     RequestSwitchLevel(i);
@@ -3127,7 +3127,7 @@ void LevelEditor::DrawLibraryDrawer(const std::vector<LevelFile>& levels, bool h
         }
         if (ImGui::Button("派生为自制关", {-1.0F, 0.0F})) {
             SetText(m_modalTitle, m_draft->config.EffectiveDisplayName() + "（自制）");
-            SetText(m_modalKey, MakeUniqueCustomKey(m_selectedKey + "_mod", levels));
+            SetText(m_modalKey, MakeUniqueCustomKey(m_draft->config.customId + "_mod", levels));
             m_modalError.clear();
             m_saveAsThenExecutePending = false;
             m_openSaveAsModal = true;
@@ -3150,7 +3150,7 @@ void LevelEditor::DrawLibraryDrawer(const std::vector<LevelFile>& levels, bool h
         }
         if (ImGui::SmallButton("复制副本")) {
             SetText(m_modalTitle, m_draft->config.EffectiveDisplayName() + " 副本");
-            SetText(m_modalKey, MakeUniqueCustomKey(m_selectedKey + "_copy", levels));
+            SetText(m_modalKey, MakeUniqueCustomKey(m_draft->config.customId + "_copy", levels));
             m_modalError.clear();
             m_saveAsThenExecutePending = false;
             m_openSaveAsModal = true;
@@ -4747,7 +4747,7 @@ void LevelEditor::DrawModals(const std::vector<LevelFile>& levels, Actions& acti
             if (m_isReadOnly || m_selectedKey.empty() || m_selectedKey == "classic" || m_selectedKey == "fungi_dam") {
                 m_saveAsThenExecutePending = true;
                 SetText(m_modalTitle, m_draft->config.EffectiveDisplayName() + "（自制）");
-                SetText(m_modalKey, MakeUniqueCustomKey(m_selectedKey + "_mod", levels));
+                SetText(m_modalKey, MakeUniqueCustomKey(m_draft->config.customId + "_mod", levels));
                 m_modalError.clear();
                 m_openSaveAsModal = true;
             } else {

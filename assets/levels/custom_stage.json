@@ -1,0 +1,216 @@
+{
+  "id": "custom_stage",
+  "name": "往昔难忆",
+  "displayName": "往昔难忆",
+  "initialCost": 10,
+  "initialBaseHp": 30,
+  "cols": 13,
+  "rows": 8,
+  "entryCell": [0, 6],
+  "goalCell": [6, 3],
+  "groundSpawns": [
+    [0, 6],
+    [11, 0],
+    [12, 3],
+    [12, 4],
+    [5, 1]
+  ],
+  "airSpawns": [],
+  "goals": [
+    [6, 3],
+    [6, 4]
+  ],
+  "tiles": [
+    [
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "start", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false}
+    ],
+    [
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "start", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false}
+    ],
+    [
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "build", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false}
+    ],
+    [
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "build", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "build", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "goal", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "start", "height": 0, "effect": "none", "boxAllowed": false}
+    ],
+    [
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "build", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "build", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "goal", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "start", "height": 0, "effect": "none", "boxAllowed": false}
+    ],
+    [
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "build", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false}
+    ],
+    [
+      {"kind": "start", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_ground", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false}
+    ],
+    [
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "path", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "no_deploy_high", "height": 0.899999976, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false},
+      {"kind": "void", "height": 0, "effect": "none", "boxAllowed": false}
+    ]
+  ],
+  "portals": [
+    {"id": 7, "entryCell": [5, 6], "exitCell": [12, 6], "entryFacing": "west", "exitFacing": "east", "color": [1, 0.41960001, 0.709800005]},
+    {"id": 6, "entryCell": [0, 1], "exitCell": [12, 1], "entryFacing": "east", "exitFacing": "east", "color": [0.301999986, 0.486299992, 1]},
+    {"id": 2, "entryCell": [2, 0], "exitCell": [2, 7], "entryFacing": "south", "exitFacing": "south", "color": [0.949000001, 0.600000024, 0.219600007]},
+    {"id": 3, "entryCell": [3, 0], "exitCell": [3, 7], "entryFacing": "north", "exitFacing": "north", "color": [0.196099997, 0.851000011, 0.501999974]}
+  ],
+  "springs": [],
+  "pillars": [],
+  "resonanceSeeds": [],
+  "fungiProps": [],
+  "sceneProps": [
+    {"kind": "container", "cell": [0, 5], "yawDegrees": 45, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "container", "cell": [0, 3], "yawDegrees": 225, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "searchlight", "cell": [1, 2], "yawDegrees": 45, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "searchlight", "cell": [5, 4], "yawDegrees": 135, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "searchlight", "cell": [10, 7], "yawDegrees": 180, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "barricade", "cell": [10, 0], "yawDegrees": 180, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "barricade", "cell": [8, 0], "yawDegrees": 315, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "boulder_cluster", "cell": [9, 0], "yawDegrees": 315, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "boulder_cluster", "cell": [10, 2], "yawDegrees": 315, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "boulder_cluster", "cell": [10, 5], "yawDegrees": 315, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "container", "cell": [6, 6], "yawDegrees": 315, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "container", "cell": [4, 5], "yawDegrees": 45, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "barricade", "cell": [6, 1], "yawDegrees": 45, "scale": 1, "color": [1, 1, 1]},
+    {"kind": "beacon_tower", "cell": [6, 2], "yawDegrees": 45, "scale": 1, "color": [1, 1, 1]}
+  ],
+  "surfaceDecals": [
+    {"kind": "crack", "cell": [1, 3], "yawDegrees": 0, "scale": 1},
+    {"kind": "crack", "cell": [1, 4], "yawDegrees": 0, "scale": 1},
+    {"kind": "crack", "cell": [4, 3], "yawDegrees": 0, "scale": 1},
+    {"kind": "crack", "cell": [4, 4], "yawDegrees": 0, "scale": 1},
+    {"kind": "originium_mark", "cell": [8, 2], "yawDegrees": 0, "scale": 1},
+    {"kind": "originium_mark", "cell": [8, 5], "yawDegrees": 0, "scale": 1}
+  ],
+  "waves": [
+    {
+      "name": "暮色来客",
+      "trigger": {"type": "after_time", "delaySeconds": 0},
+      "groups": [
+        {"offsetSeconds": 0, "count": 4, "intervalSeconds": 1.6, "enemyTemplateId": 0, "spawnType": "ground", "spawnIndex": 0},
+        {"offsetSeconds": 2, "count": 3, "intervalSeconds": 1.5, "enemyTemplateId": 0, "spawnType": "ground", "spawnIndex": 1}
+      ]
+    },
+    {
+      "name": "两翼突袭",
+      "trigger": {"type": "remaining_at_most", "delaySeconds": 3.5, "maxWaitSeconds": 20, "remainingThreshold": 2},
+      "groups": [
+        {"offsetSeconds": 0, "count": 4, "intervalSeconds": 0.95, "enemyTemplateId": 2, "spawnType": "ground", "spawnIndex": 2},
+        {"offsetSeconds": 2, "count": 3, "intervalSeconds": 1.2, "enemyTemplateId": 0, "spawnType": "ground", "spawnIndex": 3},
+        {"offsetSeconds": 4, "count": 1, "intervalSeconds": 1, "enemyTemplateId": 1, "spawnType": "ground", "spawnIndex": 4, "isKeyTarget": true}
+      ]
+    },
+    {
+      "name": "遗迹回响",
+      "trigger": {"type": "target_defeated", "delaySeconds": 2, "maxWaitSeconds": 22},
+      "groups": [
+        {"offsetSeconds": 0, "count": 2, "intervalSeconds": 2.2, "enemyTemplateId": 1, "spawnType": "ground", "spawnIndex": 4},
+        {"offsetSeconds": 2, "count": 4, "intervalSeconds": 1.1, "enemyTemplateId": 2, "spawnType": "ground", "spawnIndex": 0},
+        {"offsetSeconds": 2.5, "count": 3, "intervalSeconds": 1.3, "enemyTemplateId": 0, "spawnType": "ground", "spawnIndex": 1}
+      ]
+    }
+  ],
+  "defaultAtmosphere": {
+    "sunElevation": 7.5,
+    "sunAzimuth": 248,
+    "environment": "normal",
+    "springsEnabled": false,
+    "overrideFogDensity": true,
+    "fogDensity": 0.219999999,
+    "preset": "dusk_ruins"
+  }
+}

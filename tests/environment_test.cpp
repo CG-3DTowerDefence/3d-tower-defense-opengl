@@ -20,26 +20,19 @@ void Expect(bool condition, const char* message) {
     }
 }
 
-void TestSchedule() {
+void TestEnvironmentStaysSelected() {
     const MapGrid grid(16, 8, 1.0F);
     Environment environment(grid, {0, 5});
-    environment.Update(20.0F, false);
-    Expect(environment.State() == State::Normal, "the schedule waits for the wave");
-    environment.Update(5.0F, true);
-    Expect(environment.State() == State::Tide && environment.Tide() == TideDirection::Rising,
-           "the wave schedule raises the tide");
-    environment.Update(6.0F, true);
-    Expect(environment.Tide() == TideDirection::Ebbing, "the wave schedule triggers ebb");
-    environment.Force(State::Freeze);
-    environment.Update(5.0F, true);
-    Expect(!environment.IsAutomatic() && environment.State() == State::Freeze,
-           "manual overrides hold even after the schedule advances");
-    environment.ResumeAutomatic();
-    Expect(environment.State() == State::Darkness && environment.IsAutomatic(),
-           "automatic mode resumes at the current wave time");
+    environment.Update(20.0F);
+    Expect(environment.State() == State::Normal, "elapsed time does not trigger tide or darkness");
+    environment.Force(State::Tide);
+    environment.SetTideLevel(0.24F);
+    environment.Update(20.0F);
+    Expect(environment.State() == State::Tide && environment.Tide() == TideDirection::Rising &&
+           std::abs(environment.WaterHeight() - 0.24F) < 1e-5F,
+           "the selected tide and water level survive the old schedule times");
     environment.Reset();
-    Expect(environment.State() == State::Normal && environment.IsAutomatic(),
-           "reset restores the normal automatic start");
+    Expect(environment.State() == State::Normal, "reset clears the selected state");
 }
 
 void TestTide() {
@@ -236,7 +229,7 @@ void TestStorm() {
     game.Update(30.0F);
     Expect(game.Towers()[0].health == 1 && game.Towers()[1].health == 1,
            "large storm steps preserve the 1 HP floor");
-    game.ResumeEnvironmentSchedule();
+    game.ForceEnvironment(State::Normal);
     game.PlaceTower({{2, 4}, kFan, Facing::South});
     game.Update(2.0F);
     Expect(game.Towers().size() == 3 && game.Towers().back().health == Game::kTowerHealth &&
@@ -249,7 +242,7 @@ void TestStorm() {
 } // namespace
 
 int main() {
-    TestSchedule();
+    TestEnvironmentStaysSelected();
     TestTide();
     TestTideFireRate();
     TestDarkness();
