@@ -138,6 +138,8 @@ private:
     void RebuildMapTextures(const MapGrid& grid);
     void DrawFallingEnemies(const Game& game, const Shader* depth = nullptr) const;
     void DrawBeacon(const Game& game, const Shader* depth = nullptr) const;
+    void DrawGateMarkers(const Game& game, const Shader* depth = nullptr, float alpha = 1.0F) const;
+    void DrawGateHoverPreview(const MapGrid& grid, TileCoord cell, int markerKind) const;
     void DrawResonance(const Game& game) const;
     void DrawPad(glm::vec3 top, float alpha, const Shader* depth = nullptr) const;
     void DrawWater(const Environment& environment, const Camera& camera, const glm::mat4& view,
@@ -146,7 +148,7 @@ private:
                    GLuint sceneDepthTexture) const;
     void DrawIceShells(const Game& game, const BeatFrame& beat) const;
     void DrawWindField(const Environment& environment, const MapGrid& grid) const;
-    void DrawRoutes(const Game& game) const;
+    void DrawRoutes(const Game& game, float alpha = 1.0F) const;
     void DrawObjectPreview(const Game& game, const Deployment& deployment,
                            std::optional<TileCoord> hovered) const;
     void DrawTileOverlay(const glm::vec3& top, float width, const glm::vec4& color) const;
@@ -265,6 +267,8 @@ private:
     Mesh m_boxMarkers;
     Mesh m_floorMarkers;
     Mesh m_cube;
+    Mesh m_hollowGateFrame;
+    Mesh m_hollowGateCore;
     Mesh m_quad;
     Mesh m_water;
     Mesh m_iceShell;

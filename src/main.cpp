@@ -407,6 +407,10 @@ void Run(GLFWwindow* window) {
     bool hasAutosave = HasAutosaveDraft(levelDir);
     bool editorKey = false, undoKey = false, redoKey = false, rotateKey = false;
     bool saveKey = false, copyKey = false, pasteKey = false;
+    bool categoryKeys[7]{};
+    bool bracketLeftKey = false, bracketRightKey = false;
+    bool pageUpKey = false, pageDownKey = false;
+    bool suppressPaintUntilRelease = false;
     std::string levelNotice;
     const char* reloadError = nullptr;
     float reloadErrorTime = 0.0F;
@@ -646,6 +650,21 @@ void Run(GLFWwindow* window) {
             if (JustPressed(control && KeyDown(window, GLFW_KEY_Y), redoKey) && !typing) editor.Redo();
             if (JustPressed(control && KeyDown(window, GLFW_KEY_C), copyKey) && !typing) editor.CopySelection();
             if (JustPressed(control && KeyDown(window, GLFW_KEY_V), pasteKey) && !typing) editor.PasteClipboard();
+            if (!typing && !control && !shift && !alt) {
+                for (int i = 0; i < 7; ++i) {
+                    if (JustPressed(KeyDown(window, GLFW_KEY_1 + i), categoryKeys[i])) {
+                        editor.HandleCategoryKey(i + 1);
+                    }
+                }
+            }
+            if (!typing && !control && !alt) {
+                const bool bracketDown = JustPressed(KeyDown(window, GLFW_KEY_LEFT_BRACKET), bracketLeftKey);
+                const bool pageDownPressed = JustPressed(KeyDown(window, GLFW_KEY_PAGE_DOWN), pageDownKey);
+                const bool bracketUp = JustPressed(KeyDown(window, GLFW_KEY_RIGHT_BRACKET), bracketRightKey);
+                const bool pageUpPressed = JustPressed(KeyDown(window, GLFW_KEY_PAGE_UP), pageUpKey);
+                if (bracketDown || pageDownPressed) editor.HandleHeightNudge(-1);
+                if (bracketUp || pageUpPressed) editor.HandleHeightNudge(1);
+            }
             if (JustPressed(KeyDown(window, GLFW_KEY_R) || KeyDown(window, GLFW_KEY_G), rotateKey) && !typing) {
                 editor.HandleRotateKey();
             }
@@ -679,8 +698,20 @@ void Run(GLFWwindow* window) {
             };
             const bool leftDown = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
             const auto click = std::exchange(input.leftClick, std::nullopt);
-            if (click) editor.UpdatePointer(true, brushAt(*click), shift);
-            editor.UpdatePointer(leftDown, brushAt(input.cursor), shift);
+            if (click) {
+                if (alt) {
+                    suppressPaintUntilRelease = true;
+                    editor.HandleEyedropper(brushAt(*click));
+                } else {
+                    editor.UpdatePointer(true, brushAt(*click), shift);
+                }
+            }
+            if (suppressPaintUntilRelease) {
+                editor.UpdatePointer(false, brushAt(input.cursor), shift);
+                if (!leftDown) suppressPaintUntilRelease = false;
+            } else {
+                editor.UpdatePointer(leftDown, brushAt(input.cursor), shift);
+            }
             auto refresh = editor.RefreshPreview();
             const auto actions = editor.DrawPanel(levels, hasAutosave);
             if (actions.restoreAutosave) {
@@ -782,7 +813,8 @@ void Run(GLFWwindow* window) {
                              levels, editor.SelectedKey(), editor.Draft().config.EffectiveDisplayName().c_str(),
                              requestedLevel, editorButton, nullptr, nullptr, 0.0F,
                              &camView, editor.LeftDrawerWidth(), nullptr,
-                             editor.ToastText(), editor.ToastOpacity(), editor.ToastIsError());
+                             editor.ToastText(), editor.ToastOpacity(), editor.ToastIsError(),
+                             editor.EditorGizmoBottomInset());
             gpuTimer.End();
             glfwSwapBuffers(window);
             if (actions.save != LevelEditor::SaveAction::None) {

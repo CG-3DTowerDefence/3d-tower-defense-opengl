@@ -269,6 +269,71 @@ Mesh CreateCubeMesh(float halfExtent) {
     return Mesh(std::move(vertices), std::move(indices), GL_TRIANGLES);
 }
 
+Mesh CreateHollowCubeFrameMesh(float outerSize, float beamThickness) {
+    std::vector<Vertex> vertices;
+    std::vector<std::uint32_t> indices;
+    const float h = outerSize * 0.5F;
+    const float t = beamThickness * 0.5F;
+    const glm::vec3 color{0.82F, 0.88F, 0.94F};
+    // 12 load-bearing beams: 4 along X, 4 along Y, 4 along Z.
+    for (int sy = -1; sy <= 1; sy += 2) {
+        for (int sz = -1; sz <= 1; sz += 2) {
+            AddBox(vertices, indices, {-h, sy * h - t, sz * h - t},
+                   {h, sy * h + t, sz * h + t}, color);
+        }
+    }
+    for (int sx = -1; sx <= 1; sx += 2) {
+        for (int sz = -1; sz <= 1; sz += 2) {
+            AddBox(vertices, indices, {sx * h - t, -h, sz * h - t},
+                   {sx * h + t, h, sz * h + t}, color);
+        }
+    }
+    for (int sx = -1; sx <= 1; sx += 2) {
+        for (int sy = -1; sy <= 1; sy += 2) {
+            AddBox(vertices, indices, {sx * h - t, sy * h - t, -h},
+                   {sx * h + t, sy * h + t, h}, color);
+        }
+    }
+    // Restrained inner frame near the bottom: a smaller square + four short
+    // corner posts, leaving the center open for passing units.
+    const float inner = h * 0.54F;
+    const float it = t * 0.52F;
+    const float innerY = -h * 0.52F;
+    for (int sz = -1; sz <= 1; sz += 2) {
+        AddBox(vertices, indices, {-inner, innerY - it, sz * inner - it},
+               {inner, innerY + it, sz * inner + it}, color);
+    }
+    for (int sx = -1; sx <= 1; sx += 2) {
+        AddBox(vertices, indices, {sx * inner - it, innerY - it, -inner},
+               {sx * inner + it, innerY + it, inner}, color);
+    }
+    for (int sx = -1; sx <= 1; sx += 2) {
+        for (int sz = -1; sz <= 1; sz += 2) {
+            AddBox(vertices, indices, {sx * inner - it, innerY, sz * inner - it},
+                   {sx * inner + it, innerY + h * 0.44F, sz * inner + it}, color);
+        }
+    }
+    return Mesh(std::move(vertices), std::move(indices), GL_TRIANGLES);
+}
+
+Mesh CreateHollowCubeCoreMesh(float radius) {
+    std::vector<Vertex> vertices;
+    std::vector<std::uint32_t> indices;
+    const glm::vec3 color{1.0F, 1.0F, 1.0F};
+    const glm::vec3 top{0.0F, radius * 1.35F, 0.0F};
+    const glm::vec3 bottom{0.0F, -radius * 1.35F, 0.0F};
+    const std::array<glm::vec3, 4> ring{{
+        {radius, 0.0F, 0.0F}, {0.0F, 0.0F, radius},
+        {-radius, 0.0F, 0.0F}, {0.0F, 0.0F, -radius}}};
+    for (int i = 0; i < 4; ++i) {
+        const glm::vec3& a = ring[static_cast<std::size_t>(i)];
+        const glm::vec3& b = ring[static_cast<std::size_t>((i + 1) % 4)];
+        AddTriangle(vertices, indices, top, a, b, color);
+        AddTriangle(vertices, indices, bottom, b, a, color);
+    }
+    return Mesh(std::move(vertices), std::move(indices), GL_TRIANGLES);
+}
+
 Mesh CreateCalibrationSphere() {
     constexpr std::uint32_t stacks = 24;
     constexpr std::uint32_t slices = 40;

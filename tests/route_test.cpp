@@ -4,6 +4,7 @@
 #include "Picking.h"
 
 #include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -1133,20 +1134,367 @@ void TestNoDeployTerrain() {
            edited.grid.At(spawn).kind == TileKind::Void, "second X removes the terrain");
 }
 
+LevelData MakeWaveTestLevel(const char* id) {
+    LevelData level{LevelConfig{}, MapGrid{16, 8, 1.0F}};
+    auto& cfg = level.config;
+    auto& grid = level.grid;
+    cfg.id = LevelId::Custom;
+    cfg.customId = id;
+    cfg.name = "波次触发验证";
+    cfg.displayName = cfg.name;
+    cfg.initialBaseHp = 999;
+    for (int z = 0; z < 8; ++z) {
+        for (int x = 0; x < 16; ++x) {
+            grid.SetTile({x, z}, {TileKind::Build, 0.0F});
+        }
+    }
+    for (int x = 0; x < 16; ++x) {
+        grid.SetTile({x, 3}, {TileKind::Path, 0.0F});
+    }
+    grid.SetTile({0, 3}, {TileKind::Start, 0.0F});
+    grid.SetTile({15, 3}, {TileKind::Goal, 0.0F});
+    cfg.entryCell = {0, 3};
+    cfg.goalCell = {15, 3};
+    cfg.groundSpawns = {{0, 3}};
+    cfg.goals = {{15, 3}};
+    cfg.enemyTemplates = {
+        EnemyTemplate{"测试木桩", EnemyVisualVariant::RedMonster, {1.0F, 1.0F, 1.0F},
+                      1.0F, 10000, 0.25F, 1, 1, true, false, 1},
+    };
+    return level;
+}
+
+WaveSpawnGroup MakeWaveGroup(int count, float offset, float interval, bool keyTarget = false) {
+    WaveSpawnGroup group;
+    group.count = count;
+    group.offsetSeconds = offset;
+    group.intervalSeconds = interval;
+    group.enemyTemplateId = 0;
+    group.spawnType = SpawnSourceType::Ground;
+    group.isKeyTarget = keyTarget;
+    return group;
+}
+
+Wave MakeWave(WaveTriggerType type, float delay, std::vector<WaveSpawnGroup> groups,
+              float maxWait = 0.0F, int threshold = 0) {
+    Wave wave;
+    wave.name = "测试波次";
+    wave.trigger.type = type;
+    wave.trigger.delaySeconds = delay;
+    wave.trigger.maxWaitSeconds = maxWait;
+    wave.trigger.remainingThreshold = threshold;
+    wave.groups = std::move(groups);
+    return wave;
+}
+
+void StepGame(Game& game, float seconds) {
+    constexpr float kDt = 0.02F;
+    const int steps = static_cast<int>(std::lround(seconds / kDt));
+    for (int i = 0; i < steps; ++i) {
+        game.Update(kDt);
+    }
+}
+
+std::vector<std::uint32_t> LivingEnemyIds(const Game& game) {
+    std::vector<std::uint32_t> ids;
+    for (const auto& enemy : game.Enemies()) {
+        if (enemy.health > 0) ids.push_back(enemy.id);
+    }
+    return ids;
+}
+
+void TestStructuredWaveTriggers() {
+    // 1) AfterTime: wave 2 starts exactly one second after wave 1 starts.
+    {
+        auto level = MakeWaveTestLevel("wave_after_time");
+        level.config.waves = {
+            MakeWave(WaveTriggerType::AfterTime, 0.0F, {MakeWaveGroup(1, 0.0F, 1.0F)}),
+            MakeWave(WaveTriggerType::AfterTime, 1.0F, {MakeWaveGroup(1, 0.0F, 1.0F)}),
+        };
+        Game game(Game::kMaxCost);
+        game.SetLevel(std::move(level));
+        game.StartWave();
+        StepGame(game, 0.2F);
+        Expect(game.StructuredWaveCount() == 2 && game.WaveStarted(0) && !game.WaveStarted(1) &&
+               game.WaveNumber() == 1, "AfterTime: wave 1 starts immediately, wave 2 waits");
+        StepGame(game, 0.6F);
+        Expect(!game.WaveStarted(1), "AfterTime: wave 2 still waits before its 1.0s delay");
+        StepGame(game, 0.4F);
+        Expect(game.WaveStarted(1) && game.WaveNumber() == 2,
+               "AfterTime: wave 2 starts after the 1.0s delay");
+        Expect(game.WaveSpawnedCount(0) == 1 && game.WaveTotalCount(0) == 1,
+               "AfterTime: wave 1 spawn counters stay consistent");
+    }
+
+    // 2) PreviousWaveCleared: wave 2 waits for the last enemy of wave 1, then delay.
+    {
+        auto level = MakeWaveTestLevel("wave_prev_cleared");
+        level.config.waves = {
+            MakeWave(WaveTriggerType::AfterTime, 0.0F, {MakeWaveGroup(1, 0.0F, 1.0F)}),
+            MakeWave(WaveTriggerType::PreviousWaveCleared, 0.5F, {MakeWaveGroup(1, 0.0F, 1.0F)}),
+        };
+        Game game(Game::kMaxCost);
+        game.SetLevel(std::move(level));
+        game.StartWave();
+        StepGame(game, 0.3F);
+        const auto ids = LivingEnemyIds(game);
+        Expect(ids.size() == 1 && !game.WaveStarted(1),
+               "PreviousWaveCleared: wave 2 waits while wave 1 is alive");
+        game.ApplyDamage(ids.front(), 99999);
+        StepGame(game, 0.2F);
+        Expect(!game.WaveStarted(1), "PreviousWaveCleared: clearing starts the 0.5s grace timer");
+        StepGame(game, 0.4F);
+        Expect(game.WaveStarted(1), "PreviousWaveCleared: wave 2 starts after the grace delay");
+        Expect(game.WaveLiveCount(0) == 0, "PreviousWaveCleared: wave 1 has no living enemies left");
+    }
+
+    // 3) RemainingAtMost: wave 2 waits until live enemies <= threshold, then delay.
+    {
+        auto level = MakeWaveTestLevel("wave_remaining");
+        level.config.waves = {
+            MakeWave(WaveTriggerType::AfterTime, 0.0F, {MakeWaveGroup(3, 0.0F, 0.1F)}),
+            MakeWave(WaveTriggerType::RemainingAtMost, 0.5F, {MakeWaveGroup(1, 0.0F, 1.0F)}, 0.0F, 1),
+        };
+        Game game(Game::kMaxCost);
+        game.SetLevel(std::move(level));
+        game.StartWave();
+        StepGame(game, 0.4F);
+        auto ids = LivingEnemyIds(game);
+        Expect(ids.size() == 3 && !game.WaveStarted(1),
+               "RemainingAtMost: three live enemies keep wave 2 waiting");
+        game.ApplyDamage(ids[0], 99999);
+        game.ApplyDamage(ids[1], 99999);
+        StepGame(game, 0.2F);
+        Expect(!game.WaveStarted(1), "RemainingAtMost: threshold reached, grace timer running");
+        StepGame(game, 0.4F);
+        Expect(game.WaveStarted(1), "RemainingAtMost: wave 2 starts after the grace delay");
+    }
+
+    // 4) TargetDefeated: the key target of wave 1 gates wave 2.
+    {
+        auto level = MakeWaveTestLevel("wave_key_target");
+        level.config.waves = {
+            MakeWave(WaveTriggerType::AfterTime, 0.0F,
+                     {MakeWaveGroup(1, 0.0F, 1.0F, true), MakeWaveGroup(1, 0.1F, 1.0F, false)}),
+            MakeWave(WaveTriggerType::TargetDefeated, 0.2F, {MakeWaveGroup(1, 0.0F, 1.0F)}),
+        };
+        Game game(Game::kMaxCost);
+        game.SetLevel(std::move(level));
+        game.StartWave();
+        StepGame(game, 0.3F);
+        std::uint32_t keyId = 0;
+        std::uint32_t normalId = 0;
+        for (const auto& enemy : game.Enemies()) {
+            if (enemy.isKeyTarget) keyId = enemy.id;
+            else normalId = enemy.id;
+        }
+        Expect(keyId != 0 && normalId != 0 && !game.WaveStarted(1),
+               "TargetDefeated: both wave 1 enemies are alive and wave 2 waits");
+        game.ApplyDamage(normalId, 99999);
+        StepGame(game, 0.3F);
+        Expect(!game.WaveStarted(1), "TargetDefeated: killing a normal enemy does not advance");
+        Expect(game.WaveKeyAlive(0) == 1, "TargetDefeated: key target still tracked alive");
+        game.ApplyDamage(keyId, 99999);
+        StepGame(game, 0.4F);
+        Expect(game.WaveKeyAlive(0) == 0 && game.WaveStarted(1),
+               "TargetDefeated: wave 2 starts after the key target dies");
+    }
+
+    // 5) maxWaitSeconds: a never-cleared wave forces the next wave after the cap.
+    {
+        auto level = MakeWaveTestLevel("wave_max_wait");
+        level.config.waves = {
+            MakeWave(WaveTriggerType::AfterTime, 0.0F, {MakeWaveGroup(1, 0.0F, 1.0F)}),
+            MakeWave(WaveTriggerType::PreviousWaveCleared, 10.0F, {MakeWaveGroup(1, 0.0F, 1.0F)}, 1.0F),
+        };
+        Game game(Game::kMaxCost);
+        game.SetLevel(std::move(level));
+        game.StartWave();
+        StepGame(game, 0.8F);
+        Expect(!game.WaveStarted(1), "maxWaitSeconds: wave 2 waits before the cap");
+        StepGame(game, 0.4F);
+        Expect(game.WaveStarted(1) && game.WaveLiveCount(0) == 1,
+               "maxWaitSeconds: wave 2 is forced while wave 1 is still alive");
+    }
+
+    // 6) Without maxWaitSeconds the same setup must not force-advance.
+    {
+        auto level = MakeWaveTestLevel("wave_no_max_wait");
+        level.config.waves = {
+            MakeWave(WaveTriggerType::AfterTime, 0.0F, {MakeWaveGroup(1, 0.0F, 1.0F)}),
+            MakeWave(WaveTriggerType::PreviousWaveCleared, 10.0F, {MakeWaveGroup(1, 0.0F, 1.0F)}, 0.0F),
+        };
+        Game game(Game::kMaxCost);
+        game.SetLevel(std::move(level));
+        game.StartWave();
+        StepGame(game, 1.2F);
+        Expect(!game.WaveStarted(1), "maxWaitSeconds = 0 disables the forced timeout");
+    }
+}
+
+void TestStructuredWaveJsonAndLegacyCompatibility() {
+    // A) Authored waves + display metadata round-trip losslessly.
+    {
+        auto level = MakeWaveTestLevel("wave_json");
+        auto& cfg = level.config;
+        cfg.enemyTemplates.front().iconKind = EnemyIconKind::Elite;
+        cfg.enemyTemplates.front().tier = EnemyTier::Boss;
+        cfg.enemyTemplates.front().tags = {"远程", "高护甲"};
+        Wave first = MakeWave(WaveTriggerType::AfterTime, 0.5F, {MakeWaveGroup(2, 0.2F, 0.3F, true)}, 3.0F);
+        first.groups.front().waypoints = {{{10, 3}, 1.5F}};
+        Wave second = MakeWave(WaveTriggerType::PreviousWaveCleared, 1.0F, {MakeWaveGroup(1, 0.0F, 1.0F)});
+        Wave third = MakeWave(WaveTriggerType::RemainingAtMost, 0.5F, {MakeWaveGroup(1, 0.0F, 1.0F)}, 2.0F, 2);
+        Wave fourth = MakeWave(WaveTriggerType::TargetDefeated, 0.25F, {MakeWaveGroup(1, 0.0F, 1.0F)}, 1.5F);
+        WaveSpawnGroup drop;
+        drop.count = 1;
+        drop.intervalSeconds = 1.0F;
+        drop.spawnType = SpawnSourceType::Airdrop;
+        drop.dropCell = {8, 3};
+        drop.isKeyTarget = true;
+        drop.waypoints = {{{12, 3}, 0.75F}};
+        fourth.groups.push_back(drop);
+        cfg.waves = {first, second, third, fourth};
+
+        const auto encoded = SerializeLevelJson(level);
+        const auto decoded = ParseLevelJson(encoded, LevelId::Custom);
+        Expect(SerializeLevelJson(decoded) == encoded, "structured wave JSON round-trip is lossless");
+        const auto& waves = decoded.config.waves;
+        Expect(waves.size() == 4U, "JSON preserves every authored wave");
+        if (waves.size() == 4U) {
+            Expect(waves[0].trigger.type == WaveTriggerType::AfterTime &&
+                   waves[0].trigger.delaySeconds == 0.5F &&
+                   waves[0].trigger.maxWaitSeconds == 3.0F,
+                   "JSON preserves AfterTime delay and maxWaitSeconds");
+            Expect(waves[0].groups.size() == 1U && waves[0].groups[0].count == 2 &&
+                   waves[0].groups[0].offsetSeconds == 0.2F &&
+                   waves[0].groups[0].intervalSeconds == 0.3F &&
+                   waves[0].groups[0].isKeyTarget &&
+                   waves[0].groups[0].waypoints.size() == 1U &&
+                   waves[0].groups[0].waypoints[0].waitSeconds == 1.5F,
+                   "JSON preserves grouped spawn timing, key target flag and waypoints");
+            Expect(waves[1].trigger.type == WaveTriggerType::PreviousWaveCleared,
+                   "JSON preserves PreviousWaveCleared");
+            Expect(waves[2].trigger.type == WaveTriggerType::RemainingAtMost &&
+                   waves[2].trigger.remainingThreshold == 2 &&
+                   waves[2].trigger.maxWaitSeconds == 2.0F,
+                   "JSON preserves RemainingAtMost threshold and maxWaitSeconds");
+            Expect(waves[3].trigger.type == WaveTriggerType::TargetDefeated &&
+                   waves[3].groups.size() == 2U &&
+                   waves[3].groups[1].spawnType == SpawnSourceType::Airdrop &&
+                   waves[3].groups[1].dropCell == TileCoord{8, 3} &&
+                   waves[3].groups[1].isKeyTarget &&
+                   waves[3].groups[1].waypoints[0].waitSeconds == 0.75F,
+                   "JSON preserves TargetDefeated, airdrop dropCell and key target groups");
+        }
+        Expect(decoded.config.enemyTemplates.size() == 1U &&
+               decoded.config.enemyTemplates[0].iconKind == EnemyIconKind::Elite &&
+               decoded.config.enemyTemplates[0].tier == EnemyTier::Boss &&
+               decoded.config.enemyTemplates[0].tags == std::vector<std::string>({"远程", "高护甲"}),
+               "JSON preserves EnemyTemplate iconKind / tier / tags");
+        Expect(decoded.config.spawnEvents.empty() && decoded.config.TotalEnemyCount() == 6,
+               "waves are the single source of truth and TotalEnemyCount matches");
+    }
+
+    // B) Built-in legacy JSON stays untouched and keeps its default 2-wave plan.
+    {
+        const auto dir = std::filesystem::path(TD_TEST_LEVEL_DIR);
+        for (const auto id : {LevelId::Classic, LevelId::FungiOldDam}) {
+            auto parsed = ParseLevelJson(*ReadLevelJson(LevelJsonPath(dir, id)), id);
+            Expect(parsed.config.waves.empty() && parsed.config.spawnEvents.empty(),
+                   "built-in levels do not gain authored waves");
+            Expect(parsed.config.EffectiveWaves().empty(),
+                   "built-in levels keep their WaveManager plan instead of a derived wave");
+            Game game;
+            game.SetLevel(std::move(parsed));
+            Expect(!game.UsesStructuredWaves() && game.TotalWaves() == 2,
+                   "built-in levels keep the original 2-wave WaveManager runtime");
+        }
+    }
+
+    // C) Legacy flat spawnEvents auto-map to one equivalent wave with identical timing.
+    {
+        auto level = MakeWaveTestLevel("wave_legacy");
+        auto& cfg = level.config;
+        cfg.spawnEvents = {
+            SpawnEvent{0.3F, 2, 0.5F, SpawnSourceType::Ground, 0, {0, 0}, 0,
+                       SpawnPathMode::FlowField, -1, {}},
+            SpawnEvent{1.0F, 1, 1.0F, SpawnSourceType::Ground, 0, {0, 0}, 0,
+                       SpawnPathMode::Waypoints, 0, {{{10, 3}, 1.0F}}},
+        };
+        const auto encoded = SerializeLevelJson(level);
+        const auto decoded = ParseLevelJson(encoded, LevelId::Custom);
+        Expect(SerializeLevelJson(decoded) == encoded, "legacy spawnEvents JSON stays field-lossless");
+        const auto derived = decoded.config.EffectiveWaves();
+        Expect(decoded.config.waves.size() == 1U && decoded.config.spawnEvents.size() == 2U,
+               "legacy JSON keeps flat spawnEvents and auto-maps it to one equivalent wave");
+        Expect(derived.size() == 1U && derived[0].trigger.type == WaveTriggerType::AfterTime &&
+               derived[0].trigger.delaySeconds == 0.0F,
+               "legacy spawnEvents derive exactly one immediate wave");
+        Expect(derived[0].groups.size() == 2U &&
+               derived[0].groups[0].offsetSeconds == 0.3F &&
+               derived[0].groups[0].count == 2 &&
+               derived[0].groups[0].intervalSeconds == 0.5F &&
+               derived[0].groups[1].offsetSeconds == 1.0F &&
+               derived[0].groups[1].pathMode == SpawnPathMode::Waypoints &&
+               derived[0].groups[1].waypoints.size() == 1U,
+               "legacy groups preserve absolute spawn time, count, interval and waypoints");
+
+        Game game(Game::kMaxCost);
+        game.SetLevel(decoded);
+        Expect(game.UsesStructuredWaves() && game.TotalWaves() == 1 && game.Remaining() == 3,
+               "legacy level runs through the structured scheduler as one wave with 3 pending enemies");
+        game.StartWave();
+        StepGame(game, 0.5F);
+        Expect(game.Enemies().size() == 1U, "legacy timing: first enemy at 0.3s");
+        StepGame(game, 0.4F);
+        Expect(game.Enemies().size() == 2U, "legacy timing: second enemy at 0.8s");
+        StepGame(game, 0.3F);
+        Expect(game.Enemies().size() == 3U, "legacy timing: third enemy at 1.0s");
+    }
+
+    // D) Missing display metadata falls back smoothly for old templates.
+    {
+        auto level = MakeWaveTestLevel("wave_template_defaults");
+        level.config.enemyTemplates = {
+            EnemyTemplate{"旧步兵", EnemyVisualVariant::RedMonster, {1.0F, 1.0F, 1.0F},
+                          1.0F, 5, 1.5F, 1, 1, false, false, 1},
+            EnemyTemplate{"旧重装", EnemyVisualVariant::FurMonster, {1.0F, 1.0F, 1.0F},
+                          1.0F, 9, 1.1F, 2, 3, false, false, 2},
+            EnemyTemplate{"旧飞行", EnemyVisualVariant::RedMonster, {1.0F, 1.0F, 1.0F},
+                          1.0F, 5, 1.8F, 1, 1, true, true, 1},
+        };
+        const auto decoded = ParseLevelJson(SerializeLevelJson(level), LevelId::Custom);
+        Expect(decoded.config.enemyTemplates.size() == 3U, "legacy template list survives");
+        const auto& t = decoded.config.enemyTemplates;
+        Expect(t[0].iconKind == EnemyIconKind::Auto && t[0].tier == EnemyTier::Normal && t[0].tags.empty(),
+               "legacy templates default to Auto/Normal/no tags");
+        Expect(ResolveEnemyIcon(t[0]) == EnemyIconKind::Infantry &&
+               ResolveEnemyIcon(t[1]) == EnemyIconKind::Heavy &&
+               ResolveEnemyIcon(t[2]) == EnemyIconKind::Flying,
+               "Auto icon fallback derives infantry / heavy / flying from legacy fields");
+    }
+}
+
 } // namespace
 
 int main() {
-    TestLevelJson();
-    TestPlacement();
-    TestLiveDetour();
-    TestCrossHeightPortals();
-    TestEightPortalPairsAndColors();
-    TestFenceTerrain();
-    TestNoDeployTerrain();
-    TestMultiSpawnAirAndJsonRoundTrip();
-    TestAirdropSpawnAndJsonRoundTrip();
-    TestCustomMapDimensions();
-    TestLevelMetadataAndCustomLibrary();
-    TestEmptySpawnsVoidAndTwoStageDelete();
+    const auto run = [](const char* name, void (*test)()) {
+        std::cerr << "[route_test] " << name << '\n';
+        test();
+    };
+    run("level_json", TestLevelJson);
+    run("placement", TestPlacement);
+    run("live_detour", TestLiveDetour);
+    run("cross_height_portals", TestCrossHeightPortals);
+    run("eight_portal_pairs", TestEightPortalPairsAndColors);
+    run("fence_terrain", TestFenceTerrain);
+    run("no_deploy_terrain", TestNoDeployTerrain);
+    run("multi_spawn_air", TestMultiSpawnAirAndJsonRoundTrip);
+    run("airdrop_spawn", TestAirdropSpawnAndJsonRoundTrip);
+    run("custom_map_dimensions", TestCustomMapDimensions);
+    run("level_metadata", TestLevelMetadataAndCustomLibrary);
+    run("empty_spawns_void", TestEmptySpawnsVoidAndTwoStageDelete);
+    run("structured_wave_triggers", TestStructuredWaveTriggers);
+    run("structured_wave_json_legacy", TestStructuredWaveJsonAndLegacyCompatibility);
     return failures == 0 ? 0 : 1;
 }

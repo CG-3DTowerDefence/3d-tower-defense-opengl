@@ -1640,10 +1640,12 @@ void RenderDebugPanel::Draw(RenderSettings& settings, const RenderPipeline& pipe
                             PortalRenderer* portals,
                             const char* reloadError, float errorOpacity,
                             const glm::mat4* cameraView, float gizmoLeftOffset,
-                            bool* returnToEditor, const char* toastText, float toastOpacity, bool toastIsError) {
+                            bool* returnToEditor, const char* toastText, float toastOpacity, bool toastIsError,
+                            float editorGizmoBottomMargin) {
     const auto display = ImGui::GetIO().DisplaySize;
     if (!m_suppressed && cameraView && (m_editorActive || m_showOrientationGizmo)) {
-        const float bottomMargin = m_editorActive ? 22.0F : std::clamp(display.y * 0.22F, 110.0F, 210.0F);
+        const float bottomMargin = m_editorActive ? editorGizmoBottomMargin
+                                                  : std::clamp(display.y * 0.22F, 110.0F, 210.0F);
         UiTheme::DrawOrientationGizmo(*cameraView, display, gizmoLeftOffset, bottomMargin);
     }
 

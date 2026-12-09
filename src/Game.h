@@ -124,6 +124,9 @@ public:
         float hitFlashRemaining = 0.0F;
         float slowedRemaining = 0.0F;
         std::uint32_t teleportGeneration = 0;
+        // Wave ownership for structured triggers (PreviousWaveCleared / TargetDefeated).
+        int waveIndex = -1;
+        bool isKeyTarget = false;
         // Death-burst lambs spend this long popping out before they move or block.
         float spawnBurstElapsed = kEnemySpawnBurstSeconds;
         glm::vec3 spawnOrigin{0.0F};
@@ -194,12 +197,30 @@ public:
         return PendingSpawns() + static_cast<int>(m_enemies.size()) +
                (UsesCustomSpawns() ? 0 : (m_wave.UnspawnedTotal() - m_wave.Pending()));
     }
-    int WaveNumber() const { return UsesCustomSpawns() ? (m_phase == Phase::Build ? 0 : 1) : m_wave.Number(); }
-    int TotalWaves() const { return UsesCustomSpawns() ? 1 : WaveManager::TotalWaves(); }
+    int WaveNumber() const {
+        if (UsesCustomSpawns()) {
+            if (m_phase == Phase::Build) return 0;
+            return std::max(1, static_cast<int>(m_startedWaves));
+        }
+        return m_wave.Number();
+    }
+    int TotalWaves() const { return UsesCustomSpawns() ? static_cast<int>(m_waveRuntimes.size())
+                                                      : WaveManager::TotalWaves(); }
     int WaveRemaining() const { return PendingSpawns() + static_cast<int>(m_enemies.size()); }
     double BuildSeconds() const { return m_wave.BuildSeconds(); }
     bool IsPlaying() const { return m_phase != Phase::Victory && m_phase != Phase::Defeat; }
     const Environment& GetEnvironment() const { return m_environment; }
+
+    // Structured timeline introspection (also used by the headless wave-trigger tests).
+    bool UsesStructuredWaves() const { return !m_waveRuntimes.empty(); }
+    int StructuredWaveCount() const { return static_cast<int>(m_waveRuntimes.size()); }
+    int PendingSpawns() const;
+    bool WaveStarted(int index) const;
+    int WaveSpawnedCount(int index) const;
+    int WaveTotalCount(int index) const;
+    int WaveLiveCount(int index) const;
+    int WaveKeyAlive(int index) const;
+    double WaveClock() const { return m_waveClock; }
 
     void ForceEnvironment(EnvironmentState state, TideDirection tide = TideDirection::Rising);
     void ResumeEnvironmentSchedule();
@@ -294,14 +315,29 @@ private:
         SpawnPathMode pathMode = SpawnPathMode::FlowField;
         int targetGoalIndex = -1;
         std::vector<PathWaypoint> waypoints;
+        bool isKeyTarget = false;
     };
-    bool UsesCustomSpawns() const { return !m_levelConfig.spawnEvents.empty(); }
-    int PendingSpawns() const {
-        return UsesCustomSpawns()
-            ? static_cast<int>(m_customSpawns.size() - m_customSpawnCursor)
-            : m_wave.Pending();
-    }
+    struct WaveRuntime {
+        bool started = false;
+        double startedAt = 0.0;
+        std::vector<ScheduledSpawn> schedule;
+        std::size_t cursor = 0;
+        int total = 0;
+        int live = 0;
+        int keyTotal = 0;
+        int keySpawned = 0;
+        int keyAlive = 0;
+        double clearedAt = -1.0;    // First frame where spawns finished and live == 0.
+        double conditionAt = -1.0;  // First frame where the next-wave trigger condition held.
+    };
+    bool UsesCustomSpawns() const { return !m_waveRuntimes.empty(); }
     void RebuildCustomSchedule();
+    void SpawnDueStructuredWaves();
+    void RefreshWaveLiveCounts();
+    void StartStructuredWave(std::size_t index);
+    void UpdateStructuredWaves(float deltaSeconds);
+    void SpawnScheduledEnemy(const ScheduledSpawn& item, int waveIndex);
+    bool PreviousWaveSatisfiesTrigger(std::size_t waveIndex, WaveTriggerType type) const;
     RouteField BuildRoutesTo(const std::vector<TileCoord>& targets,
                              const std::vector<TileCoord>& boxes,
                              const std::vector<TileCoord>& rocks,
@@ -335,13 +371,16 @@ private:
     std::vector<Tower> m_towers;
     std::vector<Enemy> m_enemies;
     std::vector<glm::vec3> m_pendingBursts;
+    std::vector<int> m_pendingBurstWaves;
     std::vector<FallingEnemy> m_fallingEnemies;
     std::vector<Projectile> m_projectiles;
     Phase m_phase = Phase::Build;
     WaveManager m_wave;
-    std::vector<ScheduledSpawn> m_customSpawns;
-    std::size_t m_customSpawnCursor = 0;
-    float m_customWaveElapsed = 0.0F;
+    std::vector<WaveRuntime> m_waveRuntimes;
+    std::vector<Wave> m_effectiveWaves;
+    double m_waveClock = 0.0;
+    std::size_t m_startedWaves = 0;
+    std::size_t m_nextWave = 0;
     std::size_t m_defaultSpawnRoundRobin = 0;
     std::uint32_t m_nextEnemyId = 1;
     int m_baseHealth = kInitialBaseHealth;

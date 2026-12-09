@@ -31,12 +31,21 @@ struct LevelEditorView {
     std::vector<PathWaypoint> previewWaypoints;
     std::vector<TileCoord> selectedCells;
     std::vector<TileCoord> pastePreviewCells;
+    // Wave-track single-group 3D route highlight (empty = no highlight).
+    int highlightWave = -1;
+    int highlightGroup = -1;
+    std::vector<PathWaypoint> highlightPath;
+    bool routeDimmed = false;
+    // Gate marker placement preview (0 ground, 1 air, 2 goal).
+    int gatePreviewMarker = -1;
+    std::optional<TileCoord> gatePreviewCell;
 };
 
 class LevelEditor {
 public:
     enum class Refresh { None, Preview, Geometry, Full };
     enum class SaveAction { None, Save, SaveAndPlay };
+    enum class Category { Select = 0, Terrain = 1, Marker = 2, Portal = 3, Prop = 4, Wave = 5, Settings = 6 };
 
     struct RenameRequest {
         std::filesystem::path oldPath;
@@ -73,6 +82,15 @@ public:
     RouteStatus GetRouteStatus() const { return m_routeStatus; }
     bool Connected() const { return m_routeStatus == RouteStatus::Ready; }
     float LeftDrawerWidth() const { return m_leftDrawerWidth; }
+    // Bottom UI footprint used by the 3D XYZ gizmo to avoid the new bottom bar.
+    float EditorGizmoBottomInset() const;
+    int ActiveCategory() const { return static_cast<int>(m_category); }
+
+    // F3 category bar + top-level editing shortcuts.
+    bool HandleCategoryKey(int oneBasedIndex);
+    void SelectCategory(int oneBasedIndex);
+    bool HandleHeightNudge(int direction);
+    bool HandleEyedropper(std::optional<TileCoord> cell);
 
     void SetFilename(std::string_view name);
     void SetMessage(std::string message, bool error);
@@ -180,7 +198,24 @@ private:
 
     void DrawTopToolbar(Actions& actions, float& topBarBottom);
     void DrawLibraryDrawer(const std::vector<LevelFile>& levels, bool hasAutosave, float topY, Actions& actions);
-    void DrawInspectorPanel(float topY, Actions& actions);
+    void DrawBottomBar(float& bottomBarTop);
+    void DrawSubPanel(float bottomY);
+    void DrawWaveTrackPanel(float bottomY);
+    void DrawSelectionCard(float bottomY);
+    void DrawMonsterPicker();
+    float SubPanelHeight() const;
+    bool SubPanelVisible() const;
+    void CollapseSubPanel();
+    void UpdateWaveHighlight();
+    void EnsureWaveSelection();
+    WaveSpawnGroup* SelectedWaveGroup();
+    const WaveSpawnGroup* SelectedWaveGroup() const;
+    void PruneWaveCells();
+    void DrawTerrainCards();
+    void DrawMarkerCards();
+    void DrawPortalSlots();
+    void DrawPropCards();
+    void DrawSettingsSubPanel();
     void DrawModals(const std::vector<LevelFile>& levels, Actions& actions);
     void ExecutePending(Actions& actions);
 
@@ -190,6 +225,17 @@ private:
     void AtmosphereControls();
     void TemplateControls();
     void SpawnTimelineControls();
+
+    Category m_category = Category::Select;
+    int m_selectedWave = 0;
+    int m_selectedGroup = -1;
+    int m_waveDragGroup = -1;
+    bool m_waveDragChanged = false;
+    bool m_openTriggerPopup = false;
+    bool m_openMonsterPicker = false;
+    int m_triggerWave = 0;
+    int m_monsterTagFilter = 0;
+    std::array<char, 48> m_monsterSearch{};
 
     std::optional<LevelData> m_draft;
     std::optional<WorkspaceSnapshot> m_playtestStash;
@@ -260,6 +306,7 @@ private:
     std::array<char, 64> m_filename{};
     std::array<char, 128> m_name{};
     std::array<char, 96> m_templateNameBuf{};
+    std::array<char, 96> m_templateTagsBuf{};
     int m_templateNameIndex = -1;
     std::string m_selectedKey;
     std::string m_message;
