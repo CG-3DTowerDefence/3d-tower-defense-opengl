@@ -196,6 +196,8 @@ private:
     mutable int m_lastCpuStaticDrawCalls = 0;
     mutable int m_lastCpuStaticObjects = 0;
     mutable int m_lastCpuStaticSubmeshes = 0;
+    // Alternating-frame scheduler for the offscreen portal budget (16-door worst case).
+    std::uint32_t m_portalFrameIndex = 0;
     WaterFluidSim m_fluidSim;
     int m_lastFluidResetEpoch = 0;
     std::unique_ptr<SkinnedModel> m_monsterModel;

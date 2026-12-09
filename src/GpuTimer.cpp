@@ -47,8 +47,8 @@ void GpuTimer::Poll(const std::function<void(const Sample&)>& consume, std::uint
                           frame.vxgi ? milliseconds(CloudTraceEnd, VxgiTraceEnd) : 0.0,
                           milliseconds(VxgiTraceEnd, SsrEnd),
                           frame.ssgi ? milliseconds(SsrEnd, SsgiEnd) : 0.0,
-                          milliseconds(SsgiEnd, FluidSimEnd),
-                          milliseconds(FluidSimEnd, WaterEnd),
+                          0.0,
+                          0.0,
                           milliseconds(VfxComputeEnd, WboitStart) + milliseconds(WboitEnd, TransparentEnd),
                           milliseconds(TransparentEnd, ParticleComputeEnd),
                           milliseconds(ParticleComputeEnd, ParticleDrawEnd),
@@ -63,7 +63,7 @@ void GpuTimer::Poll(const std::function<void(const Sample&)>& consume, std::uint
                           milliseconds(PresentEnd, PreFxaaEnd) + milliseconds(FxaaEnd, OverlayEnd),
                           milliseconds(Start, OverlayEnd), frame.offscreen, frame.shadowLayers,
                           frame.path, frame.deferredMode, frame.lightCount, frame.ltcLights,
-                          milliseconds(WaterEnd, VfxComputeEnd), milliseconds(WboitStart, WboitEnd),
+                          milliseconds(SsgiEnd, VfxComputeEnd), milliseconds(WboitStart, WboitEnd),
                           milliseconds(VxgiInjectEnd, PortalEnd),
                           frame.sequence};
         if (consume) consume(*m_latest);

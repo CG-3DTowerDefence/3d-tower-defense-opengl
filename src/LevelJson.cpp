@@ -272,7 +272,7 @@ std::optional<std::string> ReadLevelJson(const std::filesystem::path& file) {
 
 LevelData ParseLevelJson(std::string_view text, LevelId expected, bool requireConnected) {
 
-    constexpr std::string_view kinds[]{"ground", "build", "path", "start", "goal", "obstacle", "pit", "void"};
+    constexpr std::string_view kinds[]{"ground", "build", "path", "start", "goal", "obstacle", "pit", "void", "fence"};
     constexpr std::string_view effects[]{"none", "originium", "heal", "haste"};
     constexpr std::string_view facings[]{"north", "east", "south", "west"};
     constexpr std::string_view fungiKinds[]{"jelly", "stained_glass", "cluster"};
@@ -443,13 +443,22 @@ LevelData ParseLevelJson(std::string_view text, LevelId expected, bool requireCo
     if (springs.size() > cfg.springCells.size()) Invalid("springs", "at most two spring cells are supported");
     for (std::size_t i = 0; i < springs.size(); ++i) cfg.springCells[i] = Cell(springs[i], "springs", grid);
     for (const auto& portal : As<Json::Array>(Field(root, "portals"), "portals")) {
+        if (cfg.portals.size() >= static_cast<std::size_t>(kMaxPortalPairs)) {
+            Invalid("portals", "at most eight portal pairs are supported");
+        }
         PortalPair pair;
-        pair.id = Integer(Field(portal, "id"), "portal id", 0, cfg.id == LevelId::Custom ? 1 : 127);
+        pair.id = Integer(Field(portal, "id"), "portal id", 0, kMaxPortalPairs - 1);
         pair.entryCell = Cell(Field(portal, "entryCell"), "entryCell", grid);
         pair.exitCell = Cell(Field(portal, "exitCell"), "exitCell", grid);
         pair.entryFacing = Choice<Facing>(Field(portal, "entryFacing"), "entryFacing", facings);
         pair.exitFacing = Choice<Facing>(Field(portal, "exitFacing"), "exitFacing", facings);
-        pair.color = Color(Field(portal, "color"));
+        // Backward compatible optional color: legacy JSON without "color" receives the
+        // palette hue for its pair index, while explicit RGB values round-trip verbatim.
+        if (const auto* colorField = OptionalField(portal, "color")) {
+            pair.color = Color(*colorField);
+        } else {
+            pair.color = DefaultPortalColor(pair.id);
+        }
         if (pair.entryCell == pair.exitCell || !IsRouteTile(grid.At(pair.entryCell).kind) ||
             !IsRouteTile(grid.At(pair.exitCell).kind)) Invalid("portals", "endpoints must be distinct route cells");
         for (const auto& other : cfg.portals) {
@@ -512,6 +521,9 @@ LevelData ParseLevelJson(std::string_view text, LevelId expected, bool requireCo
                 ev.dropCell = Cell(*dropField, "spawnEvents.dropCell", grid);
             } else if (ev.spawnType == SpawnSourceType::Airdrop) {
                 ev.dropCell = grid.Contains(cfg.entryCell) ? cfg.entryCell : TileCoord{0, 0};
+            }
+            if (ev.spawnType == SpawnSourceType::Airdrop && !CanAirdrop(grid.At(ev.dropCell).kind)) {
+                Invalid("spawnEvents.dropCell", "airdrop landing must be a route cell (never fence/void/pit)");
             }
             ev.templateIndex = Integer(Field(evJson, "templateIndex"), "spawnEvents.templateIndex", 0, 127);
             ev.pathMode = Choice<SpawnPathMode>(Field(evJson, "pathMode"), "spawnEvents.pathMode", pathModes);
@@ -605,7 +617,7 @@ void WriteList(std::ostream& os, const Range& values, Write write) {
 std::string SerializeLevelJson(const LevelData& level) {
     const auto& cfg = level.config;
     const auto& grid = level.grid;
-    constexpr const char* kinds[]{"ground", "build", "path", "start", "goal", "obstacle", "pit", "void"};
+    constexpr const char* kinds[]{"ground", "build", "path", "start", "goal", "obstacle", "pit", "void", "fence"};
     constexpr const char* effects[]{"none", "originium", "heal", "haste"};
     constexpr const char* facings[]{"north", "east", "south", "west"};
     constexpr const char* fungi[]{"jelly", "stained_glass", "cluster"};

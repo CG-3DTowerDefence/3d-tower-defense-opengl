@@ -8,7 +8,9 @@
 #include <glm/gtc/matrix_inverse.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
 #include <iostream>
 #include <string>
 
@@ -23,6 +25,32 @@ constexpr float kPi = 3.14159265358979323846F;
 constexpr glm::vec3 kRockSize{0.62F, 0.44F, 0.54F};
 constexpr float kPadThickness = 0.13F;
 constexpr float kPillarWidth = Game::kPillarRadius * 2.0F;
+
+// Gribb-Hartmann frustum extraction (GL NDC z in [-1, +1]) used to skip offscreen
+// portal cameras whose aperture lies entirely outside the main view.
+std::array<glm::vec4, 6> FrustumPlanes(const glm::mat4& viewProjection) {
+    const glm::vec4 row0{viewProjection[0][0], viewProjection[1][0], viewProjection[2][0], viewProjection[3][0]};
+    const glm::vec4 row1{viewProjection[0][1], viewProjection[1][1], viewProjection[2][1], viewProjection[3][1]};
+    const glm::vec4 row2{viewProjection[0][2], viewProjection[1][2], viewProjection[2][2], viewProjection[3][2]};
+    const glm::vec4 row3{viewProjection[0][3], viewProjection[1][3], viewProjection[2][3], viewProjection[3][3]};
+    std::array<glm::vec4, 6> planes{row3 + row0, row3 - row0, row3 + row1, row3 - row1, row3 + row2, row3 - row2};
+    for (auto& plane : planes) {
+        const float length = glm::length(glm::vec3(plane));
+        if (length > 1e-6F) {
+            plane /= length;
+        }
+    }
+    return planes;
+}
+
+bool SphereInFrustum(const std::array<glm::vec4, 6>& planes, const glm::vec3& center, float radius) {
+    for (const auto& plane : planes) {
+        if (glm::dot(glm::vec3(plane), center) + plane.w < -radius) {
+            return false;
+        }
+    }
+    return true;
+}
 
 float HitFlash(float remaining) {
     const float t = glm::clamp(remaining / Game::kHitFlashSeconds, 0.0F, 1.0F);
@@ -832,6 +860,16 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
         InjectVoxels(game, beat, settings, previewDepth);
     }
     timer.Mark(GpuTimer::VxgiInjectEnd);
+    // Terrain wetness and water sample the same SWE frame.
+    const auto& env = game.GetEnvironment();
+    if (settings.water.resetFluidEpoch != m_lastFluidResetEpoch) {
+        m_fluidSim.Reset();
+        m_lastFluidResetEpoch = settings.water.resetFluidEpoch;
+    }
+    const bool useSweWater = settings.water.mode == WaterMode::ShallowWaterTess && m_fluidSim.Ready();
+    if ((!editor || !editor->painting) && useSweWater && (!deferred || settings.gbufferView == 0) && !inspectSsao && !inspectGi && !inspectSsss) {
+        m_fluidSim.Update(game, settings.water, settings.terrain);
+    }
     if (!game.Portals().empty() && settings.portal.mode == PortalRenderMode::TruePerspective &&
         settings.pbr.debugView == 0 && !inspectSsao && !inspectGi && !inspectWetness && !inspectLtc && !inspectSsss) {
         RenderPortals(game, view, unjitteredProjection, camPos, beat, settings);
@@ -855,12 +893,6 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     const glm::vec2 taaJitter{projection[2][0] - unjitteredProjection[2][0],
                               projection[2][1] - unjitteredProjection[2][1]};
     const glm::mat4 viewProjection = projection * view;
-
-    const auto& env = game.GetEnvironment();
-    if (settings.water.resetFluidEpoch != m_lastFluidResetEpoch) {
-        m_fluidSim.Reset();
-        m_lastFluidResetEpoch = settings.water.resetFluidEpoch;
-    }
 
     DrawOpaque(game, camera, viewProjection, unjitteredViewProj, prevViewProj, beat, settings, useMdi);
     const auto renderSize = m_pipeline.Size();
@@ -957,7 +989,6 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     }
     timer.Mark(GpuTimer::VxgiTraceEnd);
 
-    const bool useSweWater = settings.water.mode == WaterMode::ShallowWaterTess && m_fluidSim.Ready();
     const bool waterVisible = useSweWater
         ? m_fluidSim.ShouldRender(env, settings.water)
         : (env.State() == EnvironmentState::Tide &&
@@ -994,11 +1025,6 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     }
     timer.Mark(GpuTimer::SsgiEnd);
 
-    if ((!editor || !editor->painting) && useSweWater && (!deferred || settings.gbufferView == 0) && !inspectSsao && !inspectGi && !inspectSsss) {
-        m_fluidSim.Update(game, settings.water, settings.terrain);
-    }
-    timer.Mark(GpuTimer::FluidSimEnd);
-
     m_pipeline.PrepareReactiveMask(taaActive && (settings.taa.temporalRejection || inspectReactive));
     m_pipeline.BeginTransparency();
     m_shader.Use();
@@ -1007,7 +1033,6 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
         if (waterVisible) {
             DrawWater(env, camera, view, projection, viewProjection, settings, 0, sceneDepthCopy);
         }
-        timer.Mark(GpuTimer::WaterEnd);
         timer.Mark(GpuTimer::VfxComputeEnd);
         timer.Mark(GpuTimer::WboitStart);
         timer.Mark(GpuTimer::WboitEnd);
@@ -1018,7 +1043,6 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
         DrawTransparent(game, camera, view, projection, viewProjection, unjitteredViewProj, beat,
                         m_pipeline.Size().y, settings, sceneColorCopy, sceneDepthCopy, timer);
     } else {
-        timer.Mark(GpuTimer::WaterEnd);
         timer.Mark(GpuTimer::VfxComputeEnd);
         timer.Mark(GpuTimer::WboitStart);
         timer.Mark(GpuTimer::WboitEnd);
@@ -1638,6 +1662,16 @@ void SceneRenderer::InjectVoxels(const Game& game, const BeatFrame& beat, const 
             add(frame, {-0.40F, -0.50F, -0.10F}, {0.40F, 0.52F, 0.10F}, portal.color * 0.40F, portal.color * 6.5F);
         }
     }
+    // Fence railings: one low proxy per fence cell so VXGI sees the barrier and bounces
+    // a hint of gunmetal/amber light instead of treating the cell as fully open floor.
+    for (int z = 0; z < grid.CellsZ(); ++z) {
+        for (int x = 0; x < grid.CellsX(); ++x) {
+            const TileCoord cell{x, z};
+            if (grid.At(cell).kind != TileKind::Fence) continue;
+            add(translated(grid.CellCenter(cell)), {-0.46F, 0.0F, -0.46F}, {0.46F, 0.34F, 0.46F},
+                {0.20F, 0.18F, 0.14F});
+        }
+    }
     m_vxgi.Inject(m_terrainTexture, m_groundEffects->Id(), m_terrainWeightTexture,
                   m_terrainMaterials.BaseColorArray(), m_pbr.SunRadiance(settings.pbr), m_shadowMap,
                   settings.shadows, m_lights, settings.vxgi, preview);
@@ -2177,7 +2211,6 @@ void SceneRenderer::DrawTransparent(const Game& game, const Camera& camera, cons
         m_pipeline.SetReactiveOutput(false);
         m_shader.Use();
     }
-    timer.Mark(GpuTimer::WaterEnd);
 
     if (!game.Portals().empty() && !settings.ssr.Inspect() && pbr.debugView == 0) {
         glDisable(GL_BLEND);
@@ -2326,6 +2359,9 @@ void SceneRenderer::DrawEditorOverlay(const Game& game, const glm::mat4& viewPro
         } else if (tile.kind == TileKind::Pit) {
             yBottom = std::min(MapGrid::kBaseHeight - 0.14F, tile.height - 0.10F);
             yTop = 0.04F;
+        } else if (tile.kind == TileKind::Fence) {
+            yBottom = std::min(MapGrid::kBaseHeight - 0.14F, tile.height - 0.10F);
+            yTop = tile.height + 0.34F; // enclose the low railing posts/rails
         } else {
             yBottom = std::min(MapGrid::kBaseHeight - 0.14F, tile.height - 0.10F);
             yTop = tile.height;
@@ -2465,8 +2501,10 @@ void SceneRenderer::DrawEditorOverlay(const Game& game, const glm::mat4& viewPro
         const glm::vec3 c = valid ? baseColor : glm::vec3{0.96F, 0.28F, 0.26F};
         const glm::vec4 postCol{c, 0.88F * alphaScale};
         const glm::vec4 paneCol{c, 0.32F * alphaScale};
-        const glm::vec4 arrowCol = valid ? glm::vec4{0.98F, 0.72F, 0.24F, 0.96F * alphaScale}
-                                         : glm::vec4{1.00F, 0.30F, 0.26F, 0.92F * alphaScale};
+        // The forward direction arrow shares the pair color (invalid cells stay red).
+        const glm::vec4 arrowCol = valid
+            ? glm::vec4{glm::min(c * 1.20F + 0.08F, glm::vec3{1.0F}), 0.96F * alphaScale}
+            : glm::vec4{1.00F, 0.30F, 0.26F, 0.92F * alphaScale};
         auto drawPart = [&](glm::vec3 localPos, glm::vec3 localSize, const glm::vec4& col, float yawLocal = 0.0F) {
             glm::mat4 m = glm::translate(frame, localPos);
             if (std::abs(yawLocal) > 1e-4F) {
@@ -2488,6 +2526,38 @@ void SceneRenderer::DrawEditorOverlay(const Game& game, const glm::mat4& viewPro
         drawPart({ 0.11F, -0.06F, 0.56F}, {0.26F, 0.10F, 0.09F}, arrowCol, -0.785398F);
         drawPart({ 0.00F, -0.06F, 0.68F}, {0.10F, 0.10F, 0.10F}, arrowCol,  0.785398F);
     };
+
+    // Editor-only A<->B pairing arcs: one translucent same-color arch per pair so
+    // 8-pair layouts read instantly. The overlay is F3-only, so gameplay hides it.
+    glDepthMask(GL_FALSE);
+    for (const auto& portal : game.Portals()) {
+        if (!grid.Contains(portal.entryCell) || !grid.Contains(portal.exitCell)) continue;
+        const glm::vec3 a = grid.CellCenter(portal.entryCell) + glm::vec3{0.0F, 0.62F, 0.0F};
+        const glm::vec3 b = grid.CellCenter(portal.exitCell) + glm::vec3{0.0F, 0.62F, 0.0F};
+        const float lift = glm::clamp(0.30F + glm::distance(a, b) * 0.14F, 0.34F, 1.45F);
+        const glm::vec4 arcColor{portal.color, 0.62F};
+        constexpr int kArcSegments = 18;
+        glm::vec3 prev = a;
+        for (int s = 1; s <= kArcSegments; ++s) {
+            const float t = static_cast<float>(s) / static_cast<float>(kArcSegments);
+            glm::vec3 point = glm::mix(a, b, t);
+            point.y = glm::mix(a.y, b.y, t) + lift * std::sin(kPi * t);
+            const glm::vec3 delta = point - prev;
+            const float length = glm::length(delta);
+            if (length > 1e-4F) {
+                const float yaw = std::atan2(delta.x, delta.z);
+                const float horizontal = std::sqrt(delta.x * delta.x + delta.z * delta.z);
+                const float pitch = -std::atan2(delta.y, std::max(1e-4F, horizontal));
+                glm::mat4 beam = glm::translate(glm::mat4{1.0F}, (prev + point) * 0.5F);
+                beam = glm::rotate(beam, yaw, {0.0F, 1.0F, 0.0F});
+                beam = glm::rotate(beam, pitch, {1.0F, 0.0F, 0.0F});
+                beam = glm::scale(beam, {0.034F, 0.034F, length});
+                DrawMesh(m_cube, beam, arcColor);
+            }
+            prev = point;
+        }
+    }
+    glDepthMask(GL_TRUE);
 
     if (editor.portalAnchor && grid.Contains(*editor.portalAnchor)) {
         marker(*editor.portalAnchor, {0.89F, 0.33F, 1.0F, 1.0F});
@@ -2830,7 +2900,13 @@ void SceneRenderer::RenderPortals(const Game& game, const glm::mat4& mainView,
     if (portals.empty()) {
         return;
     }
-    m_portals.EnsureResolution(settings.portal.resolution);
+    const int doorCount = std::min(static_cast<int>(portals.size()) * 2, PortalRenderer::kMaxSlots);
+    m_portals.EnsureSlots(doorCount, settings.portal.resolution);
+    if (m_portals.SlotCount() == 0) {
+        return;
+    }
+    ++m_portalFrameIndex;
+
     const auto& grid = game.Grid();
     const Environment& environment = game.GetEnvironment();
     const bool dark = environment.State() == EnvironmentState::Darkness;
@@ -2841,32 +2917,98 @@ void SceneRenderer::RenderPortals(const Game& game, const glm::mat4& mainView,
     m_lights.Bind();
 
     // Lightweight forward shadow/LTC settings for offscreen portal apertures:
-    // avoids 64-tap PCSS blocker search & 32-light per-pixel LTC inside 4x512x512 FBOs (< 0.25 ms/portal!).
+    // avoids 64-tap PCSS blocker search & 32-light per-pixel LTC inside every portal layer
+    // (< 0.25 ms per door at 512x512).
     ShadowSettings portalShadows = settings.shadows;
     portalShadows.pcfMode = 0; // Single-tap CSM shadow inside offscreen portals (fast!)
     LtcSettings portalLtc = settings.ltc;
     portalLtc.enabled = false;
 
-    const int pairCount = std::min(static_cast<int>(portals.size()), PortalRenderer::kMaxSlots / 2);
+    // 1) Build one job per door, reject apertures that are outside the main-camera
+    //    frustum or face away from it, then spend an 8-door offscreen budget per frame.
+    struct DoorJob {
+        int slot = 0;
+        TileCoord dstCell{};
+        glm::mat4 srcFrame{1.0F};
+        glm::mat4 dstFrame{1.0F};
+        glm::vec3 center{0.0F};
+        float distance = 0.0F;
+        bool visible = false;
+        bool frontFacing = false;
+        bool update = false;
+    };
+    constexpr float kPortalCullRadius = 0.88F; // covers the 0.78 x 1.00 aperture + gothic frame
+    const int pairCount = doorCount / 2;
+    const auto frustum = FrustumPlanes(mainUnjitteredProj * mainView);
+    std::vector<DoorJob> jobs;
+    jobs.reserve(static_cast<std::size_t>(doorCount));
     for (int p = 0; p < pairCount; ++p) {
         const auto& pair = portals[static_cast<std::size_t>(p)];
-        const glm::mat4 entryFrame = PortalRenderer::PortalFrame(grid, pair.entryCell, pair.entryFacing);
-        const glm::mat4 exitFrame = PortalRenderer::PortalFrame(grid, pair.exitCell, pair.exitFacing);
-
+        const glm::mat4 frames[2]{PortalRenderer::PortalFrame(grid, pair.entryCell, pair.entryFacing),
+                                  PortalRenderer::PortalFrame(grid, pair.exitCell, pair.exitFacing)};
+        const TileCoord dstCells[2]{pair.exitCell, pair.entryCell};
         for (int dir = 0; dir < 2; ++dir) {
-            const int slot = p * 2 + dir;
-            const glm::mat4& srcFrame = (dir == 0) ? entryFrame : exitFrame;
-            const glm::mat4& dstFrame = (dir == 0) ? exitFrame : entryFrame;
-            const TileCoord dstCell = (dir == 0) ? pair.exitCell : pair.entryCell;
+            DoorJob job;
+            job.slot = p * 2 + dir;
+            job.dstCell = dstCells[dir];
+            job.srcFrame = frames[dir];
+            job.dstFrame = frames[1 - dir];
+            job.center = glm::vec3(frames[dir][3]);
+            job.distance = glm::distance(mainEye, job.center);
+            job.visible = SphereInFrustum(frustum, job.center, kPortalCullRadius);
+            // Aperture normal is +Z of the frame: only the camera-facing side refreshes
+            // (togglable; disabling it restores the 360-degree flipped virtual camera).
+            job.frontFacing = !settings.portal.cullBackface ||
+                              glm::dot(mainEye - job.center, glm::vec3(frames[dir][2])) > 0.02F;
+            jobs.push_back(job);
+        }
+    }
+    std::vector<int> ranked;
+    ranked.reserve(jobs.size());
+    for (int i = 0; i < static_cast<int>(jobs.size()); ++i) {
+        if (jobs[i].visible && jobs[i].frontFacing) {
+            ranked.push_back(i);
+        }
+    }
+    std::sort(ranked.begin(), ranked.end(), [&](int a, int b) {
+        return jobs[static_cast<std::size_t>(a)].distance < jobs[static_cast<std::size_t>(b)].distance;
+    });
+    int remoteOrdinal = 0;
+    const bool paused = game.IsPaused();
+    const int offscreenBudget = std::clamp(settings.portal.offscreenBudget, 2, PortalRenderer::kMaxSlots);
+    for (int n = 0; n < static_cast<int>(ranked.size()); ++n) {
+        DoorJob& job = jobs[static_cast<std::size_t>(ranked[static_cast<std::size_t>(n)])];
+        if (n < offscreenBudget || paused) {
+            // Nearest doors stay fully live every frame. While paused the simulation is
+            // frozen, so refreshing every door keeps pause-to-pause pixels bit-identical.
+            job.update = true;
+        } else {
+            // Distant doors alternate frames and reuse last frame's layer texture.
+            job.update = ((m_portalFrameIndex + static_cast<std::uint32_t>(remoteOrdinal)) & 1U) == 0U;
+            ++remoteOrdinal;
+        }
+    }
 
-            const PortalVirtualCamera vc = PortalRenderer::ComputeVirtualCamera(
-                mainView, mainUnjitteredProj, mainEye, srcFrame, dstFrame, settings.portal.obliqueClip);
-            if (!vc.valid) {
-                continue;
-            }
-            const glm::mat4 portalVP = vc.projection * vc.view;
+    GLint prevViewport[4]{};
+    glGetIntegerv(GL_VIEWPORT, prevViewport);
+    GLint prevFbo = 0;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prevFbo);
 
-            m_portals.BeginSlot(slot);
+    for (const DoorJob& job : jobs) {
+        if (!job.update) {
+            continue;
+        }
+        if (!m_portals.BeginSlot(job.slot)) {
+            continue;
+        }
+        const PortalVirtualCamera vc = PortalRenderer::ComputeVirtualCamera(
+            mainView, mainUnjitteredProj, mainEye, job.srcFrame, job.dstFrame, settings.portal.obliqueClip);
+        if (!vc.valid) {
+            m_portals.EndSlot();
+            continue;
+        }
+        const glm::mat4 portalVP = vc.projection * vc.view;
+        const TileCoord dstCell = job.dstCell;
 
             // 1) Forward terrain (no POM, full 4-layer Height-Lerp PBR + wetness + lightweight CSM + lights)
             glBindTextureUnit(0, m_terrainTexture);
@@ -3026,9 +3168,12 @@ void SceneRenderer::RenderPortals(const Game& game, const glm::mat4& mainView,
             if (settings.pbr.enabled && settings.pbr.skybox) {
                 m_pbr.DrawSky(portalVP, vc.eye, settings.atmosphere);
             }
-            m_portals.EndSlot();
-        }
+        m_portals.EndSlot();
+        m_portals.MarkSlotReady(job.slot);
     }
+
+    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prevFbo));
+    glViewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
     glDepthFunc(GL_LESS);
 }
 

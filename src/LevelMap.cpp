@@ -230,6 +230,8 @@ std::vector<PortalPair> BuildFungiOldDamPortals() {
     return {
         // Portal A (Cyan-Blue): Top Dam Crest (Y=+1.60) -> Foot of High Dam in Valley (Y=0.00)
         // Exit {4,3} sits directly in front of the solid Y=+1.60 dam wall {3,3} -> ideal Oblique Clip showcase!
+        // The stored colors below are intentionally the original shipped sapphire values, so the
+        // built-in level keeps its exact look while new pairs default to the 8-hue palette.
         PortalPair{0, {3, 3}, {4, 3}, Facing::South, Facing::East, {0.14F, 0.88F, 1.00F}},
         // Portal B (Violet-Gold): Valley End (Y=0.00) -> East Elevated Terrace (Y=+0.90)
         // Exit {11,2} sits directly in front of the solid Y=+1.85 concrete pier {11,1}!
@@ -329,6 +331,25 @@ std::vector<FungiPropSpec> BuildFungiOldDamProps() {
 }
 
 } // namespace
+
+// 8 high-contrast default pair colors (Pair A..H). Kept in float form so every
+// rendering subsystem consumes the exact same values with no hex conversion drift.
+glm::vec3 DefaultPortalColor(int pairId) {
+    // #2BBCE8 电光青 / #B65CFF 霓虹紫 / #F29938 琥珀橙 / #32D980 翡翠绿
+    // #F2485B 绯红   / #FFD447 鎏金黄 / #4D7CFF 钴蓝   / #FF6BB5 樱花粉
+    static constexpr std::array<glm::vec3, kMaxPortalPairs> kPalette{{
+        {0.1686F, 0.7373F, 0.9098F},
+        {0.7137F, 0.3608F, 1.0000F},
+        {0.9490F, 0.6000F, 0.2196F},
+        {0.1961F, 0.8510F, 0.5020F},
+        {0.9490F, 0.2824F, 0.3569F},
+        {1.0000F, 0.8314F, 0.2784F},
+        {0.3020F, 0.4863F, 1.0000F},
+        {1.0000F, 0.4196F, 0.7098F},
+    }};
+    const int index = std::clamp(pairId, 0, kMaxPortalPairs - 1);
+    return kPalette[static_cast<std::size_t>(index)];
+}
 
 bool LevelConfig::HasPlayableSpawn() const {
     if (!groundSpawns.empty() || !airSpawns.empty()) return true;
