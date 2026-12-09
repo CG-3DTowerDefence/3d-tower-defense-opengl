@@ -356,6 +356,11 @@ bool LevelConfig::HasPlayableSpawn() const {
     for (const auto& ev : spawnEvents) {
         if (ev.spawnType == SpawnSourceType::Airdrop) return true;
     }
+    for (const auto& wave : waves) {
+        for (const auto& group : wave.groups) {
+            if (group.spawnType == SpawnSourceType::Airdrop) return true;
+        }
+    }
     return false;
 }
 
@@ -379,6 +384,13 @@ void FungiPropSpec::SetYawDegrees(float degrees) {
 }
 
 int LevelConfig::TotalEnemyCount() const {
+    if (!waves.empty()) {
+        int total = 0;
+        for (const auto& wave : waves) {
+            total += wave.EnemyCount();
+        }
+        return total;
+    }
     if (!spawnEvents.empty()) {
         int total = 0;
         for (const auto& ev : spawnEvents) {
@@ -387,6 +399,114 @@ int LevelConfig::TotalEnemyCount() const {
         return total;
     }
     return 30;
+}
+
+int LevelConfig::WaveEnemyCount() const {
+    int total = 0;
+    for (const auto& wave : waves) {
+        total += wave.EnemyCount();
+    }
+    return total;
+}
+
+int Wave::EnemyCount() const {
+    int total = 0;
+    for (const auto& group : groups) {
+        total += std::max(1, group.count);
+    }
+    return total;
+}
+
+std::vector<Wave> BuildEffectiveWaves(const LevelConfig& config) {
+    if (!config.waves.empty()) {
+        return config.waves;
+    }
+    if (config.spawnEvents.empty()) {
+        return {};
+    }
+    // Legacy flat timeline -> one structured wave whose group offsets are the
+    // original absolute spawn times, preserving the exact spawn order/timing.
+    Wave wave;
+    wave.name = "第 1 波";
+    wave.trigger.type = WaveTriggerType::AfterTime;
+    wave.trigger.delaySeconds = 0.0F;
+    wave.trigger.maxWaitSeconds = 0.0F;
+    wave.groups.reserve(config.spawnEvents.size());
+    for (const auto& event : config.spawnEvents) {
+        WaveSpawnGroup group;
+        group.offsetSeconds = event.spawnTime;
+        group.count = event.count;
+        group.intervalSeconds = event.interval;
+        group.enemyTemplateId = event.templateIndex;
+        group.spawnType = event.spawnType;
+        group.spawnIndex = event.spawnIndex;
+        group.dropCell = event.dropCell;
+        group.pathMode = event.pathMode;
+        group.targetGoalIndex = event.targetGoalIndex;
+        group.waypoints = event.waypoints;
+        group.isKeyTarget = false;
+        wave.groups.push_back(std::move(group));
+    }
+    return {std::move(wave)};
+}
+
+EnemyIconKind ResolveEnemyIcon(const EnemyTemplate& tpl) {
+    if (tpl.iconKind != EnemyIconKind::Auto) {
+        return tpl.iconKind;
+    }
+    if (tpl.isFlying) {
+        return EnemyIconKind::Flying;
+    }
+    if (tpl.visualVariant == EnemyVisualVariant::FurMonster ||
+        tpl.visualVariant == EnemyVisualVariant::PinkSheep) {
+        return EnemyIconKind::Heavy;
+    }
+    return EnemyIconKind::Infantry;
+}
+
+const char* EnemyIconKindKey(EnemyIconKind kind) {
+    switch (kind) {
+        case EnemyIconKind::Auto: return "auto";
+        case EnemyIconKind::Infantry: return "infantry";
+        case EnemyIconKind::Heavy: return "heavy";
+        case EnemyIconKind::Flying: return "flying";
+        case EnemyIconKind::Caster: return "caster";
+        case EnemyIconKind::Elite: return "elite";
+    }
+    return "auto";
+}
+
+const char* EnemyTierKey(EnemyTier tier) {
+    switch (tier) {
+        case EnemyTier::Normal: return "normal";
+        case EnemyTier::Elite: return "elite";
+        case EnemyTier::Boss: return "boss";
+    }
+    return "normal";
+}
+
+const char* EnemyIconGlyph(EnemyIconKind kind) {
+    switch (kind) {
+        case EnemyIconKind::Flying: return "\u25C7"; // ◇
+        case EnemyIconKind::Heavy: return "\u25B2";  // ▲
+        case EnemyIconKind::Caster: return "\u25CB"; // ○
+        case EnemyIconKind::Elite: return "\u25C6";  // ◆
+        case EnemyIconKind::Infantry: return "\u25CF"; // ●
+        case EnemyIconKind::Auto: break;
+    }
+    return "\u25CF";
+}
+
+const char* EnemyIconLabel(EnemyIconKind kind) {
+    switch (kind) {
+        case EnemyIconKind::Auto: return "自动";
+        case EnemyIconKind::Infantry: return "步兵";
+        case EnemyIconKind::Heavy: return "重装";
+        case EnemyIconKind::Flying: return "飞行";
+        case EnemyIconKind::Caster: return "法术";
+        case EnemyIconKind::Elite: return "精英";
+    }
+    return "步兵";
 }
 
 float LevelConfig::PillarYawAt(std::size_t index) const {
@@ -497,6 +617,40 @@ bool RemoveEditorPillar(LevelData& level, TileCoord cell) {
     return true;
 }
 
+LevelAtmosphere MakeAtmospherePreset(AtmospherePreset preset) {
+    switch (preset) {
+        case AtmospherePreset::ClearDaylight:
+            return {58.0F, 128.0F, EnvironmentState::Normal, false, true, 0.045F, preset};
+        case AtmospherePreset::NeonRainNight:
+            return {6.0F, 208.0F, EnvironmentState::Normal, false, true, 0.70F, preset};
+        case AtmospherePreset::TidalDam:
+            return {24.0F, 242.0F, EnvironmentState::Tide, true, true, 0.26F, preset, 0.24F};
+        case AtmospherePreset::FrozenTundra:
+            return {33.0F, 145.0F, EnvironmentState::Normal, false, true, 0.29F, preset};
+        case AtmospherePreset::DuskRuins:
+            return {7.5F, 248.0F, EnvironmentState::Normal, false, true, 0.22F, preset};
+        case AtmospherePreset::Legacy: return {};
+    }
+    return {};
+}
+
+bool SupportsDecoration(TileKind kind) {
+    return kind != TileKind::Void && kind != TileKind::Pit;
+}
+
+bool RemoveDecorations(LevelConfig& config, TileCoord cell) {
+    const auto erase = [cell](auto& items) {
+        const auto first = std::remove_if(items.begin(), items.end(), [cell](const auto& item) {
+            return item.cell == cell;
+        });
+        const bool changed = first != items.end();
+        items.erase(first, items.end());
+        return changed;
+    };
+    const bool props = erase(config.sceneProps);
+    return erase(config.surfaceDecals) || props;
+}
+
 SmartDeleteResult SmartDeleteCells(LevelData& level, const std::vector<TileCoord>& cells) {
     SmartDeleteResult result;
     auto& cfg = level.config;
@@ -510,6 +664,7 @@ SmartDeleteResult SmartDeleteCells(LevelData& level, const std::vector<TileCoord
         cfg.fungiProps.erase(std::remove_if(cfg.fungiProps.begin(), cfg.fungiProps.end(),
             [&](const FungiPropSpec& p) { return p.cell == cell; }), cfg.fungiProps.end());
         result.clearedObjects |= (cfg.fungiProps.size() != fBefore);
+        result.clearedObjects |= RemoveDecorations(cfg, cell);
 
         for (auto& spring : cfg.springCells) {
             if (spring == cell) {

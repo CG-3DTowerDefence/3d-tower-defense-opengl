@@ -14,9 +14,17 @@
 #include <sstream>
 #include <map>
 #include <stdexcept>
+#include <type_traits>
 #include <variant>
 
 namespace {
+
+constexpr std::string_view kScenePropKeys[]{
+    "searchlight", "container", "barricade", "originium_crystal", "ice_crystal", "boulder_cluster", "beacon_tower"};
+constexpr std::string_view kSurfaceDecalKeys[]{
+    "hazard_stripe", "crack", "scorch_crater", "originium_mark", "tactical_arrow"};
+constexpr std::string_view kAtmospherePresetKeys[]{
+    "legacy", "clear_daylight", "neon_rain_night", "tidal_dam", "frozen_tundra", "dusk_ruins"};
 
 struct Json {
     using Array = std::vector<Json>;
@@ -281,6 +289,10 @@ LevelData ParseLevelJson(std::string_view text, LevelId expected, bool requireCo
     constexpr std::string_view visualVariants[]{"red_monster", "fur_monster", "pink_sheep", "lamb"};
     constexpr std::string_view spawnTypes[]{"ground", "air", "airdrop"};
     constexpr std::string_view pathModes[]{"flow_field", "waypoints"};
+    constexpr std::string_view triggerTypes[]{"after_time", "previous_wave_cleared", "remaining_at_most",
+                                              "target_defeated"};
+    constexpr std::string_view iconKinds[]{"auto", "infantry", "heavy", "flying", "caster", "elite"};
+    constexpr std::string_view enemyTiers[]{"normal", "elite", "boss"};
     const auto root = Parser(text).Parse();
     const int cols = Integer(Field(root, "cols"), "cols", 6, 32);
     const int rowsCount = Integer(Field(root, "rows"), "rows", 6, 24);
@@ -484,6 +496,31 @@ LevelData ParseLevelJson(std::string_view text, LevelId expected, bool requireCo
             Scalar(Field(prop, "scale"), "scale", 0.001, 16), yawRad,
             Color(Field(prop, "color")), As<bool>(Field(prop, "emitPointLight"), "emitPointLight")});
     }
+    const auto loadDecorations = [&](std::string_view key, auto& items, const auto& names) {
+        if (const auto* list = OptionalField(root, key)) {
+            for (const auto& value : As<Json::Array>(*list, key)) {
+                typename std::decay_t<decltype(items)>::value_type item;
+                item.kind = Choice<decltype(item.kind)>(Field(value, "kind"), key, names);
+                item.cell = Cell(Field(value, "cell"), key, grid);
+                if (!SupportsDecoration(grid.At(item.cell).kind)) Invalid(key, "requires a solid surface");
+                item.yawDegrees = Scalar(Field(value, "yawDegrees"), key, -3600, 3600);
+                item.scale = Scalar(Field(value, "scale"), key, 0.25, 2.5);
+                if (const auto* reflected = OptionalField(value, "mirrored")) {
+                    item.mirrored = As<bool>(*reflected, "mirrored");
+                }
+                if constexpr (std::is_same_v<decltype(item), ScenePropSpec>) {
+                    item.color = Color(Field(value, "color"));
+                }
+                const auto duplicate = std::find_if(items.begin(), items.end(), [&](const auto& other) {
+                    return other.cell == item.cell;
+                });
+                if (duplicate != items.end()) Invalid(key, "duplicate cell");
+                items.push_back(item);
+            }
+        }
+    };
+    loadDecorations("sceneProps", cfg.sceneProps, kScenePropKeys);
+    loadDecorations("surfaceDecals", cfg.surfaceDecals, kSurfaceDecalKeys);
     if (const auto* templatesField = OptionalField(root, "enemyTemplates")) {
         for (const auto& tplJson : As<Json::Array>(*templatesField, "enemyTemplates")) {
             EnemyTemplate tpl;
@@ -500,6 +537,23 @@ LevelData ParseLevelJson(std::string_view text, LevelId expected, bool requireCo
             tpl.pitImmune = As<bool>(Field(tplJson, "pitImmune"), "enemyTemplates.pitImmune");
             tpl.isFlying = As<bool>(Field(tplJson, "isFlying"), "enemyTemplates.isFlying");
             tpl.goalDamage = Integer(Field(tplJson, "goalDamage"), "enemyTemplates.goalDamage", 1, 99);
+            // Optional display metadata: legacy templates without these keys fall
+            // back to Auto/Normal/no tags, preserving the old look and behaviour.
+            if (const auto* iconField = OptionalField(tplJson, "iconKind")) {
+                tpl.iconKind = Choice<EnemyIconKind>(*iconField, "enemyTemplates.iconKind", iconKinds);
+            }
+            if (const auto* tierField = OptionalField(tplJson, "tier")) {
+                tpl.tier = Choice<EnemyTier>(*tierField, "enemyTemplates.tier", enemyTiers);
+            }
+            if (const auto* tagsField = OptionalField(tplJson, "tags")) {
+                const auto& tags = As<Json::Array>(*tagsField, "enemyTemplates.tags");
+                if (tags.size() > 8) Invalid("enemyTemplates.tags", "at most eight tags are supported");
+                for (const auto& tagJson : tags) {
+                    const auto& tag = As<std::string>(tagJson, "enemyTemplates.tags");
+                    if (tag.empty() || tag.size() > 32) Invalid("enemyTemplates.tags", "tag length must be 1..32");
+                    tpl.tags.push_back(tag);
+                }
+            }
             cfg.enemyTemplates.push_back(std::move(tpl));
         }
     }
@@ -536,6 +590,97 @@ LevelData ParseLevelJson(std::string_view text, LevelId expected, bool requireCo
             cfg.spawnEvents.push_back(std::move(ev));
         }
     }
+    // Modern structured waves. When present they take precedence over the flat
+    // spawnEvents timeline; an empty array is treated as "not authored" so a
+    // cleared editor draft can still round-trip through the legacy form.
+    if (const auto* wavesField = OptionalField(root, "waves")) {
+        const auto& waveValues = As<Json::Array>(*wavesField, "waves");
+        if (waveValues.size() > 64) Invalid("waves", "at most 64 waves are supported");
+        for (const auto& waveJson : waveValues) {
+            Wave wave;
+            wave.name = "第 " + std::to_string(cfg.waves.size() + 1) + " 波";
+            if (const auto* nameField = OptionalField(waveJson, "name")) {
+                wave.name = As<std::string>(*nameField, "waves.name");
+                if (wave.name.empty()) {
+                    wave.name = "第 " + std::to_string(cfg.waves.size() + 1) + " 波";
+                }
+            }
+            if (const auto* triggerField = OptionalField(waveJson, "trigger")) {
+                wave.trigger.type = Choice<WaveTriggerType>(
+                    Field(*triggerField, "type"), "waves.trigger.type", triggerTypes);
+                if (const auto* delay = OptionalField(*triggerField, "delaySeconds")) {
+                    wave.trigger.delaySeconds = Scalar(*delay, "waves.trigger.delaySeconds", 0.0, 3600.0);
+                }
+                if (const auto* threshold = OptionalField(*triggerField, "remainingThreshold")) {
+                    wave.trigger.remainingThreshold =
+                        Integer(*threshold, "waves.trigger.remainingThreshold", 0, 999);
+                }
+                if (const auto* maxWait = OptionalField(*triggerField, "maxWaitSeconds")) {
+                    wave.trigger.maxWaitSeconds = Scalar(*maxWait, "waves.trigger.maxWaitSeconds", 0.0, 3600.0);
+                }
+            }
+            const auto* groupsField = OptionalField(waveJson, "groups");
+            if (!groupsField) Invalid("waves.groups", "missing field");
+            const auto& groupValues = As<Json::Array>(*groupsField, "waves.groups");
+            if (groupValues.size() > 128) Invalid("waves.groups", "at most 128 groups per wave");
+            for (const auto& groupJson : groupValues) {
+                WaveSpawnGroup group;
+                group.offsetSeconds = Scalar(Field(groupJson, "offsetSeconds"), "waves.groups.offsetSeconds",
+                                             0.0, 3600.0);
+                group.count = Integer(Field(groupJson, "count"), "waves.groups.count", 1, 200);
+                group.intervalSeconds = Scalar(Field(groupJson, "intervalSeconds"),
+                                               "waves.groups.intervalSeconds", 0.05, 120.0);
+                group.enemyTemplateId = Integer(Field(groupJson, "enemyTemplateId"),
+                                                "waves.groups.enemyTemplateId", 0, 127);
+                group.spawnType = Choice<SpawnSourceType>(Field(groupJson, "spawnType"),
+                                                         "waves.groups.spawnType", spawnTypes);
+                group.spawnIndex = 0;
+                if (const auto* spawnIndex = OptionalField(groupJson, "spawnIndex")) {
+                    group.spawnIndex = Integer(*spawnIndex, "waves.groups.spawnIndex", 0, 127);
+                }
+                if (const auto* dropField = OptionalField(groupJson, "dropCell")) {
+                    group.dropCell = Cell(*dropField, "waves.groups.dropCell", grid);
+                } else if (group.spawnType == SpawnSourceType::Airdrop) {
+                    group.dropCell = grid.Contains(cfg.entryCell) ? cfg.entryCell : TileCoord{0, 0};
+                }
+                if (group.spawnType == SpawnSourceType::Airdrop && !CanAirdrop(grid.At(group.dropCell).kind)) {
+                    Invalid("waves.groups.dropCell", "airdrop landing requires walkable ground");
+                }
+                if (const auto* pathMode = OptionalField(groupJson, "pathMode")) {
+                    group.pathMode = Choice<SpawnPathMode>(*pathMode, "waves.groups.pathMode", pathModes);
+                }
+                if (const auto* goal = OptionalField(groupJson, "targetGoalIndex")) {
+                    group.targetGoalIndex = Integer(*goal, "waves.groups.targetGoalIndex", -1, 127);
+                }
+                if (const auto* key = OptionalField(groupJson, "isKeyTarget")) {
+                    group.isKeyTarget = As<bool>(*key, "waves.groups.isKeyTarget");
+                }
+                if (const auto* wps = OptionalField(groupJson, "waypoints")) {
+                    for (const auto& wpJson : As<Json::Array>(*wps, "waves.groups.waypoints")) {
+                        PathWaypoint wp;
+                        wp.cell = Cell(Field(wpJson, "cell"), "waypoints.cell", grid);
+                        if (grid.At(wp.cell).kind == TileKind::NoDeployHighGround) {
+                            Invalid("waypoints.cell", "waypoints cannot use no-deploy high ground");
+                        }
+                        wp.waitSeconds = Scalar(Field(wpJson, "waitSeconds"), "waypoints.waitSeconds", 0.0, 60.0);
+                        group.waypoints.push_back(wp);
+                    }
+                }
+                wave.groups.push_back(std::move(group));
+            }
+            cfg.waves.push_back(std::move(wave));
+        }
+    }
+    if (!cfg.waves.empty()) {
+        // Structured waves are the single source of truth for this level.
+        cfg.spawnEvents.clear();
+    } else if (!cfg.spawnEvents.empty()) {
+        // Legacy flat timeline: auto-expand it into the equivalent single wave so
+        // every runtime/editor consumer works on the structured representation.
+        // spawnEvents stays populated so the original JSON keeps round-tripping
+        // byte-for-byte until the editor explicitly edits the wave track.
+        cfg.waves = BuildEffectiveWaves(cfg);
+    }
     const auto& atmosphere = Field(root, "defaultAtmosphere");
     cfg.defaultAtmosphere = {
         Scalar(Field(atmosphere, "sunElevation"), "sunElevation", -5, 90),
@@ -544,6 +689,12 @@ LevelData ParseLevelJson(std::string_view text, LevelId expected, bool requireCo
         As<bool>(Field(atmosphere, "springsEnabled"), "springsEnabled"),
         As<bool>(Field(atmosphere, "overrideFogDensity"), "overrideFogDensity"),
         Scalar(Field(atmosphere, "fogDensity"), "fogDensity", 0, 5)};
+    if (const auto* preset = OptionalField(atmosphere, "preset")) {
+        cfg.defaultAtmosphere.preset = Choice<AtmospherePreset>(*preset, "preset", kAtmospherePresetKeys);
+    }
+    if (const auto* tide = OptionalField(atmosphere, "tideLevel")) {
+        cfg.defaultAtmosphere.tideLevel = Scalar(*tide, "tideLevel", -0.18F, 0.80F);
+    }
     if (enforcePlayable) {
         const RouteField multiRoutes(grid, cfg.goals, {}, std::nullopt, cfg.portals);
         for (const auto spawn : cfg.groundSpawns) {
@@ -623,6 +774,8 @@ std::string SerializeLevelJson(const LevelData& level) {
     constexpr const char* visuals[]{"red_monster", "fur_monster", "pink_sheep", "lamb"};
     constexpr const char* spawnTypes[]{"ground", "air", "airdrop"};
     constexpr const char* pathModes[]{"flow_field", "waypoints"};
+    constexpr const char* triggerTypes[]{"after_time", "previous_wave_cleared", "remaining_at_most",
+                                         "target_defeated"};
     const auto effectiveGround = cfg.EffectiveGroundSpawns();
     const auto effectiveGoals = cfg.EffectiveGoals();
     const TileCoord entryCell = !effectiveGround.empty() ? effectiveGround.front()
@@ -711,6 +864,23 @@ std::string SerializeLevelJson(const LevelData& level) {
         WriteColor(os, f.color);
         os << ", \"emitPointLight\": " << f.emitPointLight << '}';
     });
+    const auto writeDecorations = [&](const char* key, const auto& items, const auto& names) {
+        if (items.empty()) return;
+        os << ",\n  \"" << key << "\": ";
+        WriteList(os, items, [&](const auto& item) {
+            os << "{\"kind\": \"" << names[static_cast<int>(item.kind)] << "\", \"cell\": ";
+            WriteCell(os, item.cell);
+            os << ", \"yawDegrees\": " << item.yawDegrees << ", \"scale\": " << item.scale;
+            if constexpr (std::is_same_v<std::decay_t<decltype(item)>, ScenePropSpec>) {
+                os << ", \"color\": ";
+                WriteColor(os, item.color);
+            }
+            if (item.mirrored) os << ", \"mirrored\": true";
+            os << '}';
+        });
+    };
+    writeDecorations("sceneProps", cfg.sceneProps, kScenePropKeys);
+    writeDecorations("surfaceDecals", cfg.surfaceDecals, kSurfaceDecalKeys);
     if (!cfg.enemyTemplates.empty()) {
         os << ",\n  \"enemyTemplates\": ";
         WriteList(os, cfg.enemyTemplates, [&](const EnemyTemplate& t) {
@@ -726,10 +896,63 @@ std::string SerializeLevelJson(const LevelData& level) {
                << ", \"baseWeight\": " << t.baseWeight
                << ", \"pitImmune\": " << t.pitImmune
                << ", \"isFlying\": " << t.isFlying
-               << ", \"goalDamage\": " << t.goalDamage << '}';
+               << ", \"goalDamage\": " << t.goalDamage;
+            if (t.iconKind != EnemyIconKind::Auto) {
+                os << ", \"iconKind\": \"" << EnemyIconKindKey(t.iconKind) << '"';
+            }
+            if (t.tier != EnemyTier::Normal) {
+                os << ", \"tier\": \"" << EnemyTierKey(t.tier) << '"';
+            }
+            if (!t.tags.empty()) {
+                os << ", \"tags\": [";
+                for (std::size_t ti = 0; ti < t.tags.size(); ++ti) {
+                    if (ti) os << ", ";
+                    WriteString(os, t.tags[ti]);
+                }
+                os << ']';
+            }
+            os << '}';
         });
     }
-    if (!cfg.spawnEvents.empty()) {
+    if (!cfg.waves.empty() && cfg.spawnEvents.empty()) {
+        os << ",\n  \"waves\": ";
+        WriteList(os, cfg.waves, [&](const Wave& wave) {
+            os << "{\"name\": ";
+            WriteString(os, wave.name);
+            os << ", \"trigger\": {\"type\": \""
+               << triggerTypes[std::clamp(static_cast<int>(wave.trigger.type), 0,
+                                          static_cast<int>(WaveTriggerType::Count) - 1)]
+               << "\", \"delaySeconds\": " << wave.trigger.delaySeconds
+               << ", \"remainingThreshold\": " << wave.trigger.remainingThreshold
+               << ", \"maxWaitSeconds\": " << wave.trigger.maxWaitSeconds << "}, \"groups\": [";
+            for (std::size_t gi = 0; gi < wave.groups.size(); ++gi) {
+                const auto& g = wave.groups[gi];
+                if (gi) os << ", ";
+                os << "{\"offsetSeconds\": " << g.offsetSeconds
+                   << ", \"count\": " << g.count
+                   << ", \"intervalSeconds\": " << g.intervalSeconds
+                   << ", \"enemyTemplateId\": " << g.enemyTemplateId
+                   << ", \"spawnType\": \"" << spawnTypes[static_cast<int>(g.spawnType)]
+                   << "\", \"spawnIndex\": " << g.spawnIndex;
+                if (g.spawnType == SpawnSourceType::Airdrop) {
+                    os << ", \"dropCell\": ";
+                    WriteCell(os, g.dropCell);
+                }
+                os << ", \"pathMode\": \"" << pathModes[static_cast<int>(g.pathMode)]
+                   << "\", \"targetGoalIndex\": " << g.targetGoalIndex
+                   << ", \"isKeyTarget\": " << g.isKeyTarget
+                   << ", \"waypoints\": [";
+                for (std::size_t wi = 0; wi < g.waypoints.size(); ++wi) {
+                    if (wi) os << ", ";
+                    os << "{\"cell\": ";
+                    WriteCell(os, g.waypoints[wi].cell);
+                    os << ", \"waitSeconds\": " << g.waypoints[wi].waitSeconds << '}';
+                }
+                os << "]}";
+            }
+            os << "]}";
+        });
+    } else if (!cfg.spawnEvents.empty()) {
         os << ",\n  \"spawnEvents\": ";
         WriteList(os, cfg.spawnEvents, [&](const SpawnEvent& e) {
             os << "{\"spawnTime\": " << e.spawnTime
@@ -758,8 +981,12 @@ std::string SerializeLevelJson(const LevelData& level) {
     os << ",\n  \"defaultAtmosphere\": {\n    \"sunElevation\": " << a.sunElevation
        << ",\n    \"sunAzimuth\": " << a.sunAzimuth << ",\n    \"environment\": \""
        << envs[static_cast<int>(a.environment)] << "\",\n    \"springsEnabled\": " << a.springsEnabled
-       << ",\n    \"overrideFogDensity\": " << a.overrideFogDensity << ",\n    \"fogDensity\": " << a.fogDensity
-       << "\n  }\n}\n";
+       << ",\n    \"overrideFogDensity\": " << a.overrideFogDensity << ",\n    \"fogDensity\": " << a.fogDensity;
+    if (a.preset != AtmospherePreset::Legacy) {
+        os << ",\n    \"preset\": \"" << kAtmospherePresetKeys[static_cast<int>(a.preset)] << '"';
+    }
+    if (a.tideLevel) os << ",\n    \"tideLevel\": " << *a.tideLevel;
+    os << "\n  }\n}\n";
     return os.str();
 }
 

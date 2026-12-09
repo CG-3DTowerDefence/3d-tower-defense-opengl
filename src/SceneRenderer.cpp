@@ -187,6 +187,26 @@ glm::mat4 FungiModelMatrix(const MapGrid& grid, const FungiPropSpec& prop, const
     return glm::scale(m, glm::vec3{prop.scale});
 }
 
+glm::mat4 ScenePropModel(const MapGrid& grid, const ScenePropSpec& prop) {
+    const auto frame = glm::translate(glm::mat4{1.0F}, grid.CellCenter(prop.cell));
+    return glm::scale(glm::rotate(frame, glm::radians(prop.yawDegrees), {0, 1, 0}),
+                      {prop.mirrored ? -prop.scale : prop.scale, prop.scale, prop.scale});
+}
+
+glm::mat4 SurfaceDecalModel(const MapGrid& grid, const SurfaceDecalSpec& decal) {
+    const auto frame = glm::translate(glm::mat4{1.0F}, grid.CellCenter(decal.cell));
+    const float width = grid.TileSize() * 0.95F * decal.scale;
+    return glm::scale(glm::rotate(frame, glm::radians(decal.yawDegrees), {0, 1, 0}), {width, 0.085F, width});
+}
+
+constexpr int kFirstAuthoredDecal = 3;
+constexpr glm::vec3 kOriginiumGlow{0.27F, 0.062F, 0.015F};
+
+bool HasIceProps(const Game& game) {
+    const auto& props = game.Level().sceneProps;
+    return std::any_of(props.begin(), props.end(), [](const auto& p) { return p.kind == ScenePropKind::IceCrystal; });
+}
+
 GLuint CreateSolidTex1x1(std::uint8_t r, std::uint8_t g, std::uint8_t b, std::uint8_t a) {
     GLuint tex = 0;
     glCreateTextures(GL_TEXTURE_2D, 1, &tex);
@@ -226,6 +246,8 @@ SceneRenderer::SceneRenderer(const std::filesystem::path& shaderDir, const std::
       m_boxMarkers(CreateBoxMarkersMesh(grid)),
       m_floorMarkers(CreateFloorMarkersMesh(grid)),
       m_cube(CreateCubeMesh(0.5F)),
+      m_hollowGateFrame(CreateHollowCubeFrameMesh(0.86F, 0.075F)),
+      m_hollowGateCore(CreateHollowCubeCoreMesh(0.11F)),
       m_quad(CreateCellHighlightMesh(1.0F)),
       m_water(CreateWaterMesh(grid)),
       m_iceShell(CreateIceShellMesh()),
@@ -242,6 +264,9 @@ SceneRenderer::SceneRenderer(const std::filesystem::path& shaderDir, const std::
                  &m_portals, &m_vfx, &m_gpuDriven, &m_vxgi, &m_hizPyramid, &m_clouds, &m_particles,
                  &m_shadowMap, &m_spotShadows};
     RebuildMapTextures(grid);
+    for (int i = 0; i < static_cast<int>(ScenePropKind::Count); ++i) {
+        m_scenePropMeshes.push_back(CreateScenePropMesh(static_cast<ScenePropKind>(i)));
+    }
 
     auto model = std::make_unique<SkinnedModel>();
     std::string error;
@@ -708,6 +733,8 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     RingSsbo::Frame uploads;
     ResizeModules(RenderPipeline::RenderSizeFor(framebufferSize, controls));
     auto settings = controls;
+    const auto preset = game.Level().defaultAtmosphere.preset;
+    const auto visualState = VisualEnvironment(preset, game.GetEnvironment().State());
     settings.pbr.enabled = settings.path != RenderPath::Legacy;
     if (!settings.pbr.enabled) settings.combatVfx = {};
     m_useStaticModels = settings.useStaticModels;
@@ -797,10 +824,27 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
         PrepareEnemyPose(m_enemyPoses[i], game, game.Enemies()[i], beat);
     }
     m_shadowMap.SetLight(settings.shadows, view, unjitteredProjection);
-    m_pbr.Update(game.GetEnvironment().State(), deltaSeconds, game.IsPaused());
+    m_pbr.Update(visualState, deltaSeconds, game.IsPaused());
     if (settings.pbr.enabled) {
         UpdateGroundEffects(game);
         m_lights.Update(game, settings.lights);
+        if (settings.lights.enabled) {
+            auto& lights = m_lights.MutableLights();
+            int spots = static_cast<int>(std::count_if(lights.begin(), lights.end(), [](const auto& light) {
+                return light.coneType.y > 0.5F;
+            }));
+            for (const auto& prop : game.Level().sceneProps) {
+                if (spots >= SpotShadowAtlas::kMaxSlots) break;
+                if (prop.kind != ScenePropKind::Searchlight) continue;
+                const auto model = ScenePropModel(game.Grid(), prop);
+                const auto origin = model * glm::vec4{kSearchlightHead + kSearchlightDirection * 0.12F, 1.0F};
+                const auto direction = glm::normalize(glm::mat3(model) * kSearchlightDirection);
+                lights.push_back({{glm::vec3{origin}, 5.2F * prop.scale},
+                                  {prop.color * glm::vec3{1.0F, 0.89F, 0.69F}, 11.0F},
+                                  {direction, 0.88F}, {0.95F, 1.0F, -1.0F, 0.0F}});
+                ++spots;
+            }
+        }
         if (settings.lights.enabled && !game.Level().fungiProps.empty() &&
             settings.fungi.emissionScale > 0.01F) {
             auto& dynLights = m_lights.MutableLights();
@@ -839,7 +883,7 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
                 settings.path, settings.deferredMode, m_lights.Count(), spotSlots, runSsgi, runVxgi,
                 runClouds || settings.clouds.shadows, m_ltc.Count());
     if (settings.pbr.enabled) {
-        m_pbr.UpdateAtmosphere(game.GetEnvironment().State(), deltaSeconds, game.IsPaused(),
+        m_pbr.UpdateAtmosphere(visualState, deltaSeconds, game.IsPaused(),
                                m_shadowMap.LightDirection(), settings.atmosphere);
     }
     timer.Mark(GpuTimer::AtmosphereEnd);
@@ -1061,7 +1105,7 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     if (runVolumetric) {
         float envFog = 0.0F;
         glm::vec3 ambientFog{0.18F, 0.24F, 0.32F};
-        switch (env.State()) {
+        switch (visualState) {
             case EnvironmentState::Normal:
                 envFog = 0.0F;
                 ambientFog = {0.18F, 0.24F, 0.32F};
@@ -1083,10 +1127,15 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
                 ambientFog = {0.28F, 0.12F, 0.24F};
                 break;
         }
+        if (preset == AtmospherePreset::DuskRuins) ambientFog = {0.32F, 0.17F, 0.075F};
         const float effectiveEnv = settings.volumetric.overrideEnvDensity
             ? settings.volumetric.manualDensity
             : (envFog * settings.volumetric.froxelDensityScale);
-        const float baseSigmaT = std::max(effectiveEnv, settings.volumetric.viewOnly ? 0.35F : 0.0F) * 0.055F;
+        const auto& props = game.Level().sceneProps;
+        const bool searchlights = settings.lights.enabled && settings.volumetric.spotShadowBeams &&
+            std::any_of(props.begin(), props.end(), [](const auto& p) { return p.kind == ScenePropKind::Searchlight; });
+        const float debugDensity = settings.volumetric.viewOnly ? 0.35F : 0.0F;
+        const float baseSigmaT = std::max({effectiveEnv, debugDensity, searchlights ? 0.18F : 0.0F}) * 0.055F;
         if (baseSigmaT > 1e-4F || settings.volumetric.viewOnly) {
             if (sceneDepthCopy == 0) {
                 sceneDepthCopy = m_pipeline.CopySceneDepth(true);
@@ -1103,7 +1152,7 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
             fp.time = env.AnimationTime();
             fp.baseDensity = baseSigmaT;
             fp.lightCount = m_lights.Count();
-            fp.darknessMode = env.State() == EnvironmentState::Darkness;
+            fp.darknessMode = visualState == EnvironmentState::Darkness;
             fp.resetHistory = !m_hasPrevFrame ||
                               (m_lastVolumetricMode != VolumetricMode::Froxel3D) ||
                               (env.AnimationTime() < m_prevAnimTime);
@@ -1186,7 +1235,7 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     }
     timer.Mark(GpuTimer::BloomEnd);
 
-    const int targetLutEnv = static_cast<int>(env.State());
+    const int targetLutEnv = preset == AtmospherePreset::DuskRuins ? 5 : static_cast<int>(visualState);
     if (!m_hasPrevFrame) {
         m_lutEnvA = targetLutEnv;
         m_lutEnvB = targetLutEnv;
@@ -1275,6 +1324,10 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
 
 void SceneRenderer::UpdateDecalList(const Game& game, const DecalSettings& settings, bool resetHistory) {
     m_frameDecals.clear();
+    for (const auto& decal : game.Level().surfaceDecals) {
+        m_frameDecals.push_back({SurfaceDecalModel(game.Grid(), decal),
+                                 kFirstAuthoredDecal + static_cast<int>(decal.kind), 1.0F, 0.0F, decal.mirrored});
+    }
     if (resetHistory) {
         m_scorchMarks.clear();
         m_prevEnemyPositions.clear();
@@ -1394,6 +1447,7 @@ void SceneRenderer::DrawDecals(const glm::mat4& viewProjection, GLuint depthCopy
     m_decalShader.SetMat4("uInvViewProj", glm::inverse(viewProjection));
     glUniform2i(glGetUniformLocation(m_decalShader.Id(), "uExtent"), extent.x, extent.y);
     m_decalShader.SetFloat("uTime", animTime);
+    m_decalShader.SetInt("uPlanar", 0);
     glBindTextureUnit(0, depthCopy);
 
     for (const auto& decal : m_frameDecals) {
@@ -1402,6 +1456,7 @@ void SceneRenderer::DrawDecals(const glm::mat4& viewProjection, GLuint depthCopy
         m_decalShader.SetInt("uDecalType", decal.type);
         m_decalShader.SetFloat("uIntensity", decal.intensity);
         m_decalShader.SetFloat("uSeed", decal.seed);
+        m_decalShader.SetInt("uMirrored", decal.mirrored);
         m_cube.Draw();
     }
 
@@ -1421,6 +1476,126 @@ void SceneRenderer::DrawDecalBounds() const {
         DrawMesh(m_cube, decal.model, color);
     }
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+}
+
+void SceneRenderer::DrawSceneProps(const Game& game, bool pbr, const Shader* depth) const {
+    if (game.Level().sceneProps.empty()) return;
+    GLint previousVao = 0, frontFace = GL_CCW;
+    glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &previousVao);
+    glGetIntegerv(GL_FRONT_FACE, &frontFace);
+    const auto flipped = frontFace == GL_CCW ? GL_CW : GL_CCW;
+    for (const auto& prop : game.Level().sceneProps) {
+        if (!depth && pbr) {
+            PbrMaterial material;
+            material.factors.metallic = 0.0F;
+            material.factors.roughness = 0.79F;
+            if (prop.kind == ScenePropKind::Container || prop.kind == ScenePropKind::Searchlight ||
+                prop.kind == ScenePropKind::BeaconTower) {
+                material.factors.metallic = 0.24F;
+                material.factors.roughness = 0.62F;
+            }
+            if (prop.kind == ScenePropKind::OriginiumCrystal) material.factors.emission = kOriginiumGlow;
+            m_pbr.Materials().Bind(m_shader, material);
+        }
+        const auto model = ScenePropModel(game.Grid(), prop);
+        if (prop.mirrored) glFrontFace(flipped);
+        if (prop.kind == ScenePropKind::IceCrystal) {
+            const auto base = glm::scale(glm::translate(model, {0, 0.026F, 0.045F}), {0.58F, 0.052F, 0.45F});
+            DrawMesh(m_cube, base, {prop.color * glm::vec3{0.22F, 0.33F, 0.40F}, 1.0F}, depth);
+        }
+        if (depth || prop.kind != ScenePropKind::IceCrystal) {
+            DrawMesh(m_scenePropMeshes[static_cast<std::size_t>(prop.kind)], model, {prop.color, 1.0F}, depth);
+        }
+        if (!depth && prop.kind == ScenePropKind::BeaconTower) {
+            m_shader.SetFloat("uEmission", 0.25F);
+            const auto lens = glm::scale(glm::translate(model, {0, 1.15F, 0}), {0.135F, 0.115F, 0.135F});
+            DrawMesh(m_cube, lens, {prop.color * glm::vec3{0.82F, 0.39F, 0.09F}, 1.0F});
+            m_shader.SetFloat("uEmission", 0.0F);
+        }
+        if (prop.mirrored) glFrontFace(static_cast<GLenum>(frontFace));
+    }
+    if (!depth && pbr) m_pbr.Materials().Bind(m_shader, Surface::Stone);
+    if (!depth) m_shader.SetVec4("uTint", glm::vec4{1.0F});
+    glBindVertexArray(static_cast<GLuint>(previousVao));
+}
+
+void SceneRenderer::DrawIceProps(const Game& game, const Shader& shader) const {
+    GLint frontFace = GL_CCW, vao = 0;
+    glGetIntegerv(GL_FRONT_FACE, &frontFace);
+    glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao);
+    shader.SetFloat("uIceDetail", 0.0F);
+    for (const auto& prop : game.Level().sceneProps) {
+        if (prop.kind != ScenePropKind::IceCrystal) continue;
+        const auto model = ScenePropModel(game.Grid(), prop);
+        shader.SetMat4("uModel", model);
+        shader.SetMat3("uNormal", glm::inverseTranspose(glm::mat3(model)));
+        shader.SetVec3("uIceTint", prop.color);
+        if (prop.mirrored) glFrontFace(frontFace == GL_CCW ? GL_CW : GL_CCW);
+        m_scenePropMeshes[static_cast<std::size_t>(prop.kind)].Draw();
+        if (prop.mirrored) glFrontFace(static_cast<GLenum>(frontFace));
+    }
+    shader.SetVec3("uIceTint", glm::vec3{1.0F});
+    shader.SetFloat("uIceDetail", 0.065F);
+    glBindVertexArray(static_cast<GLuint>(vao));
+}
+
+void SceneRenderer::DrawPortalDecorations(const Game& game, const glm::mat4& viewProjection,
+                                          glm::vec3 eye, const RenderSettings& settings) const {
+    const bool decals = settings.decals.enabled && !game.Level().surfaceDecals.empty();
+    const bool ice = HasIceProps(game);
+    if (!decals && !ice) return;
+
+    GLint program = 0, vao = 0, srcRgb = 0, dstRgb = 0, srcAlpha = 0, dstAlpha = 0, eqRgb = 0, eqAlpha = 0;
+    GLboolean depthMask = GL_TRUE;
+    const GLboolean blend = glIsEnabledi(GL_BLEND, 0);
+    glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+    glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao);
+    glGetIntegeri_v(GL_BLEND_SRC_RGB, 0, &srcRgb);
+    glGetIntegeri_v(GL_BLEND_DST_RGB, 0, &dstRgb);
+    glGetIntegeri_v(GL_BLEND_SRC_ALPHA, 0, &srcAlpha);
+    glGetIntegeri_v(GL_BLEND_DST_ALPHA, 0, &dstAlpha);
+    glGetIntegeri_v(GL_BLEND_EQUATION_RGB, 0, &eqRgb);
+    glGetIntegeri_v(GL_BLEND_EQUATION_ALPHA, 0, &eqAlpha);
+    glGetBooleanv(GL_DEPTH_WRITEMASK, &depthMask);
+    glDepthMask(GL_FALSE);
+    glEnablei(GL_BLEND, 0);
+    glBlendEquationi(0, GL_FUNC_ADD);
+    glBlendFunci(0, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    if (decals) {
+        GLint activeTexture = 0, original = 0;
+        glGetIntegerv(GL_ACTIVE_TEXTURE, &activeTexture);
+        glActiveTexture(GL_TEXTURE0);
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &original);
+        glBindTexture(GL_TEXTURE_2D, m_terrainTexture);
+        m_decalShader.Use();
+        m_decalShader.SetMat4("uViewProj", viewProjection);
+        m_decalShader.SetInt("uPlanar", 1);
+        m_decalShader.SetFloat("uIntensity", 1.0F);
+        m_decalShader.SetVec3("uTerrainGrid", m_gridTransform);
+        for (const auto& decal : game.Level().surfaceDecals) {
+            auto model = SurfaceDecalModel(game.Grid(), decal);
+            model[3].y += 0.009F;
+            m_decalShader.SetMat4("uModel", model);
+            m_decalShader.SetInt("uDecalType", kFirstAuthoredDecal + static_cast<int>(decal.kind));
+            m_decalShader.SetInt("uMirrored", decal.mirrored);
+            m_quad.Draw();
+        }
+        m_decalShader.SetInt("uPlanar", 0);
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(original));
+        glActiveTexture(static_cast<GLenum>(activeTexture));
+    }
+    if (ice) {
+        const auto& shader = m_vfx.Ice(viewProjection, eye, m_shadowMap.LightDirection(),
+                                       0, 0, false, settings.combatVfx);
+        DrawIceProps(game, shader);
+    }
+    glBlendFuncSeparatei(0, static_cast<GLenum>(srcRgb), static_cast<GLenum>(dstRgb),
+                        static_cast<GLenum>(srcAlpha), static_cast<GLenum>(dstAlpha));
+    glBlendEquationSeparatei(0, static_cast<GLenum>(eqRgb), static_cast<GLenum>(eqAlpha));
+    if (blend == GL_FALSE) glDisablei(GL_BLEND, 0);
+    glDepthMask(depthMask);
+    glBindVertexArray(static_cast<GLuint>(vao));
+    glUseProgram(static_cast<GLuint>(program));
 }
 
 GpuDrivenStats SceneRenderer::GpuDrivenStatsNow(const RenderSettings& settings) const {
@@ -1660,11 +1835,81 @@ void SceneRenderer::InjectVoxels(const Game& game, const BeatFrame& beat, const 
             }
         }
     }
+    for (const auto& prop : game.Level().sceneProps) {
+        const auto model = ScenePropModel(grid, prop);
+        switch (prop.kind) {
+            case ScenePropKind::Searchlight:
+                add(model, {-0.071F, 0.0F, -0.071F}, {0.071F, 0.93F, 0.071F}, prop.color * 0.23F, {}, true);
+                break;
+            case ScenePropKind::Container:
+                add(model, {-0.46F, 0.04F, -0.31F}, {0.46F, 0.55F, 0.31F}, prop.color * glm::vec3{0.33F, 0.47F, 0.45F});
+                break;
+            case ScenePropKind::Barricade:
+                add(model, {-0.45F, 0.0F, -0.20F}, {0.45F, 0.30F, 0.20F}, prop.color * 0.48F);
+                break;
+            case ScenePropKind::OriginiumCrystal:
+                add(model, {-0.16F, 0.05F, -0.17F}, {0.24F, 0.69F, 0.15F},
+                    prop.color * glm::vec3{0.63F, 0.26F, 0.12F}, prop.color * kOriginiumGlow, true);
+                break;
+            case ScenePropKind::IceCrystal:
+                add(model, {-0.10F, 0.0F, -0.12F}, {0.20F, 0.51F, 0.09F}, prop.color * glm::vec3{0.34F, 0.52F, 0.59F}, {}, true);
+                break;
+            case ScenePropKind::BoulderCluster:
+                add(model, {-0.34F, 0.0F, -0.31F}, {0.22F, 0.43F, 0.20F}, prop.color * 0.39F, {}, true);
+                break;
+            case ScenePropKind::BeaconTower:
+                add(model, {-0.21F, 0.0F, -0.21F}, {0.21F, 0.088F, 0.21F}, prop.color * 0.23F);
+                add(model, {-0.07F, 1.09F, -0.07F}, {0.07F, 1.21F, 0.07F}, prop.color * 0.38F,
+                    prop.color * glm::vec3{0.28F, 0.11F, 0.023F});
+                break;
+            case ScenePropKind::Count: break;
+        }
+    }
     for (const auto& portal : game.Portals()) {
         for (const auto& [cell, facing] : std::array<std::pair<TileCoord, Facing>, 2>{
                  {{portal.entryCell, portal.entryFacing}, {portal.exitCell, portal.exitFacing}}}) {
             const glm::mat4 frame = PortalRenderer::PortalFrame(grid, cell, facing);
             add(frame, {-0.40F, -0.50F, -0.10F}, {0.40F, 0.52F, 0.10F}, portal.color * 0.40F, portal.color * 6.5F);
+        }
+    }
+    // Hollow-cube gates: 12 thin beam proxies keep the open interior transparent
+    // to VXGI while still casting a recognizable frame-shaped bounce/shadow.
+    const auto addGateVoxels = [&](glm::vec3 center, glm::vec3 color) {
+        const float h = 0.43F;
+        const float t = 0.038F;
+        for (int sx = -1; sx <= 1; sx += 2) {
+            for (int sz = -1; sz <= 1; sz += 2) {
+                add(translated(center), {sx * h - t, -h, sz * h - t}, {sx * h + t, h, sz * h + t}, color);
+            }
+        }
+        for (int sy = -1; sy <= 1; sy += 2) {
+            for (int sz = -1; sz <= 1; sz += 2) {
+                add(translated(center), {-h, sy * h - t, sz * h - t}, {h, sy * h + t, sz * h + t}, color);
+            }
+        }
+        for (int sx = -1; sx <= 1; sx += 2) {
+            for (int sy = -1; sy <= 1; sy += 2) {
+                add(translated(center), {sx * h - t, sy * h - t, -h}, {sx * h + t, sy * h + t, h}, color);
+            }
+        }
+        add(translated(center), {-0.10F, -0.14F, -0.10F}, {0.10F, 0.14F, 0.10F}, color * 1.15F, color * 0.35F);
+    };
+    for (const auto spawn : game.GroundSpawns()) {
+        if (grid.Contains(spawn)) {
+            addGateVoxels(grid.CellCenter(spawn) + glm::vec3{0.0F, 0.43F, 0.0F},
+                          glm::vec3{0.949F, 0.282F, 0.357F});
+        }
+    }
+    for (const auto airCell : game.AirSpawns()) {
+        if (!grid.Contains(airCell)) continue;
+        const glm::vec3 c = grid.CellCenter(airCell);
+        addGateVoxels({c.x, game.FlyingCruiseHeight(c.x, c.z) - 0.34F, c.z},
+                      glm::vec3{1.0F, 0.478F, 0.22F});
+    }
+    for (const auto goalCell : game.Goals()) {
+        if (grid.Contains(goalCell)) {
+            addGateVoxels(grid.CellCenter(goalCell) + glm::vec3{0.0F, 0.43F, 0.0F},
+                          glm::vec3{0.169F, 0.737F, 0.910F});
         }
     }
     // Fence railings: one low proxy per fence cell so VXGI sees the barrier and bounces
@@ -1819,7 +2064,9 @@ void SceneRenderer::DrawShadowCasters(const Game& game, const BeatFrame& beat, c
     }
     DrawFallingEnemies(game, &depth);
     DrawBeacon(game, &depth);
+    DrawGateMarkers(game, &depth);
     DrawFungiOpaque(game, beat, settings, &depth);
+    DrawSceneProps(game, false, &depth);
     DrawPortalFrames(game, settings, &depth);
 
     for (std::size_t i = 0; i < game.Enemies().size(); ++i) {
@@ -1846,9 +2093,11 @@ void SceneRenderer::DrawOpaque(const Game& game, const Camera& camera, const glm
                                const glm::mat4& unjitteredViewProj, const glm::mat4& prevViewProj,
                               const BeatFrame& beat, const RenderSettings& settings, bool useMdi) {
     const Environment& environment = game.GetEnvironment();
-    const bool dark = environment.State() == EnvironmentState::Darkness;
-    const bool frost = environment.State() == EnvironmentState::Freeze;
-    const bool storm = environment.State() == EnvironmentState::OriginiumStorm;
+    const auto preset = game.Level().defaultAtmosphere.preset;
+    const auto visualState = VisualEnvironment(preset, environment.State());
+    const bool dark = visualState == EnvironmentState::Darkness;
+    const bool frost = visualState == EnvironmentState::Freeze;
+    const bool storm = visualState == EnvironmentState::OriginiumStorm;
     if (dark) {
         glClearColor(0.019F, 0.027F, 0.052F, 1.0F);
         const auto& light = environment.LightMap();
@@ -1902,6 +2151,7 @@ void SceneRenderer::DrawOpaque(const Game& game, const Camera& camera, const glm
     m_terrainShader.SetFloat("uMarkerPreserve", settings.terrain.markerPreserve);
     m_terrainShader.SetInt("uDynamicWetness", settings.terrain.dynamicWetness ? 1 : 0);
     m_terrainShader.SetFloat("uWetDarken", settings.terrain.wetDarken);
+    m_terrainShader.SetFloat("uRainWetness", preset == AtmospherePreset::NeonRainNight ? 0.32F : 0.0F);
     m_terrainShader.SetFloat("uWetMinRoughness", settings.terrain.wetMinRoughness);
     m_terrainShader.SetInt("uViewWetness", settings.terrain.viewWetness ? 1 : 0);
     const glm::vec2 waterMin = m_fluidSim.GridMin();
@@ -2059,41 +2309,18 @@ void SceneRenderer::DrawOpaque(const Game& game, const Camera& camera, const glm
     m_shader.SetInt("uGlowObject", 0);
     m_shader.SetInt("uLit", 1);
     DrawFungiOpaque(game, beat, settings, nullptr);
+    DrawSceneProps(game, settings.pbr.enabled);
     DrawPortalFrames(game, settings, nullptr);
     m_shader.SetInt("uGlowObject", settings.pbr.enabled);
     m_shader.SetInt("uLit", settings.pbr.enabled);
     DrawBeacon(game);
+    // Procedural hollow-cube gates: ground spawn (crimson), air spawn (orange,
+    // hovering) and defense goal (electric cyan). G-Buffer + CSM + VXGI + portals.
+    DrawGateMarkers(game, nullptr);
     if (settings.pbr.enabled && !(settings.ltc.enabled && settings.ltc.viewOnly)) {
         // Match the visible gate strips to the emitting planes used by LTC.
         m_shader.SetFloat("uEmission", 1.0F);
-        for (const auto spawn : game.GroundSpawns()) {
-            const auto entry = game.Grid().CellCenter(spawn) + glm::vec3{-0.35F, 0.5F, 0};
-            DrawBox(entry, {0.02F, 0.80F, 0.68F}, {1.0F, 0.14F, 0.08F, 1.0F});
-        }
-        for (const auto goalCell : game.Goals()) {
-            const auto goal = game.Grid().CellCenter(goalCell) + glm::vec3{0.35F, 0.5F, 0};
-            DrawBox(goal, {0.02F, 0.80F, 0.68F}, {0.16F, 1.0F, 0.38F, 1.0F});
-        }
-        // High-altitude cyan aerial gate rings for air spawns.
         const float spin = static_cast<float>(game.GetEnvironment().AnimationTime()) * 1.1F;
-        for (const auto airCell : game.AirSpawns()) {
-            const glm::vec3 c = game.Grid().CellCenter(airCell);
-            const float hoverY = game.FlyingCruiseHeight(c.x, c.z) - 0.12F;
-            const glm::mat4 ringBase = glm::rotate(glm::translate(glm::mat4{1.0F}, {c.x, hoverY, c.z}),
-                                                   spin, {0.0F, 1.0F, 0.0F});
-            const glm::vec4 cyan{0.18F, 0.92F, 1.00F, 1.0F};
-            constexpr float r = 0.36F;
-            for (int side = 0; side < 4; ++side) {
-                const float angle = side * 1.5707963F;
-                const glm::mat4 bar = glm::scale(
-                    glm::translate(glm::rotate(ringBase, angle, {0.0F, 1.0F, 0.0F}), {0.0F, 0.0F, r}),
-                    {r * 2.0F, 0.055F, 0.055F});
-                DrawMesh(m_cube, bar, cyan);
-            }
-            // Subtle vertical guide beam from tile top to aerial ring.
-            const float pillarH = std::max(0.1F, hoverY - c.y);
-            DrawBox({c.x, c.y + pillarH * 0.5F, c.z}, {0.045F, pillarH, 0.045F}, {0.14F, 0.72F, 0.96F, 1.0F});
-        }
         // Glowing cyan aerial halo ring beneath every flying enemy, plus orange-red landing warning ring for airdrops!
         for (const auto& enemy : game.Enemies()) {
             if (enemy.IsAirdropping()) {
@@ -2182,6 +2409,67 @@ void SceneRenderer::DrawBeacon(const Game& game, const Shader* depth) const {
     }
 }
 
+void SceneRenderer::DrawGateMarkers(const Game& game, const Shader* depth, float alpha) const {
+    const auto& grid = game.Grid();
+    const float anim = game.GetEnvironment().AnimationTime();
+    const glm::vec3 groundColor{0.949F, 0.282F, 0.357F}; // #F2485B crimson
+    const glm::vec3 airColor{1.000F, 0.478F, 0.220F};    // #FF7A38 orange-violet
+    const glm::vec3 goalColor{0.169F, 0.737F, 0.910F};   // #2BBCE8 electric cyan
+    const auto drawGate = [&](glm::vec3 center, glm::vec3 color, bool air, float spin) {
+        glm::mat4 model = glm::translate(glm::mat4{1.0F}, center);
+        if (air) model = glm::rotate(model, spin, {0.0F, 1.0F, 0.0F});
+        if (!depth) m_shader.SetFloat("uEmission", 0.10F);
+        DrawMesh(m_hollowGateFrame, model, glm::vec4{color, alpha}, depth);
+        if (!depth) {
+            m_shader.SetFloat("uEmission", 1.85F);
+            const glm::mat4 core = glm::rotate(glm::translate(model, {0.0F, 0.02F, 0.0F}),
+                                               spin * 1.9F, {0.0F, 1.0F, 0.0F});
+            DrawMesh(m_hollowGateCore, core, glm::vec4{glm::min(color * 1.25F + 0.05F, glm::vec3{1.0F}), alpha},
+                     depth);
+            m_shader.SetFloat("uEmission", 0.0F);
+        }
+    };
+    for (const auto spawn : game.GroundSpawns()) {
+        if (!grid.Contains(spawn)) continue;
+        const glm::vec3 center = grid.CellCenter(spawn) + glm::vec3{0.0F, 0.43F, 0.0F};
+        drawGate(center, groundColor, false, 0.0F);
+    }
+    for (const auto airCell : game.AirSpawns()) {
+        if (!grid.Contains(airCell)) continue;
+        const glm::vec3 c = grid.CellCenter(airCell);
+        const float bob = 0.05F * std::sin(anim * 2.3F);
+        const float centerY = game.FlyingCruiseHeight(c.x, c.z) - 0.34F + bob;
+        drawGate({c.x, centerY, c.z}, airColor, true, anim * 0.7F);
+        const float beamBottom = c.y + 0.03F;
+        const float beamTop = centerY - 0.43F;
+        if (beamTop > beamBottom) {
+            const float h = beamTop - beamBottom;
+            DrawBox({c.x, beamBottom + h * 0.5F, c.z}, {0.032F, h, 0.032F},
+                    glm::vec4{airColor * 0.78F, alpha}, depth);
+        }
+    }
+    for (const auto goalCell : game.Goals()) {
+        if (!grid.Contains(goalCell)) continue;
+        const glm::vec3 center = grid.CellCenter(goalCell) + glm::vec3{0.0F, 0.43F, 0.0F};
+        drawGate(center, goalColor, false, 0.0F);
+    }
+}
+
+void SceneRenderer::DrawGateHoverPreview(const MapGrid& grid, TileCoord cell, int markerKind) const {
+    if (!grid.Contains(cell)) return;
+    const glm::vec3 color = markerKind == 1 ? glm::vec3{1.000F, 0.478F, 0.220F}
+                           : markerKind == 2 ? glm::vec3{0.169F, 0.737F, 0.910F}
+                                             : glm::vec3{0.949F, 0.282F, 0.357F};
+    const float y = grid.CellCenter(cell).y + 0.43F + (markerKind == 1 ? 0.55F : 0.0F);
+    const glm::mat4 model = glm::translate(glm::mat4{1.0F},
+                                           glm::vec3{grid.CellCenter(cell).x, y, grid.CellCenter(cell).z});
+    m_shader.SetFloat("uEmission", 0.55F);
+    DrawMesh(m_hollowGateFrame, model, glm::vec4{color, 0.52F});
+    m_shader.SetFloat("uEmission", 1.4F);
+    DrawMesh(m_hollowGateCore, model, glm::vec4{glm::min(color * 1.3F, glm::vec3{1.0F}), 0.68F});
+    m_shader.SetFloat("uEmission", 0.0F);
+}
+
 void SceneRenderer::DrawTransparent(const Game& game, const Camera& camera, const glm::mat4& view,
                                     const glm::mat4& projection, const glm::mat4& viewProjection,
                                     const glm::mat4& unjitteredViewProj,
@@ -2237,8 +2525,9 @@ void SceneRenderer::DrawTransparent(const Game& game, const Camera& camera, cons
     const bool hasFungi = showCombat && !game.Level().fungiProps.empty() &&
                           (m_staticAssets.mushroomJelly || m_staticAssets.mushroomGlass);
     const bool effects = showCombat && vfx.enabled && (m_vfx.ParticleCount() || m_vfx.EffectCount());
-    const bool oit = vfx.wboit && settings.UsesHdr() && (frost || effects || hasFungi);
-    const bool newIce = frost && (oit || vfx.refraction);
+    const bool iceProps = showCombat && HasIceProps(game);
+    const bool oit = vfx.wboit && settings.UsesHdr() && (frost || effects || hasFungi || iceProps);
+    const bool newIce = (frost || iceProps) && (oit || vfx.refraction || iceProps);
     GLuint depthCopy = sceneDepthCopy;
     if ((effects || newIce || hasFungi) && depthCopy == 0) depthCopy = m_pipeline.CopySceneDepth(settings.UsesHdr());
     const GLuint colorCopy = ((newIce && vfx.refraction) || hasFungi) && settings.UsesHdr()
@@ -2252,9 +2541,11 @@ void SceneRenderer::DrawTransparent(const Game& game, const Camera& camera, cons
         m_pipeline.SetReactiveOutput(true);
     }
     if (newIce) {
+        const bool cull = glIsEnabled(GL_CULL_FACE) != GL_FALSE;
         glEnable(GL_CULL_FACE);
         const auto& ice = m_vfx.Ice(viewProjection, camera.Position(), m_shadowMap.LightDirection(),
                                    colorCopy, depthCopy, oit, vfx);
+        ice.SetVec3("uIceTint", glm::vec3{1.0F});
         for (const auto& tower : game.Towers()) {
             if (!tower.IsFrozen()) continue;
             const auto model = PlacedTowerFrame(game, tower.placement, beat);
@@ -2262,8 +2553,9 @@ void SceneRenderer::DrawTransparent(const Game& game, const Camera& camera, cons
             ice.SetMat3("uNormal", glm::inverseTranspose(glm::mat3(model)));
             m_iceShell.Draw();
         }
-        glDisable(GL_CULL_FACE);
-        glBindTextures(4, 2, nullptr);
+        if (iceProps) DrawIceProps(game, ice);
+        if (!cull) glDisable(GL_CULL_FACE);
+        if (vfx.refraction && colorCopy != 0 && depthCopy != 0) glBindTextures(4, 2, nullptr);
     }
     if (hasFungi) {
         DrawFungiTranslucent(game, camera, viewProjection, beat, settings, colorCopy, depthCopy, oit);
@@ -2298,20 +2590,25 @@ void SceneRenderer::DrawTransparent(const Game& game, const Camera& camera, cons
     }
     timer.Mark(GpuTimer::TransparentEnd);
 
+    const auto preset = game.Level().defaultAtmosphere.preset;
+    const auto weather = VisualWeather(preset, environment.State());
+    auto particles = settings.particles;
+    if (preset != AtmospherePreset::Legacy) particles.mode = ParticleMode::GpuCompute;
+    if (weather == WeatherKind::Embers) particles.count = ParticleSettings::kMinCount;
     if (!settings.ssr.Inspect()) {
-        m_particles.Simulate(environment, game.Grid(), settings.particles);
+        m_particles.Simulate(environment, game.Grid(), particles, weather);
     }
     timer.Mark(GpuTimer::ParticleComputeEnd);
 
     if (!settings.ssr.Inspect()) {
         GLuint particleDepthCopy = sceneDepthCopy;
-        if (particleDepthCopy == 0 && settings.particles.softParticles &&
-            settings.particles.mode == ParticleMode::GpuCompute) {
+        if (particleDepthCopy == 0 && particles.softParticles &&
+            particles.mode == ParticleMode::GpuCompute) {
             particleDepthCopy = m_pipeline.CopySceneDepth(settings.UsesHdr());
         }
         m_pipeline.SetReactiveOutput(true);
         m_particles.Draw(environment, game.Grid(), camera, projection, viewProjection,
-                         framebufferHeight, particleDepthCopy, settings.particles);
+                         framebufferHeight, particleDepthCopy, particles, weather);
         m_pipeline.SetReactiveOutput(false);
     }
     timer.Mark(GpuTimer::ParticleDrawEnd);
@@ -2338,7 +2635,51 @@ void SceneRenderer::DrawEditorOverlay(const Game& game, const glm::mat4& viewPro
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glEnable(GL_DEPTH_TEST);
-    if (editor.showRoutes) DrawRoutes(game);
+    if (editor.showRoutes) DrawRoutes(game, editor.routeDimmed ? 0.10F : 1.0F);
+
+    // Wave-track single-group route: spawn -> waypoints (with wait markers) ->
+    // portals -> goal. Other flow-field arrows are dimmed above.
+    if (!editor.highlightPath.empty()) {
+        const glm::vec4 routeColor{0.22F, 0.94F, 1.00F, 0.98F};
+        const glm::vec4 waitColor{1.00F, 0.30F, 0.80F, 1.00F};
+        for (std::size_t i = 0; i + 1 < editor.highlightPath.size(); ++i) {
+            const TileCoord cellA = editor.highlightPath[i].cell;
+            const TileCoord cellB = editor.highlightPath[i + 1].cell;
+            if (!grid.Contains(cellA) || !grid.Contains(cellB)) continue;
+            glm::vec3 a = grid.CellCenter(cellA);
+            glm::vec3 b = grid.CellCenter(cellB);
+            a.y += 0.19F;
+            b.y += 0.19F;
+            const glm::vec3 delta = b - a;
+            const float len = glm::length(delta);
+            if (len < 1e-4F) continue;
+            const glm::vec3 mid = (a + b) * 0.5F;
+            const float yaw = std::atan2(delta.x, delta.z);
+            const float horiz = std::sqrt(delta.x * delta.x + delta.z * delta.z);
+            const float pitch = -std::atan2(delta.y, std::max(1e-4F, horiz));
+            glm::mat4 beam = glm::translate(glm::mat4{1.0F}, mid);
+            beam = glm::rotate(beam, yaw, {0.0F, 1.0F, 0.0F});
+            beam = glm::rotate(beam, pitch, {1.0F, 0.0F, 0.0F});
+            beam = glm::scale(beam, {0.075F, 0.055F, len});
+            const auto* portal = game.FindPortalEntry(cellA);
+            DrawMesh(m_cube, beam, portal ? glm::vec4{portal->color, 1.0F} : routeColor);
+        }
+        for (const auto& wp : editor.highlightPath) {
+            if (!grid.Contains(wp.cell)) continue;
+            const glm::vec3 g = grid.CellCenter(wp.cell);
+            const bool waits = wp.waitSeconds > 0.0F;
+            const float h = waits ? 0.62F : 0.20F;
+            DrawBox({g.x, g.y + h * 0.5F + 0.03F, g.z}, {waits ? 0.13F : 0.09F, h, waits ? 0.13F : 0.09F},
+                    waits ? waitColor : routeColor);
+            if (waits) {
+                DrawBox({g.x, g.y + h + 0.14F, g.z}, {0.26F, 0.26F, 0.26F},
+                        {1.0F, 0.52F, 0.90F, 1.0F});
+            }
+        }
+    }
+    if (editor.gatePreviewCell && editor.gatePreviewMarker >= 0) {
+        DrawGateHoverPreview(grid, *editor.gatePreviewCell, editor.gatePreviewMarker);
+    }
 
     const auto marker = [&](TileCoord cell, const glm::vec4& color) {
         const auto top = grid.CellCenter(cell) + glm::vec3{0, 0.034F, 0};
@@ -2443,7 +2784,7 @@ void SceneRenderer::DrawEditorOverlay(const Game& game, const glm::mat4& viewPro
         DrawBox({c.x, c.y + 0.72F, c.z}, {0.065F, 1.44F, 0.065F}, orangeRed);
         DrawBox({c.x, c.y + 1.48F, c.z}, {0.22F, 0.22F, 0.22F}, {1.00F, 0.68F, 0.22F, 1.0F});
     }
-    if (editor.previewOrigin) {
+    if (editor.previewOrigin && editor.highlightPath.empty()) {
         const auto pointFor = [&](TileCoord cell) {
             glm::vec3 p = grid.CellCenter(cell);
             p.y = editor.previewFlying ? game.FlyingCruiseHeight(p.x, p.z) : (p.y + 0.16F);
@@ -2914,9 +3255,11 @@ void SceneRenderer::RenderPortals(const Game& game, const glm::mat4& mainView,
 
     const auto& grid = game.Grid();
     const Environment& environment = game.GetEnvironment();
-    const bool dark = environment.State() == EnvironmentState::Darkness;
-    const bool frost = environment.State() == EnvironmentState::Freeze;
-    const bool storm = environment.State() == EnvironmentState::OriginiumStorm;
+    const auto preset = game.Level().defaultAtmosphere.preset;
+    const auto visualState = VisualEnvironment(preset, environment.State());
+    const bool dark = visualState == EnvironmentState::Darkness;
+    const bool frost = visualState == EnvironmentState::Freeze;
+    const bool storm = visualState == EnvironmentState::OriginiumStorm;
 
     m_pbr.Ibl().BindLighting(m_pbr.UsesDynamicIbl());
     m_lights.Bind();
@@ -3048,6 +3391,7 @@ void SceneRenderer::RenderPortals(const Game& game, const glm::mat4& mainView,
             m_terrainShader.SetFloat("uMarkerPreserve", settings.terrain.markerPreserve);
             m_terrainShader.SetInt("uDynamicWetness", settings.terrain.dynamicWetness ? 1 : 0);
             m_terrainShader.SetFloat("uWetDarken", settings.terrain.wetDarken);
+            m_terrainShader.SetFloat("uRainWetness", preset == AtmospherePreset::NeonRainNight ? 0.32F : 0.0F);
             m_terrainShader.SetFloat("uWetMinRoughness", settings.terrain.wetMinRoughness);
             m_terrainShader.SetInt("uViewWetness", 0);
             const glm::vec2 wMin = m_fluidSim.GridMin();
@@ -3082,6 +3426,10 @@ void SceneRenderer::RenderPortals(const Game& game, const glm::mat4& mainView,
             m_shader.SetVec3("uEye", vc.eye);
             m_shader.SetInt("uLit", 1);
             DrawStructures(game, beat, nullptr, settings.pbr.enabled);
+            // Hollow-cube spawn / goal gates must also appear inside portal views.
+            DrawGateMarkers(game, nullptr);
+            m_shader.SetFloat("uEmission", 0.0F);
+            m_shader.SetVec4("uTint", glm::vec4{1.0F});
             // Draw glowing hero jelly & stained-glass mushrooms (including caps!) so portal view is vibrant!
             const float emScale = settings.fungi.emissionScale;
             for (const auto& prop : game.Level().fungiProps) {
@@ -3135,6 +3483,7 @@ void SceneRenderer::RenderPortals(const Game& game, const glm::mat4& mainView,
                 DrawBox({pierB.x, 0.90F, pierB.z}, {0.96F, 1.78F, 0.94F}, {0.34F, 0.33F, 0.35F, 1.0F}, nullptr);
             }
             DrawPortalFrames(game, settings, nullptr, dstCell);
+            DrawSceneProps(game, settings.pbr.enabled);
 
             // 3) Live animated skinned monsters inside the destination view!
             if (HasSkinnedEnemy() && !game.Enemies().empty()) {
@@ -3173,6 +3522,7 @@ void SceneRenderer::RenderPortals(const Game& game, const glm::mat4& mainView,
             if (settings.pbr.enabled && settings.pbr.skybox) {
                 m_pbr.DrawSky(portalVP, vc.eye, settings.atmosphere);
             }
+            DrawPortalDecorations(game, portalVP, vc.eye, settings);
         m_portals.EndSlot();
         m_portals.MarkSlotReady(job.slot);
     }

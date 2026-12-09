@@ -51,7 +51,7 @@ void SceneRenderer::DrawResonance(const Game& game) const {
     m_shader.SetVec4("uResonance", glm::vec4{0.0F});
 }
 
-void SceneRenderer::DrawRoutes(const Game& game) const {
+void SceneRenderer::DrawRoutes(const Game& game, float alpha) const {
     const MapGrid& grid = game.Grid();
     const auto& routes = game.Routes();
     for (int z = 0; z < grid.CellsZ(); ++z) {
@@ -70,6 +70,7 @@ void SceneRenderer::DrawRoutes(const Game& game) const {
                 yaw = std::atan2(static_cast<float>(-step.x), static_cast<float>(-step.z));
                 arrowColor = {portal->color, 0.96F};
             }
+            arrowColor.a *= alpha;
             const auto model = glm::rotate(glm::translate(glm::mat4{1.0F}, anchor), yaw, {0.0F, 1.0F, 0.0F});
             DrawMesh(m_windArrow, glm::scale(model, glm::vec3{0.65F}), arrowColor);
         }

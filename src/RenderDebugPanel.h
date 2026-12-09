@@ -39,7 +39,7 @@ public:
               PortalRenderer* portals = nullptr, const char* reloadError = nullptr, float errorOpacity = 0.0F,
               const glm::mat4* cameraView = nullptr, float gizmoLeftOffset = 0.0F,
               bool* returnToEditor = nullptr, const char* toastText = nullptr,
-              float toastOpacity = 0.0F, bool toastIsError = false);
+              float toastOpacity = 0.0F, bool toastIsError = false, float editorGizmoBottomMargin = 22.0F);
 
 private:
     GLFWwindow* m_window = nullptr;

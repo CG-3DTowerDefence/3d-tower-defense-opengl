@@ -381,9 +381,12 @@ const Shader& CombatVfxSystem::Ice(const glm::mat4& viewProj, const glm::vec3& e
     m_ice.SetVec3("uEye", eye);
     m_ice.SetVec3("uSun", sun);
     m_ice.SetInt("uOit", oit);
-    m_ice.SetInt("uRefract", settings.refraction && color != 0);
+    const bool refract = settings.refraction && color != 0 && depth != 0;
+    m_ice.SetInt("uRefract", refract);
     m_ice.SetFloat("uDispersion", settings.dispersion);
-    glBindTextureUnit(4, color);
-    glBindTextureUnit(5, depth);
+    if (refract) {
+        glBindTextureUnit(4, color);
+        glBindTextureUnit(5, depth);
+    }
     return m_ice;
 }

@@ -234,7 +234,7 @@ private:
     float m_adaptedLum = 0.18F;
     float m_adaptedExposure = 1.0F;
     float m_targetExposure = 1.0F;
-    std::array<GLuint, 5> m_luts{};
+    std::array<GLuint, 6> m_luts{};
     std::array<GLuint, 2> m_froxelInject{};
     GLuint m_froxelIntegrated = 0;
     int m_froxelCurr = 0;

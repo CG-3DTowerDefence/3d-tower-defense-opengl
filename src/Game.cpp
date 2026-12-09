@@ -68,28 +68,201 @@ float Game::FlyingCruiseHeight(float worldX, float worldZ) const {
 }
 
 void Game::RebuildCustomSchedule() {
-    m_customSpawns.clear();
-    m_customSpawnCursor = 0;
-    m_customWaveElapsed = 0.0F;
+    m_effectiveWaves = BuildEffectiveWaves(m_levelConfig);
+    m_waveRuntimes.clear();
+    m_waveClock = 0.0;
+    m_startedWaves = 0;
+    m_nextWave = 0;
     m_defaultSpawnRoundRobin = 0;
-    for (const auto& ev : m_levelConfig.spawnEvents) {
-        const int count = std::max(1, ev.count);
-        const float interval = std::max(0.05F, ev.interval);
-        const float startTime = std::max(0.0F, ev.spawnTime);
-        for (int i = 0; i < count; ++i) {
-            m_customSpawns.push_back(ScheduledSpawn{
-                startTime + interval * static_cast<float>(i),
-                ev.spawnType,
-                ev.spawnIndex,
-                ev.dropCell,
-                ev.templateIndex,
-                ev.pathMode,
-                ev.targetGoalIndex,
-                ev.waypoints});
+    m_waveRuntimes.resize(m_effectiveWaves.size());
+    for (std::size_t wi = 0; wi < m_effectiveWaves.size(); ++wi) {
+        auto& runtime = m_waveRuntimes[wi];
+        runtime.schedule.reserve(static_cast<std::size_t>(m_effectiveWaves[wi].EnemyCount()));
+        for (const auto& group : m_effectiveWaves[wi].groups) {
+            const int count = std::max(1, group.count);
+            const float interval = std::max(0.05F, group.intervalSeconds);
+            const float startTime = std::max(0.0F, group.offsetSeconds);
+            for (int i = 0; i < count; ++i) {
+                runtime.schedule.push_back(ScheduledSpawn{
+                    startTime + interval * static_cast<float>(i),
+                    group.spawnType,
+                    group.spawnIndex,
+                    group.dropCell,
+                    group.enemyTemplateId,
+                    group.pathMode,
+                    group.targetGoalIndex,
+                    group.waypoints,
+                    group.isKeyTarget});
+            }
+            if (group.isKeyTarget) {
+                runtime.keyTotal += count;
+            }
+        }
+        runtime.total = static_cast<int>(runtime.schedule.size());
+        // Stable sort keeps authored group order for identical timestamps, which
+        // exactly reproduces the legacy flat spawnEvents schedule.
+        std::stable_sort(runtime.schedule.begin(), runtime.schedule.end(),
+            [](const ScheduledSpawn& a, const ScheduledSpawn& b) { return a.time < b.time; });
+    }
+}
+
+void Game::SpawnDueStructuredWaves() {
+    for (std::size_t wi = 0; wi < m_waveRuntimes.size(); ++wi) {
+        auto& runtime = m_waveRuntimes[wi];
+        if (!runtime.started) continue;
+        const double elapsed = m_waveClock - runtime.startedAt;
+        while (runtime.cursor < runtime.schedule.size() &&
+               static_cast<double>(runtime.schedule[runtime.cursor].time) <= elapsed) {
+            const ScheduledSpawn item = runtime.schedule[runtime.cursor++];
+            if (item.isKeyTarget) ++runtime.keySpawned;
+            SpawnScheduledEnemy(item, static_cast<int>(wi));
         }
     }
-    std::stable_sort(m_customSpawns.begin(), m_customSpawns.end(),
-        [](const ScheduledSpawn& a, const ScheduledSpawn& b) { return a.time < b.time; });
+}
+
+void Game::RefreshWaveLiveCounts() {
+    for (auto& runtime : m_waveRuntimes) {
+        runtime.live = 0;
+        runtime.keyAlive = 0;
+    }
+    for (const auto& enemy : m_enemies) {
+        if (enemy.health <= 0 || enemy.waveIndex < 0 ||
+            enemy.waveIndex >= static_cast<int>(m_waveRuntimes.size())) {
+            continue;
+        }
+        auto& runtime = m_waveRuntimes[static_cast<std::size_t>(enemy.waveIndex)];
+        ++runtime.live;
+        if (enemy.isKeyTarget) ++runtime.keyAlive;
+    }
+    for (auto& runtime : m_waveRuntimes) {
+        if (!runtime.started) continue;
+        const bool cleared = runtime.cursor >= runtime.schedule.size() && runtime.live == 0;
+        if (cleared) {
+            if (runtime.clearedAt < 0.0) runtime.clearedAt = m_waveClock;
+        } else {
+            runtime.clearedAt = -1.0;
+        }
+    }
+}
+
+void Game::StartStructuredWave(std::size_t index) {
+    if (index >= m_waveRuntimes.size()) return;
+    auto& runtime = m_waveRuntimes[index];
+    if (runtime.started) return;
+    runtime.started = true;
+    runtime.startedAt = m_waveClock;
+    runtime.clearedAt = -1.0;
+    runtime.conditionAt = -1.0;
+    m_startedWaves = std::max(m_startedWaves, index + 1);
+    m_nextWave = std::max(m_nextWave, index + 1);
+}
+
+bool Game::PreviousWaveSatisfiesTrigger(std::size_t waveIndex, WaveTriggerType type) const {
+    if (waveIndex == 0) {
+        // The first wave has no predecessor: time-based start and "cleared"
+        // conditions are immediately eligible; key-target waits fall back to
+        // "previous wave cleared" so a mis-authored level cannot soft-lock.
+        return true;
+    }
+    const auto& previous = m_waveRuntimes[waveIndex - 1];
+    if (!previous.started) return false;
+    const bool spawnsDone = previous.cursor >= previous.schedule.size();
+    switch (type) {
+        case WaveTriggerType::PreviousWaveCleared:
+            return spawnsDone && previous.live == 0;
+        case WaveTriggerType::TargetDefeated:
+            if (previous.keyTotal == 0) {
+                return spawnsDone && previous.live == 0;
+            }
+            return previous.keySpawned >= previous.keyTotal && previous.keyAlive == 0;
+        case WaveTriggerType::RemainingAtMost: {
+            int living = 0;
+            for (const auto& enemy : m_enemies) {
+                if (enemy.health > 0) ++living;
+            }
+            return living <= m_effectiveWaves[waveIndex].trigger.remainingThreshold;
+        }
+        case WaveTriggerType::AfterTime:
+        case WaveTriggerType::Count:
+        default:
+            return true; // Time-only; delay is measured from the previous wave start.
+    }
+}
+
+void Game::UpdateStructuredWaves(float deltaSeconds) {
+    m_waveClock += static_cast<double>(deltaSeconds);
+    RefreshWaveLiveCounts();
+    SpawnDueStructuredWaves();
+    RefreshWaveLiveCounts();
+    while (m_nextWave < m_waveRuntimes.size()) {
+        const std::size_t index = m_nextWave;
+        const WaveTrigger& trigger = m_effectiveWaves[index].trigger;
+        const double armedAt = index == 0 ? 0.0 : m_waveRuntimes[index - 1].startedAt;
+        const double elapsed = m_waveClock - armedAt;
+        bool fire = false;
+        if (trigger.type == WaveTriggerType::AfterTime || trigger.type == WaveTriggerType::Count) {
+            fire = elapsed >= static_cast<double>(trigger.delaySeconds);
+        } else {
+            const bool condition = PreviousWaveSatisfiesTrigger(index, trigger.type);
+            auto& runtime = m_waveRuntimes[index];
+            if (condition) {
+                if (runtime.conditionAt < 0.0) runtime.conditionAt = m_waveClock;
+                fire = m_waveClock >= runtime.conditionAt + static_cast<double>(trigger.delaySeconds);
+            } else {
+                runtime.conditionAt = -1.0;
+            }
+            if (!fire && trigger.maxWaitSeconds > 0.0F &&
+                elapsed >= static_cast<double>(trigger.maxWaitSeconds)) {
+                fire = true;
+            }
+        }
+        if (!fire) break;
+        StartStructuredWave(index);
+        SpawnDueStructuredWaves();
+        RefreshWaveLiveCounts();
+    }
+}
+
+int Game::PendingSpawns() const {
+    if (!UsesCustomSpawns()) {
+        return m_wave.Pending();
+    }
+    int pending = 0;
+    for (const auto& runtime : m_waveRuntimes) {
+        pending += static_cast<int>(runtime.schedule.size() - runtime.cursor);
+    }
+    return pending;
+}
+
+bool Game::WaveStarted(int index) const {
+    return index >= 0 && index < static_cast<int>(m_waveRuntimes.size()) &&
+           m_waveRuntimes[static_cast<std::size_t>(index)].started;
+}
+
+int Game::WaveSpawnedCount(int index) const {
+    if (index < 0 || index >= static_cast<int>(m_waveRuntimes.size())) return 0;
+    return static_cast<int>(m_waveRuntimes[static_cast<std::size_t>(index)].cursor);
+}
+
+int Game::WaveTotalCount(int index) const {
+    if (index < 0 || index >= static_cast<int>(m_waveRuntimes.size())) return 0;
+    return m_waveRuntimes[static_cast<std::size_t>(index)].total;
+}
+
+int Game::WaveLiveCount(int index) const {
+    int living = 0;
+    for (const auto& enemy : m_enemies) {
+        if (enemy.health > 0 && enemy.waveIndex == index) ++living;
+    }
+    return living;
+}
+
+int Game::WaveKeyAlive(int index) const {
+    int living = 0;
+    for (const auto& enemy : m_enemies) {
+        if (enemy.health > 0 && enemy.isKeyTarget && enemy.waveIndex == index) ++living;
+    }
+    return living;
 }
 
 std::optional<TileCoord> Game::ResolveFlyingGoalCell(const Enemy& enemy, TileCoord fromCell) const {
@@ -459,7 +632,11 @@ void Game::Advance(float deltaSeconds) {
         m_phase = Phase::Defeat;
         m_projectiles.clear();
     } else if (PendingSpawns() == 0 && m_enemies.empty()) {
-        m_phase = (!UsesCustomSpawns() && m_wave.PrepareNext()) ? Phase::Intermission : Phase::Victory;
+        if (UsesCustomSpawns()) {
+            m_phase = (m_nextWave >= m_waveRuntimes.size()) ? Phase::Victory : Phase::Wave;
+        } else {
+            m_phase = m_wave.PrepareNext() ? Phase::Intermission : Phase::Victory;
+        }
         m_projectiles.clear();
     } else {
         FireTowers(deltaSeconds);
@@ -537,16 +714,17 @@ void Game::SpawnEnemies(float deltaSeconds) {
         return;
     }
 
-    m_customWaveElapsed += deltaSeconds;
+    UpdateStructuredWaves(deltaSeconds);
+}
+
+void Game::SpawnScheduledEnemy(const ScheduledSpawn& item, int waveIndex) {
     const auto groundSpawns = GroundSpawns();
     const auto& airSpawns = AirSpawns();
     const auto defaultTemplates = DefaultEnemyTemplates();
     const auto& templates = m_levelConfig.enemyTemplates.empty()
         ? defaultTemplates : m_levelConfig.enemyTemplates;
 
-    while (m_customSpawnCursor < m_customSpawns.size() &&
-           m_customSpawns[m_customSpawnCursor].time <= m_customWaveElapsed) {
-        const auto& item = m_customSpawns[m_customSpawnCursor++];
+    {
         const std::size_t tplIdx = static_cast<std::size_t>(
             std::clamp(item.templateIndex, 0, static_cast<int>(templates.size()) - 1));
         const EnemyTemplate& tpl = templates[tplIdx];
@@ -572,7 +750,7 @@ void Game::SpawnEnemies(float deltaSeconds) {
             flying = true;
         }
         if (!m_grid.Contains(spawnCell)) {
-            continue;
+            return;
         }
 
         Enemy enemy{m_nextEnemyId++, m_grid.CellCenter(spawnCell), std::nullopt};
@@ -594,6 +772,8 @@ void Game::SpawnEnemies(float deltaSeconds) {
         enemy.waypoints = item.waypoints;
         enemy.nextWaypointIndex = 0;
         enemy.waypointWaitRemaining = 0.0F;
+        enemy.waveIndex = waveIndex;
+        enemy.isKeyTarget = item.isKeyTarget;
 
         const auto goals = Goals();
         if (enemy.targetGoalIndex >= 0 && enemy.targetGoalIndex < static_cast<int>(goals.size())) {
@@ -629,11 +809,14 @@ void Game::SpawnEnemies(float deltaSeconds) {
 void Game::QueueDeathBurst(const Enemy& enemy) {
     if (enemy.customMaxHp == 0 && enemy.archetype == EnemyArchetype::Armored) {
         m_pendingBursts.push_back(enemy.position);
+        m_pendingBurstWaves.push_back(enemy.waveIndex);
     }
 }
 
 void Game::SpawnDeathBursts() {
-    for (const glm::vec3& origin : m_pendingBursts) {
+    for (std::size_t bi = 0; bi < m_pendingBursts.size(); ++bi) {
+        const glm::vec3& origin = m_pendingBursts[bi];
+        const int waveIndex = bi < m_pendingBurstWaves.size() ? m_pendingBurstWaves[bi] : -1;
         const auto originCell = m_grid.WorldToCell(origin);
         const auto target = originCell ? NextEnemyCell(*originCell, m_routes) : std::nullopt;
         for (int i = 0; i < kLambBurstCount; ++i) {
@@ -645,6 +828,7 @@ void Game::SpawnDeathBursts() {
             lamb.archetype = EnemyArchetype::Lamb;
             lamb.health = lamb.MaxHealth();
             lamb.baseWeight = 1;
+            lamb.waveIndex = waveIndex;
             // Small stagger so the three lambs pop out one after another.
             lamb.spawnBurstElapsed = -0.06F * static_cast<float>(i);
             lamb.spawnOrigin = origin;
@@ -652,6 +836,7 @@ void Game::SpawnDeathBursts() {
         }
     }
     m_pendingBursts.clear();
+    m_pendingBurstWaves.clear();
 }
 
 void Game::MoveEnemies(float deltaSeconds) {
@@ -999,6 +1184,7 @@ void Game::Reset() {
     }
     m_enemies.clear();
     m_pendingBursts.clear();
+    m_pendingBurstWaves.clear();
     m_fallingEnemies.clear();
     m_projectiles.clear();
     m_phase = Phase::Build;
@@ -1018,6 +1204,10 @@ void Game::Reset() {
     m_environment.Reset();
     if (m_levelConfig.defaultAtmosphere.environment != EnvironmentState::Normal) {
         m_environment.Force(m_levelConfig.defaultAtmosphere.environment);
+    }
+    if (m_levelConfig.defaultAtmosphere.tideLevel &&
+        m_environment.State() == EnvironmentState::Tide) {
+        m_environment.SetTideLevel(*m_levelConfig.defaultAtmosphere.tideLevel);
     }
     ResetResonance();
     m_routes = BuildRoutes(m_boxes, m_rocks);

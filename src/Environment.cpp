@@ -30,6 +30,25 @@ float LightAt(TileCoord source, TileCoord forward, TileCoord target) {
 
 } // namespace
 
+EnvironmentState VisualEnvironment(AtmospherePreset preset, EnvironmentState gameplay) {
+    switch (preset) {
+        case AtmospherePreset::NeonRainNight: return EnvironmentState::Darkness;
+        case AtmospherePreset::TidalDam: return EnvironmentState::Tide;
+        case AtmospherePreset::FrozenTundra: return EnvironmentState::Freeze;
+        case AtmospherePreset::Legacy: return gameplay;
+        default: return EnvironmentState::Normal;
+    }
+}
+
+WeatherKind VisualWeather(AtmospherePreset preset, EnvironmentState gameplay) {
+    if (preset == AtmospherePreset::NeonRainNight) return WeatherKind::Rain;
+    if (preset == AtmospherePreset::DuskRuins) return WeatherKind::Embers;
+    const auto visual = VisualEnvironment(preset, gameplay);
+    if (visual == EnvironmentState::Freeze) return WeatherKind::Snow;
+    if (visual == EnvironmentState::OriginiumStorm) return WeatherKind::Storm;
+    return WeatherKind::None;
+}
+
 Environment::Environment(const MapGrid& grid, TileCoord beacon)
     : m_cellsX(grid.CellsX()), m_cellsZ(grid.CellsZ()), m_beacon(beacon),
       m_light(static_cast<std::size_t>(m_cellsX) * m_cellsZ, 0.0F) {
@@ -47,6 +66,11 @@ void Environment::Reconfigure(const MapGrid& grid, TileCoord beacon) {
 void Environment::Force(EnvironmentState state, TideDirection tide) {
     m_automatic = false;
     SetState(state, tide);
+}
+
+void Environment::SetTideLevel(float level) {
+    m_tideLevel = level;
+    m_waterHeight = m_transitionStart = level;
 }
 
 void Environment::ResumeAutomatic() {
@@ -97,7 +121,7 @@ void Environment::Update(float deltaSeconds, bool waveRunning) {
         m_transitionTime = std::min(kTransitionSeconds, m_transitionTime + deltaSeconds);
         const float t = m_transitionTime / kTransitionSeconds;
         const float smooth = t * t * (3.0F - 2.0F * t);
-        const float target = m_tide == TideDirection::Rising ? kHighWater : kLowWater;
+        const float target = m_tide == TideDirection::Rising ? m_tideLevel : kLowWater;
         m_waterHeight = glm::mix(m_transitionStart, target, smooth);
     }
 }
@@ -140,6 +164,7 @@ glm::vec2 Environment::WindAt(glm::vec2 worldXZ) const {
 }
 
 void Environment::Reset() {
+    m_tideLevel = kHighWater;
     m_automatic = true;
     m_waveTime = m_animationTime = 0.0F;
     m_state = EnvironmentState::Normal;

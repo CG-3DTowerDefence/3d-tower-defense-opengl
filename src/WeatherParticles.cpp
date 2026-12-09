@@ -11,10 +11,6 @@ float Wrap(float value, float low, float high) {
     return low + (value - low) - extent * std::floor((value - low) / extent);
 }
 
-bool IsWeatherActive(EnvironmentState state) {
-    return state == EnvironmentState::Freeze || state == EnvironmentState::OriginiumStorm;
-}
-
 } // namespace
 
 WeatherParticles::WeatherParticles(const std::filesystem::path& shaderDir)
@@ -51,8 +47,8 @@ WeatherParticles::~WeatherParticles() {
 }
 
 void WeatherParticles::UpdateCpu(const Environment& environment, const MapGrid& grid, int targetCount,
-                                 float delta, bool changed) {
-    const bool storm = environment.State() == EnvironmentState::OriginiumStorm;
+                                 float delta, bool changed, WeatherKind weather) {
+    const bool storm = weather == WeatherKind::Storm;
     const float now = environment.AnimationTime();
     const glm::vec3 low = grid.Min() - glm::vec3{1.2F, 0.4F, 1.2F};
     const glm::vec3 high = grid.Max() + glm::vec3{1.2F, storm ? 2.5F : 4.4F, 1.2F};
@@ -96,18 +92,16 @@ void WeatherParticles::OnResetHistory() {
 }
 
 void WeatherParticles::Simulate(const Environment& environment, const MapGrid& grid,
-                                const ParticleSettings& settings) {
-    const EnvironmentState state = environment.State();
-    const bool active = IsWeatherActive(state);
+                                const ParticleSettings& settings, WeatherKind weather) {
     const float now = environment.AnimationTime();
     const float delta = std::clamp(now - m_previousTime, 0.0F, 0.05F);
-    const bool reset = state != m_previousState || now < m_previousTime ||
+    const bool reset = weather != m_previousWeather || now < m_previousTime ||
                        settings.mode != m_previousMode;
     m_previousTime = now;
-    m_previousState = state;
+    m_previousWeather = weather;
     m_previousMode = settings.mode;
 
-    if (!active) {
+    if (weather == WeatherKind::None) {
         m_particles.clear();
         m_gpuInitialized = false;
         m_activeCount = 0;
@@ -119,11 +113,11 @@ void WeatherParticles::Simulate(const Environment& environment, const MapGrid& g
 
     if (settings.mode == ParticleMode::CpuLegacy) {
         m_gpuInitialized = false;
-        UpdateCpu(environment, grid, count, delta, reset);
+        UpdateCpu(environment, grid, count, delta, reset, weather);
         return;
     }
 
-    const bool storm = state == EnvironmentState::OriginiumStorm;
+    const bool storm = weather == WeatherKind::Storm;
     const glm::vec3 low = grid.Min() - glm::vec3{1.2F, 0.4F, 1.2F};
     const glm::vec3 high = grid.Max() + glm::vec3{1.2F, storm ? 2.5F : 4.4F, 1.2F};
     const bool needInit = reset || !m_gpuInitialized;
@@ -138,23 +132,24 @@ void WeatherParticles::Simulate(const Environment& environment, const MapGrid& g
     m_computeShader.SetFloat("uDelta", delta);
     m_computeShader.SetInt("uCount", dispatchCount);
     m_computeShader.SetInt("uStorm", storm);
+    m_computeShader.SetInt("uWeather", static_cast<int>(weather));
     m_computeShader.SetInt("uReset", needInit);
     glUniform1ui(glGetUniformLocation(m_computeShader.Id(), "uFrameSeed"), m_frameCounter++);
     glDispatchCompute(groups, 1, 1);
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, 0);
     m_gpuInitialized = true;
 }
 
-void WeatherParticles::Draw(const Environment& environment, const MapGrid& /*grid*/, const Camera& camera,
+void WeatherParticles::Draw(const Environment& /*environment*/, const MapGrid& /*grid*/, const Camera& camera,
                             const glm::mat4& projection, const glm::mat4& viewProjection,
                             int framebufferHeight, GLuint sceneDepthCopy,
-                            const ParticleSettings& settings) {
-    const EnvironmentState state = environment.State();
-    if (!IsWeatherActive(state) || m_activeCount <= 0) {
+                            const ParticleSettings& settings, WeatherKind weather) {
+    if (weather == WeatherKind::None || m_activeCount <= 0) {
         return;
     }
 
-    const bool storm = state == EnvironmentState::OriginiumStorm;
+    const bool storm = weather == WeatherKind::Storm;
     if (settings.mode == ParticleMode::CpuLegacy) {
         if (m_particles.empty()) {
             return;
@@ -185,6 +180,7 @@ void WeatherParticles::Draw(const Environment& environment, const MapGrid& /*gri
     m_gpuShader.SetVec3("uCameraForward", forward);
     m_gpuShader.SetFloat("uSizeScale", settings.size);
     m_gpuShader.SetInt("uStorm", storm);
+    m_gpuShader.SetInt("uWeather", static_cast<int>(weather));
     m_gpuShader.SetFloat("uEmissiveBoost", settings.emissiveBoost);
     const bool useSoft = settings.softParticles && sceneDepthCopy != 0;
     m_gpuShader.SetInt("uSoftParticles", useSoft ? 1 : 0);

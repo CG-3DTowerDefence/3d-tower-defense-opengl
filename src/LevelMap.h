@@ -7,6 +7,7 @@
 #include <glm/glm.hpp>
 
 #include <array>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -32,6 +33,8 @@ inline constexpr int kMaxPortalPairs = 8;
 inline constexpr int kMaxPortalDoors = kMaxPortalPairs * 2;
 
 glm::vec3 DefaultPortalColor(int pairId);
+
+struct LevelConfig;
 
 enum class LevelId : int {
     Classic = 0,
@@ -74,6 +77,24 @@ enum class EnemyVisualVariant : int {
     Lamb = 3,
 };
 
+// Display-only metadata for the wave track / future multi-skill monsters.
+// Every field is optional in JSON; missing values fall back smoothly so legacy
+// levels keep loading and rendering exactly as before.
+enum class EnemyTier : int {
+    Normal = 0,
+    Elite = 1,
+    Boss = 2,
+};
+
+enum class EnemyIconKind : int {
+    Auto = 0, // Derive from visual variant / flying flag.
+    Infantry = 1,
+    Heavy = 2,
+    Flying = 3,
+    Caster = 4,
+    Elite = 5,
+};
+
 struct EnemyTemplate {
     std::string name = "普通红怪";
     EnemyVisualVariant visualVariant = EnemyVisualVariant::RedMonster;
@@ -86,7 +107,16 @@ struct EnemyTemplate {
     bool pitImmune = false;
     bool isFlying = false;
     int goalDamage = 1;
+    EnemyIconKind iconKind = EnemyIconKind::Auto;
+    EnemyTier tier = EnemyTier::Normal;
+    std::vector<std::string> tags;
 };
+
+EnemyIconKind ResolveEnemyIcon(const EnemyTemplate& tpl);
+const char* EnemyIconKindKey(EnemyIconKind kind);
+const char* EnemyTierKey(EnemyTier tier);
+const char* EnemyIconGlyph(EnemyIconKind kind);
+const char* EnemyIconLabel(EnemyIconKind kind);
 
 enum class SpawnSourceType : int {
     Ground = 0,
@@ -117,6 +147,55 @@ struct SpawnEvent {
     std::vector<PathWaypoint> waypoints;
 };
 
+// ---------------------------------------------------------------------------
+// Structured wave authoring. A level either authors `waves` (the modern path)
+// or keeps the legacy flat `spawnEvents` timeline, which is expanded into one
+// equivalent wave on demand so both paths share the exact same spawn schedule.
+// ---------------------------------------------------------------------------
+enum class WaveTriggerType : int {
+    AfterTime = 0,          // delay after the previous wave started (first wave: after wave phase start)
+    PreviousWaveCleared = 1, // all enemies belonging to the previous wave are dead / entered a goal
+    RemainingAtMost = 2,     // live enemy count on the field <= remainingThreshold
+    TargetDefeated = 3,      // every isKeyTarget enemy of the previous wave has been defeated
+    // Extend new trigger types here (mechanism / pillar / water level). Unknown
+    // runtime types fall back to AfterTime so JSON authored by a newer build
+    // still loads instead of soft-locking.
+    Count,
+};
+
+struct WaveTrigger {
+    WaveTriggerType type = WaveTriggerType::AfterTime;
+    float delaySeconds = 0.0F;       // Grace period after the condition becomes true.
+    int remainingThreshold = 0;      // Only used by RemainingAtMost.
+    float maxWaitSeconds = 0.0F;     // 0 = disabled; > 0 forces the wave after this long.
+};
+
+struct WaveSpawnGroup {
+    float offsetSeconds = 0.0F;      // Relative to the owning wave start.
+    int count = 1;
+    float intervalSeconds = 1.2F;
+    int enemyTemplateId = 0;         // Index into LevelConfig::enemyTemplates.
+    SpawnSourceType spawnType = SpawnSourceType::Ground;
+    int spawnIndex = 0;
+    TileCoord dropCell{0, 0};
+    SpawnPathMode pathMode = SpawnPathMode::FlowField;
+    int targetGoalIndex = -1;
+    std::vector<PathWaypoint> waypoints;
+    bool isKeyTarget = false;        // Elite / Boss checkpoints for TargetDefeated.
+};
+
+struct Wave {
+    std::string name;
+    WaveTrigger trigger;
+    std::vector<WaveSpawnGroup> groups;
+
+    int EnemyCount() const;
+};
+
+// Expands the legacy flat timeline into a single equivalent wave (trigger
+// AfterTime 0s). Returns an empty vector when the level has no custom timeline.
+std::vector<Wave> BuildEffectiveWaves(const LevelConfig& config);
+
 struct LevelAtmosphere {
     float sunElevation = 42.0F;
     float sunAzimuth = 32.0F;
@@ -124,7 +203,34 @@ struct LevelAtmosphere {
     bool springsEnabled = false;
     bool overrideFogDensity = false;
     float fogDensity = 0.12F;
+    AtmospherePreset preset = AtmospherePreset::Legacy;
+    std::optional<float> tideLevel = std::nullopt;
 };
+
+LevelAtmosphere MakeAtmospherePreset(AtmospherePreset preset);
+
+enum class ScenePropKind { Searchlight, Container, Barricade, OriginiumCrystal, IceCrystal, BoulderCluster, BeaconTower, Count };
+enum class SurfaceDecalKind { HazardStripe, Crack, ScorchCrater, OriginiumMark, TacticalArrow, Count };
+
+struct ScenePropSpec {
+    ScenePropKind kind = ScenePropKind::Searchlight;
+    TileCoord cell{};
+    float yawDegrees = 0.0F;
+    float scale = 1.0F;
+    glm::vec3 color{1.0F};
+    bool mirrored = false;
+};
+
+struct SurfaceDecalSpec {
+    SurfaceDecalKind kind = SurfaceDecalKind::HazardStripe;
+    TileCoord cell{};
+    float yawDegrees = 0.0F;
+    float scale = 1.0F;
+    bool mirrored = false;
+};
+
+bool SupportsDecoration(TileKind kind);
+bool RemoveDecorations(LevelConfig& config, TileCoord cell);
 
 struct LevelConfig {
     LevelId id = LevelId::Classic;
@@ -139,17 +245,23 @@ struct LevelConfig {
     std::vector<TileCoord> airSpawns;
     std::vector<TileCoord> goals;
     std::vector<EnemyTemplate> enemyTemplates;
-    std::vector<SpawnEvent> spawnEvents;
+    std::vector<SpawnEvent> spawnEvents; // Legacy flat timeline (still fully supported).
+    std::vector<Wave> waves;             // Modern structured timeline; takes precedence.
     std::vector<TileCoord> pillarCells;
     std::vector<float> pillarYawDegrees;
     std::vector<TileCoord> resonanceSeeds;
     std::array<TileCoord, 2> springCells{{{-1, -1}, {-1, -1}}};
     std::vector<FungiPropSpec> fungiProps;
+    std::vector<ScenePropSpec> sceneProps;
+    std::vector<SurfaceDecalSpec> surfaceDecals;
     std::vector<PortalPair> portals;
     LevelAtmosphere defaultAtmosphere;
 
     const std::string& EffectiveDisplayName() const { return displayName.empty() ? name : displayName; }
+    bool UsesCustomTimeline() const { return !waves.empty() || !spawnEvents.empty(); }
     int TotalEnemyCount() const;
+    int WaveEnemyCount() const;
+    std::vector<Wave> EffectiveWaves() const { return BuildEffectiveWaves(*this); }
     float PillarYawAt(std::size_t index) const;
     float PillarYawFor(TileCoord cell) const;
     void SyncPillarYaws();

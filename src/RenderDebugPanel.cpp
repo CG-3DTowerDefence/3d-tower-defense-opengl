@@ -1601,7 +1601,7 @@ void RenderDebugPanel::BeginFrame() {
     if (winH < 500 || winW < 780) {
         basePx = std::clamp(static_cast<float>(winH) / 29.0F, 12.0F, 14.5F);
     } else {
-        const float resPx = std::clamp(16.5F + (static_cast<float>(winH) - 720.0F) * (4.5F / 720.0F), 16.5F, 21.0F);
+        const float resPx = std::clamp(16.5F + (static_cast<float>(winH) - 720.0F) * (8.0F / 720.0F), 16.5F, 24.5F);
         const float dpiPx = std::clamp(16.0F * dpiScale, 16.5F, 21.0F);
         basePx = std::max(resPx, dpiPx);
     }
@@ -1640,10 +1640,12 @@ void RenderDebugPanel::Draw(RenderSettings& settings, const RenderPipeline& pipe
                             PortalRenderer* portals,
                             const char* reloadError, float errorOpacity,
                             const glm::mat4* cameraView, float gizmoLeftOffset,
-                            bool* returnToEditor, const char* toastText, float toastOpacity, bool toastIsError) {
+                            bool* returnToEditor, const char* toastText, float toastOpacity, bool toastIsError,
+                            float editorGizmoBottomMargin) {
     const auto display = ImGui::GetIO().DisplaySize;
     if (!m_suppressed && cameraView && (m_editorActive || m_showOrientationGizmo)) {
-        const float bottomMargin = m_editorActive ? 22.0F : std::clamp(display.y * 0.22F, 110.0F, 210.0F);
+        const float bottomMargin = m_editorActive ? editorGizmoBottomMargin
+                                                  : std::clamp(display.y * 0.22F, 110.0F, 210.0F);
         UiTheme::DrawOrientationGizmo(*cameraView, display, gizmoLeftOffset, bottomMargin);
     }
 
