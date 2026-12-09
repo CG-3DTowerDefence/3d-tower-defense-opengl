@@ -79,6 +79,7 @@ private:
         int type = 0; // 0 = Resonance, 1 = Frost, 2 = Scorch
         float intensity = 1.0F;
         float seed = 0.0F;
+        bool mirrored = false;
     };
     struct ScorchMark {
         glm::vec3 position{0.0F};
@@ -89,6 +90,10 @@ private:
     void UpdateDecalList(const Game& game, const DecalSettings& settings, bool resetHistory);
     void DrawDecals(const glm::mat4& viewProjection, GLuint depthCopy, float animTime) const;
     void DrawDecalBounds() const;
+    void DrawSceneProps(const Game& game, bool pbr, const Shader* depth = nullptr) const;
+    void DrawIceProps(const Game& game, const Shader& shader) const;
+    void DrawPortalDecorations(const Game& game, const glm::mat4& viewProjection,
+                               glm::vec3 eye, const RenderSettings& settings) const;
     void BuildStaticInstances(const Game& game, const BeatFrame& beat, const RenderSettings& settings);
     void DrawPeripheralStressCpu(const Game& game, int count, const Shader* depth, bool pbr) const;
     void DrawShadow(const Game& game, const BeatFrame& beat, const RenderSettings& settings, bool useMdi);
@@ -184,6 +189,7 @@ private:
     Shader m_jellyShader;
     Shader m_glassShader;
     std::vector<DecalBox> m_frameDecals;
+    std::vector<Mesh> m_scenePropMeshes;
     std::vector<ScorchMark> m_scorchMarks;
     std::unordered_map<std::uint32_t, glm::vec3> m_prevEnemyPositions;
     int m_prevKills = 0;

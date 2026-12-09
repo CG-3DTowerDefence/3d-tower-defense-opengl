@@ -1,11 +1,17 @@
 #version 450 core
 
-layout(binding = 0) uniform sampler2D uSceneDepth;
+// Copied scene depth for the deferred pass, terrain height for portal projection.
+layout(binding = 0) uniform sampler2D uProjectionInput;
 
 uniform mat4 uInvViewProj;
 uniform mat4 uInvDecalModel;
 uniform ivec2 uExtent;
-uniform int uDecalType; // 0 = Resonance Cracks, 1 = Frost Ice Fractures, 2 = Combat Scorch / Impact
+uniform int uDecalType; // 0–2 runtime marks, 3–7 authored surface decals
+uniform bool uPlanar;
+uniform bool uMirrored;
+uniform vec3 uTerrainGrid;
+in vec2 vPlanar;
+in vec3 vDecalWorld;
 uniform float uTime;
 uniform float uIntensity;
 uniform float uSeed;
@@ -63,9 +69,67 @@ float ValueNoise(vec2 p) {
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
+float Stroke(vec2 p, vec2 a, vec2 b, float width) {
+    vec2 ab = b - a;
+    float t = clamp(dot(p - a, ab) / dot(ab, ab), 0.0, 1.0);
+    return 1.0 - smoothstep(width, width + 0.017, length(p - (a + t * ab)));
+}
+
+void AuthoredDecal(vec2 p, float coverage) {
+    if (uMirrored) p.x = -p.x;
+    float radius = length(p);
+    vec3 color = vec3(0.0);
+    vec3 emission = vec3(0.0);
+    float mask = 0.0;
+    if (uDecalType == 3) {
+        vec2 edge = abs(p) - vec2(0.91, 0.35);
+        mask = 1.0 - smoothstep(-0.038, 0.005, max(edge.x, edge.y));
+        float stripe = fract((p.x + p.y * 0.62 + 1.2) * 2.6);
+        float paint = smoothstep(0.03, 0.09, stripe) * (1.0 - smoothstep(0.48, 0.55, stripe));
+        color = mix(vec3(0.052, 0.046, 0.037), vec3(0.68, 0.43, 0.085), paint);
+    } else if (uDecalType == 4 || uDecalType == 6) {
+        const vec2 a = vec2(-0.78, -0.37), b = vec2(-0.30, -0.16);
+        const vec2 c = vec2(-0.05, 0.21), d = vec2(0.37, 0.06), e = vec2(0.78, 0.38);
+        float mainVein = max(max(Stroke(p, a, b, 0.025), Stroke(p, b, c, 0.038)),
+                             max(Stroke(p, c, d, 0.031), Stroke(p, d, e, 0.014)));
+        float branch = max(Stroke(p, c, vec2(-0.38, 0.67), 0.014),
+                           Stroke(p, d, vec2(0.59, -0.38), 0.011));
+        mask = max(mainVein, branch * 0.73);
+        color = vec3(0.10, 0.083, 0.073);
+        if (uDecalType == 6) {
+            float stain = (1.0 - smoothstep(0.10, 0.87, radius)) * 0.54;
+            color = mix(vec3(0.19, 0.085, 0.052), vec3(0.40, 0.17, 0.071), mainVein);
+            emission = vec3(0.21, 0.048, 0.011) * mainVein * coverage;
+            mask = max(mask, stain);
+        }
+    } else if (uDecalType == 5) {
+        float broadVariation = ValueNoise(p * 1.85 + vec2(4.1, 9.3));
+        float edge = radius + (broadVariation - 0.5) * 0.24;
+        float rim = smoothstep(0.36, 0.49, edge) * (1.0 - smoothstep(0.55, 0.65, edge));
+        mask = 0.83 * (1.0 - smoothstep(0.28, 0.87, edge));
+        color = mix(vec3(0.047, 0.032, 0.027), vec3(0.21, 0.14, 0.084), rim);
+    } else if (uDecalType == 7) {
+        // Positive local Z matches a searchlight's authored forward direction.
+        float shaft = max(abs(p.x) - 0.118, abs(p.y + 0.24) - 0.49);
+        float head = max(0.15 - p.y, abs(p.x) * 1.58 + p.y - 0.84);
+        mask = 1.0 - smoothstep(-0.026, 0.013, min(shaft, head));
+        color = vec3(0.57, 0.67, 0.60);
+    }
+    OutAlbedo = vec4(color + (uPlanar ? emission : vec3(0.0)), clamp(mask * coverage, 0.0, 1.0));
+    OutRoughness = vec4(0.0, 0.0, 0.0, 1.0);
+    OutEmissive = vec4(emission, 0.0);
+}
+
 void main() {
+    if (uPlanar) {
+        ivec2 cell = ivec2(floor((vDecalWorld.xz - uTerrainGrid.xy) * uTerrainGrid.z));
+        if (any(lessThan(cell, ivec2(0))) || any(greaterThanEqual(cell, textureSize(uProjectionInput, 0)))) discard;
+        if (abs(texelFetch(uProjectionInput, cell, 0).r - vDecalWorld.y) > 0.018) discard;
+        AuthoredDecal(vPlanar * 2.0, uIntensity);
+        return;
+    }
     ivec2 pixel = clamp(ivec2(gl_FragCoord.xy), ivec2(0), uExtent - ivec2(1));
-    float depth = texelFetch(uSceneDepth, pixel, 0).r;
+    float depth = texelFetch(uProjectionInput, pixel, 0).r;
     if (depth >= 0.99999) {
         discard;
     }
@@ -95,6 +159,10 @@ void main() {
     float radial = length(centered);
     float radialFade = 1.0 - smoothstep(0.68, 1.0, radial);
     float verticalFade = 1.0 - smoothstep(0.32, 0.5, abs(localPos.y));
+    if (uDecalType >= 3) {
+        AuthoredDecal(centered, verticalFade * slopeFade * uIntensity);
+        return;
+    }
     float baseMask = radialFade * verticalFade * slopeFade * clamp(uIntensity, 0.0, 1.5);
     if (baseMask <= 0.005) {
         discard;

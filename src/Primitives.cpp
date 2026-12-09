@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cmath>
+#include <glm/gtc/constants.hpp>
 #include <utility>
 #include <vector>
 
@@ -137,6 +138,135 @@ void AddFenceRails(std::vector<Vertex>& vertices, std::vector<std::uint32_t>& in
 }
 
 } // namespace
+
+Mesh CreateScenePropMesh(ScenePropKind kind) {
+    std::vector<Vertex> vertices;
+    std::vector<std::uint32_t> indices;
+    const auto box = [&](glm::vec3 center, glm::vec3 size, glm::vec3 color) {
+        AddBox(vertices, indices, center - size * 0.5F, center + size * 0.5F, color);
+    };
+    const auto beam = [&](glm::vec3 a, glm::vec3 b, float width, glm::vec3 color) {
+        const glm::vec3 axis = glm::normalize(b - a);
+        const glm::vec3 reference = std::abs(axis.x) < 0.9F ? glm::vec3{1, 0, 0} : glm::vec3{0, 0, 1};
+        const glm::vec3 u = glm::normalize(glm::cross(axis, reference));
+        const glm::vec3 v = glm::cross(u, axis);
+        const std::size_t first = vertices.size();
+        const float half = width * 0.5F;
+        AddBox(vertices, indices, {-half, 0, -half}, {half, glm::length(b - a), half}, color);
+        const glm::mat3 frame{u, axis, v};
+        for (std::size_t i = first; i < vertices.size(); ++i) {
+            auto& vertex = vertices[i];
+            const glm::vec3 p = a + frame * glm::vec3{vertex.position[0], vertex.position[1], vertex.position[2]};
+            const glm::vec3 n = frame * glm::vec3{vertex.normal[0], vertex.normal[1], vertex.normal[2]};
+            const glm::vec3 t = frame * glm::vec3{vertex.tangent[0], vertex.tangent[1], vertex.tangent[2]};
+            for (int j = 0; j < 3; ++j) {
+                vertex.position[j] = p[j];
+                vertex.normal[j] = n[j];
+                vertex.tangent[j] = t[j];
+            }
+        }
+    };
+    const auto faceted = [&](glm::vec3 center, glm::vec2 radius, float height, float taper,
+                             glm::vec2 lean, int sides, glm::vec3 color, bool crystal) {
+        const glm::vec3 tip = center + glm::vec3{lean.x, height, lean.y};
+        const auto ring = [&](int i, bool upper) {
+            const float angle = glm::two_pi<float>() * static_cast<float>(i) / static_cast<float>(sides);
+            const float irregular = crystal ? 1.0F : 0.83F + 0.15F * std::cos(angle * 3.0F + 0.7F);
+            const glm::vec3 p{std::sin(angle) * radius.x * irregular, 0.0F,
+                              std::cos(angle) * radius.y * irregular};
+            return upper ? center + p * taper + (tip - center) * (crystal ? 0.70F : 0.83F) : center + p;
+        };
+        for (int i = 0; i < sides; ++i) {
+            const auto low = ring(i, false), nextLow = ring(i + 1, false);
+            const auto high = ring(i, true), nextHigh = ring(i + 1, true);
+            const glm::vec3 face = color * (0.84F + 0.055F * static_cast<float>(i % 4));
+            AddQuad(vertices, indices, {low, nextLow, nextHigh, high}, face);
+            AddTriangle(vertices, indices, high, nextHigh, tip, color);
+            AddTriangle(vertices, indices, nextLow, low, center, face);
+        }
+    };
+    constexpr glm::vec3 gunmetal{0.23F, 0.26F, 0.28F};
+    constexpr glm::vec3 amber{0.76F, 0.45F, 0.15F};
+    switch (kind) {
+        case ScenePropKind::Searchlight: {
+            box({0, 0.05F, 0}, {0.44F, 0.10F, 0.40F}, gunmetal);
+            box({0, 0.48F, 0}, {0.13F, 0.82F, 0.13F}, gunmetal * 1.20F);
+            box({0, 0.91F, 0}, {0.36F, 0.09F, 0.18F}, gunmetal);
+            for (const float x : {-0.14F, 0.14F}) {
+                box({x, 0.98F, 0}, {0.055F, 0.18F, 0.15F}, gunmetal);
+            }
+            const auto lensBack = kSearchlightHead - kSearchlightDirection * 0.055F;
+            beam(kSearchlightHead - kSearchlightDirection * 0.31F, lensBack, 0.29F, gunmetal);
+            beam(lensBack, kSearchlightHead, 0.24F, {0.86F, 0.79F, 0.55F});
+            break;
+        }
+        case ScenePropKind::Container:
+            box({0, 0.28F, 0}, {0.89F, 0.51F, 0.60F}, {0.33F, 0.47F, 0.45F});
+            for (const float z : {-0.31F, 0.31F}) {
+                for (const float x : {-0.38F, -0.19F, 0.0F, 0.19F, 0.38F}) {
+                    box({x, 0.28F, z}, {0.045F, 0.48F, 0.034F}, {0.42F, 0.54F, 0.51F});
+                }
+            }
+            for (const float y : {0.045F, 0.52F}) {
+                box({0, y, 0}, {0.93F, 0.08F, 0.65F}, gunmetal);
+            }
+            box({-0.20F, 0.34F, 0.337F}, {0.16F, 0.09F, 0.025F}, {0.73F, 0.68F, 0.52F});
+            break;
+        case ScenePropKind::Barricade: {
+            constexpr glm::vec3 concrete{0.54F, 0.51F, 0.46F};
+            box({0, 0.06F, 0}, {0.92F, 0.12F, 0.53F}, concrete * 0.82F);
+            const glm::vec3 a{-0.43F, 0.12F, 0.24F}, b{0.43F, 0.12F, 0.24F};
+            const glm::vec3 c{0.40F, 0.42F, 0.095F}, d{-0.40F, 0.42F, 0.095F};
+            const auto back = [](glm::vec3 p) { return glm::vec3{p.x, p.y, -p.z}; };
+            AddQuad(vertices, indices, {a, b, c, d}, concrete);
+            AddQuad(vertices, indices, {back(b), back(a), back(d), back(c)}, concrete);
+            AddQuad(vertices, indices, {back(a), a, d, back(d)}, concrete * 0.91F);
+            AddQuad(vertices, indices, {b, back(b), back(c), c}, concrete * 0.91F);
+            box({0, 0.418F, 0}, {0.80F, 0.047F, 0.197F}, gunmetal);
+            for (const float x : {-0.29F, -0.10F, 0.10F, 0.29F}) {
+                box({x, 0.42F, 0}, {0.086F, 0.052F, 0.199F}, amber);
+            }
+            break;
+        }
+        case ScenePropKind::OriginiumCrystal:
+        case ScenePropKind::IceCrystal: {
+            const bool ice = kind == ScenePropKind::IceCrystal;
+            const glm::vec3 color = ice ? glm::vec3{0.47F, 0.76F, 0.86F} : glm::vec3{0.79F, 0.30F, 0.12F};
+            faceted({0.035F, 0, -0.04F}, {0.18F, 0.16F}, 0.91F, 0.74F, {0.08F, -0.04F}, 6, color, true);
+            faceted({-0.18F, 0, 0.10F}, {0.12F, 0.13F}, 0.59F, 0.67F, {-0.14F, 0.04F}, 5, color * 0.81F, true);
+            faceted({0.19F, 0, 0.12F}, {0.11F, 0.12F}, 0.48F, 0.66F, {0.11F, 0.12F}, 5, color * 0.94F, true);
+            break;
+        }
+        case ScenePropKind::BoulderCluster:
+            faceted({-0.09F, 0, -0.10F}, {0.34F, 0.30F}, 0.58F, 0.59F, {-0.09F, 0.06F}, 7,
+                    {0.41F, 0.39F, 0.34F}, false);
+            faceted({0.25F, 0, 0.14F}, {0.18F, 0.17F}, 0.25F, 0.50F, {0.02F, 0.02F}, 6,
+                    {0.51F, 0.47F, 0.39F}, false);
+            faceted({-0.25F, 0, 0.22F}, {0.13F, 0.15F}, 0.19F, 0.52F, {0.02F, -0.02F}, 5,
+                    {0.45F, 0.42F, 0.36F}, false);
+            break;
+        case ScenePropKind::BeaconTower: {
+            box({0, 0.045F, 0}, {0.47F, 0.09F, 0.47F}, gunmetal);
+            constexpr glm::vec2 corners[]{{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+            const auto point = [&](int i, float y) {
+                const auto offset = corners[i % 4] * (0.18F - 0.06F * y);
+                return glm::vec3{offset.x, y, offset.y};
+            };
+            for (int i = 0; i < 4; ++i) {
+                beam(point(i, 0.07F), point(i, 1.04F), 0.042F, gunmetal);
+                beam(point(i, 0.10F), point(i + 1, 0.52F), 0.026F, gunmetal * 1.15F);
+                beam(point(i + 1, 0.52F), point(i, 1.04F), 0.026F, gunmetal * 1.15F);
+            }
+            box({0, 1.06F, 0}, {0.31F, 0.09F, 0.31F}, gunmetal);
+            box({0, 1.15F, 0}, {0.13F, 0.11F, 0.13F}, amber);
+            box({0.08F, 1.30F, 0.08F}, {0.025F, 0.43F, 0.025F}, gunmetal);
+            break;
+        }
+        case ScenePropKind::Count:
+            break;
+    }
+    return Mesh(std::move(vertices), std::move(indices), GL_TRIANGLES);
+}
 
 Mesh CreateTileMapMesh(const MapGrid& grid) {
     std::vector<Vertex> vertices;

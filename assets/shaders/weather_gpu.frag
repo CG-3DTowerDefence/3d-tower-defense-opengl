@@ -3,6 +3,7 @@
 layout(binding = 5) uniform sampler2D uSceneDepth;
 
 uniform int uStorm;
+uniform int uWeather;
 uniform float uEmissiveBoost;
 uniform bool uSoftParticles;
 uniform float uSoftParticleFade;
@@ -22,7 +23,7 @@ float LinearDepth(float d) {
 
 void main() {
     float shape;
-    if (uStorm != 0) {
+    if (uStorm != 0 || uWeather == 3) {
         // Soft tapered wind-streak capsule.
         float dist = length(vec2(vLocal.x, vLocal.y * 1.25));
         shape = 1.0 - smoothstep(0.18, 1.0, dist);

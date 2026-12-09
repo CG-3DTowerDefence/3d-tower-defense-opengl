@@ -146,7 +146,23 @@ void WaterFluidSim::OnResetHistory() {
 }
 
 void WaterFluidSim::OnLevelRebuilt(const Game& game) {
-    RebuildForLevel(game.Grid(), game.Level().springCells);
+    auto springs = game.Level().springCells;
+    const auto& grid = game.Grid();
+    if (game.Level().defaultAtmosphere.preset == AtmospherePreset::TidalDam &&
+        !grid.Contains(springs[0]) && !grid.Contains(springs[1])) {
+        float highest = 0.0F;
+        for (int z = 0; z < grid.CellsZ(); ++z) {
+            for (int x = 0; x < grid.CellsX(); ++x) {
+                const TileCoord cell{x, z};
+                const auto& tile = grid.At(cell);
+                if (SupportsDecoration(tile.kind) && tile.height > highest) {
+                    springs[0] = cell;
+                    highest = tile.height;
+                }
+            }
+        }
+    }
+    RebuildForLevel(grid, springs);
     RefreshTerrainIfNeeded(game);
 }
 
@@ -258,6 +274,18 @@ void WaterFluidSim::Update(const Game& game, const WaterSettings& settings, cons
     const bool tideActive = env.State() == EnvironmentState::Tide;
     const bool tideEbbing = tideActive && env.Tide() == TideDirection::Ebbing;
     const bool storm = env.State() == EnvironmentState::OriginiumStorm;
+    if (tideActive && !m_hasFluid && game.Level().defaultAtmosphere.tideLevel) {
+        const float target = env.WaterHeight() * std::clamp(settings.visualHeightScale, 0.20F, 1.20F);
+        std::vector<glm::vec4> initial;
+        initial.reserve(m_terrainCpu.size());
+        for (const auto& terrainSample : m_terrainCpu) {
+            const float depth = terrainSample.g > 0.5F || terrainSample.b > 0.5F
+                ? 0.0F : std::max(0.0F, target - terrainSample.r);
+            initial.emplace_back(depth, 0.0F, 0.0F, 0.0F);
+        }
+        glTextureSubImage2D(m_state[m_curr]->Id(), 0, 0, 0, m_simWidth, m_simHeight,
+                            GL_RGBA, GL_FLOAT, initial.data());
+    }
     if (tideActive || settings.highGroundSpring) {
         m_hasFluid = true;
     }

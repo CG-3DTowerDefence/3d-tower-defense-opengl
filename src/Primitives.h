@@ -1,6 +1,6 @@
 #pragma once
 
-#include "MapGrid.h"
+#include "LevelMap.h"
 #include "Mesh.h"
 
 Mesh CreateTileMapMesh(const MapGrid& grid);
@@ -17,3 +17,6 @@ Mesh CreateHollowCubeCoreMesh(float radius = 0.12F);
 Mesh CreateWaterMesh(const MapGrid& grid);
 Mesh CreateIceShellMesh();
 Mesh CreateWindArrowMesh();
+Mesh CreateScenePropMesh(ScenePropKind kind);
+inline constexpr glm::vec3 kSearchlightHead{0.0F, 1.06F, 0.18F};
+inline constexpr glm::vec3 kSearchlightDirection{0.0F, -0.42F, 0.907524F};

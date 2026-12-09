@@ -68,6 +68,8 @@ void TestLevelJson() {
                a.environment == e.environment && a.springsEnabled == e.springsEnabled &&
                a.overrideFogDensity == e.overrideFogDensity && a.fogDensity == e.fogDensity,
                "default atmosphere matches");
+        Expect(a.preset == AtmospherePreset::Legacy && !a.tideLevel && actual.sceneProps.empty() &&
+               actual.surfaceDecals.empty(), "legacy levels do not acquire authored atmosphere or decorations");
         Game game;
         game.SetLevel(std::move(parsed));
         const RouteField builtinRoute(map, expected.goalCell, {}, std::nullopt, expected.portals);
@@ -1475,6 +1477,85 @@ void TestStructuredWaveJsonAndLegacyCompatibility() {
     }
 }
 
+void TestAuthoredSceneAssets() {
+    auto level = MakeWaveTestLevel("scene_assets");
+    const TileCoord routeCell{3, 3};
+    const TileCoord highCell{2, 1};
+    const TileCoord noDeployGround{3, 1};
+    const TileCoord noDeployHigh{4, 1};
+    level.grid.SetTile(highCell, {TileKind::Build, 0.8F});
+    level.grid.SetTile(noDeployGround, {TileKind::NoDeployGround, 0.0F});
+    level.grid.SetTile(noDeployHigh, {TileKind::NoDeployHighGround, 0.8F});
+    Game bare;
+    bare.SetLevel(level);
+
+    const std::array<TileCoord, 7> propCells{
+        routeCell, highCell, noDeployGround, noDeployHigh, TileCoord{1, 0}, TileCoord{2, 0}, TileCoord{3, 0}};
+    const std::array<TileCoord, 5> decalCells{routeCell, highCell, noDeployGround, noDeployHigh, TileCoord{4, 0}};
+    for (std::size_t i = 0; i < propCells.size(); ++i) {
+        level.config.sceneProps.push_back({static_cast<ScenePropKind>(i), propCells[i],
+            45.0F * static_cast<float>(i), 0.87F + 0.13F * static_cast<float>(i), {0.57F, 0.81F, 0.92F}});
+    }
+    for (std::size_t i = 0; i < decalCells.size(); ++i) {
+        level.config.surfaceDecals.push_back({static_cast<SurfaceDecalKind>(i), decalCells[i],
+            90.0F * static_cast<float>(i % 4), 0.76F + 0.24F * static_cast<float>(i)});
+    }
+    Game decorated;
+    decorated.SetLevel(level);
+    for (int z = 0; z < level.grid.CellsZ(); ++z) {
+        for (int x = 0; x < level.grid.CellsX(); ++x) {
+            const TileCoord cell{x, z};
+            Expect(decorated.Routes().DistanceToGoal(cell) == bare.Routes().DistanceToGoal(cell) &&
+                   decorated.Routes().Next(cell) == bare.Routes().Next(cell),
+                   "scene decorations preserve reachability and next step");
+            for (const auto preset : {TowerPreset::Line, TowerPreset::Fan}) {
+                Expect(decorated.CheckPlacement(cell, preset) == bare.CheckPlacement(cell, preset),
+                       "scene decorations preserve ground and high-ground deployment");
+            }
+        }
+    }
+
+    constexpr AtmospherePreset presets[]{AtmospherePreset::ClearDaylight, AtmospherePreset::NeonRainNight,
+        AtmospherePreset::TidalDam, AtmospherePreset::FrozenTundra, AtmospherePreset::DuskRuins};
+    constexpr WeatherKind weather[]{WeatherKind::None, WeatherKind::Rain, WeatherKind::None,
+                                    WeatherKind::Snow, WeatherKind::Embers};
+    for (std::size_t i = 0; i < std::size(presets); ++i) {
+        auto& atmosphere = level.config.defaultAtmosphere;
+        atmosphere = MakeAtmospherePreset(presets[i]);
+        atmosphere.sunElevation += 1.25F;
+        atmosphere.sunAzimuth -= 3.5F;
+        atmosphere.fogDensity += 0.037F;
+        if (atmosphere.tideLevel) atmosphere.tideLevel = 0.32F;
+        const auto encoded = SerializeLevelJson(level);
+        auto edited = ParseLevelJson(encoded, LevelId::Custom);
+        Expect(edited.config.sceneProps.size() == propCells.size() &&
+               edited.config.surfaceDecals.size() == decalCells.size() &&
+               SerializeLevelJson(edited) == encoded,
+               "all authored types, transforms, colors and atmosphere overrides round-trip");
+        Expect(edited.config.defaultAtmosphere.preset == presets[i] &&
+               VisualWeather(edited.config.defaultAtmosphere.preset, EnvironmentState::Normal) == weather[i],
+               "each environment preset selects its weather");
+        decorated.SetLevel(edited);
+        if (presets[i] == AtmospherePreset::TidalDam) {
+            Expect(decorated.GetEnvironment().WaterHeight() == 0.32F &&
+                   decorated.GetEnvironment().State() == EnvironmentState::Tide,
+                   "authored tidal water height applies on the first frame");
+        }
+        auto snapshot = edited;
+        std::vector<TileCoord> selection(propCells.begin(), propCells.end());
+        selection.insert(selection.end(), decalCells.begin(), decalCells.end());
+        const auto deletion = SmartDeleteCells(edited, selection);
+        Expect(deletion.clearedObjects && !deletion.deletedTerrain && edited.config.sceneProps.empty() &&
+               edited.config.surfaceDecals.empty() && edited.grid.At(routeCell).kind == level.grid.At(routeCell).kind,
+               "first X clears scene decorations and retains the underlying terrain");
+        const auto cleaned = ParseLevelJson(SerializeLevelJson(edited), LevelId::Custom);
+        Expect(cleaned.config.sceneProps.empty() && cleaned.config.surfaceDecals.empty(),
+               "deleted props and decals stay absent after reload");
+        edited = std::move(snapshot);
+        Expect(SerializeLevelJson(edited) == encoded, "undo snapshot restores every authored value");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1496,5 +1577,6 @@ int main() {
     run("empty_spawns_void", TestEmptySpawnsVoidAndTwoStageDelete);
     run("structured_wave_triggers", TestStructuredWaveTriggers);
     run("structured_wave_json_legacy", TestStructuredWaveJsonAndLegacyCompatibility);
+    run("authored_scene_assets", TestAuthoredSceneAssets);
     return failures == 0 ? 0 : 1;
 }

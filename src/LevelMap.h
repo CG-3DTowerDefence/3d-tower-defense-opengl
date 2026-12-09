@@ -7,6 +7,7 @@
 #include <glm/glm.hpp>
 
 #include <array>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -202,7 +203,34 @@ struct LevelAtmosphere {
     bool springsEnabled = false;
     bool overrideFogDensity = false;
     float fogDensity = 0.12F;
+    AtmospherePreset preset = AtmospherePreset::Legacy;
+    std::optional<float> tideLevel = std::nullopt;
 };
+
+LevelAtmosphere MakeAtmospherePreset(AtmospherePreset preset);
+
+enum class ScenePropKind { Searchlight, Container, Barricade, OriginiumCrystal, IceCrystal, BoulderCluster, BeaconTower, Count };
+enum class SurfaceDecalKind { HazardStripe, Crack, ScorchCrater, OriginiumMark, TacticalArrow, Count };
+
+struct ScenePropSpec {
+    ScenePropKind kind = ScenePropKind::Searchlight;
+    TileCoord cell{};
+    float yawDegrees = 0.0F;
+    float scale = 1.0F;
+    glm::vec3 color{1.0F};
+    bool mirrored = false;
+};
+
+struct SurfaceDecalSpec {
+    SurfaceDecalKind kind = SurfaceDecalKind::HazardStripe;
+    TileCoord cell{};
+    float yawDegrees = 0.0F;
+    float scale = 1.0F;
+    bool mirrored = false;
+};
+
+bool SupportsDecoration(TileKind kind);
+bool RemoveDecorations(LevelConfig& config, TileCoord cell);
 
 struct LevelConfig {
     LevelId id = LevelId::Classic;
@@ -224,6 +252,8 @@ struct LevelConfig {
     std::vector<TileCoord> resonanceSeeds;
     std::array<TileCoord, 2> springCells{{{-1, -1}, {-1, -1}}};
     std::vector<FungiPropSpec> fungiProps;
+    std::vector<ScenePropSpec> sceneProps;
+    std::vector<SurfaceDecalSpec> surfaceDecals;
     std::vector<PortalPair> portals;
     LevelAtmosphere defaultAtmosphere;
 

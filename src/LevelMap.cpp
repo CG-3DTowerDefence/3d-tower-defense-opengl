@@ -617,6 +617,40 @@ bool RemoveEditorPillar(LevelData& level, TileCoord cell) {
     return true;
 }
 
+LevelAtmosphere MakeAtmospherePreset(AtmospherePreset preset) {
+    switch (preset) {
+        case AtmospherePreset::ClearDaylight:
+            return {58.0F, 128.0F, EnvironmentState::Normal, false, true, 0.045F, preset};
+        case AtmospherePreset::NeonRainNight:
+            return {6.0F, 208.0F, EnvironmentState::Normal, false, true, 0.70F, preset};
+        case AtmospherePreset::TidalDam:
+            return {24.0F, 242.0F, EnvironmentState::Tide, true, true, 0.26F, preset, 0.24F};
+        case AtmospherePreset::FrozenTundra:
+            return {33.0F, 145.0F, EnvironmentState::Normal, false, true, 0.29F, preset};
+        case AtmospherePreset::DuskRuins:
+            return {7.5F, 248.0F, EnvironmentState::Normal, false, true, 0.22F, preset};
+        case AtmospherePreset::Legacy: return {};
+    }
+    return {};
+}
+
+bool SupportsDecoration(TileKind kind) {
+    return kind != TileKind::Void && kind != TileKind::Pit;
+}
+
+bool RemoveDecorations(LevelConfig& config, TileCoord cell) {
+    const auto erase = [cell](auto& items) {
+        const auto first = std::remove_if(items.begin(), items.end(), [cell](const auto& item) {
+            return item.cell == cell;
+        });
+        const bool changed = first != items.end();
+        items.erase(first, items.end());
+        return changed;
+    };
+    const bool props = erase(config.sceneProps);
+    return erase(config.surfaceDecals) || props;
+}
+
 SmartDeleteResult SmartDeleteCells(LevelData& level, const std::vector<TileCoord>& cells) {
     SmartDeleteResult result;
     auto& cfg = level.config;
@@ -630,6 +664,7 @@ SmartDeleteResult SmartDeleteCells(LevelData& level, const std::vector<TileCoord
         cfg.fungiProps.erase(std::remove_if(cfg.fungiProps.begin(), cfg.fungiProps.end(),
             [&](const FungiPropSpec& p) { return p.cell == cell; }), cfg.fungiProps.end());
         result.clearedObjects |= (cfg.fungiProps.size() != fBefore);
+        result.clearedObjects |= RemoveDecorations(cfg, cell);
 
         for (auto& spring : cfg.springCells) {
             if (spring == cell) {

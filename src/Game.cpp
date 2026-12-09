@@ -1205,6 +1205,10 @@ void Game::Reset() {
     if (m_levelConfig.defaultAtmosphere.environment != EnvironmentState::Normal) {
         m_environment.Force(m_levelConfig.defaultAtmosphere.environment);
     }
+    if (m_levelConfig.defaultAtmosphere.tideLevel &&
+        m_environment.State() == EnvironmentState::Tide) {
+        m_environment.SetTideLevel(*m_levelConfig.defaultAtmosphere.tideLevel);
+    }
     ResetResonance();
     m_routes = BuildRoutes(m_boxes, m_rocks);
 }

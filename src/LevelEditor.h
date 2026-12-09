@@ -153,6 +153,8 @@ private:
         bool hasGroundSpawn = false;
         bool hasGoal = false;
         std::vector<FungiPropSpec> fungi;
+        std::vector<ScenePropSpec> sceneProps;
+        std::vector<SurfaceDecalSpec> surfaceDecals;
     };
 
     struct ClipboardRegion {
@@ -294,6 +296,11 @@ private:
     int m_terrain = 0, m_marker = 0, m_effect = 0, m_prop = 0, m_pair = 0, m_facing = 0, m_color = 0;
     float m_propPillarYaw = 0.0F;
     float m_propFungiYaw = 0.0F;
+    bool m_decalTab = false;
+    int m_decal = 0;
+    float m_scenePropYaw = 0.0F;
+    float m_decalYaw = 0.0F;
+    float m_decalScale = 1.0F;
     int m_selectedTemplate = 0;
     int m_selectedEvent = 0;
     bool m_pickingWaypoints = false;

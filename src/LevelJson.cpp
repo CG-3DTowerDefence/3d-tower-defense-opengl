@@ -14,9 +14,17 @@
 #include <sstream>
 #include <map>
 #include <stdexcept>
+#include <type_traits>
 #include <variant>
 
 namespace {
+
+constexpr std::string_view kScenePropKeys[]{
+    "searchlight", "container", "barricade", "originium_crystal", "ice_crystal", "boulder_cluster", "beacon_tower"};
+constexpr std::string_view kSurfaceDecalKeys[]{
+    "hazard_stripe", "crack", "scorch_crater", "originium_mark", "tactical_arrow"};
+constexpr std::string_view kAtmospherePresetKeys[]{
+    "legacy", "clear_daylight", "neon_rain_night", "tidal_dam", "frozen_tundra", "dusk_ruins"};
 
 struct Json {
     using Array = std::vector<Json>;
@@ -488,6 +496,31 @@ LevelData ParseLevelJson(std::string_view text, LevelId expected, bool requireCo
             Scalar(Field(prop, "scale"), "scale", 0.001, 16), yawRad,
             Color(Field(prop, "color")), As<bool>(Field(prop, "emitPointLight"), "emitPointLight")});
     }
+    const auto loadDecorations = [&](std::string_view key, auto& items, const auto& names) {
+        if (const auto* list = OptionalField(root, key)) {
+            for (const auto& value : As<Json::Array>(*list, key)) {
+                typename std::decay_t<decltype(items)>::value_type item;
+                item.kind = Choice<decltype(item.kind)>(Field(value, "kind"), key, names);
+                item.cell = Cell(Field(value, "cell"), key, grid);
+                if (!SupportsDecoration(grid.At(item.cell).kind)) Invalid(key, "requires a solid surface");
+                item.yawDegrees = Scalar(Field(value, "yawDegrees"), key, -3600, 3600);
+                item.scale = Scalar(Field(value, "scale"), key, 0.25, 2.5);
+                if (const auto* reflected = OptionalField(value, "mirrored")) {
+                    item.mirrored = As<bool>(*reflected, "mirrored");
+                }
+                if constexpr (std::is_same_v<decltype(item), ScenePropSpec>) {
+                    item.color = Color(Field(value, "color"));
+                }
+                const auto duplicate = std::find_if(items.begin(), items.end(), [&](const auto& other) {
+                    return other.cell == item.cell;
+                });
+                if (duplicate != items.end()) Invalid(key, "duplicate cell");
+                items.push_back(item);
+            }
+        }
+    };
+    loadDecorations("sceneProps", cfg.sceneProps, kScenePropKeys);
+    loadDecorations("surfaceDecals", cfg.surfaceDecals, kSurfaceDecalKeys);
     if (const auto* templatesField = OptionalField(root, "enemyTemplates")) {
         for (const auto& tplJson : As<Json::Array>(*templatesField, "enemyTemplates")) {
             EnemyTemplate tpl;
@@ -656,6 +689,12 @@ LevelData ParseLevelJson(std::string_view text, LevelId expected, bool requireCo
         As<bool>(Field(atmosphere, "springsEnabled"), "springsEnabled"),
         As<bool>(Field(atmosphere, "overrideFogDensity"), "overrideFogDensity"),
         Scalar(Field(atmosphere, "fogDensity"), "fogDensity", 0, 5)};
+    if (const auto* preset = OptionalField(atmosphere, "preset")) {
+        cfg.defaultAtmosphere.preset = Choice<AtmospherePreset>(*preset, "preset", kAtmospherePresetKeys);
+    }
+    if (const auto* tide = OptionalField(atmosphere, "tideLevel")) {
+        cfg.defaultAtmosphere.tideLevel = Scalar(*tide, "tideLevel", -0.18F, 0.80F);
+    }
     if (enforcePlayable) {
         const RouteField multiRoutes(grid, cfg.goals, {}, std::nullopt, cfg.portals);
         for (const auto spawn : cfg.groundSpawns) {
@@ -825,6 +864,23 @@ std::string SerializeLevelJson(const LevelData& level) {
         WriteColor(os, f.color);
         os << ", \"emitPointLight\": " << f.emitPointLight << '}';
     });
+    const auto writeDecorations = [&](const char* key, const auto& items, const auto& names) {
+        if (items.empty()) return;
+        os << ",\n  \"" << key << "\": ";
+        WriteList(os, items, [&](const auto& item) {
+            os << "{\"kind\": \"" << names[static_cast<int>(item.kind)] << "\", \"cell\": ";
+            WriteCell(os, item.cell);
+            os << ", \"yawDegrees\": " << item.yawDegrees << ", \"scale\": " << item.scale;
+            if constexpr (std::is_same_v<std::decay_t<decltype(item)>, ScenePropSpec>) {
+                os << ", \"color\": ";
+                WriteColor(os, item.color);
+            }
+            if (item.mirrored) os << ", \"mirrored\": true";
+            os << '}';
+        });
+    };
+    writeDecorations("sceneProps", cfg.sceneProps, kScenePropKeys);
+    writeDecorations("surfaceDecals", cfg.surfaceDecals, kSurfaceDecalKeys);
     if (!cfg.enemyTemplates.empty()) {
         os << ",\n  \"enemyTemplates\": ";
         WriteList(os, cfg.enemyTemplates, [&](const EnemyTemplate& t) {
@@ -925,8 +981,12 @@ std::string SerializeLevelJson(const LevelData& level) {
     os << ",\n  \"defaultAtmosphere\": {\n    \"sunElevation\": " << a.sunElevation
        << ",\n    \"sunAzimuth\": " << a.sunAzimuth << ",\n    \"environment\": \""
        << envs[static_cast<int>(a.environment)] << "\",\n    \"springsEnabled\": " << a.springsEnabled
-       << ",\n    \"overrideFogDensity\": " << a.overrideFogDensity << ",\n    \"fogDensity\": " << a.fogDensity
-       << "\n  }\n}\n";
+       << ",\n    \"overrideFogDensity\": " << a.overrideFogDensity << ",\n    \"fogDensity\": " << a.fogDensity;
+    if (a.preset != AtmospherePreset::Legacy) {
+        os << ",\n    \"preset\": \"" << kAtmospherePresetKeys[static_cast<int>(a.preset)] << '"';
+    }
+    if (a.tideLevel) os << ",\n    \"tideLevel\": " << *a.tideLevel;
+    os << "\n  }\n}\n";
     return os.str();
 }
 

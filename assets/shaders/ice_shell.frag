@@ -6,6 +6,8 @@ uniform vec3 uEye, uSun;
 uniform mat4 uViewProj;
 uniform float uDispersion;
 uniform bool uRefract;
+uniform vec3 uIceTint = vec3(1.0);
+uniform float uIceDetail = 0.065;
 in vec3 vWorld,vNormal,vLocal;
 
 vec2 Guard(vec2 uv, vec2 origin) {
@@ -16,7 +18,7 @@ vec2 Guard(vec2 uv, vec2 origin) {
 void main() {
     vec3 n = normalize(vNormal);
     vec3 v = normalize(uEye-vWorld);
-    vec3 textureNormal = normalize(n + 0.065*sin(vLocal.yzx*vec3(19,27,22)));
+    vec3 textureNormal = normalize(n + uIceDetail*sin(vLocal.yzx*vec3(19,27,22)));
     float edge = pow(1.0-max(dot(n,v),0.0),3.2);
     vec3 tint = vec3(0.29,0.66,0.91);
     float sss = pow(clamp(dot(-uSun,v),0.0,1.0),3.0);
@@ -31,5 +33,5 @@ void main() {
                                texture(uSceneColor,Guard(uv+offset*(1.0+0.10*uDispersion),uv)).b);
         color = background * vec3(0.64,0.84,0.94) + color*(0.45+0.55*edge);
     }
-    WriteTransparent(color, mix(0.30, 0.73, edge), 0.035 + 0.065 * edge);
+    WriteTransparent(color * uIceTint, mix(0.30, 0.73, edge), 0.035 + 0.065 * edge);
 }

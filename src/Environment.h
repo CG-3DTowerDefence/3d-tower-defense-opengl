@@ -6,6 +6,11 @@
 
 enum class EnvironmentState { Normal, Tide, Darkness, Freeze, OriginiumStorm };
 enum class TideDirection { Rising, Ebbing };
+enum class AtmospherePreset { Legacy, ClearDaylight, NeonRainNight, TidalDam, FrozenTundra, DuskRuins };
+enum class WeatherKind { None, Snow, Storm, Rain, Embers };
+
+EnvironmentState VisualEnvironment(AtmospherePreset preset, EnvironmentState gameplay);
+WeatherKind VisualWeather(AtmospherePreset preset, EnvironmentState gameplay);
 
 // Per-unit timers, in seconds.
 struct EnvironmentEffects {
@@ -22,6 +27,7 @@ public:
     Environment(const MapGrid& grid, TileCoord beacon);
 
     void Force(EnvironmentState state, TideDirection tide = TideDirection::Rising);
+    void SetTideLevel(float level);
     void ResumeAutomatic();
     void BeginWave();
     void Update(float deltaSeconds, bool waveRunning);
@@ -58,4 +64,5 @@ private:
     float m_waterHeight = kLowWater;
     float m_transitionStart = kLowWater;
     float m_transitionTime = 0.0F;
+    float m_tideLevel = kHighWater;
 };

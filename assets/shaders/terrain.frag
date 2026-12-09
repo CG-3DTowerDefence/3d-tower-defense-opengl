@@ -41,6 +41,7 @@ uniform float uHeightBlendDepth = 0.22;
 uniform float uMarkerPreserve = 0.72;
 uniform bool uDynamicWetness = true;
 uniform float uWetDarken = 0.46;
+uniform float uRainWetness;
 uniform float uWetMinRoughness = 0.12;
 uniform bool uViewWetness = false;
 uniform vec2 uWaterGridMin = vec2(-8.0, -4.0);
@@ -382,6 +383,7 @@ void main() {
         vec2 waterUv = clamp((wetWorldXZ - uWaterGridMin) / max(uWaterGridSize, vec2(1e-4)),
                              vec2(0.0), vec2(1.0));
         float rawWet = (uDynamicWetness || uViewWetness) ? clamp(texture(uWetnessMap, waterUv).r, 0.0, 1.0) : 0.0;
+        if (top) rawWet = max(rawWet, uRainWetness);
         if (!top) {
             // Keep lower cliff bases wet during/after tide, fading smoothly toward dry high-ground tops.
             rawWet *= 1.0 - smoothstep(0.14, 0.55, vWorldPosition.y);

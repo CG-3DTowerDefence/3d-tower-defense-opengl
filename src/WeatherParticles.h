@@ -23,10 +23,11 @@ public:
     WeatherParticles(const WeatherParticles&) = delete;
     WeatherParticles& operator=(const WeatherParticles&) = delete;
 
-    void Simulate(const Environment& environment, const MapGrid& grid, const ParticleSettings& settings);
+    void Simulate(const Environment& environment, const MapGrid& grid, const ParticleSettings& settings,
+                  WeatherKind weather);
     void Draw(const Environment& environment, const MapGrid& grid, const Camera& camera,
               const glm::mat4& projection, const glm::mat4& viewProjection,
-              int framebufferHeight, GLuint sceneDepthCopy, const ParticleSettings& settings);
+              int framebufferHeight, GLuint sceneDepthCopy, const ParticleSettings& settings, WeatherKind weather);
     int ActiveCount() const { return m_activeCount; }
 
 private:
@@ -43,7 +44,7 @@ private:
     };
 
     void UpdateCpu(const Environment& environment, const MapGrid& grid, int targetCount,
-                   float delta, bool changed);
+                   float delta, bool changed, WeatherKind weather);
 
     Shader m_cpuShader;
     Shader m_computeShader;
@@ -54,7 +55,7 @@ private:
     GLuint m_gpuBuffer = 0;
     std::vector<Particle> m_particles;
     std::mt19937 m_random{437};
-    EnvironmentState m_previousState = EnvironmentState::Normal;
+    WeatherKind m_previousWeather = WeatherKind::None;
     ParticleMode m_previousMode = ParticleMode::GpuCompute;
     float m_previousTime = 0.0F;
     bool m_gpuInitialized = false;
