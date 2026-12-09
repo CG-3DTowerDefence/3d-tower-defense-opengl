@@ -204,6 +204,8 @@ private:
     void DrawSelectionCard(float bottomY);
     void DrawMonsterPicker();
     float SubPanelHeight() const;
+    float SubPanelWidth() const;
+    float SubPanelMaxAvailableWidth() const;
     bool SubPanelVisible() const;
     void CollapseSubPanel();
     void UpdateWaveHighlight();

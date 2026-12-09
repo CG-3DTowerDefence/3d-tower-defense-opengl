@@ -1601,7 +1601,7 @@ void RenderDebugPanel::BeginFrame() {
     if (winH < 500 || winW < 780) {
         basePx = std::clamp(static_cast<float>(winH) / 29.0F, 12.0F, 14.5F);
     } else {
-        const float resPx = std::clamp(16.5F + (static_cast<float>(winH) - 720.0F) * (4.5F / 720.0F), 16.5F, 21.0F);
+        const float resPx = std::clamp(16.5F + (static_cast<float>(winH) - 720.0F) * (8.0F / 720.0F), 16.5F, 24.5F);
         const float dpiPx = std::clamp(16.0F * dpiScale, 16.5F, 21.0F);
         basePx = std::max(resPx, dpiPx);
     }

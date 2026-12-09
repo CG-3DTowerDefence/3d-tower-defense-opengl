@@ -19,38 +19,120 @@ constexpr TileCoord kNoCell{-1, -1};
 constexpr float kAutosaveIntervalSeconds = 30.0F;
 constexpr float kUiMargin = 10.0F;
 constexpr float kTopBarMargin = 8.0F;
-constexpr float kTopBarHeight = 40.0F;
-constexpr float kBottomBarHeight = 46.0F;
+constexpr float kTopBarHeight = 42.0F;
+constexpr float kBottomBarHeight = 50.0F;
 constexpr float kPanelGap = 8.0F;
-constexpr float kCategoryGap = 5.0F;
-constexpr float kCategoryMinW = 64.0F;
+constexpr float kCategoryGap = 6.0F;
+constexpr float kCategoryMinW = 68.0F;
 constexpr float kCategoryMaxW = 340.0F;
-constexpr float kSubPanelPadding = 10.0F;
-constexpr float kSubPanelTerrainH = 126.0F;
-constexpr float kSubPanelMarkerH = 120.0F;
-constexpr float kSubPanelPortalH = 166.0F;
-constexpr float kSubPanelPropH = 156.0F;
-constexpr float kSubPanelSettingsH = 258.0F;
-constexpr float kWaveTrackH = 252.0F;
-constexpr float kSelectionCardW = 344.0F;
-constexpr float kSelectionCardMaxH = 420.0F;
-constexpr float kTerrainCardW = 108.0F;
-constexpr float kTerrainCardH = 58.0F;
-constexpr float kMarkerCardW = 138.0F;
-constexpr float kMarkerCardH = 56.0F;
-constexpr float kPortalSlotW = 70.0F;
-constexpr float kPortalSlotH = 50.0F;
-constexpr float kPropCardW = 104.0F;
-constexpr float kPropCardH = 54.0F;
-constexpr float kWaveColumnW = 162.0F;
-constexpr float kWaveGroupCardH = 56.0F;
-constexpr float kWaveGroupCardGap = 5.0F;
-constexpr float kWaveDiamondSize = 30.0F;
-constexpr float kWaveDragPixelsPerSecond = 48.0F;
+constexpr float kSubPanelPadding = 12.0F;
+constexpr float kCardGap = 10.0F;
+constexpr float kCardTitleScale = 0.98F;
+constexpr float kCardSubScale = 0.88F;
+constexpr float kCardIconScale = 1.02F;
+constexpr float kSubPanelSettingsNarrowH = 440.0F;
+constexpr float kWaveTrackH = 300.0F;
+constexpr float kSelectionCardW = 380.0F;
+constexpr float kSelectionCardMaxH = 460.0F;
+constexpr float kTerrainCardW = 176.0F;
+constexpr float kTerrainCardH = 72.0F;
+constexpr float kMarkerCardW = 190.0F;
+constexpr float kMarkerCardH = 72.0F;
+constexpr float kPortalSlotW = 84.0F;
+constexpr float kPortalSlotH = 52.0F;
+constexpr float kPropCardW = 164.0F;
+constexpr float kPropCardH = 72.0F;
+constexpr float kWaveColumnW = 190.0F;
+constexpr float kWaveGroupCardH = 68.0F;
+constexpr float kWaveGroupCardGap = 6.0F;
+constexpr float kWaveDiamondSize = 34.0F;
+constexpr float kWaveDragPixelsPerSecond = 52.0F;
 constexpr float kWaveSnapSeconds = 0.5F;
 constexpr float kGizmoReserve = 178.0F;
 constexpr float kLibraryMinW = 225.0F;
 constexpr float kLibraryMaxW = 275.0F;
+
+struct ToolPanelMetrics {
+    float width = 0.0F;
+    float height = 0.0F;
+    float cardW = 0.0F;
+    int perRow = 1;
+};
+
+struct CardRowLayout {
+    int perRow = 1;
+    float cardW = 0.0F;
+    float contentW = 0.0F;
+};
+
+CardRowLayout FitCardRow(float inner, int count, float preferred, float minimum, float gap) {
+    CardRowLayout layout;
+    layout.perRow = std::clamp(static_cast<int>((inner + gap) / (preferred + gap)), 1, count);
+    while (layout.perRow > 1 &&
+           static_cast<float>(layout.perRow) * minimum + static_cast<float>(layout.perRow - 1) * gap > inner) {
+        --layout.perRow;
+    }
+    layout.cardW = std::clamp((inner - static_cast<float>(layout.perRow - 1) * gap) /
+                                  static_cast<float>(layout.perRow),
+                              minimum, preferred);
+    layout.contentW = static_cast<float>(layout.perRow) * layout.cardW +
+                      static_cast<float>(layout.perRow - 1) * gap;
+    return layout;
+}
+
+// Content-adaptive upward sub-panel metrics: the four tool panels stay as wide
+// as their card row (never a full-screen empty wall) while cards shrink just
+// enough to fit narrow 1280x720 windows without clipping.
+ToolPanelMetrics ComputeToolPanelMetrics(LevelEditor::Category category, float available) {
+    ToolPanelMetrics metrics;
+    const float pad = kSubPanelPadding;
+    const float inner = std::max(1.0F, available - pad * 2.0F);
+    auto fitSingleRow = [&](int count, float preferred, float minimum, float cardH, float extraH) {
+        const CardRowLayout row = FitCardRow(inner, count, preferred, minimum, kCardGap);
+        metrics.cardW = row.cardW;
+        metrics.perRow = row.perRow;
+        metrics.width = std::min(available, row.contentW + pad * 2.0F);
+        metrics.height = pad * 2.0F + cardH + extraH;
+    };
+    switch (category) {
+        case LevelEditor::Category::Terrain: {
+            const CardRowLayout row = FitCardRow(inner, 7, kTerrainCardW, 150.0F, kCardGap);
+            const int rows = (7 + row.perRow - 1) / row.perRow;
+            metrics.cardW = row.cardW;
+            metrics.perRow = row.perRow;
+            metrics.width = std::min(available, row.contentW + pad * 2.0F);
+            metrics.height = pad * 2.0F + static_cast<float>(rows) * kTerrainCardH +
+                             static_cast<float>(rows - 1) * kCardGap + 44.0F;
+            break;
+        }
+        case LevelEditor::Category::Marker:
+            fitSingleRow(4, kMarkerCardW, 150.0F, kMarkerCardH, 44.0F);
+            break;
+        case LevelEditor::Category::Portal:
+            fitSingleRow(8, kPortalSlotW, 78.0F, kPortalSlotH, 82.0F);
+            break;
+        case LevelEditor::Category::Prop:
+            metrics.cardW = std::clamp((inner - 5.0F * kCardGap) / 6.0F, 140.0F, kPropCardW);
+            metrics.perRow = 6;
+            metrics.width = std::min(available, 6.0F * metrics.cardW + 5.0F * kCardGap + pad * 2.0F);
+            metrics.height = pad * 2.0F + kPropCardH + 70.0F;
+            break;
+        case LevelEditor::Category::Wave:
+            metrics.width = available;
+            metrics.height = kWaveTrackH;
+            break;
+        case LevelEditor::Category::Settings:
+            metrics.width = available;
+            metrics.height = available < 900.0F
+                ? kSubPanelSettingsNarrowH
+                : std::clamp(ImGui::GetIO().DisplaySize.y * 0.255F, 330.0F, 380.0F);
+            break;
+        case LevelEditor::Category::Select:
+            break;
+    }
+    return metrics;
+}
+
 constexpr TileKind kTerrainKinds[]{
     TileKind::Path, TileKind::NoDeployGround, TileKind::Build, TileKind::NoDeployHighGround,
     TileKind::Fence, TileKind::Pit, TileKind::Void};
@@ -2968,16 +3050,19 @@ float LevelEditor::EditorGizmoBottomInset() const {
 }
 
 float LevelEditor::SubPanelHeight() const {
-    switch (m_category) {
-        case Category::Terrain: return kSubPanelTerrainH;
-        case Category::Marker: return kSubPanelMarkerH;
-        case Category::Portal: return kSubPanelPortalH;
-        case Category::Prop: return kSubPanelPropH;
-        case Category::Wave: return kWaveTrackH;
-        case Category::Settings: return kSubPanelSettingsH;
-        case Category::Select: break;
-    }
-    return 0.0F;
+    if (m_category == Category::Select) return 0.0F;
+    return ComputeToolPanelMetrics(m_category, SubPanelMaxAvailableWidth()).height;
+}
+
+float LevelEditor::SubPanelWidth() const {
+    if (m_category == Category::Select) return 0.0F;
+    return ComputeToolPanelMetrics(m_category, SubPanelMaxAvailableWidth()).width;
+}
+
+float LevelEditor::SubPanelMaxAvailableWidth() const {
+    const auto display = ImGui::GetIO().DisplaySize;
+    const float x = kUiMargin + (m_drawerOpen ? m_leftDrawerWidth : 0.0F);
+    return std::max(420.0F, display.x - x - kUiMargin);
 }
 
 bool LevelEditor::SubPanelVisible() const {
@@ -3235,11 +3320,11 @@ void LevelEditor::PruneWaveCells() {
 void LevelEditor::DrawWaveTrackPanel(float bottomY) {
     auto& cfg = m_draft->config;
     auto& waves = cfg.waves;
-    const auto display = ImGui::GetIO().DisplaySize;
     const float x = kUiMargin + (m_drawerOpen ? m_leftDrawerWidth : 0.0F);
-    const float w = std::max(560.0F, display.x - x - kUiMargin);
-    ImGui::SetNextWindowPos({x, bottomY - kWaveTrackH}, ImGuiCond_Always);
-    ImGui::SetNextWindowSize({w, kWaveTrackH}, ImGuiCond_Always);
+    const float w = SubPanelWidth();
+    const float panelH = SubPanelHeight();
+    ImGui::SetNextWindowPos({x, bottomY - panelH}, ImGuiCond_Always);
+    ImGui::SetNextWindowSize({w, panelH}, ImGuiCond_Always);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2{kSubPanelPadding, 6.0F});
     if (ImGui::Begin("波次轨道###WaveTrack", nullptr,
                      ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
@@ -3303,8 +3388,8 @@ void LevelEditor::DrawWaveTrackPanel(float bottomY) {
         ImGui::SameLine(0.0F, 10.0F);
         ImGui::TextDisabled("%s", m_isReadOnly ? "内置模板可试改，Ctrl+S 会另存" : "");
 
-        const float editorH = 100.0F;
-        const float scrollH = kWaveTrackH - 44.0F - editorH - 10.0F;
+        const float editorH = 116.0F;
+        const float scrollH = panelH - 44.0F - editorH - 10.0F;
         auto* draw = ImGui::GetWindowDrawList();
         ImFont* font = ImGui::GetFont();
         const float fontSize = ImGui::GetFontSize();
@@ -3431,23 +3516,23 @@ void LevelEditor::DrawWaveTrackPanel(float bottomY) {
                                                 group.enemyTemplateId < static_cast<int>(cfg.enemyTemplates.size()))
                         ? &cfg.enemyTemplates[static_cast<std::size_t>(group.enemyTemplateId)] : nullptr;
                     const EnemyIconKind icon = tpl ? ResolveEnemyIcon(*tpl) : EnemyIconKind::Infantry;
-                    const std::string tplName = tpl ? shorten(tpl->name, 6) : std::string("默认怪");
-                    draw->AddText(font, fontSize * 0.95F, {p.x + 13.0F, p.y + 7.0F},
+                    const std::string tplName = tpl ? shorten(tpl->name, 4) : std::string("默认怪");
+                    draw->AddText(font, fontSize * kCardIconScale, {p.x + 13.0F, p.y + 8.0F},
                                   IM_COL32(226, 240, 250, 255), EnemyIconGlyph(icon));
-                    draw->AddText(font, fontSize * 0.86F, {p.x + 32.0F, p.y + 6.0F},
+                    draw->AddText(font, fontSize * kCardTitleScale, {p.x + 34.0F, p.y + 7.0F},
                                   IM_COL32(236, 242, 248, 255), tplName.c_str());
                     char countLabel[32]{};
                     std::snprintf(countLabel, sizeof(countLabel), "×%d", std::max(1, group.count));
-                    draw->AddText(font, fontSize * 0.95F, {q.x - 38.0F, p.y + 6.0F},
+                    draw->AddText(font, fontSize * kCardTitleScale, {q.x - 40.0F, p.y + 7.0F},
                                   IM_COL32(242, 153, 56, 255), countLabel);
                     char offsetLabel[48]{};
                     std::snprintf(offsetLabel, sizeof(offsetLabel), "%.1fs · %s", static_cast<double>(group.offsetSeconds),
                                   group.spawnType == SpawnSourceType::Ground ? "地面"
                                   : group.spawnType == SpawnSourceType::Air ? "飞行" : "空降");
-                    draw->AddText(font, fontSize * 0.68F, {p.x + 13.0F, p.y + 31.0F},
-                                  IM_COL32(148, 164, 184, 255), offsetLabel);
+                    draw->AddText(font, fontSize * kCardSubScale, {p.x + 13.0F, p.y + 38.0F},
+                                  IM_COL32(164, 180, 200, 255), offsetLabel);
                     if (group.isKeyTarget) {
-                        draw->AddText(font, fontSize * 0.68F, {q.x - 28.0F, p.y + 31.0F},
+                        draw->AddText(font, fontSize * kCardSubScale, {q.x - 30.0F, p.y + 38.0F},
                                       IM_COL32(242, 184, 74, 255), "◆");
                     }
                     if (hovered) {
@@ -3491,7 +3576,7 @@ void LevelEditor::DrawWaveTrackPanel(float bottomY) {
                     draw->AddQuadFilled({c.x, c.y - r}, {c.x + r, c.y}, {c.x, c.y + r}, {c.x - r, c.y}, dcol);
                     draw->AddQuad({c.x, c.y - r}, {c.x + r, c.y}, {c.x, c.y + r}, {c.x - r, c.y},
                                   IM_COL32(22, 27, 36, 255), 1.5F);
-                    draw->AddText(font, fontSize * 0.82F, {c.x - fontSize * 0.28F, c.y - fontSize * 0.48F},
+                    draw->AddText(font, fontSize * 0.88F, {c.x - fontSize * 0.28F, c.y - fontSize * 0.48F},
                                   IM_COL32(22, 27, 36, 255), "◆");
                     if (dh) {
                         const auto& trig = waves[wi + 1].trigger;
@@ -3543,7 +3628,6 @@ void LevelEditor::DrawWaveTrackPanel(float bottomY) {
             if (ImGui::BeginChild("##waveGroupEditor", {0.0F, editorH}, false,
                                   ImGuiWindowFlags_HorizontalScrollbar)) {
                 const int owner = 7000 + m_selectedWave * 100 + m_selectedGroup;
-                const bool compactEditor = display.x < 1700.0F;
                 const auto beginEdit = [&] {
                     if (!m_uiBefore) {
                         m_uiBefore = *m_draft;
@@ -3655,7 +3739,6 @@ void LevelEditor::DrawWaveTrackPanel(float bottomY) {
                     MarkDirty();
                     Mark(Refresh::Preview);
                 }
-                if (!compactEditor) ImGui::SameLine();
                 if (ImGui::Button("怪物卡片…")) {
                     if (cfg.enemyTemplates.empty()) cfg.enemyTemplates = DefaultEnemyTemplates();
                     m_openMonsterPicker = true;
@@ -3787,7 +3870,7 @@ void LevelEditor::DrawMonsterPicker() {
         ImGui::OpenPopup("选择怪物###MonsterPicker");
         m_openMonsterPicker = false;
     }
-    ImGui::SetNextWindowSize({620.0F, 470.0F}, ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize({720.0F, 560.0F}, ImGuiCond_Appearing);
     if (!ImGui::BeginPopup("选择怪物###MonsterPicker")) return;
 
     std::vector<std::string> tags;
@@ -3830,8 +3913,8 @@ void LevelEditor::DrawMonsterPicker() {
     auto* draw = ImGui::GetWindowDrawList();
     ImFont* font = ImGui::GetFont();
     const float fontSize = ImGui::GetFontSize();
-    const float cardW = 142.0F;
-    const float cardH = 70.0F;
+    const float cardW = 168.0F;
+    const float cardH = 80.0F;
     const float spacing = ImGui::GetStyle().ItemSpacing.x;
     const int columns = std::max(1, static_cast<int>((ImGui::GetContentRegionAvail().x + spacing) / (cardW + spacing)));
     int shown = 0;
@@ -3861,15 +3944,15 @@ void LevelEditor::DrawMonsterPicker() {
             draw->AddRect(p, q, border, 6.0F, 0, tpl.tier == EnemyTier::Boss ? 2.0F : 1.0F);
             draw->AddText(font, fontSize * 1.15F, {p.x + 10.0F, p.y + 8.0F},
                           IM_COL32(226, 240, 250, 255), EnemyIconGlyph(ResolveEnemyIcon(tpl)));
-            draw->AddText(font, fontSize * 0.82F, {p.x + 34.0F, p.y + 7.0F},
+            draw->AddText(font, fontSize * kCardTitleScale, {p.x + 38.0F, p.y + 7.0F},
                           IM_COL32(236, 242, 248, 255), tpl.name.c_str());
             char stats[64]{};
             std::snprintf(stats, sizeof(stats), "HP %d · %.2f", tpl.maxHp, static_cast<double>(tpl.moveSpeed));
-            draw->AddText(font, fontSize * 0.66F, {p.x + 10.0F, p.y + 32.0F},
-                          IM_COL32(148, 164, 184, 255), stats);
+            draw->AddText(font, fontSize * kCardSubScale, {p.x + 10.0F, p.y + 38.0F},
+                          IM_COL32(164, 180, 200, 255), stats);
             const char* tierLabel = tpl.tier == EnemyTier::Boss ? "BOSS"
                                   : tpl.tier == EnemyTier::Elite ? "ELITE" : EnemyIconLabel(ResolveEnemyIcon(tpl));
-            draw->AddText(font, fontSize * 0.62F, {p.x + 10.0F, p.y + 49.0F},
+            draw->AddText(font, fontSize * kCardSubScale, {p.x + 10.0F, p.y + 58.0F},
                           tpl.tier == EnemyTier::Boss ? IM_COL32(200, 130, 255, 255)
                           : tpl.tier == EnemyTier::Elite ? IM_COL32(242, 184, 74, 255)
                                                          : IM_COL32(120, 190, 220, 255), tierLabel);
@@ -3899,7 +3982,7 @@ void LevelEditor::DrawBottomBar(float& bottomBarTop) {
         const float avail = ImGui::GetContentRegionAvail().x;
         const float spacing = ImGui::GetStyle().ItemSpacing.x;
         const float buttonW = std::clamp((avail - spacing * 6.0F) / 7.0F, kCategoryMinW, kCategoryMaxW);
-        const float buttonH = kBottomBarHeight - 14.0F;
+        const float buttonH = kBottomBarHeight - 12.0F;
         for (int i = 0; i < 7; ++i) {
             if (i > 0) ImGui::SameLine();
             const bool active = (static_cast<int>(m_category) == i);
@@ -3921,8 +4004,12 @@ void LevelEditor::DrawBottomBar(float& bottomBarTop) {
 }
 
 void LevelEditor::DrawTerrainCards() {
-    const float cardW = kTerrainCardW;
+    const CardRowLayout row = FitCardRow(ImGui::GetContentRegionAvail().x, 7, kTerrainCardW, 150.0F, kCardGap);
+    const float cardW = row.cardW;
+    const int perRow = row.perRow;
     const float cardH = kTerrainCardH;
+    static constexpr const char* kCardLabels[]{
+        "可部署地面", "不可部署地面", "可部署高台", "不可部署高台", "围栏", "深坑", "虚空"};
     static const glm::vec3 kColors[]{
         {0.22F, 0.72F, 0.58F}, {0.44F, 0.48F, 0.42F}, {0.25F, 0.63F, 0.86F},
         {0.61F, 0.47F, 0.88F}, {0.88F, 0.68F, 0.26F}, {0.62F, 0.25F, 0.30F},
@@ -3931,7 +4018,7 @@ void LevelEditor::DrawTerrainCards() {
     const float fontSize = ImGui::GetFontSize();
     ImFont* font = ImGui::GetFont();
     for (int i = 0; i < IM_ARRAYSIZE(kTerrainKinds); ++i) {
-        if (i > 0) ImGui::SameLine(0.0F, kPanelGap);
+        if (i > 0 && i % perRow != 0) ImGui::SameLine(0.0F, kCardGap);
         ImGui::PushID(100 + i);
         const ImVec2 p = ImGui::GetCursorScreenPos();
         ImGui::InvisibleButton("##terrainCard", {cardW, cardH});
@@ -3946,7 +4033,7 @@ void LevelEditor::DrawTerrainCards() {
         }
         const ImVec2 q{p.x + cardW, p.y + cardH};
         draw->AddRectFilled(p, q, IM_COL32(24, 30, 40, 245), 6.0F);
-        draw->AddRectFilled({p.x, p.y}, {p.x + 7.0F, q.y},
+        draw->AddRectFilled({p.x, p.y}, {p.x + 8.0F, q.y},
                             IM_COL32(static_cast<int>(kColors[i].x * 255.0F),
                                      static_cast<int>(kColors[i].y * 255.0F),
                                      static_cast<int>(kColors[i].z * 255.0F), 255), 6.0F,
@@ -3954,12 +4041,18 @@ void LevelEditor::DrawTerrainCards() {
         draw->AddRect(p, q, active ? IM_COL32(43, 188, 232, 255)
                                   : (hovered ? IM_COL32(120, 160, 190, 255) : IM_COL32(60, 74, 94, 220)),
                       6.0F, 0, active ? 2.0F : 1.0F);
-        draw->AddText(font, fontSize * 0.92F, {p.x + 14.0F, p.y + 8.0F},
+        draw->AddText(font, fontSize * kCardTitleScale, {p.x + 16.0F, p.y + 10.0F},
                       active ? IM_COL32(236, 248, 255, 255) : IM_COL32(220, 230, 240, 255),
-                      kTerrainLabels[i]);
+                      kCardLabels[i]);
         char sub[32]{};
-        std::snprintf(sub, sizeof(sub), "高度 %.2f", static_cast<double>(TerrainBrushHeight(kTerrainKinds[i], m_height)));
-        draw->AddText(font, fontSize * 0.72F, {p.x + 14.0F, p.y + 30.0F}, IM_COL32(148, 164, 184, 255), sub);
+        if (kTerrainKinds[i] == TileKind::Fence) {
+            std::snprintf(sub, sizeof(sub), "敌不可达");
+        } else {
+            std::snprintf(sub, sizeof(sub), "高度 %.2f",
+                          static_cast<double>(TerrainBrushHeight(kTerrainKinds[i], m_height)));
+        }
+        draw->AddText(font, fontSize * kCardSubScale, {p.x + 16.0F, p.y + 40.0F},
+                      IM_COL32(164, 180, 200, 255), sub);
         ImGui::PopID();
     }
 }
@@ -3968,14 +4061,17 @@ void LevelEditor::DrawMarkerCards() {
     static constexpr const char* kLabels[]{"地面出怪口", "飞行出怪口", "基地终点", "空降落点"};
     static const glm::vec3 kColors[]{{0.95F, 0.28F, 0.36F}, {1.0F, 0.48F, 0.22F},
                                      {0.17F, 0.74F, 0.91F}, {0.95F, 0.60F, 0.16F}};
+    const float available = ImGui::GetContentRegionAvail().x;
+    const float cardW = std::clamp((available - 3.0F * kCardGap) / 4.0F, 150.0F, kMarkerCardW);
+    const float cardH = kMarkerCardH;
     auto* draw = ImGui::GetWindowDrawList();
     const float fontSize = ImGui::GetFontSize();
     ImFont* font = ImGui::GetFont();
     for (int i = 0; i < 4; ++i) {
-        if (i > 0) ImGui::SameLine(0.0F, kPanelGap);
+        if (i > 0) ImGui::SameLine(0.0F, kCardGap);
         ImGui::PushID(200 + i);
         const ImVec2 p = ImGui::GetCursorScreenPos();
-        ImGui::InvisibleButton("##markerCard", {kMarkerCardW, kMarkerCardH});
+        ImGui::InvisibleButton("##markerCard", {cardW, cardH});
         const bool hovered = ImGui::IsItemHovered();
         const bool active = (m_toolMode == ToolMode::Paint && m_brush == Brush::Marker && m_marker == i);
         if (ImGui::IsItemClicked()) {
@@ -3990,19 +4086,20 @@ void LevelEditor::DrawMarkerCards() {
             }
             SyncSelectionView();
         }
-        const ImVec2 q{p.x + kMarkerCardW, p.y + kMarkerCardH};
+        const ImVec2 q{p.x + cardW, p.y + cardH};
         draw->AddRectFilled(p, q, IM_COL32(24, 30, 40, 245), 6.0F);
-        draw->AddCircleFilled({p.x + 22.0F, p.y + kMarkerCardH * 0.5F}, 10.0F,
+        draw->AddCircleFilled({p.x + 24.0F, p.y + cardH * 0.5F}, 12.0F,
                               IM_COL32(static_cast<int>(kColors[i].x * 255.0F),
                                        static_cast<int>(kColors[i].y * 255.0F),
                                        static_cast<int>(kColors[i].z * 255.0F), 255));
         draw->AddRect(p, q, active ? IM_COL32(43, 188, 232, 255)
                                   : (hovered ? IM_COL32(120, 160, 190, 255) : IM_COL32(60, 74, 94, 220)),
                       6.0F, 0, active ? 2.0F : 1.0F);
-        draw->AddText(font, fontSize * 0.92F, {p.x + 40.0F, p.y + 12.0F},
+        draw->AddText(font, fontSize * kCardTitleScale, {p.x + 46.0F, p.y + 12.0F},
                       IM_COL32(236, 242, 248, 255), kLabels[i]);
-        draw->AddText(font, fontSize * 0.70F, {p.x + 40.0F, p.y + 33.0F}, IM_COL32(148, 164, 184, 255),
-                      i == 3 ? "需先在波次中选择出怪组" : "点击格子放置 / 取消");
+        draw->AddText(font, fontSize * kCardSubScale, {p.x + 46.0F, p.y + 40.0F},
+                      IM_COL32(164, 180, 200, 255),
+                      i == 3 ? "需先建波次" : "点击放置");
         ImGui::PopID();
     }
 }
@@ -4016,9 +4113,14 @@ void LevelEditor::DrawPortalSlots() {
     ImGui::TextColored(UiTheme::kAccentCyan, "配对槽 %d/%d", paired, kMaxPortalPairs);
     ImGui::SameLine(0.0F, 12.0F);
     ImGui::TextDisabled("点击切换当前要放置的配对；重新放置会覆盖");
-    const float spacing = ImGui::GetStyle().ItemSpacing.x;
-    const int perRow = std::clamp(static_cast<int>((ImGui::GetContentRegionAvail().x + spacing) /
-                                                   (kPortalSlotW + spacing)), 2, kMaxPortalPairs);
+    const float available = ImGui::GetContentRegionAvail().x;
+    const float spacing = kCardGap;
+    const float slotW = std::clamp((available - 7.0F * spacing) / 8.0F, 78.0F, kPortalSlotW);
+    const float slotH = kPortalSlotH;
+    const int perRow = std::clamp(static_cast<int>((available + spacing) / (slotW + spacing)), 2, kMaxPortalPairs);
+    auto* draw = ImGui::GetWindowDrawList();
+    const float fontSize = ImGui::GetFontSize();
+    ImFont* font = ImGui::GetFont();
     for (int i = 0; i < kMaxPortalPairs; ++i) {
         if (i % perRow != 0) ImGui::SameLine(0.0F, spacing);
         ImGui::PushID(3000 + i);
@@ -4032,30 +4134,38 @@ void LevelEditor::DrawPortalSlots() {
         const bool pending = m_anchor.has_value() && m_pair == i;
         const glm::vec3 color = pair ? pair->color : DefaultPortalColor(i);
         const bool active = (m_pair == i);
-        if (active) {
-            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 2.0F);
-            ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(color.x, color.y, color.z, 1.0F));
-        }
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(color.x, color.y, color.z, 1.0F));
-        char label[32]{};
-        std::snprintf(label, sizeof(label), "■%d%s", i + 1, pair ? "✓" : (pending ? " A" : ""));
-        if (ImGui::Button(label, {kPortalSlotW, kPortalSlotH}) && !active) {
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        ImGui::InvisibleButton("##portalSlot", {slotW, slotH});
+        if (ImGui::IsItemClicked() && !active) {
             m_anchor.reset();
             m_pair = i;
             SyncSelectionView();
         }
-        ImGui::PopStyleColor();
-        if (active) {
-            ImGui::PopStyleColor();
-            ImGui::PopStyleVar();
-        }
-        if (ImGui::IsItemHovered()) {
+        const bool hovered = ImGui::IsItemHovered();
+        const ImVec2 q{p.x + slotW, p.y + slotH};
+        draw->AddRectFilled(p, q, active ? IM_COL32(38, 52, 68, 250) : IM_COL32(24, 30, 40, 245), 6.0F);
+        draw->AddRectFilled({p.x, p.y}, {p.x + 8.0F, q.y},
+                            IM_COL32(static_cast<int>(color.x * 255.0F),
+                                     static_cast<int>(color.y * 255.0F),
+                                     static_cast<int>(color.z * 255.0F), 255), 6.0F,
+                            ImDrawFlags_RoundCornersLeft);
+        draw->AddRect(p, q, active ? IM_COL32(43, 188, 232, 255)
+                                  : (hovered ? IM_COL32(120, 160, 190, 255) : IM_COL32(60, 74, 94, 220)),
+                      6.0F, 0, active ? 2.0F : 1.0F);
+        char label[8]{};
+        std::snprintf(label, sizeof(label), "%c", static_cast<char>('A' + i));
+        draw->AddText(font, fontSize * kCardTitleScale, {p.x + 16.0F, p.y + 8.0F},
+                      IM_COL32(236, 242, 248, 255), label);
+        const char* state = pair ? "已配对" : (pending ? "仅A" : "空");
+        draw->AddText(font, fontSize * kCardSubScale, {p.x + 16.0F, p.y + 28.0F},
+                      pair ? IM_COL32(120, 230, 170, 255) : IM_COL32(164, 180, 200, 255), state);
+        if (hovered) {
             ImGui::SetTooltip("第 %d 对（%c）：%s", i + 1, static_cast<char>('A' + i),
                               pair ? "已配对 ✓" : (pending ? "仅入口 A…" : "空"));
         }
         ImGui::PopID();
     }
-    ImGui::SetNextItemWidth(110.0F);
+    ImGui::SetNextItemWidth(120.0F);
     if (ImGui::Combo("门面朝向", &m_facing, kFacingAxisLabels, 4)) SyncSelectionView();
     ImGui::SameLine();
     if (ImGui::Button("旋转 90° (R)")) HandleRotateKey();
@@ -4069,8 +4179,8 @@ void LevelEditor::DrawPortalSlots() {
     }
     ImGui::SameLine();
     ImGui::TextColored(UiTheme::kAccentCyan, "%s",
-                       m_anchor ? "再次点击路格放置出口（3D 实时预览朝向）"
-                                : "悬停路格实时预览门框与箭头，点击放置入口");
+                       m_anchor ? "再次点击路格放置出口"
+                                : "悬停预览 · 点击放门");
 }
 
 void LevelEditor::DrawPropCards() {
@@ -4079,14 +4189,17 @@ void LevelEditor::DrawPropCards() {
     static const glm::vec3 kColors[]{{0.66F, 0.58F, 0.45F}, {0.15F, 0.66F, 0.95F},
                                      {0.95F, 0.58F, 0.22F}, {0.24F, 0.92F, 0.88F},
                                      {0.72F, 0.46F, 0.92F}, {0.86F, 0.34F, 0.34F}};
+    const float available = ImGui::GetContentRegionAvail().x;
+    const float cardW = std::clamp((available - 5.0F * kCardGap) / 6.0F, 140.0F, kPropCardW);
+    const float cardH = kPropCardH;
     auto* draw = ImGui::GetWindowDrawList();
     const float fontSize = ImGui::GetFontSize();
     ImFont* font = ImGui::GetFont();
     for (int i = 0; i < 6; ++i) {
-        if (i > 0) ImGui::SameLine(0.0F, kPanelGap);
+        if (i > 0) ImGui::SameLine(0.0F, kCardGap);
         ImGui::PushID(400 + i);
         const ImVec2 p = ImGui::GetCursorScreenPos();
-        ImGui::InvisibleButton("##propCard", {kPropCardW, kPropCardH});
+        ImGui::InvisibleButton("##propCard", {cardW, cardH});
         const bool hovered = ImGui::IsItemHovered();
         const bool active = (m_toolMode == ToolMode::Paint && m_brush == Brush::Prop && m_prop == i);
         if (ImGui::IsItemClicked()) {
@@ -4095,24 +4208,25 @@ void LevelEditor::DrawPropCards() {
             m_prop = i;
             SyncSelectionView();
         }
-        const ImVec2 q{p.x + kPropCardW, p.y + kPropCardH};
+        const ImVec2 q{p.x + cardW, p.y + cardH};
         draw->AddRectFilled(p, q, IM_COL32(24, 30, 40, 245), 6.0F);
-        draw->AddCircleFilled({p.x + 22.0F, p.y + kPropCardH * 0.5F}, 11.0F,
+        draw->AddCircleFilled({p.x + 24.0F, p.y + cardH * 0.5F}, 13.0F,
                               IM_COL32(static_cast<int>(kColors[i].x * 255.0F),
                                        static_cast<int>(kColors[i].y * 255.0F),
                                        static_cast<int>(kColors[i].z * 255.0F), 255));
-        draw->AddText(font, fontSize, {p.x + 13.0F, p.y + 17.0F}, IM_COL32(16, 20, 26, 255), kGlyphs[i]);
+        draw->AddText(font, fontSize * kCardIconScale, {p.x + 14.0F, p.y + 24.0F},
+                      IM_COL32(16, 20, 26, 255), kGlyphs[i]);
         draw->AddRect(p, q, active ? IM_COL32(43, 188, 232, 255)
                                   : (hovered ? IM_COL32(120, 160, 190, 255) : IM_COL32(60, 74, 94, 220)),
                       6.0F, 0, active ? 2.0F : 1.0F);
-        draw->AddText(font, fontSize * 0.86F, {p.x + 40.0F, p.y + 9.0F}, IM_COL32(236, 242, 248, 255),
-                      kLabels[i]);
+        draw->AddText(font, fontSize * kCardTitleScale, {p.x + 40.0F, p.y + 10.0F},
+                      IM_COL32(236, 242, 248, 255), kLabels[i]);
         const char* sub = i == 0 ? "R 转 90°" : ((i == 2 || i == 3 || i == 4) ? "R 转 45°" : "点击放置");
-        draw->AddText(font, fontSize * 0.68F, {p.x + 40.0F, p.y + 31.0F}, IM_COL32(148, 164, 184, 255), sub);
+        draw->AddText(font, fontSize * kCardSubScale, {p.x + 40.0F, p.y + 40.0F},
+                      IM_COL32(164, 180, 200, 255), sub);
         ImGui::PopID();
     }
     if (m_prop == 3 || m_prop == 4) {
-        ImGui::SameLine(0.0F, 14.0F);
         ImGui::BeginGroup();
         ImGui::TextDisabled("配色");
         for (int i = 0; i < 7; ++i) {
@@ -4123,10 +4237,11 @@ void LevelEditor::DrawPropCards() {
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kFungiColorLabels[i]);
             ImGui::PopID();
         }
+        ImGui::SameLine();
         ImGui::Checkbox("随机", &m_randomColor);
         ImGui::EndGroup();
+        ImGui::SameLine(0.0F, 14.0F);
     }
-    ImGui::SameLine(0.0F, 14.0F);
     ImGui::BeginGroup();
     ImGui::Text("放置角度：%d°", static_cast<int>(std::round(m_prop == 0 ? m_propPillarYaw : m_propFungiYaw)));
     if (ImGui::SmallButton("旋转 (R)")) HandleRotateKey();
@@ -4134,40 +4249,123 @@ void LevelEditor::DrawPropCards() {
 }
 
 void LevelEditor::DrawSettingsSubPanel() {
-    if (ImGui::BeginChild("##settingsScroll", {0.0F, 0.0F}, false)) {
+    auto& cfg = m_draft->config;
+    const int columns = 3;
+    if (ImGui::BeginTable("##settingsCols", columns,
+                          ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoSavedSettings |
+                              ImGuiTableFlags_PadOuterX)) {
+        ImGui::TableNextRow();
+        // ---- Left column: level metadata ---------------------------------
+        ImGui::TableSetColumnIndex(0);
+        ImGui::TextColored(UiTheme::kAccentCyan, "本关元数据");
         if (m_isReadOnly) {
-            ImGui::TextColored(UiTheme::kAccentAmber, "内置只读模板：按 Ctrl+S 可另存为自制关");
+            ImGui::TextColored(UiTheme::kAccentAmber, "内置只读：Ctrl+S 另存为自制关");
         }
-        if (ImGui::BeginTable("##settingsCols", 2,
-                              ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoSavedSettings)) {
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            MetadataControls();
-            ImGui::Checkbox("显示敌人流向", &m_view.showRoutes);
-            ImGui::TableSetColumnIndex(1);
-            ModelControls();
-            ImGui::EndTable();
+        ImGui::TextDisabled("中文标题 · JSON 标识");
+        ImGui::SetNextItemWidth(-1.0F);
+        if (ImGui::InputTextWithHint("##metaTitle", "中文标题", m_name.data(), m_name.size())) {
+            if (m_name.front() != '\0') {
+                cfg.displayName = m_name.data();
+                cfg.name = m_name.data();
+                MarkDirty();
+                Mark(Refresh::Preview);
+            }
         }
-        AtmosphereControls();
-        if (ImGui::Button("怪物模板管理…")) ImGui::OpenPopup("怪物模板管理");
-        ImGui::SetNextWindowSize({460.0F, 540.0F}, ImGuiCond_Appearing);
+        ImGui::BeginDisabled(m_isReadOnly);
+        ImGui::SetNextItemWidth(-1.0F);
+        ImGui::InputTextWithHint("##metaKey", "JSON 标识（只读）", m_filename.data(), m_filename.size(),
+                                 ImGuiInputTextFlags_CharsNoBlank);
+        ImGui::EndDisabled();
+        int initCost = cfg.initialCost;
+        ImGui::SetNextItemWidth(-1.0F);
+        if (ImGui::SliderInt("##metaCost", &initCost, 0, 99, "开局费用 %d")) {
+            cfg.initialCost = initCost;
+            MarkDirty();
+            Mark(Refresh::Preview);
+        }
+        int initHp = cfg.initialBaseHp;
+        ImGui::SetNextItemWidth(-1.0F);
+        if (ImGui::SliderInt("##metaHp", &initHp, 1, 100, "基地生命 %d")) {
+            cfg.initialBaseHp = initHp;
+            MarkDirty();
+            Mark(Refresh::Preview);
+        }
+        ImGui::Checkbox("显示敌人流向", &m_view.showRoutes);
+
+        // ---- Middle column: map size -------------------------------------
+        ImGui::TableSetColumnIndex(1);
+        ImGui::TextColored(UiTheme::kAccentCyan, "地图尺寸（列 × 行）");
+        const float half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5F;
+        ImGui::SetNextItemWidth(half);
+        ImGui::SliderInt("##mapCols", &m_editCols, 6, 32, "%d 列");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(half);
+        ImGui::SliderInt("##mapRows", &m_editRows, 6, 24, "%d 行");
+        if (ImGui::SmallButton("8×6")) { m_editCols = 8; m_editRows = 6; }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("16×8")) { m_editCols = 16; m_editRows = 8; }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("24×16")) { m_editCols = 24; m_editRows = 16; }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("32×24")) { m_editCols = 32; m_editRows = 24; }
+        if (ImGui::Button("应用尺寸（保留重叠区）", {-1.0F, 0.0F})) {
+            ResizeMap(m_editCols, m_editRows, false);
+        }
+        if (ImGui::Button("重建空白图", {-1.0F, 0.0F})) {
+            ResizeMap(m_editCols, m_editRows, true);
+        }
+        if (ImGui::Button("怪物模板管理…", {-1.0F, 0.0F})) ImGui::OpenPopup("怪物模板管理");
+        ImGui::SetNextWindowSize({560.0F, 560.0F}, ImGuiCond_Appearing);
         if (ImGui::BeginPopup("怪物模板管理")) {
             TemplateControls();
             ImGui::EndPopup();
         }
-        if (!m_message.empty()) {
-            ImGui::TextColored(m_messageError ? UiTheme::kDangerRed : UiTheme::kSuccessGreen, "%s",
-                               m_message.c_str());
+
+        // ---- Right column: default atmosphere ----------------------------
+        ImGui::TableSetColumnIndex(2);
+        ImGui::TextColored(UiTheme::kAccentCyan, "默认氛围");
+        auto& atmosphere = cfg.defaultAtmosphere;
+        const auto before = atmosphere;
+        ImGui::SetNextItemWidth(-1.0F);
+        bool changed = ImGui::SliderFloat("##sunElevation", &atmosphere.sunElevation, -5.0F, 85.0F,
+                                          "太阳仰角 %.1f°");
+        const bool active = ImGui::IsItemActive();
+        int environment = static_cast<int>(atmosphere.environment);
+        ImGui::SetNextItemWidth(-1.0F);
+        if (ImGui::Combo("##defaultEnv", &environment, "常态\0涨潮\0黑暗\0低温\0源石风暴\0")) {
+            atmosphere.environment = static_cast<EnvironmentState>(environment);
+            changed = true;
         }
+        changed |= ImGui::Checkbox("默认开启涌泉", &atmosphere.springsEnabled);
+        if (changed) {
+            if (!m_uiBefore) {
+                m_uiBefore = *m_draft;
+                m_uiBefore->config.defaultAtmosphere = before;
+                m_uiBeforeOwner = 1;
+            }
+            MarkDirty();
+            Mark(Refresh::Preview);
+        }
+        if (!active && m_uiBefore && m_uiBeforeOwner == 1) {
+            Record(std::move(*m_uiBefore));
+            m_uiBefore.reset();
+            m_uiBeforeOwner = 0;
+            Mark(Refresh::Full);
+        }
+        ImGui::Separator();
+        ImGui::TextDisabled("Alt+左键 吸管 · [ ] 调高\nR 旋转 · X 删除 · Ctrl+S 保存");
+        ImGui::EndTable();
     }
-    ImGui::EndChild();
+    if (!m_message.empty()) {
+        ImGui::TextColored(m_messageError ? UiTheme::kDangerRed : UiTheme::kSuccessGreen, "%s",
+                           m_message.c_str());
+    }
 }
 
 void LevelEditor::DrawSubPanel(float bottomY) {
-    const auto display = ImGui::GetIO().DisplaySize;
     const float panelH = SubPanelHeight();
     const float x = kUiMargin + (m_drawerOpen ? m_leftDrawerWidth : 0.0F);
-    const float w = std::max(420.0F, display.x - x - kUiMargin);
+    const float w = SubPanelWidth();
     ImGui::SetNextWindowPos({x, bottomY - panelH}, ImGuiCond_Always);
     ImGui::SetNextWindowSize({w, panelH}, ImGuiCond_Always);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2{kSubPanelPadding, kSubPanelPadding - 2.0F});
@@ -4199,7 +4397,7 @@ void LevelEditor::DrawSubPanel(float bottomY) {
             ImGui::TextDisabled("Alt+左键 吸管 · R 旋转 · X 删除");
         } else if (m_category == Category::Marker) {
             DrawMarkerCards();
-            ImGui::TextDisabled("地面口（绯红镂空立方体）/ 飞行口（橙紫悬空）/ 基地（电青）；点击格子放置或取消");
+            ImGui::TextDisabled("地面口 / 飞行口 / 基地：点击格子放置或取消");
         } else if (m_category == Category::Portal) {
             DrawPortalSlots();
         } else if (m_category == Category::Prop) {
