@@ -76,6 +76,8 @@ glm::vec3 TileColor(const Tile& tile) {
         case TileKind::Pit: return {0.10F, 0.13F, 0.24F};
         case TileKind::Void: return {0.0F, 0.0F, 0.0F};
         case TileKind::Fence: return {0.30F, 0.52F, 0.38F};
+        case TileKind::NoDeployGround: return {0.14F, 0.16F, 0.18F};
+        case TileKind::NoDeployHighGround: return {0.16F, 0.19F, 0.24F};
     }
     return glm::vec3{1.0F};
 }

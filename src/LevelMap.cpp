@@ -456,16 +456,13 @@ void SyncLevelSpawnsAndGoals(LevelData& level) {
     auto& cfg = level.config;
     const auto& grid = level.grid;
     cfg.SyncPillarYaws();
-    auto removeIfNotKind = [&](std::vector<TileCoord>& list, TileKind kind) {
+    auto removeInvalidMarkers = [&](std::vector<TileCoord>& list, auto acceptsKind) {
         list.erase(std::remove_if(list.begin(), list.end(), [&](TileCoord c) {
-            return !grid.Contains(c) || grid.At(c).kind != kind;
+            return !grid.Contains(c) || !acceptsKind(grid.At(c).kind);
         }), list.end());
     };
-    removeIfNotKind(cfg.groundSpawns, TileKind::Start);
-    removeIfNotKind(cfg.goals, TileKind::Goal);
-    cfg.airSpawns.erase(std::remove_if(cfg.airSpawns.begin(), cfg.airSpawns.end(), [&](TileCoord c) {
-        return !grid.Contains(c) || grid.At(c).kind == TileKind::Goal;
-    }), cfg.airSpawns.end());
+    removeInvalidMarkers(cfg.groundSpawns, CanPlaceGroundSpawn);
+    removeInvalidMarkers(cfg.goals, CanPlaceGoal);
 
     for (int z = 0; z < grid.CellsZ(); ++z) {
         for (int x = 0; x < grid.CellsX(); ++x) {
@@ -480,6 +477,9 @@ void SyncLevelSpawnsAndGoals(LevelData& level) {
             }
         }
     }
+    cfg.airSpawns.erase(std::remove_if(cfg.airSpawns.begin(), cfg.airSpawns.end(), [&](TileCoord c) {
+        return !grid.Contains(c) || std::find(cfg.goals.begin(), cfg.goals.end(), c) != cfg.goals.end();
+    }), cfg.airSpawns.end());
     cfg.entryCell = !cfg.groundSpawns.empty() ? cfg.groundSpawns.front()
                   : (!cfg.airSpawns.empty() ? cfg.airSpawns.front() : kInvalidCell);
     cfg.goalCell = !cfg.goals.empty() ? cfg.goals.front() : kInvalidCell;
@@ -527,6 +527,12 @@ SmartDeleteResult SmartDeleteCells(LevelData& level, const std::vector<TileCoord
         const auto airBefore = cfg.airSpawns.size();
         cfg.airSpawns.erase(std::remove(cfg.airSpawns.begin(), cfg.airSpawns.end(), cell), cfg.airSpawns.end());
         result.clearedObjects |= (cfg.airSpawns.size() != airBefore);
+
+        for (auto* markers : {&cfg.groundSpawns, &cfg.goals}) {
+            const auto size = markers->size();
+            markers->erase(std::remove(markers->begin(), markers->end(), cell), markers->end());
+            result.clearedObjects |= markers->size() != size;
+        }
 
         const auto seedBefore = cfg.resonanceSeeds.size();
         cfg.resonanceSeeds.erase(std::remove(cfg.resonanceSeeds.begin(), cfg.resonanceSeeds.end(), cell),

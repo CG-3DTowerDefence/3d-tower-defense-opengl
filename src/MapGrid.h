@@ -16,35 +16,44 @@ struct TileCoord {
     bool operator!=(const TileCoord& other) const { return !(*this == other); }
 };
 
-enum class TileKind { Ground, Build, Path, Start, Goal, Obstacle, Pit, Void, Fence };
+enum class TileKind {
+    Ground, Build, Path, Start, Goal, Obstacle, Pit, Void, Fence,
+    NoDeployGround, NoDeployHighGround
+};
 enum class TileEffect { None, Originium, Heal, Haste };
 
-constexpr bool IsRouteTile(TileKind kind) {
-    return kind == TileKind::Path || kind == TileKind::Start || kind == TileKind::Goal;
-}
-
-// Unified terrain capability rules. Fence is a low industrial railing: ground
-// operators can stand inside it, but ground enemies never reach it.
-constexpr bool IsFence(TileKind kind) { return kind == TileKind::Fence; }
-
-// Ground-enemy movement (route tiles) plus flat-terrain recovery after a shove.
-// Fence deliberately returns false so RouteField and Displacement treat it as a wall.
 constexpr bool IsGroundWalkable(TileKind kind) {
-    return IsRouteTile(kind) || kind == TileKind::Ground || kind == TileKind::Build;
+    return kind == TileKind::Path || kind == TileKind::NoDeployGround ||
+           kind == TileKind::Start || kind == TileKind::Goal;
 }
 
-// Ground-operator deployment tiles. Height rules (raised decks etc.) stay in Game.
+// Legacy ground and build cells remain available to displaced enemies at the same height.
+constexpr bool IsDisplacementSurface(TileKind kind) {
+    return IsGroundWalkable(kind) || kind == TileKind::Ground || kind == TileKind::Build;
+}
+
 constexpr bool IsGroundDeployable(TileKind kind) {
-    return kind == TileKind::Path || kind == TileKind::Build || kind == TileKind::Fence;
+    return kind == TileKind::Path || kind == TileKind::Fence;
 }
 
-// High-ground deployment needs a raised Build deck; every other kind is excluded.
 constexpr bool IsHighGroundDeployable(TileKind kind) { return kind == TileKind::Build; }
 
-// Airdrop troops must land on a route cell so they can rejoin the flow field.
-constexpr bool CanAirdrop(TileKind kind) {
-    return IsRouteTile(kind) && !IsFence(kind);
+constexpr bool CanAirdrop(TileKind kind) { return IsGroundWalkable(kind); }
+
+constexpr bool CanPlaceGroundSpawn(TileKind kind) {
+    return kind == TileKind::Start || kind == TileKind::NoDeployGround;
 }
+
+constexpr bool CanPlaceGoal(TileKind kind) {
+    return kind == TileKind::Goal || kind == TileKind::NoDeployGround;
+}
+
+constexpr bool CanPlaceAirSpawn(TileKind kind) {
+    return kind != TileKind::Goal && kind != TileKind::Fence &&
+           kind != TileKind::Pit && kind != TileKind::Void;
+}
+
+constexpr float kDefaultHighGroundHeight = 0.90F;
 
 struct Tile {
     TileKind kind = TileKind::Ground;

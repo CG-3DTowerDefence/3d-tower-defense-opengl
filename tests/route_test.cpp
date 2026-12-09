@@ -70,6 +70,8 @@ void TestLevelJson() {
         Game game;
         game.SetLevel(std::move(parsed));
         const RouteField builtinRoute(map, expected.goalCell, {}, std::nullopt, expected.portals);
+        Expect(game.Routes().DistanceToGoal(expected.entryCell) == (id == LevelId::Classic ? 21 : 22),
+               "built-in shortest route keeps its pre-change step count");
         Expect(game.Grid().TileSize() == map.TileSize() && game.Grid().CellsX() == map.CellsX() &&
                game.Grid().CellsZ() == map.CellsZ(), "JSON map dimensions match");
         for (int z = 0; z < map.CellsZ(); ++z) {
@@ -889,7 +891,7 @@ void TestFenceTerrain() {
     Expect(!IsGroundWalkable(TileKind::Fence) && IsGroundDeployable(TileKind::Fence) &&
            !IsHighGroundDeployable(TileKind::Fence) && !CanAirdrop(TileKind::Fence),
            "fence is ground-deployable but enemy-unreachable and never an airdrop landing");
-    Expect(IsGroundWalkable(TileKind::Path) && IsGroundWalkable(TileKind::Build) &&
+    Expect(IsGroundWalkable(TileKind::Path) && !IsGroundWalkable(TileKind::Build) &&
            IsGroundDeployable(TileKind::Path) && CanAirdrop(TileKind::Path),
            "path keeps its walkable/deployable/airdrop capabilities");
 
@@ -1026,6 +1028,111 @@ void TestFenceTerrain() {
     Expect(walker.BaseHealth() < hp, "the detouring enemy still reaches the goal");
 }
 
+void TestNoDeployTerrain() {
+    LevelData level{LevelConfig{}, MapGrid{10, 6, 1.0F}};
+    auto& grid = level.grid;
+    auto& cfg = level.config;
+    cfg.id = LevelId::Custom;
+    cfg.customId = "no_deploy_test";
+    cfg.name = "No Deploy Test";
+    cfg.initialCost = Game::kMaxCost;
+    cfg.enemyTemplates = DefaultEnemyTemplates();
+    constexpr TileCoord spawn{0, 3}, road{1, 3}, wall{4, 3}, raisedWall{4, 4}, goal{9, 3};
+    for (int x = 0; x < grid.CellsX(); ++x) grid.SetTile({x, 3}, {TileKind::Path, 0.0F});
+    for (int x = 3; x <= 5; ++x) grid.SetTile({x, 2}, {TileKind::NoDeployGround, 0.0F});
+    grid.SetTile(spawn, {TileKind::NoDeployGround, 0.0F});
+    grid.SetTile(road, {TileKind::NoDeployGround, 0.0F});
+    grid.SetTile(wall, {TileKind::NoDeployHighGround, 0.0F});
+    grid.SetTile(raisedWall, {TileKind::NoDeployHighGround, kDefaultHighGroundHeight});
+    grid.SetTile({0, 4}, {TileKind::NoDeployHighGround, 0.0F});
+    grid.SetTile(goal, {TileKind::NoDeployGround, 0.0F});
+    cfg.groundSpawns = {spawn};
+    cfg.goals = {goal};
+    cfg.airSpawns = {raisedWall};
+    cfg.spawnEvents = {SpawnEvent{0.0F, 1, 1.0F, SpawnSourceType::Ground, 0, {0, 0}, 0,
+                                  SpawnPathMode::Waypoints, 0, {{road, 0.2F}}}};
+    SyncLevelSpawnsAndGoals(level);
+
+    const auto encoded = SerializeLevelJson(level);
+    const auto decoded = ParseLevelJson(encoded, LevelId::Custom);
+    Expect(SerializeLevelJson(decoded) == encoded && decoded.grid.At(road).kind == TileKind::NoDeployGround &&
+           decoded.grid.At(raisedWall).kind == TileKind::NoDeployHighGround &&
+           decoded.grid.At(raisedWall).height == kDefaultHighGroundHeight &&
+           decoded.config.groundSpawns == cfg.groundSpawns && decoded.config.goals == cfg.goals &&
+           decoded.config.airSpawns == cfg.airSpawns, "no-deploy terrain, heights and markers round-trip");
+
+    Game game(Game::kMaxCost);
+    game.SetLevel(decoded);
+    game.ForceEnvironment(EnvironmentState::Normal);
+    for (auto preset : {TowerPreset::Line, TowerPreset::Fan, TowerPreset::Push, TowerPreset::Pull, TowerPreset::Slow}) {
+        for (const auto cell : {road, wall, raisedWall}) {
+            Expect(game.CheckPlacement(cell, preset) == Placement::Blocked &&
+                   game.PlaceTower({cell, preset, Facing::North}) == Placement::Blocked,
+                   "every operator is blocked on both no-deploy surfaces regardless of height");
+        }
+    }
+    Expect(game.Routes().DistanceToGoal(spawn) == 11 && game.Routes().Next({3, 3}) == TileCoord{3, 2} &&
+           !game.Routes().ReachesGoal(wall), "flow field uses no-deploy ground and detours around the high tile");
+    game.StartWave();
+    game.Update(0.01F);
+    Expect(!game.Enemies().empty(), "no-deploy ground spawn produces a ground enemy");
+    if (!game.Enemies().empty()) {
+        const auto id = game.Enemies().front().id;
+        Expect(game.TryDisplaceEnemy(id, {0, 1}) == Game::Displacement::Blocked,
+               "same-height no-deploy high ground blocks displacement");
+        Expect(game.TryDisplaceEnemy(id, {1, 0}) == Game::Displacement::Moved &&
+               game.FindEnemy(id)->forced && game.FindEnemy(id)->forced->destination == road,
+               "displacement can enter no-deploy ground");
+    }
+    const int startingHp = game.BaseHealth();
+    bool crossedDetour = false;
+    for (int i = 0; i < 1200 && game.BaseHealth() == startingHp; ++i) {
+        game.Update(0.02F);
+        for (const auto& enemy : game.Enemies()) {
+            crossedDetour |= game.Grid().WorldToCell(enemy.position) == TileCoord{4, 2};
+            Expect(game.Grid().WorldToCell(enemy.position) != wall, "walking enemy stays off no-deploy high ground");
+        }
+    }
+    Expect(crossedDetour && game.BaseHealth() == startingHp - 1, "enemy crosses the detour and reaches the base");
+
+    auto air = decoded;
+    auto& event = air.config.spawnEvents.front();
+    event.spawnType = SpawnSourceType::Airdrop;
+    event.dropCell = road;
+    game.SetLevel(ParseLevelJson(SerializeLevelJson(air), LevelId::Custom));
+    game.StartWave();
+    game.Update(0.01F);
+    Expect(!game.Enemies().empty() && game.Enemies().front().IsAirdropping(), "no-deploy ground accepts live airdrop");
+    bool landed = false;
+    for (int i = 0; i < 80; ++i) {
+        game.Update(0.01F);
+        landed |= !game.Enemies().empty() && !game.Enemies().front().IsAirdropping() &&
+                  game.Grid().WorldToCell(game.Enemies().front().position) == road;
+    }
+    Expect(landed, "airdrop lands on no-deploy ground");
+    event.dropCell = raisedWall;
+    bool rejected = false;
+    try {
+        ParseLevelJson(SerializeLevelJson(air), LevelId::Custom);
+    } catch (const std::runtime_error&) {
+        rejected = true;
+    }
+    Expect(rejected, "no-deploy high ground rejects air drops in JSON");
+
+    auto withPortal = decoded;
+    withPortal.config.portals.push_back({0, road, {4, 2}, Facing::East, Facing::West});
+    const auto portalLevel = ParseLevelJson(SerializeLevelJson(withPortal), LevelId::Custom);
+    Expect(portalLevel.config.portals.size() == 1U, "both portal endpoints can stand on no-deploy ground");
+
+    auto edited = decoded;
+    const auto first = SmartDeleteCells(edited, {spawn, goal});
+    Expect(first.clearedObjects && !first.deletedTerrain && edited.config.groundSpawns.empty() &&
+           edited.config.goals.empty() && edited.grid.At(spawn).kind == TileKind::NoDeployGround,
+           "first X removes explicit markers and preserves no-deploy ground");
+    Expect(SmartDeleteCells(edited, {spawn, goal}).deletedTerrain &&
+           edited.grid.At(spawn).kind == TileKind::Void, "second X removes the terrain");
+}
+
 } // namespace
 
 int main() {
@@ -1035,6 +1142,7 @@ int main() {
     TestCrossHeightPortals();
     TestEightPortalPairsAndColors();
     TestFenceTerrain();
+    TestNoDeployTerrain();
     TestMultiSpawnAirAndJsonRoundTrip();
     TestAirdropSpawnAndJsonRoundTrip();
     TestCustomMapDimensions();

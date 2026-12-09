@@ -39,7 +39,7 @@ bool Game::WalkableForRecovery(TileCoord cell, std::optional<TileCoord> blocked)
         return false;
     }
     const auto kind = m_grid.At(cell).kind;
-    return IsGroundWalkable(kind);
+    return IsDisplacementSurface(kind);
 }
 
 std::optional<TileCoord> Game::NextEnemyCell(TileCoord cell, const RouteField& routes,
@@ -47,7 +47,7 @@ std::optional<TileCoord> Game::NextEnemyCell(TileCoord cell, const RouteField& r
     if (!m_grid.Contains(cell) || blocked == cell) {
         return std::nullopt;
     }
-    if (IsRouteTile(m_grid.At(cell).kind)) {
+    if (IsGroundWalkable(m_grid.At(cell).kind)) {
         return routes.Next(cell);
     }
     if (!WalkableForRecovery(cell, blocked)) {
@@ -77,7 +77,7 @@ std::optional<TileCoord> Game::NextEnemyCell(TileCoord cell, const RouteField& r
             if (routes.ReachesGoal(next)) {
                 return first;
             }
-            if (!IsRouteTile(m_grid.At(next).kind) && WalkableForRecovery(next, blocked)) {
+            if (!IsGroundWalkable(m_grid.At(next).kind) && WalkableForRecovery(next, blocked)) {
                 visited[index(next)] = true;
                 queue.push_back({next, first});
             }
