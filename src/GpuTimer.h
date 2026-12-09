@@ -15,7 +15,7 @@ public:
     enum Stamp { Start, AtmosphereEnd, GpuCullEnd, ShadowEnd, SpotShadowEnd, CloudShadowStart, CloudShadowEnd,
                  VxgiInjectEnd, PortalEnd, RetestHiZStart, RetestHiZEnd,
                  RetestCullEnd, OpaqueEnd, HiZBuildEnd, DecalEnd, TileCullEnd, SsaoEnd, DeferredEnd, SsssEnd, SkyboxEnd,
-                 CloudTraceEnd, VxgiTraceEnd, SsrEnd, SsgiEnd, FluidSimEnd, WaterEnd, VfxComputeEnd,
+                 CloudTraceEnd, VxgiTraceEnd, SsrEnd, SsgiEnd, VfxComputeEnd,
                  WboitStart, WboitEnd, TransparentEnd, ParticleComputeEnd, ParticleDrawEnd,
                  VolumetricEnd, DofEnd, TaaEnd, MotionBlurEnd, AutoExposureEnd, BloomEnd,
                  PresentEnd, PreFxaaEnd, FxaaEnd, OverlayEnd, StampCount };

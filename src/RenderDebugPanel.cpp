@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <stdexcept>
+#include <string>
 
 namespace {
 
@@ -1221,17 +1222,31 @@ void DrawExpertTabEnvironment(RenderSettings& settings, const PbrRenderer& pbr, 
         }
         ImGui::BeginDisabled(p.mode != PortalRenderMode::TruePerspective);
         ImGui::Checkbox("启用斜近平面裁剪 (Oblique Clip)", &p.obliqueClip);
+        ImGui::Checkbox("背面剔除（只刷新朝向相机的门）", &p.cullBackface);
+        ImGui::SliderInt("每帧离屏门预算", &p.offscreenBudget, 2, PortalRenderer::kMaxSlots, "%d 扇",
+                         ImGuiSliderFlags_AlwaysClamp);
         int resIdx = p.resolution <= 256 ? 0 : 1;
         if (ImGui::Combo("门内分辨率", &resIdx, "256 x 256\0" "512 x 512\0")) {
             p.resolution = resIdx == 0 ? 256 : 512;
         }
         if (portals != nullptr) {
-            ImGui::Combo("门内离屏纹理预览", &p.previewSlot,
-                         "门 A 入口 -> 河谷\0门 A 出口 -> 高坝\0门 B 入口 -> 东岸\0门 B 出口 -> 河谷\0");
-            const GLuint previewTex = portals->PreviewTexture(p.previewSlot);
-            if (previewTex != 0) {
-                const float side = std::min(168.0F, ImGui::GetContentRegionAvail().x);
-                ImGui::Image(static_cast<ImTextureID>(previewTex), {side, side}, {0, 1}, {1, 0});
+            const int slotCount = portals->SlotCount();
+            if (slotCount > 0) {
+                p.previewSlot = std::clamp(p.previewSlot, 0, slotCount - 1);
+                std::string labels;
+                for (int i = 0; i < slotCount; ++i) {
+                    labels += "第 " + std::to_string(i / 2 + 1) + " 对 " + ((i % 2) == 0 ? "入口" : "出口");
+                    labels.push_back('\0');
+                }
+                labels.push_back('\0');
+                ImGui::Combo("门内离屏纹理预览", &p.previewSlot, labels.c_str());
+                const GLuint previewTex = portals->PreviewTexture(p.previewSlot);
+                if (previewTex != 0) {
+                    const float side = std::min(168.0F, ImGui::GetContentRegionAvail().x);
+                    ImGui::Image(static_cast<ImTextureID>(previewTex), {side, side}, {0, 1}, {1, 0});
+                }
+            } else {
+                ImGui::TextDisabled("当前关卡无传送门：离屏纹理数组未分配（0 额外显存）");
             }
         }
         ImGui::EndDisabled();

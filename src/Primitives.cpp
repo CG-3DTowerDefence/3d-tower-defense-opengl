@@ -75,8 +75,63 @@ glm::vec3 TileColor(const Tile& tile) {
         case TileKind::Obstacle: return {0.37F, 0.33F, 0.40F};
         case TileKind::Pit: return {0.10F, 0.13F, 0.24F};
         case TileKind::Void: return {0.0F, 0.0F, 0.0F};
+        case TileKind::Fence: return {0.30F, 0.52F, 0.38F};
     }
     return glm::vec3{1.0F};
+}
+
+// Low industrial railing: 0.34-unit gunmetal posts + two amber warning rails per
+// exposed cell edge. Shared edges between equal-height fence cells are skipped so a
+// painted run merges into one continuous outer contour.
+constexpr float kFencePostHeight = 0.34F;
+
+void AddFenceRails(std::vector<Vertex>& vertices, std::vector<std::uint32_t>& indices,
+                   const MapGrid& grid, TileCoord cell, const Tile& tile) {
+    const glm::vec3 center = grid.CellCenter(cell);
+    const float half = grid.TileSize() * 0.5F;
+    const float top = tile.height;
+    constexpr glm::vec3 kPostColor{0.10F, 0.12F, 0.15F};
+    constexpr glm::vec3 kRailColor{0.72F, 0.42F, 0.10F};
+    constexpr float kRailHalfThickness = 0.022F;
+    constexpr float kRailHalfHeight = 0.018F;
+    constexpr float kPostHalf = 0.045F;
+    constexpr float kRailLowY = 0.115F;
+    constexpr float kRailHighY = 0.285F;
+    constexpr std::array<TileCoord, 4> kSides{{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}};
+    for (const TileCoord side : kSides) {
+        const TileCoord neighbor{cell.x + side.x, cell.z + side.z};
+        if (grid.Contains(neighbor)) {
+            const Tile& next = grid.At(neighbor);
+            if (next.kind == TileKind::Fence && std::abs(next.height - tile.height) < 1e-3F) {
+                continue; // interior shared edge: let the run read as one continuous fence
+            }
+        }
+        const bool alongZ = side.x != 0;
+        const float edge = alongZ ? center.x + static_cast<float>(side.x) * (half - 0.035F)
+                                  : center.z + static_cast<float>(side.z) * (half - 0.035F);
+        const auto rail = [&](float railY) {
+            if (alongZ) {
+                AddBox(vertices, indices,
+                       {edge - kRailHalfThickness, top + railY - kRailHalfHeight, center.z - half},
+                       {edge + kRailHalfThickness, top + railY + kRailHalfHeight, center.z + half},
+                       kRailColor);
+            } else {
+                AddBox(vertices, indices,
+                       {center.x - half, top + railY - kRailHalfHeight, edge - kRailHalfThickness},
+                       {center.x + half, top + railY + kRailHalfHeight, edge + kRailHalfThickness},
+                       kRailColor);
+            }
+        };
+        rail(kRailLowY);
+        rail(kRailHighY);
+        if (alongZ) {
+            AddBox(vertices, indices, {edge - kPostHalf, top - 0.02F, center.z - kPostHalf},
+                   {edge + kPostHalf, top + kFencePostHeight, center.z + kPostHalf}, kPostColor);
+        } else {
+            AddBox(vertices, indices, {center.x - kPostHalf, top - 0.02F, edge - kPostHalf},
+                   {center.x + kPostHalf, top + kFencePostHeight, edge + kPostHalf}, kPostColor);
+        }
+    }
 }
 
 } // namespace
@@ -107,6 +162,9 @@ Mesh CreateTileMapMesh(const MapGrid& grid) {
             const glm::vec3 seamlessMin{center.x - fullHalf, bounds.min.y, center.z - fullHalf};
             const glm::vec3 seamlessMax{center.x + fullHalf, bounds.max.y, center.z + fullHalf};
             AddBox(vertices, indices, seamlessMin, seamlessMax, TileColor(tile));
+            if (tile.kind == TileKind::Fence) {
+                AddFenceRails(vertices, indices, grid, cell, tile);
+            }
         }
     }
 

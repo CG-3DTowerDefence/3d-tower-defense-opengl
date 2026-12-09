@@ -32,7 +32,7 @@ Facing RotateFacingCw(Facing f) {
 }
 
 glm::vec3 PortalColorForPair(int pairId) {
-    return pairId == 0 ? glm::vec3{0.14F, 0.88F, 1.0F} : glm::vec3{0.82F, 0.34F, 1.0F};
+    return DefaultPortalColor(pairId);
 }
 
 std::string MakeUniqueCustomKey(std::string_view base, const std::vector<LevelFile>& levels) {
@@ -564,7 +564,15 @@ void LevelEditor::SyncSelectionView() {
     m_view.portalBrushActive = (m_toolMode == ToolMode::Paint && m_brush == Brush::Portal &&
                                 !m_pickingWaypoints && !m_pickingAirdrop);
     m_view.portalPreviewFacing = static_cast<Facing>(std::clamp(m_facing, 0, 3));
-    m_view.portalPreviewColor = PortalColorForPair(m_pair);
+    m_view.portalPreviewColor = DefaultPortalColor(m_pair);
+    if (m_draft) {
+        for (const auto& p : m_draft->config.portals) {
+            if (p.id == m_pair) {
+                m_view.portalPreviewColor = p.color;
+                break;
+            }
+        }
+    }
     if (m_anchor) {
         m_view.portalAnchor = m_anchor->cell;
         m_view.portalAnchorFacing = m_anchor->facing;
@@ -1160,7 +1168,7 @@ void LevelEditor::UpdatePointer(bool down, std::optional<TileCoord> hover, bool 
     }
     if (m_pickingAirdrop) {
         if (!pressed || !m_draft || m_draft->config.spawnEvents.empty()) return;
-        if (!IsRouteTile(m_draft->grid.At(*hover).kind)) {
+        if (!CanAirdrop(m_draft->grid.At(*hover).kind)) {
             SetMessage("空降落点必须选在合法地面路格（路格/出怪口/基地）上", true);
             return;
         }
@@ -1315,7 +1323,7 @@ bool LevelEditor::PaintTerrain(TileCoord cell) {
         return true;
     }
 
-    if (m_terrain == 1 || m_terrain == 2 || m_terrain == 3) {
+    if (m_terrain == 1 || m_terrain == 2 || m_terrain == 3 || m_terrain == 8) {
         const bool hasPortal = std::any_of(cfg.portals.begin(), cfg.portals.end(), [&](const PortalPair& p) {
             return p.entryCell == cell || p.exitCell == cell;
         });
@@ -1333,6 +1341,7 @@ bool LevelEditor::PaintTerrain(TileCoord cell) {
         case 3: tile.kind = TileKind::Pit; tile.height = m_height < 0.0F ? m_height : MapGrid::kPitDepth; break;
         case 4: tile.kind = TileKind::Start; tile.height = aboveGround; break;
         case 6: tile.kind = TileKind::Goal; tile.height = aboveGround; break;
+        case 8: tile.kind = TileKind::Fence; tile.height = aboveGround; break;
         default: break;
     }
     if (tile.kind != TileKind::Path) tile.boxAllowed = false;
@@ -1341,7 +1350,7 @@ bool LevelEditor::PaintTerrain(TileCoord cell) {
         for (auto& spring : cfg.springCells) if (spring == cell) spring = kNoCell;
         if (cfg.springCells[0] == kNoCell) std::swap(cfg.springCells[0], cfg.springCells[1]);
     }
-    if (IsRouteTile(tile.kind) || tile.kind == TileKind::Pit) {
+    if (IsRouteTile(tile.kind) || tile.kind == TileKind::Pit || tile.kind == TileKind::Fence) {
         cfg.RemovePillar(cell);
     }
     grid.SetTile(cell, tile);
@@ -1463,6 +1472,17 @@ bool LevelEditor::PaintPortal(TileCoord cell) {
     const auto entry = *m_anchor;
     ClearPortal();
     portals.push_back({m_pair, entry.cell, cell, entry.facing, facing, PortalColorForPair(m_pair)});
+    // Auto-advance to the next free slot so a full 8-pair layout can be painted
+    // without touching the slot strip between pairs; a full layout keeps the slot.
+    for (int step = 1; step <= kMaxPortalPairs; ++step) {
+        const int candidate = (m_pair + step) % kMaxPortalPairs;
+        const bool occupied = std::any_of(portals.begin(), portals.end(),
+            [&](const PortalPair& p) { return p.id == candidate; });
+        if (!occupied) {
+            m_pair = candidate;
+            break;
+        }
+    }
     SyncSelectionView();
     return true;
 }
@@ -1579,11 +1599,13 @@ void LevelEditor::ModelControls() {
     switch (m_brush) {
         case Brush::Terrain: {
             ImGui::Combo("地形类型", &m_terrain,
-                         "路格\0可建地面\0可建高台\0深坑\0地面出怪口\0飞行出怪口 (可放高台)\0基地终点\0虚空 (擦除地形)\0");
+                         "路格\0可建地面\0可建高台\0深坑\0地面出怪口\0飞行出怪口 (可放高台)\0基地终点\0虚空 (擦除地形)\0围栏 (敌不可达)\0");
             if (m_terrain == 5) {
                 ImGui::TextDisabled("左键点击任意非基地格可放置/取消高空青蓝飞行口");
             } else if (m_terrain == 7) {
                 ImGui::TextDisabled("左键刷过即可将地形格抠空为虚空（空位可随时重新刷回）");
+            } else if (m_terrain == 8) {
+                ImGui::TextDisabled("低矮工业护栏：地面干员可部署、高台不可；敌人绕行、飞行可越过、水体照常流过");
             } else {
                 constexpr float heights[]{0.0F, 0.75F, 0.90F, 1.60F, 2.20F};
                 for (const float height : heights) {
@@ -1622,10 +1644,61 @@ void LevelEditor::ModelControls() {
                 ImGui::Checkbox("随机配色", &m_randomColor);
             }
             break;
-        case Brush::Portal:
-            if (ImGui::Combo("传送门对", &m_pair, "青蓝 A\0紫金 B\0")) {
-                m_anchor.reset();
-                SyncSelectionView();
+        case Brush::Portal: {
+            const auto& portals = m_draft->config.portals;
+            int paired = 0;
+            for (const auto& p : portals) {
+                if (p.id >= 0 && p.id < kMaxPortalPairs) ++paired;
+            }
+            ImGui::Text("配对槽（%d/%d 对）", paired, kMaxPortalPairs);
+            const float avail = ImGui::GetContentRegionAvail().x;
+            const float spacing = ImGui::GetStyle().ItemSpacing.x;
+            const int perRow = std::clamp(static_cast<int>((avail + spacing) / 66.0F), 2, kMaxPortalPairs);
+            const float slotW = std::max(52.0F, (avail - spacing * static_cast<float>(perRow - 1)) /
+                                                    static_cast<float>(perRow));
+            for (int i = 0; i < kMaxPortalPairs; ++i) {
+                if (i % perRow != 0) ImGui::SameLine();
+                ImGui::PushID(3000 + i);
+                const PortalPair* pair = nullptr;
+                for (const auto& p : portals) {
+                    if (p.id == i) {
+                        pair = &p;
+                        break;
+                    }
+                }
+                const bool pending = m_anchor.has_value() && m_pair == i;
+                const glm::vec3 color = pair ? pair->color : DefaultPortalColor(i);
+                const bool active = (m_pair == i);
+                if (active) {
+                    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 2.0F);
+                    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(color.x, color.y, color.z, 1.0F));
+                }
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(color.x, color.y, color.z, 1.0F));
+                char label[32]{};
+                std::snprintf(label, sizeof(label), "■%d%s", i + 1, pair ? "✓" : (pending ? " A" : ""));
+                if (ImGui::Button(label, {slotW, 26.0F}) && !active) {
+                    m_anchor.reset();
+                    m_pair = i;
+                    SyncSelectionView();
+                }
+                ImGui::PopStyleColor();
+                if (active) {
+                    ImGui::PopStyleColor();
+                    ImGui::PopStyleVar();
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("第 %d 对（%c）：%s\n点击切换当前要放置的配对", i + 1,
+                                      static_cast<char>('A' + i),
+                                      pair ? "已配对 ✓" : (pending ? "仅入口 A…" : "空"));
+                }
+                ImGui::PopID();
+            }
+            if (m_pair >= 0 && m_pair < kMaxPortalPairs) {
+                const bool occupied = std::any_of(portals.begin(), portals.end(),
+                    [&](const PortalPair& p) { return p.id == m_pair; });
+                if (occupied) {
+                    ImGui::TextDisabled("当前槽已配对，重新放置会覆盖；可在右侧属性栏改色");
+                }
             }
             if (ImGui::Combo("门面朝向", &m_facing, kFacingAxisLabels, 4)) {
                 SyncSelectionView();
@@ -1645,6 +1718,7 @@ void LevelEditor::ModelControls() {
                                m_anchor ? "再次点击路格放置出口（3D 实时预览朝向）"
                                         : "悬停路格实时预览门框与箭头，点击放置入口");
             break;
+        }
     }
 }
 
@@ -1680,9 +1754,11 @@ void LevelEditor::SelectionControls() {
             case TileKind::Start: kindIdx = 4; break;
             case TileKind::Goal: kindIdx = 5; break;
             case TileKind::Void: kindIdx = 6; break;
+            case TileKind::Fence: kindIdx = 7; break;
             default: kindIdx = 1; break;
         }
-        if (ImGui::Combo("该格地形", &kindIdx, "路格\0可建地面\0可建高台\0深坑\0地面出怪口\0基地终点\0虚空 (空位)\0")) {
+        if (ImGui::Combo("该格地形", &kindIdx,
+                         "路格\0可建地面\0可建高台\0深坑\0地面出怪口\0基地终点\0虚空 (空位)\0围栏 (敌不可达)\0")) {
             if (kindIdx == 6) {
                 DeleteSelectedTerrainToVoid();
                 return;
@@ -1695,7 +1771,13 @@ void LevelEditor::SelectionControls() {
                 case 3: tile.kind = TileKind::Pit; tile.height = MapGrid::kPitDepth; break;
                 case 4: tile.kind = TileKind::Start; tile.height = std::max(0.0F, tile.height); break;
                 case 5: tile.kind = TileKind::Goal; tile.height = std::max(0.0F, tile.height); break;
+                case 7: tile.kind = TileKind::Fence; tile.height = std::max(0.0F, tile.height); break;
                 default: break;
+            }
+            if (!IsRouteTile(tile.kind)) {
+                cfg.portals.erase(std::remove_if(cfg.portals.begin(), cfg.portals.end(),
+                    [&](const PortalPair& p) { return p.entryCell == cell || p.exitCell == cell; }),
+                    cfg.portals.end());
             }
             if (tile.kind != TileKind::Path) tile.boxAllowed = false;
             grid.SetTile(cell, tile);
@@ -1799,31 +1881,56 @@ void LevelEditor::SelectionControls() {
         }
         for (int pi = 0; pi < static_cast<int>(cfg.portals.size()); ++pi) {
             auto& p = cfg.portals[static_cast<std::size_t>(pi)];
-            if (p.entryCell == cell || p.exitCell == cell) {
-                anyObject = true;
-                ImGui::PushID(pi);
-                const bool isEntry = (p.entryCell == cell);
-                Facing& fRef = isEntry ? p.entryFacing : p.exitFacing;
-                ImGui::Text("  - 传送门 %c %s [%s]", p.id == 0 ? 'A' : 'B',
-                            isEntry ? "入口" : "出口", kFacingAxisLabels[static_cast<int>(fRef)]);
-                ImGui::SameLine();
-                if (ImGui::SmallButton("转90°(R)##portal")) {
-                    auto before = *m_draft;
-                    fRef = RotateFacingCw(fRef);
-                    Record(std::move(before));
-                    Mark(Refresh::Full);
-                }
-                ImGui::SameLine();
-                if (ImGui::SmallButton("移除整对##portal")) {
-                    auto before = *m_draft;
-                    cfg.portals.erase(cfg.portals.begin() + pi);
-                    Record(std::move(before));
-                    Mark(Refresh::Full);
-                    ImGui::PopID();
-                    break;
-                }
-                ImGui::PopID();
+            if (p.entryCell != cell && p.exitCell != cell) continue;
+            anyObject = true;
+            ImGui::PushID(pi);
+            const bool isEntry = (p.entryCell == cell);
+            Facing& fRef = isEntry ? p.entryFacing : p.exitFacing;
+            ImGui::Text("  - 传送门 %c %s [%s]", static_cast<char>('A' + std::clamp(p.id, 0, kMaxPortalPairs - 1)),
+                        isEntry ? "入口" : "出口", kFacingAxisLabels[static_cast<int>(fRef)]);
+            ImGui::SameLine();
+            if (ImGui::SmallButton("转90°(R)##portal")) {
+                auto before = *m_draft;
+                fRef = RotateFacingCw(fRef);
+                Record(std::move(before));
+                Mark(Refresh::Full);
             }
+            ImGui::SameLine();
+            if (ImGui::SmallButton("移除整对##portal")) {
+                auto before = *m_draft;
+                cfg.portals.erase(cfg.portals.begin() + pi);
+                Record(std::move(before));
+                Mark(Refresh::Full);
+                ImGui::PopID();
+                break;
+            }
+            // One swatch recolors the whole pair: entry and exit share PortalPair::color.
+            ImGui::SetNextItemWidth(120.0F);
+            glm::vec3 pairColor = p.color;
+            if (ImGui::ColorEdit3("门体配色", &pairColor.x, ImGuiColorEditFlags_NoInputs)) {
+                if (!m_uiBefore) {
+                    m_uiBefore = *m_draft;
+                    m_uiBeforeOwner = 2000 + pi;
+                }
+                p.color = pairColor;
+                m_view.portalPreviewColor = pairColor;
+                MarkDirty();
+                Mark(Refresh::Full);
+            }
+            if (!ImGui::IsItemActive() && m_uiBefore && m_uiBeforeOwner == 2000 + pi) {
+                Record(std::move(*m_uiBefore));
+                m_uiBefore.reset();
+                m_uiBeforeOwner = 0;
+            }
+            ImGui::SameLine();
+            if (ImGui::SmallButton("默认色##portal")) {
+                auto before = *m_draft;
+                p.color = DefaultPortalColor(p.id);
+                m_view.portalPreviewColor = p.color;
+                Record(std::move(before));
+                Mark(Refresh::Full);
+            }
+            ImGui::PopID();
         }
         for (int fi = 0; fi < static_cast<int>(cfg.fungiProps.size()); ++fi) {
             auto& f = cfg.fungiProps[static_cast<std::size_t>(fi)];
@@ -1956,6 +2063,20 @@ void LevelEditor::SelectionControls() {
             grid.SetTile(c, t);
             return true;
         }, "已批量设为深坑");
+    }
+
+    ImGui::SameLine();
+    if (ImGui::SmallButton("围栏")) {
+        applyBatch([&](TileCoord c) {
+            Tile t = grid.At(c);
+            t.kind = TileKind::Fence;
+            t.height = std::clamp(m_batchHeight, 0.0F, 2.40F);
+            t.boxAllowed = false;
+            cfg.portals.erase(std::remove_if(cfg.portals.begin(), cfg.portals.end(),
+                [&](const PortalPair& p) { return p.entryCell == c || p.exitCell == c; }), cfg.portals.end());
+            grid.SetTile(c, t);
+            return true;
+        }, "已批量设为围栏（地面干员可部署、敌人绕行）");
     }
 
     ImGui::SameLine();
@@ -2274,7 +2395,7 @@ void LevelEditor::SpawnTimelineControls() {
     if (ImGui::Combo("出怪来源", &spawnType, "地面出怪口\0高空飞行口\0空降落点 (Airdrop)\0")) {
         ev.spawnType = static_cast<SpawnSourceType>(spawnType);
         ev.spawnIndex = 0;
-        if (ev.spawnType == SpawnSourceType::Airdrop && !IsRouteTile(m_draft->grid.At(ev.dropCell).kind)) {
+        if (ev.spawnType == SpawnSourceType::Airdrop && !CanAirdrop(m_draft->grid.At(ev.dropCell).kind)) {
             ev.dropCell = cfg.entryCell;
         }
         if (ev.spawnType != SpawnSourceType::Airdrop) m_pickingAirdrop = false;

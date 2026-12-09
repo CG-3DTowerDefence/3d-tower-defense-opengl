@@ -228,12 +228,20 @@ Game::Placement Game::CheckPlacement(TileCoord cell, TowerPreset preset) const {
         return Placement::Blocked;
     }
     const bool road = tile.kind == TileKind::Path;
-    if (tile.kind != TileKind::Build && !road) {
+    if (!IsGroundDeployable(tile.kind) && !IsHighGroundDeployable(tile.kind)) {
         return Placement::Blocked;
     }
-    const bool raised = !road && tile.height > 0.0F;
-    if (preset == TowerPreset::Fan ? (road || !raised) : raised) {
-        return Placement::WrongHeight;
+    if (IsFence(tile.kind)) {
+        // Ground-only platform: enemies can never reach it, so it blocks no route and
+        // behaves like a flat road tile for operator presets (Fan needs a raised deck).
+        if (preset == TowerPreset::Fan) {
+            return Placement::WrongHeight;
+        }
+    } else {
+        const bool raised = !road && tile.height > 0.0F;
+        if (preset == TowerPreset::Fan ? (road || !raised) : raised) {
+            return Placement::WrongHeight;
+        }
     }
     return m_environment.IsDark(cell) ? Placement::Dark : CardAvailability(preset);
 }
@@ -553,7 +561,8 @@ void Game::SpawnEnemies(float deltaSeconds) {
         bool flying = tpl.isFlying || (item.spawnType == SpawnSourceType::Air);
         TileCoord spawnCell = kInvalidCell;
         if (isAirdrop) {
-            spawnCell = m_grid.Contains(item.dropCell) ? item.dropCell : kInvalidCell;
+            spawnCell = (m_grid.Contains(item.dropCell) && CanAirdrop(m_grid.At(item.dropCell).kind))
+                ? item.dropCell : kInvalidCell;
         } else if (item.spawnType == SpawnSourceType::Air && !airSpawns.empty()) {
             const std::size_t idx = static_cast<std::size_t>(
                 std::clamp(item.spawnIndex, 0, static_cast<int>(airSpawns.size()) - 1));

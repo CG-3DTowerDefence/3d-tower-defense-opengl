@@ -39,7 +39,7 @@ bool Game::WalkableForRecovery(TileCoord cell, std::optional<TileCoord> blocked)
         return false;
     }
     const auto kind = m_grid.At(cell).kind;
-    return IsRouteTile(kind) || kind == TileKind::Build || kind == TileKind::Ground;
+    return IsGroundWalkable(kind);
 }
 
 std::optional<TileCoord> Game::NextEnemyCell(TileCoord cell, const RouteField& routes,

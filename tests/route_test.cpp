@@ -3,8 +3,10 @@
 #include "LevelJson.h"
 #include "Picking.h"
 
+#include <algorithm>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -760,6 +762,270 @@ void TestEmptySpawnsVoidAndTwoStageDelete() {
            "undo stage 1 restores removed pillar and mushroom");
 }
 
+void TestEightPortalPairsAndColors() {
+    // 8 paired portals chained across 5 different elevations on a 16x8 sandbox.
+    // Every segment is height-isolated (|dh| > 0.35) so only portal edges can stitch
+    // the route together: this exercises the full 8-pair / 16-door budget.
+    LevelData multi{LevelConfig{}, MapGrid{16, 8, 1.0F}};
+    auto& cfg = multi.config;
+    auto& grid = multi.grid;
+    cfg.id = LevelId::Custom;
+    cfg.customId = "multi_portal";
+    cfg.name = "multi_portal";
+    for (int z = 0; z < 8; ++z) {
+        for (int x = 0; x < 16; ++x) grid.SetTile({x, z}, {TileKind::Build, 0.0F});
+    }
+    const auto path = [&](TileCoord cell, float height) { grid.SetTile(cell, {TileKind::Path, height}); };
+    for (const auto cell : {TileCoord{0, 0}, {1, 0}, {2, 0}}) path(cell, 2.00F);   // Segment 0 / P0 entry
+    for (const auto cell : {TileCoord{14, 0}, {13, 0}, {12, 0}, {11, 0}}) path(cell, 0.00F);
+    for (const auto cell : {TileCoord{2, 2}, {3, 2}, {4, 2}, {5, 2}}) path(cell, 1.00F);
+    for (const auto cell : {TileCoord{14, 2}, {13, 2}, {12, 2}, {11, 2}}) path(cell, 0.50F);
+    for (const auto cell : {TileCoord{2, 4}, {3, 4}, {4, 4}, {5, 4}}) path(cell, 1.50F);
+    for (const auto cell : {TileCoord{14, 4}, {13, 4}, {12, 4}, {11, 4}}) path(cell, 2.00F);
+    for (const auto cell : {TileCoord{2, 6}, {3, 6}, {4, 6}, {5, 6}}) path(cell, 0.00F);
+    for (const auto cell : {TileCoord{14, 6}, {13, 6}, {12, 6}, {11, 6}}) path(cell, 1.00F);
+    for (const auto cell : {TileCoord{7, 7}, {8, 7}, {9, 7}}) path(cell, 0.50F);
+    grid.SetTile({0, 0}, {TileKind::Start, 2.00F});
+    grid.SetTile({9, 7}, {TileKind::Goal, 0.50F});
+    cfg.entryCell = {0, 0};
+    cfg.goalCell = {9, 7};
+    cfg.groundSpawns = {{0, 0}};
+    cfg.goals = {{9, 7}};
+    cfg.portals = {
+        {0, {2, 0}, {14, 0}, Facing::South, Facing::West, DefaultPortalColor(0)},
+        {1, {11, 0}, {2, 2}, Facing::West, Facing::East, DefaultPortalColor(1)},
+        {2, {5, 2}, {14, 2}, Facing::East, Facing::West, DefaultPortalColor(2)},
+        {3, {11, 2}, {2, 4}, Facing::West, Facing::East, DefaultPortalColor(3)},
+        {4, {5, 4}, {14, 4}, Facing::East, Facing::West, DefaultPortalColor(4)},
+        {5, {11, 4}, {2, 6}, Facing::West, Facing::East, DefaultPortalColor(5)},
+        {6, {5, 6}, {14, 6}, Facing::East, Facing::West, DefaultPortalColor(6)},
+        {7, {11, 6}, {7, 7}, Facing::West, Facing::South, DefaultPortalColor(7)},
+    };
+    // Two pairs intentionally use hand-picked colors instead of the palette.
+    cfg.portals[0].color = {0.1234F, 0.5678F, 0.9012F};
+    cfg.portals[5].color = {0.9876F, 0.1111F, 0.7777F};
+    cfg.enemyTemplates = DefaultEnemyTemplates();
+    cfg.spawnEvents = {SpawnEvent{0.0F, 1, 1.0F, SpawnSourceType::Ground, 0, {0, 0}, 0}};
+
+    const RouteField route(grid, cfg.goalCell, {}, std::nullopt, cfg.portals);
+    Expect(route.ReachesGoal(cfg.entryCell), "8-pair portal chain reaches the goal");
+    Expect(route.DistanceToGoal(cfg.entryCell) == 33, "8-pair chain distance counts every portal hop");
+    for (const auto& pair : cfg.portals) {
+        Expect(route.Next(pair.entryCell) == pair.exitCell, "every portal entry links directly to its paired exit");
+    }
+    const RouteField withoutPortals(grid, cfg.goalCell, {}, std::nullopt, {});
+    Expect(!withoutPortals.ReachesGoal(cfg.entryCell),
+           "without portal edges the 5-elevation chain stays disconnected");
+
+    // 1) Lossless JSON round-trip for 8 pairs, including the two custom colors.
+    const auto encoded = SerializeLevelJson(multi);
+    const auto decoded = ParseLevelJson(encoded, LevelId::Custom);
+    Expect(SerializeLevelJson(decoded) == encoded, "8-pair colored portal JSON round-trip is lossless");
+    Expect(decoded.config.portals.size() == 8U, "JSON preserves all eight portal pairs");
+    for (std::size_t i = 0; i < decoded.config.portals.size() && i < cfg.portals.size(); ++i) {
+        const auto& a = decoded.config.portals[i];
+        const auto& e = cfg.portals[i];
+        Expect(a.id == e.id && a.color == e.color && a.entryCell == e.entryCell && a.exitCell == e.exitCell &&
+               a.entryFacing == e.entryFacing && a.exitFacing == e.exitFacing,
+               "each pair keeps its id, endpoints, facings and custom color");
+    }
+
+    // 2) Backward compatibility: JSON without "color" fields falls back to the palette by pair id.
+    std::string legacy = encoded;
+    for (std::size_t pos = 0; (pos = legacy.find(", \"color\": [", pos)) != std::string::npos;) {
+        const auto close = legacy.find(']', pos);
+        if (close == std::string::npos) break;
+        legacy.erase(pos, close + 1 - pos);
+    }
+    const auto legacyDecoded = ParseLevelJson(legacy, LevelId::Custom);
+    Expect(legacyDecoded.config.portals.size() == 8U, "legacy JSON without portal colors still parses");
+    for (const auto& pair : legacyDecoded.config.portals) {
+        Expect(pair.color == DefaultPortalColor(pair.id), "missing colors fall back to the per-index palette");
+    }
+
+    // 3) Pair ids are limited to 0..7 (A..H); duplicates keep one pair per letter.
+    const struct {
+        const char* replacement;
+        const char* message;
+    } kMutations[]{
+        {"\"id\": 8", "portal ids beyond 7 (pair H) are rejected"},
+        {"\"id\": 6", "a duplicated pair id is rejected"},
+    };
+    for (const auto& mutation : kMutations) {
+        std::string mutated = encoded;
+        const std::string needle = "\"id\": 7";
+        const auto pos = mutated.find(needle);
+        Expect(pos != std::string::npos, "serialized level contains pair id 7");
+        if (pos == std::string::npos) continue;
+        mutated.replace(pos, needle.size(), mutation.replacement);
+        bool rejected = false;
+        try {
+            ParseLevelJson(mutated, LevelId::Custom);
+        } catch (const std::runtime_error&) {
+            rejected = true;
+        }
+        Expect(rejected, mutation.message);
+    }
+
+    // 4) Live enemy chains A -> B -> ... -> H in a single walk.
+    Game game(Game::kMaxCost);
+    game.SetLevel(decoded);
+    game.ForceEnvironment(EnvironmentState::Normal);
+    game.StartWave();
+    int maxGeneration = 0;
+    const int initHp = game.BaseHealth();
+    for (int step = 0; step < 4000 && game.BaseHealth() == initHp; ++step) {
+        game.Update(0.02F);
+        for (const auto& e : game.Enemies()) {
+            maxGeneration = std::max(maxGeneration, static_cast<int>(e.teleportGeneration));
+        }
+    }
+    Expect(maxGeneration == 8, "a single enemy chains through all 8 paired portals (A -> B -> ... -> H)");
+    Expect(game.BaseHealth() < initHp, "the fully chained enemy finally reaches the goal");
+}
+
+void TestFenceTerrain() {
+    // 1) Unified capability口径: fence is ground-deployable, never walkable/airdrop-able.
+    Expect(!IsGroundWalkable(TileKind::Fence) && IsGroundDeployable(TileKind::Fence) &&
+           !IsHighGroundDeployable(TileKind::Fence) && !CanAirdrop(TileKind::Fence),
+           "fence is ground-deployable but enemy-unreachable and never an airdrop landing");
+    Expect(IsGroundWalkable(TileKind::Path) && IsGroundWalkable(TileKind::Build) &&
+           IsGroundDeployable(TileKind::Path) && CanAirdrop(TileKind::Path),
+           "path keeps its walkable/deployable/airdrop capabilities");
+
+    // 2) 12x8 sandbox: a straight road with a fence wall plus a 3-cell detour.
+    const auto buildRoad = []() {
+        MapGrid grid{12, 8, 1.0F};
+        for (int z = 0; z < 8; ++z) {
+            for (int x = 0; x < 12; ++x) grid.SetTile({x, z}, {TileKind::Build, 0.0F});
+        }
+        for (int x = 0; x < 12; ++x) grid.SetTile({x, 3}, {TileKind::Path, 0.0F});
+        for (const auto cell : {TileCoord{4, 2}, {5, 2}, {6, 2}}) grid.SetTile(cell, {TileKind::Path, 0.0F});
+        grid.SetTile({0, 3}, {TileKind::Start, 0.0F});
+        grid.SetTile({11, 3}, {TileKind::Goal, 0.0F});
+        return grid;
+    };
+    const MapGrid open = buildRoad();
+    const RouteField straight(open, {11, 3}, {}, std::nullopt, {});
+    Expect(straight.ReachesGoal({0, 3}) && straight.DistanceToGoal({0, 3}) == 11,
+           "sanity: the fence-free road is a straight 11-step route");
+
+    MapGrid walled = open;
+    walled.SetTile({5, 3}, {TileKind::Fence, 0.0F});
+    walled.SetTile({0, 4}, {TileKind::Fence, 0.0F}); // displacement wall south of the spawn
+    const RouteField around(walled, {11, 3}, {}, std::nullopt, {});
+    Expect(around.ReachesGoal({0, 3}) && around.DistanceToGoal({0, 3}) == 13,
+           "ground flow field automatically detours around fence (13 steps)");
+    Expect(around.Next({4, 3}) == TileCoord{4, 2}, "route turns into the detour at the fence boundary");
+    Expect(!around.Next({5, 3}).has_value(), "a fence cell has no outgoing route step");
+
+    MapGrid sealed = open;
+    sealed.SetTile({5, 3}, {TileKind::Fence, 0.0F});
+    for (const auto cell : {TileCoord{4, 2}, {5, 2}, {6, 2}}) sealed.SetTile(cell, {TileKind::Build, 0.0F});
+    const RouteField sealedRoute(sealed, {11, 3}, {}, std::nullopt, {});
+    Expect(!sealedRoute.ReachesGoal({0, 3}), "a fence sealing the only road makes the level disconnected");
+
+    // 3) JSON round-trip keeps fence terrain verbatim.
+    LevelData level{LevelConfig{}, walled};
+    auto& cfg = level.config;
+    cfg.id = LevelId::Custom;
+    cfg.customId = "fence_test";
+    cfg.name = "fence_test";
+    cfg.entryCell = {0, 3};
+    cfg.goalCell = {11, 3};
+    cfg.groundSpawns = {{0, 3}};
+    cfg.goals = {{11, 3}};
+    cfg.enemyTemplates = DefaultEnemyTemplates();
+    cfg.spawnEvents = {SpawnEvent{0.0F, 1, 1.0F, SpawnSourceType::Ground, 0, {0, 3}, 0}};
+    const auto encoded = SerializeLevelJson(level);
+    const auto decoded = ParseLevelJson(encoded, LevelId::Custom);
+    Expect(SerializeLevelJson(decoded) == encoded && decoded.grid.At({5, 3}).kind == TileKind::Fence &&
+           decoded.grid.At({0, 4}).kind == TileKind::Fence,
+           "fence terrain survives a lossless JSON round-trip");
+
+    // 4) Deployment rules: ground operators yes, high-ground Fan no.
+    Game game(Game::kMaxCost);
+    game.SetLevel(decoded);
+    Expect(game.CheckPlacement({5, 3}, TowerPreset::Line) == Placement::Allowed &&
+           game.CheckPlacement({5, 3}, TowerPreset::Push) == Placement::Allowed &&
+           game.CheckPlacement({5, 3}, TowerPreset::Slow) == Placement::Allowed,
+           "fence allows ground operators (Line/Pusher/Frost)");
+    Expect(game.CheckPlacement({5, 3}, TowerPreset::Fan) == Placement::WrongHeight,
+           "fence rejects the high-ground Fan operator");
+    Expect(game.PlaceTower({{5, 3}, TowerPreset::Line, Facing::North}) == Placement::Allowed,
+           "a ground operator can actually deploy inside the fence");
+
+    // 5) A fence-mounted operator still fires at enemies walking past the railing.
+    game.ForceEnvironment(EnvironmentState::Normal);
+    game.StartWave();
+    bool damaged = false;
+    for (int i = 0; i < 3000 && !damaged; ++i) {
+        game.Update(0.02F);
+        for (const auto& enemy : game.Enemies()) {
+            if (enemy.health < enemy.customMaxHp) {
+                damaged = true;
+            }
+        }
+    }
+    Expect(damaged, "a ground operator deployed on fence damages enemies walking past");
+
+    // 6) Displacement: pushing a ground enemy into fence is blocked at the boundary.
+    Game shove(Game::kMaxCost);
+    shove.SetLevel(decoded);
+    shove.ForceEnvironment(EnvironmentState::Normal);
+    shove.StartWave();
+    for (int i = 0; i < 100 && shove.Enemies().empty(); ++i) {
+        shove.Update(0.01F);
+    }
+    Expect(!shove.Enemies().empty(), "the wave spawned an enemy for the displacement check");
+    if (!shove.Enemies().empty()) {
+        const std::uint32_t id = shove.Enemies().front().id;
+        const glm::vec3 before = shove.Enemies().front().position;
+        const auto blocked = shove.TryDisplaceEnemy(id, TileCoord{0, 1});
+        const auto* enemy = shove.FindEnemy(id);
+        Expect(blocked == Game::Displacement::Blocked && enemy != nullptr && !enemy->forced &&
+               glm::distance(enemy->position, before) < 1e-4F,
+               "pushing into fence stops the enemy outside the boundary");
+        const auto moved = shove.TryDisplaceEnemy(id, TileCoord{1, 0});
+        Expect(moved == Game::Displacement::Moved && shove.FindEnemy(id)->forced.has_value() &&
+               shove.FindEnemy(id)->forced->destination == TileCoord{1, 3},
+               "the same enemy can still be pushed along the open road");
+    }
+
+    // 7) Airdrop landing validation: fence is rejected at parse time, path is accepted.
+    LevelData air = level;
+    air.config.spawnEvents[0].spawnType = SpawnSourceType::Airdrop;
+    air.config.spawnEvents[0].dropCell = {5, 3};
+    bool rejected = false;
+    try {
+        ParseLevelJson(SerializeLevelJson(air), LevelId::Custom);
+    } catch (const std::runtime_error&) {
+        rejected = true;
+    }
+    Expect(rejected, "airdrop landing on fence is rejected at parse time");
+    air.config.spawnEvents[0].dropCell = {1, 3};
+    const auto airOk = ParseLevelJson(SerializeLevelJson(air), LevelId::Custom);
+    Expect(airOk.config.spawnEvents.size() == 1U && airOk.config.spawnEvents[0].dropCell == TileCoord{1, 3},
+           "airdrop landing on a road tile remains valid");
+
+    // 8) A live ground enemy paths around the fence and never enters it.
+    Game walker(Game::kMaxCost);
+    walker.SetLevel(decoded);
+    walker.ForceEnvironment(EnvironmentState::Normal);
+    walker.StartWave();
+    bool enteredFence = false;
+    const int hp = walker.BaseHealth();
+    for (int i = 0; i < 2000 && walker.BaseHealth() == hp; ++i) {
+        walker.Update(0.02F);
+        for (const auto& enemy : walker.Enemies()) {
+            const auto cell = walker.Grid().WorldToCell(enemy.position);
+            if (cell == TileCoord{5, 3} || cell == TileCoord{0, 4}) enteredFence = true;
+        }
+    }
+    Expect(!enteredFence, "ground enemies never step onto a fence cell");
+    Expect(walker.BaseHealth() < hp, "the detouring enemy still reaches the goal");
+}
+
 } // namespace
 
 int main() {
@@ -767,6 +1033,8 @@ int main() {
     TestPlacement();
     TestLiveDetour();
     TestCrossHeightPortals();
+    TestEightPortalPairsAndColors();
+    TestFenceTerrain();
     TestMultiSpawnAirAndJsonRoundTrip();
     TestAirdropSpawnAndJsonRoundTrip();
     TestCustomMapDimensions();

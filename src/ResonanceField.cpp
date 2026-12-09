@@ -22,7 +22,8 @@ bool EligibleFloor(const MapGrid& grid, TileCoord cell) {
     }
     const auto& tile = grid.At(cell);
     return tile.height == 0.0F &&
-           (tile.kind == TileKind::Ground || tile.kind == TileKind::Build || tile.kind == TileKind::Path);
+           (tile.kind == TileKind::Ground || tile.kind == TileKind::Build ||
+            tile.kind == TileKind::Path || tile.kind == TileKind::Fence);
 }
 
 } // namespace

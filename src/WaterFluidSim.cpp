@@ -351,6 +351,8 @@ void WaterFluidSim::Update(const Game& game, const WaterSettings& settings, cons
         glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
         m_wetCurr = wetNext;
     }
+    glBindImageTextures(0, 4, nullptr);
+    glUseProgram(0);
 }
 
 void WaterFluidSim::DrawPatches() const {

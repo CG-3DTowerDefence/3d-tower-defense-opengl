@@ -1,6 +1,6 @@
 #include "PortalRenderer.h"
 
-#include <glm/gtc/matrix_transform.hpp>
+#include "Game.h"
 
 #include <algorithm>
 #include <cmath>
@@ -23,11 +23,6 @@ glm::vec3 FacingForwardVec(Facing facing) {
 }
 
 } // namespace
-
-PortalRenderer::SlotTarget::SlotTarget(int res)
-    : color(res, res, GL_RGBA16F, GL_LINEAR),
-      depth(res, res, GL_DEPTH_COMPONENT24, GL_NEAREST),
-      framebuffer(color, &depth) {}
 
 PortalRenderer::PortalRenderer(const std::filesystem::path& shaderDir)
     : m_surfaceShader(shaderDir / "portal_surface.vert", shaderDir / "portal_surface.frag"),
@@ -59,9 +54,84 @@ PortalRenderer::PortalRenderer(const std::filesystem::path& shaderDir)
 }
 
 PortalRenderer::~PortalRenderer() {
+    ReleaseSlots();
     if (m_fullscreenVao != 0) glDeleteVertexArrays(1, &m_fullscreenVao);
     if (m_quadVbo != 0) glDeleteBuffers(1, &m_quadVbo);
     if (m_quadVao != 0) glDeleteVertexArrays(1, &m_quadVao);
+}
+
+void PortalRenderer::OnResetHistory() {
+    // GPU targets survive a restart / camera jump, but stale layers must never be
+    // sampled as "ready": next frame re-renders every visible door from scratch.
+    m_slotReady.fill(false);
+}
+
+void PortalRenderer::OnLevelRebuilt(const Game& game) {
+    const int doors = std::clamp(static_cast<int>(game.Portals().size()) * 2, 0, kMaxSlots);
+    EnsureSlots(doors, m_resolution > 0 ? m_resolution : 512);
+    m_slotReady.fill(false);
+}
+
+void PortalRenderer::ReleaseSlots() {
+    if (m_fbo != 0) {
+        glDeleteFramebuffers(1, &m_fbo);
+        m_fbo = 0;
+    }
+    if (m_depthArray != 0) {
+        glDeleteTextures(1, &m_depthArray);
+        m_depthArray = 0;
+    }
+    if (m_colorArray != 0) {
+        glDeleteTextures(1, &m_colorArray);
+        m_colorArray = 0;
+    }
+    m_slotCount = 0;
+    m_slotReady.fill(false);
+}
+
+void PortalRenderer::EnsureSlots(int doorCount, int resolution) {
+    const int targetResolution = resolution <= 256 ? 256 : 512;
+    const int targetCount = std::clamp(doorCount, 0, kMaxSlots);
+    const bool sameCount = targetCount == m_slotCount;
+    const bool sameResolution = targetCount == 0 || targetResolution == m_resolution;
+    if (sameCount && sameResolution && (targetCount == 0 || m_colorArray != 0)) {
+        return;
+    }
+    ReleaseSlots();
+    m_slotCount = targetCount;
+    m_resolution = targetResolution;
+    if (targetCount == 0) {
+        return;
+    }
+
+    glCreateTextures(GL_TEXTURE_2D_ARRAY, 1, &m_colorArray);
+    glTextureStorage3D(m_colorArray, 1, GL_RGBA16F, targetResolution, targetResolution, targetCount);
+    glTextureParameteri(m_colorArray, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTextureParameteri(m_colorArray, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTextureParameteri(m_colorArray, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTextureParameteri(m_colorArray, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+    glCreateTextures(GL_TEXTURE_2D_ARRAY, 1, &m_depthArray);
+    glTextureStorage3D(m_depthArray, 1, GL_DEPTH_COMPONENT24, targetResolution, targetResolution, targetCount);
+    glTextureParameteri(m_depthArray, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTextureParameteri(m_depthArray, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTextureParameteri(m_depthArray, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTextureParameteri(m_depthArray, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+    glCreateFramebuffers(1, &m_fbo);
+    // Layer 0 is attached for completeness; BeginSlot re-attaches the exact door layer.
+    glNamedFramebufferTextureLayer(m_fbo, GL_COLOR_ATTACHMENT0, m_colorArray, 0, 0);
+    glNamedFramebufferTextureLayer(m_fbo, GL_DEPTH_ATTACHMENT, m_depthArray, 0, 0);
+}
+
+bool PortalRenderer::SlotReady(int slot) const {
+    return slot >= 0 && slot < m_slotCount && slot < kMaxSlots && m_slotReady[static_cast<std::size_t>(slot)];
+}
+
+void PortalRenderer::MarkSlotReady(int slot) {
+    if (slot >= 0 && slot < m_slotCount && slot < kMaxSlots) {
+        m_slotReady[static_cast<std::size_t>(slot)] = true;
+    }
 }
 
 glm::mat4 PortalRenderer::PortalFrame(const MapGrid& grid, TileCoord cell, Facing facing) {
@@ -135,22 +205,13 @@ PortalVirtualCamera PortalRenderer::ComputeVirtualCamera(const glm::mat4& mainVi
     return out;
 }
 
-void PortalRenderer::EnsureResolution(int resolution) {
-    const int target = resolution <= 256 ? 256 : 512;
-    if (m_resolution == target && m_slots[0] != nullptr) {
-        return;
+bool PortalRenderer::BeginSlot(int slot) {
+    if (m_colorArray == 0 || m_depthArray == 0 || m_fbo == 0 || slot < 0 || slot >= m_slotCount) {
+        return false;
     }
-    m_resolution = target;
-    for (int i = 0; i < kMaxSlots; ++i) {
-        m_slots[i] = std::make_unique<SlotTarget>(m_resolution);
-    }
-}
-
-void PortalRenderer::BeginSlot(int slot) {
-    if (slot < 0 || slot >= kMaxSlots || !m_slots[slot]) {
-        return;
-    }
-    glBindFramebuffer(GL_FRAMEBUFFER, m_slots[slot]->framebuffer.Id());
+    glNamedFramebufferTextureLayer(m_fbo, GL_COLOR_ATTACHMENT0, m_colorArray, 0, slot);
+    glNamedFramebufferTextureLayer(m_fbo, GL_DEPTH_ATTACHMENT, m_depthArray, 0, slot);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_fbo);
     glViewport(0, 0, m_resolution, m_resolution);
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LESS);
@@ -158,6 +219,7 @@ void PortalRenderer::BeginSlot(int slot) {
     glDisable(GL_BLEND);
     glClearColor(0.06F, 0.08F, 0.14F, 1.0F);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    return true;
 }
 
 void PortalRenderer::EndSlot() const {
@@ -167,8 +229,7 @@ void PortalRenderer::EndSlot() const {
 void PortalRenderer::DrawSurface(int slot, const glm::mat4& portalModel, const glm::vec3& color,
                                  const glm::mat4& viewProj, const glm::mat4& unjitteredViewProj,
                                  float animTime, const PortalSettings& settings) const {
-    const bool perspective = settings.mode == PortalRenderMode::TruePerspective &&
-                             slot >= 0 && slot < kMaxSlots && m_slots[slot] != nullptr;
+    const bool perspective = settings.mode == PortalRenderMode::TruePerspective && SlotReady(slot);
     m_surfaceShader.Use();
     m_surfaceShader.SetMat4("uViewProj", viewProj);
     m_surfaceShader.SetMat4("uUnjitteredViewProj", unjitteredViewProj);
@@ -176,8 +237,9 @@ void PortalRenderer::DrawSurface(int slot, const glm::mat4& portalModel, const g
     m_surfaceShader.SetVec3("uPortalColor", color);
     m_surfaceShader.SetFloat("uTime", animTime);
     m_surfaceShader.SetInt("uPerspectiveMode", perspective ? 1 : 0);
+    m_surfaceShader.SetInt("uLayer", perspective ? slot : 0);
     if (perspective) {
-        glBindTextureUnit(0, m_slots[slot]->color.Id());
+        glBindTextureUnit(0, m_colorArray);
     }
     glDisable(GL_CULL_FACE);
     glBindVertexArray(m_quadVao);
@@ -189,10 +251,10 @@ void PortalRenderer::DrawSurface(int slot, const glm::mat4& portalModel, const g
 }
 
 GLuint PortalRenderer::SlotColorTexture(int slot) const {
-    if (slot < 0 || slot >= kMaxSlots || !m_slots[slot]) {
+    if (m_colorArray == 0 || slot < 0 || slot >= m_slotCount) {
         return 0;
     }
-    return m_slots[slot]->color.Id();
+    return m_colorArray;
 }
 
 GLuint PortalRenderer::PreviewTexture(int slot) {
@@ -211,6 +273,7 @@ GLuint PortalRenderer::PreviewTexture(int slot) {
     glDisable(GL_BLEND);
     m_previewShader.Use();
     m_previewShader.SetFloat("uExposure", 1.15F);
+    m_previewShader.SetInt("uLayer", slot);
     glBindTextureUnit(0, src);
     glBindVertexArray(m_fullscreenVao);
     glDrawArrays(GL_TRIANGLES, 0, 3);

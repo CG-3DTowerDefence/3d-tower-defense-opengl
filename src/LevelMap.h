@@ -25,6 +25,14 @@ inline constexpr TileCoord kHasteTowerCell{1, 4};
 inline constexpr TileCoord kPushDemoCell = kHasteTowerCell;
 inline constexpr std::array<TileCoord, 1> kResonanceSeeds{{{4, 5}}};
 
+// Paired-portal budget: every level may author up to 8 colored pairs (16 doors).
+// DefaultPortalColor() is the single source of truth for new pairs; a level may
+// still store an explicit per-pair color in JSON (built-in levels keep theirs).
+inline constexpr int kMaxPortalPairs = 8;
+inline constexpr int kMaxPortalDoors = kMaxPortalPairs * 2;
+
+glm::vec3 DefaultPortalColor(int pairId);
+
 enum class LevelId : int {
     Classic = 0,
     FungiOldDam = 1,
@@ -51,7 +59,7 @@ struct FungiPropSpec {
 };
 
 struct PortalPair {
-    int id = 0;
+    int id = 0; // 0..kMaxPortalPairs-1 (pair letter A..H), unique per level
     TileCoord entryCell{0, 0};
     TileCoord exitCell{0, 0};
     Facing entryFacing = Facing::South;
