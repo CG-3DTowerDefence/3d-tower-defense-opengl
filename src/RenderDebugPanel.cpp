@@ -1643,6 +1643,15 @@ void RenderDebugPanel::Draw(RenderSettings& settings, const RenderPipeline& pipe
                             bool* returnToEditor, const char* toastText, float toastOpacity, bool toastIsError,
                             float editorGizmoBottomMargin) {
     const auto display = ImGui::GetIO().DisplaySize;
+    if (!m_editorActive && !m_suppressed) {
+        ImGui::SetNextWindowPos({12.0F, 10.0F});
+        if (ImGui::Begin("##LevelHud", nullptr,
+                         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                         ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings)) {
+            ImGui::TextUnformatted(activeName);
+        }
+        ImGui::End();
+    }
     if (!m_suppressed && cameraView && (m_editorActive || m_showOrientationGizmo)) {
         const float bottomMargin = m_editorActive ? editorGizmoBottomMargin
                                                   : std::clamp(display.y * 0.22F, 110.0F, 210.0F);

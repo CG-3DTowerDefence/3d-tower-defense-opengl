@@ -40,6 +40,7 @@ enum class LevelId : int {
     Classic = 0,
     FungiOldDam = 1,
     Custom = 2,
+    Builtin = 3,
 };
 
 enum class FungiKind : int {

@@ -96,7 +96,6 @@ struct Input {
     bool debugDown = false;
     bool levelDown = false;
     bool keyboardCaptured = false;
-    std::array<bool, 7> environmentDown{};
 
     void ClearMouse() {
         scroll = 0.0;
@@ -272,22 +271,6 @@ bool MatchEnded(const Game& game) {
     return game.GetPhase() == Game::Phase::Victory || game.GetPhase() == Game::Phase::Defeat;
 }
 
-void UpdateEnvironmentKeys(GLFWwindow* window, Input& input, Game& game) {
-    if (GamePressed(input, KeyDown(window, GLFW_KEY_0), input.environmentDown[0])) {
-        game.ResumeEnvironmentSchedule();
-    }
-    constexpr std::array states{EnvironmentState::Normal, EnvironmentState::Tide,
-                                EnvironmentState::Tide, EnvironmentState::Darkness,
-                                EnvironmentState::Freeze, EnvironmentState::OriginiumStorm};
-    for (std::size_t i = 0; i < states.size(); ++i) {
-        const int key = GLFW_KEY_1 + static_cast<int>(i);
-        if (GamePressed(input, KeyDown(window, key), input.environmentDown[i + 1])) {
-            game.ForceEnvironment(states[i], key == GLFW_KEY_3 ? TideDirection::Ebbing
-                                                              : TideDirection::Rising);
-        }
-    }
-}
-
 const char* EnvironmentMessage(const Environment& environment) {
     switch (environment.State()) {
         case EnvironmentState::Normal: return "NORMAL";
@@ -300,11 +283,14 @@ const char* EnvironmentMessage(const Environment& environment) {
     return "";
 }
 
-void UpdateTitle(GLFWwindow* window, const Game& game, const Deployment& deployment, const char* notice,
+void UpdateTitle(GLFWwindow* window, const Game& game, const Deployment& deployment,
+                 std::string_view levelLabel, const char* notice,
                  bool showFields, const char* partyStatus, std::string& previous) {
     std::string title = "3D Tower Defense | ";
+    title += levelLabel;
+    title += " | ";
     title += PhaseMessage(game.GetPhase());
-    title += game.GetEnvironment().IsAutomatic() ? " | AUTO " : " | MANUAL ";
+    title += " | ";
     title += EnvironmentMessage(game.GetEnvironment());
     if (game.GetEnvironment().State() == EnvironmentState::OriginiumStorm) {
         title += showFields ? " | V wind on" : " | V wind off";
@@ -390,7 +376,7 @@ void Run(GLFWwindow* window) {
                  "LMB card, tile, then direction | RMB click backs up | Esc cancels or exits\n"
                  "Space start/pause/resume | Enter start | T speed | R restart | L lighten weight 2 | F8 party mode\n"
                  "Click a placed tower or box to inspect it | X/Delete retreat | F1 rendering debug | F2 switch level | F3 level editor | F5 reload shaders/level | H photo mode | F9 cinematic\n"
-                 "0 automatic | 1 normal | 2 rise | 3 ebb | 4 darkness | 5 freeze | 6 storm | V routes/wind\n";
+                 "V routes/wind\n";
     std::string title;
     const char* notice = nullptr;
     float noticeTime = 0.0F;
@@ -411,7 +397,6 @@ void Run(GLFWwindow* window) {
     bool bracketLeftKey = false, bracketRightKey = false;
     bool pageUpKey = false, pageDownKey = false;
     bool suppressPaintUntilRelease = false;
-    std::string levelNotice;
     const char* reloadError = nullptr;
     float reloadErrorTime = 0.0F;
     bool photoMode = false;
@@ -422,7 +407,7 @@ void Run(GLFWwindow* window) {
         reloadErrorTime = 5.0F;
         std::cerr << "Reload error: " << details << '\n';
     };
-    const auto applyLevel = [&](LevelData level, std::optional<std::string> source, bool initialClassic = false) {
+    const auto applyLevel = [&](LevelData level, std::optional<std::string> source) {
         game.SetLevel(std::move(level));
         currentLevelSource = std::move(source);
         deployment.Cancel();
@@ -431,18 +416,12 @@ void Run(GLFWwindow* window) {
         party.Reset();
         showFields = false;
         input.leftClick.reset();
-        if (!initialClassic) {
-            glm::vec3 levelMin = game.Grid().Min();
-            levelMin.y = MapGrid::kBaseHeight;
-            camera.SetBounds(levelMin, game.Grid().Max() + glm::vec3{0.0F, 0.8F, 0.0F});
-            camera.ReturnToOverview();
-            camera.Update(1.0F);
-            const char* prefix = game.CurrentLevel() == LevelId::Classic ? "Level 1: " :
-                                 (game.CurrentLevel() == LevelId::FungiOldDam ? "Level 2: " : "Custom: ");
-            levelNotice = prefix + game.Level().EffectiveDisplayName() + " (F2)";
-            notice = levelNotice.c_str();
-            noticeTime = 2.6F;
-        }
+        noticeTime = 0.0F;
+        glm::vec3 levelMin = game.Grid().Min();
+        levelMin.y = MapGrid::kBaseHeight;
+        camera.SetBounds(levelMin, game.Grid().Max() + glm::vec3{0.0F, 0.8F, 0.0F});
+        camera.ReturnToOverview();
+        camera.Update(1.0F);
         renderer.RebuildForLevel(game);
     };
     const auto applyAtmosphere = [](RenderSettings& settings, const LevelAtmosphere& atmosphere) {
@@ -452,30 +431,17 @@ void Run(GLFWwindow* window) {
         settings.volumetric.overrideEnvDensity = atmosphere.overrideFogDensity;
         settings.volumetric.manualDensity = atmosphere.fogDensity;
     };
-    const auto builtin = [](LevelId id) { return LevelData{GetLevelConfig(id), CreateLevelMap(id)}; };
-    const auto loadLevel = [&](const LevelFile& file, std::optional<std::string>& source) {
+    const auto loadLevel = [](const LevelFile& file, std::optional<std::string>& source) {
         source = ReadLevelJson(file.path);
-        if (source) return ParseLevelJson(*source, file.id);
-        if (file.id == LevelId::Custom) throw std::runtime_error("Custom level file is missing: " + file.path.u8string());
-        return builtin(file.id);
+        if (!source) throw std::runtime_error("Level file is missing: " + file.path.u8string());
+        return ParseLevelJson(*source, file.id);
     };
-    const auto switchLevel = [&](const LevelFile& file, bool startup = false) {
-        try {
-            std::optional<std::string> source;
-            auto level = loadLevel(file, source);
-            if (source || !startup || file.id != LevelId::Classic) {
-                applyLevel(std::move(level), std::move(source), startup && file.id == LevelId::Classic);
-            }
-            activeFile = file;
-            applyAtmosphere(renderSettings, game.Level().defaultAtmosphere);
-        } catch (const std::exception& error) {
-            if (startup) {
-                if (file.id != LevelId::Classic) applyLevel(builtin(file.id), std::nullopt);
-                activeFile = file;
-                applyAtmosphere(renderSettings, game.Level().defaultAtmosphere);
-            }
-            reportReloadError("关卡加载失败，详情见控制台", error.what());
-        }
+    const auto switchLevel = [&](const LevelFile& file) {
+        std::optional<std::string> source;
+        auto level = loadLevel(file, source);
+        applyLevel(std::move(level), std::move(source));
+        activeFile = file;
+        applyAtmosphere(renderSettings, game.Level().defaultAtmosphere);
     };
     const auto enterEditor = [&] {
         levels = DiscoverLevelFiles(levelDir);
@@ -522,11 +488,15 @@ void Run(GLFWwindow* window) {
             return;
         }
         auto draft = editor.Draft();
+        const auto builtin = std::find_if(levels.begin(), levels.end(), [&](const LevelFile& file) {
+            return file.readOnly && file.key == editor.SelectedKey();
+        });
         if (!editor.StashForPlaytest()) return;
         renderDebug.SetEditorActive(false);
         renderDebug.SetPlaytestActive(true);
         input.ClearMouse();
         applyLevel(std::move(draft), std::nullopt);
+        activeFile = builtin == levels.end() ? std::nullopt : std::optional<LevelFile>{*builtin};
         applyAtmosphere(renderSettings, game.Level().defaultAtmosphere);
     };
 
@@ -537,9 +507,8 @@ void Run(GLFWwindow* window) {
             if (activeFile) {
                 source = ReadLevelJson(activeFile->path);
                 if (source != currentLevelSource) {
-                    if (source) changedLevel = ParseLevelJson(*source, activeFile->id);
-                    else if (activeFile->id != LevelId::Custom) changedLevel = builtin(activeFile->id);
-                    else throw std::runtime_error("Custom level file was removed.");
+                    if (!source) throw std::runtime_error("Level file was removed.");
+                    changedLevel = ParseLevelJson(*source, activeFile->id);
                 }
             }
         } catch (const std::exception& error) {
@@ -568,9 +537,10 @@ void Run(GLFWwindow* window) {
         if (preset == "legacy") ApplyQualityPreset(renderSettings, QualityPreset::Legacy);
         if (preset == "ultra") ApplyQualityPreset(renderSettings, QualityPreset::ShowcaseUltra);
     }
-    const bool startOnDam = GetEnvironmentVariableA("TD_START_LEVEL", startOption, sizeof(startOption)) == 1 &&
-                            startOption[0] == '2';
-    switchLevel(levels[startOnDam ? 1U : 0U], true);
+    if (levels.empty() || !levels.front().readOnly) {
+        throw std::runtime_error("No playable built-in levels in " + levelDir.u8string());
+    }
+    switchLevel(levels.front());
 
     while (glfwWindowShouldClose(window) == GLFW_FALSE) {
         glfwPollEvents();
@@ -621,11 +591,8 @@ void Run(GLFWwindow* window) {
         const bool wasInspecting = deployment.InspectedCell() || deployment.InspectedEnemy();
         std::optional<std::size_t> requestedLevel;
         bool editorButton = false;
-        if (GamePressed(input, KeyDown(window, GLFW_KEY_F2), input.levelDown) && !editor.Active()) {
-            const auto current = std::find_if(levels.begin(), levels.end(), [&](const LevelFile& level) {
-                return activeFile && level.key == activeFile->key;
-            });
-            requestedLevel = current == levels.end() ? 0 : (static_cast<std::size_t>(current - levels.begin()) + 1) % levels.size();
+        if (!editor.Active() && GamePressed(input, KeyDown(window, GLFW_KEY_F2), input.levelDown)) {
+            requestedLevel = NextBuiltinLevel(levels, activeFile ? std::string_view{activeFile->key} : std::string_view{});
         }
 
         if (editor.Active()) {
@@ -668,13 +635,10 @@ void Run(GLFWwindow* window) {
             if (JustPressed(KeyDown(window, GLFW_KEY_R) || KeyDown(window, GLFW_KEY_G), rotateKey) && !typing) {
                 editor.HandleRotateKey();
             }
-            if (JustPressed(KeyDown(window, GLFW_KEY_F2), input.levelDown) && !typing && !levels.empty()) {
-                const auto cur = std::find_if(levels.begin(), levels.end(), [&](const LevelFile& lv) {
-                    return lv.key == editor.SelectedKey();
-                });
-                const std::size_t nextIdx = cur == levels.end() ? 0U
-                    : (static_cast<std::size_t>(cur - levels.begin()) + 1U) % levels.size();
-                editor.RequestSwitchLevel(nextIdx);
+            if (JustPressed(KeyDown(window, GLFW_KEY_F2), input.levelDown) && !typing) {
+                if (const auto next = NextBuiltinLevel(levels, editor.SelectedKey())) {
+                    editor.RequestSwitchLevel(*next);
+                }
             }
             if (JustPressed(KeyDown(window, GLFW_KEY_X), input.retreatDown) &&
                 !typing && !control && !shift && !alt) {
@@ -740,7 +704,6 @@ void Run(GLFWwindow* window) {
                     std::optional<std::string> source;
                     const auto& file = levels[idx];
                     editor.Load(loadLevel(file, source), file.key, file.readOnly, false);
-                    activeFile = file;
                 } catch (const std::exception& error) {
                     editor.SetMessage(error.what(), true);
                 }
@@ -760,7 +723,9 @@ void Run(GLFWwindow* window) {
                     editor.MarkSaved(newKey, actions.rename->newDisplayName);
                     const auto found = std::find_if(levels.begin(), levels.end(),
                         [&](const LevelFile& f) { return f.key == newKey; });
-                    if (found != levels.end()) activeFile = *found;
+                    if (found != levels.end() && activeFile && activeFile->path == actions.rename->oldPath) {
+                        activeFile = *found;
+                    }
                     editor.ShowToast("已重命名为：" + actions.rename->newDisplayName, false, 3.0F);
                 } catch (const std::exception& error) {
                     editor.SetMessage(std::string{"重命名失败："} + error.what(), true);
@@ -825,7 +790,6 @@ void Run(GLFWwindow* window) {
                     levels = DiscoverLevelFiles(levelDir);
                     const auto saved = std::find_if(levels.begin(), levels.end(), [&](const LevelFile& file) { return file.key == key; });
                     if (saved == levels.end()) throw std::runtime_error("The saved level could not be loaded.");
-                    activeFile = *saved;
                     editor.MarkSaved(key, editor.Draft().config.EffectiveDisplayName());
                     if (actions.loadAfterSave) {
                         loadEditorIndex(*actions.loadAfterSave);
@@ -834,6 +798,7 @@ void Run(GLFWwindow* window) {
                         auto level = loadLevel(*saved, source);
                         leaveEditor();
                         applyLevel(std::move(level), std::move(source));
+                        activeFile = *saved;
                         applyAtmosphere(renderSettings, game.Level().defaultAtmosphere);
                     } else if (actions.save == LevelEditor::SaveAction::SaveAndPlay) {
                         playDraft();
@@ -909,7 +874,6 @@ void Run(GLFWwindow* window) {
             party.Toggle(game.IsPaused());
         }
         party.Update(realDeltaSeconds, game.IsPaused());
-        UpdateEnvironmentKeys(window, input, game);
         if (GamePressed(input, KeyDown(window, GLFW_KEY_V) || KeyDown(window, GLFW_KEY_TAB), input.fieldOverlayDown)) {
             showFields = !showFields;
         }
@@ -1059,7 +1023,10 @@ void Run(GLFWwindow* window) {
         cameraSelection = selected;
 
         editor.Tick(deltaSeconds);
-        UpdateTitle(window, game, deployment, noticeTime > 0.0F ? notice : nullptr, showFields,
+        const std::string levelLabel = (activeFile && activeFile->readOnly
+            ? "第 " + std::to_string(activeFile->builtinNumber) + " 关  "
+            : std::string{}) + game.Level().EffectiveDisplayName();
+        UpdateTitle(window, game, deployment, levelLabel, noticeTime > 0.0F ? notice : nullptr, showFields,
                     party.Frame().Status(), title);
         gpuTimer.Poll();
         renderer.Draw(game, camera, deployment, hovered, hud, mouseCaptured ? glm::vec2{-1.0F} : input.cursor,
@@ -1075,7 +1042,7 @@ void Run(GLFWwindow* window) {
                          &renderer.HiZ(), renderer.Voxels(), renderer.CloudShadowPreview(), renderer.ActiveLtcLights(),
                          renderer.ActiveVfxParticles(), renderer.ActiveVfxEffects(), cinematic, cinematicControls,
                          levels, activeFile ? std::string_view{activeFile->key} : std::string_view{},
-                         game.Level().EffectiveDisplayName().c_str(), requestedLevel, editorButton, &renderer.Portals(),
+                         levelLabel.c_str(), requestedLevel, editorButton, &renderer.Portals(),
                          reloadError, std::clamp(reloadErrorTime, 0.0F, 1.0F),
                          &camView, 0.0F, &returnToEditorButton,
                          editor.ToastText(), editor.ToastOpacity(), editor.ToastIsError());
@@ -1086,7 +1053,11 @@ void Run(GLFWwindow* window) {
             } else {
                 editor.DiscardPlaytestStash();
                 renderDebug.SetPlaytestActive(false);
-                switchLevel(levels[*requestedLevel]);
+                try {
+                    switchLevel(levels[*requestedLevel]);
+                } catch (const std::exception& error) {
+                    reportReloadError("关卡加载失败，详情见控制台", error.what());
+                }
             }
         }
         if (editorButton || returnToEditorButton) enterEditor();

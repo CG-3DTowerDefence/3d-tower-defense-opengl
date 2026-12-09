@@ -449,7 +449,7 @@ void TestResonanceWhilePausedAndReset() {
     game.Reset();
     Expect(!game.IsPaused() && game.GetPhase() == Game::Phase::Build &&
            game.Towers().empty() && game.Enemies().empty() && game.Cost() == Game::kInitialCost &&
-           game.BaseHealth() == Game::kInitialBaseHealth && game.GetEnvironment().IsAutomatic() &&
+           game.BaseHealth() == Game::kInitialBaseHealth && game.GetEnvironment().State() == Mode::Normal &&
            game.HasResonance(source) && !game.HasResonance(kHealTowerCell) &&
            game.ResonanceSpreadProgress(source) == 0.0F,
            "reset from pause restores the initial level and resonance timer");

@@ -398,7 +398,7 @@ int LevelConfig::TotalEnemyCount() const {
         }
         return total;
     }
-    return 30;
+    return id == LevelId::Classic || id == LevelId::FungiOldDam ? 30 : 0;
 }
 
 int LevelConfig::WaveEnemyCount() const {

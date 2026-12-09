@@ -116,6 +116,65 @@ void TestLevelJson() {
     }
 }
 
+void TestDefaultLevels() {
+    const auto levels = DiscoverLevelFiles(TD_BUILTIN_LEVEL_DIR);
+    const std::array<std::string_view, 5> filenames{
+        "custom_stage.json", "custom_stage_2.json", "custom_stage_3.json",
+        "custom_stage_4.json", "custom_stage_5.json"
+    };
+    Expect(levels.size() >= filenames.size(), "all five built-in levels are discoverable");
+    if (levels.size() < filenames.size()) return;
+    Expect(std::count_if(levels.begin(), levels.end(), [](const LevelFile& f) { return f.readOnly; }) == 5,
+           "the library has exactly five read-only templates");
+    Expect(NextBuiltinLevel(levels, "a_custom_level") == 0U, "F2 from a custom level enters level 1");
+    for (std::size_t i = 0; i < filenames.size(); ++i) {
+        const auto& file = levels[i];
+        Expect(file.readOnly && file.id == LevelId::Builtin && file.builtinNumber == i + 1 &&
+               file.path.filename().u8string() == filenames[i], "built-in order follows ASCII filenames");
+        Expect(NextBuiltinLevel(levels, file.key) == (i + 1) % filenames.size(),
+               "F2 cycles through built-in levels in order");
+        const auto source = ReadLevelJson(file.path);
+        Expect(source.has_value(), "built-in JSON is readable");
+        if (!source) continue;
+        auto level = ParseLevelJson(*source, file.id);
+        const auto& cfg = level.config;
+        const auto encoded = SerializeLevelJson(level);
+        Expect(SerializeLevelJson(ParseLevelJson(encoded, file.id)) == encoded,
+               "built-in JSON round-trips with map, environment and waves intact");
+        Expect(cfg.EffectiveDisplayName() == file.displayName && cfg.waves.size() == 3 &&
+               cfg.TotalEnemyCount() == file.enemyCount, "library metadata matches the authored level");
+        const RouteField routes(level.grid, cfg.goals, {}, std::nullopt, cfg.portals);
+        Expect(!cfg.groundSpawns.empty() && !cfg.goals.empty() &&
+               std::all_of(cfg.groundSpawns.begin(), cfg.groundSpawns.end(),
+                           [&](TileCoord spawn) { return routes.ReachesGoal(spawn); }),
+               "all built-in ground spawns reach a goal");
+        Game game;
+        game.SetLevel(level);
+        Expect(game.Cost() == cfg.initialCost && game.BaseHealth() == cfg.initialBaseHp &&
+               game.TotalWaves() == static_cast<int>(cfg.waves.size()) &&
+               game.Remaining() == cfg.TotalEnemyCount(), "game uses authored economy and wave schedule");
+        const auto& atmosphere = cfg.defaultAtmosphere;
+        game.StartWave();
+        for (int tick = 0; tick < 1800; ++tick) game.Update(kStep);
+        Expect(game.WaveStarted(0) && game.WaveSpawnedCount(0) == game.WaveTotalCount(0),
+               "the opening wave spawns all of its authored enemies");
+        Expect(game.GetEnvironment().State() == atmosphere.environment &&
+               (!atmosphere.tideLevel || std::abs(game.GetEnvironment().WaterHeight() - *atmosphere.tideLevel) < 1e-5F),
+               "the wave clock leaves JSON atmosphere and tide intact");
+        for (int tick = 0; tick < 2400 && game.IsPlaying() && game.PendingSpawns() > 0; ++tick) {
+            game.Update(0.03F);
+        }
+        for (int wave = 0; wave < game.TotalWaves(); ++wave) {
+            Expect(game.WaveStarted(wave) && game.WaveSpawnedCount(wave) == game.WaveTotalCount(wave),
+                   "every authored wave and its trigger completes spawning");
+        }
+        game.Reset();
+        Expect(game.Cost() == cfg.initialCost && game.BaseHealth() == cfg.initialBaseHp &&
+               game.GetEnvironment().State() == atmosphere.environment,
+               "restart restores authored economy and environment");
+    }
+}
+
 void TestPlacement() {
     Game game;
     Deployment deployment;
@@ -623,11 +682,10 @@ void TestLevelMetadataAndCustomLibrary() {
            std::filesystem::is_regular_file(CustomLevelsDirectory(tmpRoot) / "gaoba_raid.json"),
            "SaveCustomLevel writes into assets/levels/custom/<key>.json");
     const auto discovered = DiscoverLevelFiles(tmpRoot);
-    Expect(discovered.size() == 3U && discovered[0].readOnly && discovered[1].readOnly &&
-           !discovered[2].readOnly && discovered[2].key == "gaoba_raid" &&
-           discovered[2].displayName == "高坝突袭·测试" &&
-           discovered[2].cols == 10 && discovered[2].rows == 8 && discovered[2].enemyCount == 7,
-           "DiscoverLevelFiles lists built-in read-only templates and custom library metadata");
+    Expect(discovered.size() == 1U && !discovered[0].readOnly && discovered[0].key == "gaoba_raid" &&
+           discovered[0].displayName == "高坝突袭·测试" &&
+           discovered[0].cols == 10 && discovered[0].rows == 8 && discovered[0].enemyCount == 7,
+           "DiscoverLevelFiles reads custom metadata without inventing absent built-in templates");
 
     // Autosave supports even disconnected mid-edit drafts!
     LevelData disconnected = custom;
@@ -639,8 +697,9 @@ void TestLevelMetadataAndCustomLibrary() {
            "LoadAutosaveDraft restores half-finished disconnected drafts");
     ClearAutosaveDraft(tmpRoot);
     Expect(!HasAutosaveDraft(tmpRoot), "ClearAutosaveDraft removes .autosave.json");
-    Expect(DeleteCustomLevel(tmpRoot, discovered[2].path) &&
-           !std::filesystem::exists(discovered[2].path),
+    const auto savedFile = CustomLevelsDirectory(tmpRoot) / "gaoba_raid.json";
+    Expect(DeleteCustomLevel(tmpRoot, savedFile) &&
+           !std::filesystem::exists(savedFile),
            "DeleteCustomLevel removes custom JSON safely");
     std::filesystem::remove_all(tmpRoot, ec);
 }
@@ -1397,19 +1456,20 @@ void TestStructuredWaveJsonAndLegacyCompatibility() {
                "waves are the single source of truth and TotalEnemyCount matches");
     }
 
-    // B) Built-in legacy JSON stays untouched and keeps its default 2-wave plan.
+    // B) Historical fixtures still parse. The in-memory benchmark keeps its two-wave plan.
     {
         const auto dir = std::filesystem::path(TD_TEST_LEVEL_DIR);
         for (const auto id : {LevelId::Classic, LevelId::FungiOldDam}) {
             auto parsed = ParseLevelJson(*ReadLevelJson(LevelJsonPath(dir, id)), id);
             Expect(parsed.config.waves.empty() && parsed.config.spawnEvents.empty(),
                    "built-in levels do not gain authored waves");
-            Expect(parsed.config.EffectiveWaves().empty(),
-                   "built-in levels keep their WaveManager plan instead of a derived wave");
+            Expect(parsed.config.EffectiveWaves().empty(), "legacy JSON has no authored waves");
             Game game;
             game.SetLevel(std::move(parsed));
-            Expect(!game.UsesStructuredWaves() && game.TotalWaves() == 2,
-                   "built-in levels keep the original 2-wave WaveManager runtime");
+            Expect(!game.UsesStructuredWaves() && game.TotalWaves() == 0,
+                   "loading level data does not inject the old demo waves");
+            game.SetLevel(id);
+            Expect(game.TotalWaves() == 2, "the explicit in-memory legacy level keeps the demo waves");
         }
     }
 
@@ -1564,6 +1624,7 @@ int main() {
         test();
     };
     run("level_json", TestLevelJson);
+    run("default_levels", TestDefaultLevels);
     run("placement", TestPlacement);
     run("live_detour", TestLiveDetour);
     run("cross_height_portals", TestCrossHeightPortals);

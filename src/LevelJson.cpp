@@ -303,7 +303,7 @@ LevelData ParseLevelJson(std::string_view text, LevelId expected, bool requireCo
     if (id == "classic") cfg.id = LevelId::Classic;
     else if (id == "fungi_dam") cfg.id = LevelId::FungiOldDam;
     else {
-        cfg.id = LevelId::Custom;
+        cfg.id = expected == LevelId::Builtin ? LevelId::Builtin : LevelId::Custom;
         cfg.customId = CustomLevelKey(id);
         if (cfg.customId != id) Invalid("id", "expected a lowercase custom filename stem");
     }
@@ -327,7 +327,7 @@ LevelData ParseLevelJson(std::string_view text, LevelId expected, bool requireCo
     if (const auto* hpField = OptionalField(root, "initialBaseHp")) {
         cfg.initialBaseHp = Integer(*hpField, "initialBaseHp", 1, 999);
     } else {
-        cfg.initialBaseHp = (cfg.id == LevelId::Custom) ? 30 : 50;
+        cfg.initialBaseHp = (cfg.id == LevelId::Classic || cfg.id == LevelId::FungiOldDam) ? 50 : 30;
     }
     cfg.entryCell = kInvalidCell;
     cfg.goalCell = kInvalidCell;
@@ -785,7 +785,7 @@ std::string SerializeLevelJson(const LevelData& level) {
     os.imbue(std::locale::classic());
     os << std::boolalpha << std::setprecision(std::numeric_limits<float>::max_digits10);
     os << "{\n  \"id\": ";
-    if (cfg.id == LevelId::Custom) WriteString(os, cfg.customId);
+    if (cfg.id == LevelId::Custom || cfg.id == LevelId::Builtin) WriteString(os, cfg.customId);
     else WriteString(os, cfg.id == LevelId::Classic ? "classic" : "fungi_dam");
     os << ",\n  \"name\": ";
     WriteString(os, cfg.name);
@@ -991,55 +991,56 @@ std::string SerializeLevelJson(const LevelData& level) {
 }
 
 std::vector<LevelFile> DiscoverLevelFiles(const std::filesystem::path& directory) {
-    std::vector<LevelFile> entries{
-        {"classic", "经典试验场", "经典试验场", LevelId::Classic,
-         LevelJsonPath(directory, LevelId::Classic), 16, 8, 30, true},
-        {"fungi_dam", "灰蕈旧水坝", "灰蕈旧水坝", LevelId::FungiOldDam,
-         LevelJsonPath(directory, LevelId::FungiOldDam), 16, 8, 30, true}};
-
-    auto scanDir = [&](const std::filesystem::path& dir) {
+    std::vector<LevelFile> entries;
+    const auto scan = [&](const std::filesystem::path& folder, bool readOnly) {
+        std::vector<std::filesystem::path> paths;
         std::error_code error;
-        std::filesystem::directory_iterator it(dir, error), end;
-        while (!error && it != end) {
-            const auto path = it->path();
+        for (std::filesystem::directory_iterator it(folder, error), end;
+             !error && it != end; it.increment(error)) {
+            const auto& path = it->path();
             std::error_code typeError;
-            const auto stem = path.stem().u8string();
-            if (!stem.empty() && stem.front() != '.' && path.extension() == ".json" &&
+            if (path.filename().u8string().front() != '.' && path.extension() == ".json" &&
                 it->is_regular_file(typeError)) {
-                try {
-                    const auto key = CustomLevelKey(stem);
-                    const bool exists = std::any_of(entries.begin(), entries.end(),
-                        [&](const LevelFile& existing) { return existing.key == key; });
-                    if (!exists) {
-                        const auto source = ReadLevelJson(path);
-                        if (source) {
-                            const auto parsed = ParseLevelJson(*source, LevelId::Custom);
-                            const std::string title = parsed.config.EffectiveDisplayName();
-                            entries.push_back({
-                                key,
-                                title + " (" + key + ")",
-                                title,
-                                LevelId::Custom,
-                                path,
-                                parsed.grid.CellsX(),
-                                parsed.grid.CellsZ(),
-                                parsed.config.TotalEnemyCount(),
-                                false});
-                        }
-                    }
-                } catch (const std::runtime_error&) {
-                    // Invalid external drafts cannot enter the play list.
-                }
+                paths.push_back(path);
             }
-            it.increment(error);
+        }
+        std::sort(paths.begin(), paths.end(), [](const auto& a, const auto& b) {
+            return a.filename().u8string() < b.filename().u8string();
+        });
+        std::size_t number = 0;
+        for (const auto& path : paths) {
+            try {
+                const auto stem = CustomLevelKey(path.stem().u8string());
+                const auto source = ReadLevelJson(path);
+                if (!source) continue;
+                const LevelId id = readOnly ? LevelId::Builtin : LevelId::Custom;
+                const auto parsed = ParseLevelJson(*source, id);
+                const auto title = parsed.config.EffectiveDisplayName();
+                const auto key = readOnly ? "builtin:" + stem : stem;
+                if (std::any_of(entries.begin(), entries.end(),
+                                [&](const LevelFile& entry) { return entry.key == key; })) continue;
+                if (readOnly) ++number;
+                const auto label = readOnly ? std::to_string(number) + ". " + title
+                                            : title + " (" + stem + ")";
+                entries.push_back({key, label, title, id, path, parsed.grid.CellsX(), parsed.grid.CellsZ(),
+                                   parsed.config.TotalEnemyCount(), readOnly, readOnly ? number : 0});
+            } catch (const std::runtime_error&) {
+                // Invalid JSON or legacy fixture IDs cannot enter the library.
+            }
         }
     };
-
-    // Prefer dedicated assets/levels/custom/ directory, with fallback scan of root level directory.
-    scanDir(CustomLevelsDirectory(directory));
-    scanDir(directory);
-    std::sort(entries.begin() + 2, entries.end(), [](const LevelFile& a, const LevelFile& b) { return a.key < b.key; });
+    scan(directory, true);
+    scan(CustomLevelsDirectory(directory), false);
     return entries;
+}
+
+std::optional<std::size_t> NextBuiltinLevel(const std::vector<LevelFile>& levels, std::string_view currentKey) {
+    const auto end = std::find_if(levels.begin(), levels.end(), [](const LevelFile& entry) { return !entry.readOnly; });
+    if (end == levels.begin()) return std::nullopt;
+    const auto current = std::find_if(levels.begin(), end,
+                                      [currentKey](const LevelFile& entry) { return entry.key == currentKey; });
+    if (current == end || std::next(current) == end) return 0;
+    return static_cast<std::size_t>(std::next(current) - levels.begin());
 }
 
 namespace {
