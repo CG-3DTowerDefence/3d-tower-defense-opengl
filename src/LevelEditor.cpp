@@ -13,6 +13,27 @@ namespace {
 
 constexpr TileCoord kNoCell{-1, -1};
 constexpr float kAutosaveIntervalSeconds = 30.0F;
+constexpr TileKind kTerrainKinds[]{
+    TileKind::Path, TileKind::NoDeployGround, TileKind::Build, TileKind::NoDeployHighGround,
+    TileKind::Fence, TileKind::Pit, TileKind::Void};
+constexpr const char* kTerrainLabels[]{
+    "可部署地面", "不可部署地面", "可部署高台", "不可部署高台", "围栏 (敌不可达)", "深坑", "虚空"};
+
+float TerrainBrushHeight(TileKind kind, float height) {
+    if (kind == TileKind::Build || kind == TileKind::NoDeployHighGround) {
+        return height > 0.0F ? height : kDefaultHighGroundHeight;
+    }
+    if (kind == TileKind::Pit) return height < 0.0F ? height : MapGrid::kPitDepth;
+    return std::max(0.0F, height);
+}
+
+bool HasMarker(const std::vector<TileCoord>& markers, TileCoord cell) {
+    return std::find(markers.begin(), markers.end(), cell) != markers.end();
+}
+
+void RemoveMarker(std::vector<TileCoord>& markers, TileCoord cell) {
+    markers.erase(std::remove(markers.begin(), markers.end(), cell), markers.end());
+}
 constexpr glm::vec3 kFungiColors[]{
     {0.24F, 0.92F, 1.0F}, {1.0F, 0.22F, 0.72F}, {0.64F, 0.36F, 1.0F},
     {1.0F, 0.78F, 0.22F}, {0.24F, 1.0F, 0.56F}, {1.0F, 0.42F, 0.36F},
@@ -513,6 +534,13 @@ void LevelEditor::Mark(Refresh refresh) {
 void LevelEditor::SyncSpawnAndGoalLists() {
     if (!m_draft) return;
     SyncLevelSpawnsAndGoals(*m_draft);
+    const auto& grid = m_draft->grid;
+    for (auto& event : m_draft->config.spawnEvents) {
+        auto& points = event.waypoints;
+        points.erase(std::remove_if(points.begin(), points.end(), [&](const PathWaypoint& point) {
+            return grid.Contains(point.cell) && grid.At(point.cell).kind == TileKind::NoDeployHighGround;
+        }), points.end());
+    }
 }
 
 void LevelEditor::UpdateRoute() {
@@ -792,6 +820,8 @@ bool LevelEditor::CopySelection() {
         }
         dst.hasResonance = std::find(cfg.resonanceSeeds.begin(), cfg.resonanceSeeds.end(), c) != cfg.resonanceSeeds.end();
         dst.hasAirSpawn = std::find(cfg.airSpawns.begin(), cfg.airSpawns.end(), c) != cfg.airSpawns.end();
+        dst.hasGroundSpawn = HasMarker(cfg.groundSpawns, c);
+        dst.hasGoal = HasMarker(cfg.goals, c);
         for (const auto& f : cfg.fungiProps) {
             if (f.cell == c) dst.fungi.push_back(f);
         }
@@ -850,14 +880,18 @@ bool LevelEditor::PasteClipboard() {
                                      cfg.resonanceSeeds.end());
             cfg.airSpawns.erase(std::remove(cfg.airSpawns.begin(), cfg.airSpawns.end(), dst),
                                 cfg.airSpawns.end());
-            if (!IsRouteTile(src.tile.kind)) {
+            RemoveMarker(cfg.groundSpawns, dst);
+            RemoveMarker(cfg.goals, dst);
+            if (!IsGroundWalkable(src.tile.kind)) {
                 cfg.portals.erase(std::remove_if(cfg.portals.begin(), cfg.portals.end(),
                     [&](const PortalPair& p) { return p.entryCell == dst || p.exitCell == dst; }),
                     cfg.portals.end());
             }
 
             grid.SetTile(dst, src.tile);
-            if (src.hasPillar && !IsRouteTile(src.tile.kind) && src.tile.kind != TileKind::Pit) {
+            if (src.hasGroundSpawn) cfg.groundSpawns.push_back(dst);
+            if (src.hasGoal) cfg.goals.push_back(dst);
+            if (src.hasPillar && !IsGroundWalkable(src.tile.kind) && src.tile.kind != TileKind::Pit) {
                 cfg.AddPillar(dst, src.pillarYaw + extraYaw);
             }
             if (src.hasResonance) {
@@ -922,6 +956,8 @@ bool LevelEditor::MirrorSelection(bool horizontal) {
         float pillarYaw = 0.0F;
         bool hasResonance = false;
         bool hasAirSpawn = false;
+        bool hasGroundSpawn = false;
+        bool hasGoal = false;
         std::vector<FungiPropSpec> fungi;
     };
     std::vector<SavedCell> mirrored;
@@ -945,6 +981,8 @@ bool LevelEditor::MirrorSelection(bool horizontal) {
         }
         s.hasResonance = std::find(cfg.resonanceSeeds.begin(), cfg.resonanceSeeds.end(), c) != cfg.resonanceSeeds.end();
         s.hasAirSpawn = std::find(cfg.airSpawns.begin(), cfg.airSpawns.end(), c) != cfg.airSpawns.end();
+        s.hasGroundSpawn = HasMarker(cfg.groundSpawns, c);
+        s.hasGoal = HasMarker(cfg.goals, c);
         for (auto f : cfg.fungiProps) {
             if (f.cell == c) {
                 f.cell = dst;
@@ -969,10 +1007,19 @@ bool LevelEditor::MirrorSelection(bool horizontal) {
                                  cfg.resonanceSeeds.end());
         cfg.airSpawns.erase(std::remove(cfg.airSpawns.begin(), cfg.airSpawns.end(), m.dst),
                             cfg.airSpawns.end());
+        RemoveMarker(cfg.groundSpawns, m.dst);
+        RemoveMarker(cfg.goals, m.dst);
+        if (!IsGroundWalkable(m.tile.kind)) {
+            cfg.portals.erase(std::remove_if(cfg.portals.begin(), cfg.portals.end(),
+                [&](const PortalPair& p) { return p.entryCell == m.dst || p.exitCell == m.dst; }),
+                cfg.portals.end());
+        }
     }
     for (const auto& m : mirrored) {
         editGrid.SetTile(m.dst, m.tile);
-        if (m.hasPillar && !IsRouteTile(m.tile.kind) && m.tile.kind != TileKind::Pit) {
+        if (m.hasGroundSpawn) cfg.groundSpawns.push_back(m.dst);
+        if (m.hasGoal) cfg.goals.push_back(m.dst);
+        if (m.hasPillar && !IsGroundWalkable(m.tile.kind) && m.tile.kind != TileKind::Pit) {
             cfg.AddPillar(m.dst, m.pillarYaw);
         }
         if (m.hasResonance) cfg.resonanceSeeds.push_back(m.dst);
@@ -1169,7 +1216,7 @@ void LevelEditor::UpdatePointer(bool down, std::optional<TileCoord> hover, bool 
     if (m_pickingAirdrop) {
         if (!pressed || !m_draft || m_draft->config.spawnEvents.empty()) return;
         if (!CanAirdrop(m_draft->grid.At(*hover).kind)) {
-            SetMessage("空降落点必须选在合法地面路格（路格/出怪口/基地）上", true);
+            SetMessage("空降落点必须选在敌人可通行的地面上", true);
             return;
         }
         m_selectedEvent = std::clamp(m_selectedEvent, 0, static_cast<int>(m_draft->config.spawnEvents.size()) - 1);
@@ -1186,6 +1233,16 @@ void LevelEditor::UpdatePointer(bool down, std::optional<TileCoord> hover, bool 
     if (m_pickingWaypoints) {
         if (!pressed || !m_draft || m_draft->config.spawnEvents.empty()) return;
         m_selectedEvent = std::clamp(m_selectedEvent, 0, static_cast<int>(m_draft->config.spawnEvents.size()) - 1);
+        const auto& cfg = m_draft->config;
+        const auto& event = cfg.spawnEvents[static_cast<std::size_t>(m_selectedEvent)];
+        const auto kind = m_draft->grid.At(*hover).kind;
+        const bool flying = event.spawnType == SpawnSourceType::Air ||
+            (event.templateIndex >= 0 && event.templateIndex < static_cast<int>(cfg.enemyTemplates.size()) &&
+             cfg.enemyTemplates[static_cast<std::size_t>(event.templateIndex)].isFlying);
+        if (kind == TileKind::NoDeployHighGround || (!flying && !IsGroundWalkable(kind))) {
+            SetMessage("该地形不能作为当前敌人的路径点", true);
+            return;
+        }
         auto before = *m_draft;
         auto& ev = m_draft->config.spawnEvents[static_cast<std::size_t>(m_selectedEvent)];
         ev.pathMode = SpawnPathMode::Waypoints;
@@ -1235,7 +1292,7 @@ void LevelEditor::UpdatePointer(bool down, std::optional<TileCoord> hover, bool 
         }
         return;
     }
-    const bool clickOnly = (m_brush == Brush::Portal) || (m_brush == Brush::Terrain && m_terrain == 5);
+    const bool clickOnly = m_brush == Brush::Portal || m_brush == Brush::Marker;
     if (!m_strokeAllowed || m_lastCell == hover || (clickOnly && !pressed)) return;
 
     TileCoord cell = m_lastCell.value_or(*hover);
@@ -1260,13 +1317,15 @@ void LevelEditor::UpdatePointer(bool down, std::optional<TileCoord> hover, bool 
         m_message.clear();
         m_view.painting = true;
         MarkDirty();
-        Mark(m_brush == Brush::Terrain || m_brush == Brush::Effect ? Refresh::Geometry : Refresh::Preview);
+        Mark(m_brush == Brush::Terrain || m_brush == Brush::Marker ? Refresh::Full :
+             m_brush == Brush::Effect ? Refresh::Geometry : Refresh::Preview);
     }
 }
 
 bool LevelEditor::Paint(TileCoord cell) {
     switch (m_brush) {
         case Brush::Terrain: return PaintTerrain(cell);
+        case Brush::Marker: return PaintMarker(cell);
         case Brush::Effect: return PaintEffect(cell);
         case Brush::Prop: return PaintProp(cell);
         case Brush::Portal: return PaintPortal(cell);
@@ -1275,26 +1334,50 @@ bool LevelEditor::Paint(TileCoord cell) {
 }
 
 bool LevelEditor::PaintTerrain(TileCoord cell) {
+    const auto kind = kTerrainKinds[m_terrain];
+    return SetTerrain(cell, kind, TerrainBrushHeight(kind, m_height));
+}
+
+bool LevelEditor::PaintMarker(TileCoord cell) {
+    auto& cfg = m_draft->config;
+    auto& grid = m_draft->grid;
+    auto tile = grid.At(cell);
+    const bool isGoal = HasMarker(cfg.goals, cell);
+    if (m_marker == 1) {
+        if (HasMarker(cfg.airSpawns, cell)) {
+            RemoveMarker(cfg.airSpawns, cell);
+        } else {
+            if (!CanPlaceAirSpawn(tile.kind) || isGoal) {
+                SetMessage("该格不能放置飞行出怪口", true);
+                return false;
+            }
+            cfg.airSpawns.push_back(cell);
+        }
+    } else {
+        if (!IsGroundWalkable(tile.kind)) {
+            SetMessage("地面出怪口和基地需要可通行的地面", true);
+            return false;
+        }
+        auto& markers = m_marker == 0 ? cfg.groundSpawns : cfg.goals;
+        const bool enabled = !HasMarker(markers, cell);
+        RemoveMarker(cfg.groundSpawns, cell);
+        RemoveMarker(cfg.goals, cell);
+        if (enabled) markers.push_back(cell);
+        if (tile.kind != TileKind::NoDeployGround) {
+            tile.kind = !enabled ? TileKind::Path : m_marker == 0 ? TileKind::Start : TileKind::Goal;
+            tile.boxAllowed = false;
+            grid.SetTile(cell, tile);
+        }
+    }
+    SyncSpawnAndGoalLists();
+    return true;
+}
+
+bool LevelEditor::SetTerrain(TileCoord cell, TileKind kind, float height) {
     auto& grid = m_draft->grid;
     auto& cfg = m_draft->config;
     const auto old = grid.At(cell);
-
-    if (m_terrain == 5) {
-        if (old.kind == TileKind::Goal) {
-            SetMessage("飞行出怪口不能放在基地终点格上", true);
-            return false;
-        }
-        auto it = std::find(cfg.airSpawns.begin(), cfg.airSpawns.end(), cell);
-        if (it != cfg.airSpawns.end()) {
-            cfg.airSpawns.erase(it);
-        } else {
-            cfg.airSpawns.push_back(cell);
-        }
-        SyncSpawnAndGoalLists();
-        return true;
-    }
-
-    if (m_terrain == 7) {
+    if (kind == TileKind::Void) {
         // Void brush: clear all objects/markers on this cell and carve tile to Void.
         bool changed = (old.kind != TileKind::Void);
         changed |= cfg.RemovePillar(cell);
@@ -1323,34 +1406,25 @@ bool LevelEditor::PaintTerrain(TileCoord cell) {
         return true;
     }
 
-    if (m_terrain == 1 || m_terrain == 2 || m_terrain == 3 || m_terrain == 8) {
-        const bool hasPortal = std::any_of(cfg.portals.begin(), cfg.portals.end(), [&](const PortalPair& p) {
-            return p.entryCell == cell || p.exitCell == cell;
-        });
-        if (hasPortal) {
-            SetMessage("请先清除该格的传送门", true);
-            return false;
-        }
+    if (!IsGroundWalkable(kind)) {
+        cfg.portals.erase(std::remove_if(cfg.portals.begin(), cfg.portals.end(),
+            [&](const PortalPair& p) { return p.entryCell == cell || p.exitCell == cell; }), cfg.portals.end());
     }
     auto tile = old;
-    const auto aboveGround = std::max(0.0F, m_height);
-    switch (m_terrain) {
-        case 0: tile.kind = TileKind::Path; tile.height = aboveGround; break;
-        case 1: tile.kind = TileKind::Build; tile.height = 0.0F; break;
-        case 2: tile.kind = TileKind::Build; tile.height = m_height > 0.0F ? m_height : 0.75F; break;
-        case 3: tile.kind = TileKind::Pit; tile.height = m_height < 0.0F ? m_height : MapGrid::kPitDepth; break;
-        case 4: tile.kind = TileKind::Start; tile.height = aboveGround; break;
-        case 6: tile.kind = TileKind::Goal; tile.height = aboveGround; break;
-        case 8: tile.kind = TileKind::Fence; tile.height = aboveGround; break;
-        default: break;
+    tile.kind = kind;
+    tile.height = height;
+    if (kind == TileKind::Path) {
+        if (HasMarker(cfg.groundSpawns, cell)) tile.kind = TileKind::Start;
+        if (HasMarker(cfg.goals, cell)) tile.kind = TileKind::Goal;
     }
     if (tile.kind != TileKind::Path) tile.boxAllowed = false;
     if (tile.kind == old.kind && tile.height == old.height && tile.boxAllowed == old.boxAllowed) return false;
+    if (!CanPlaceAirSpawn(tile.kind)) RemoveMarker(cfg.airSpawns, cell);
     if (tile.height <= 0.0F) {
         for (auto& spring : cfg.springCells) if (spring == cell) spring = kNoCell;
         if (cfg.springCells[0] == kNoCell) std::swap(cfg.springCells[0], cfg.springCells[1]);
     }
-    if (IsRouteTile(tile.kind) || tile.kind == TileKind::Pit || tile.kind == TileKind::Fence) {
+    if (IsGroundWalkable(tile.kind) || tile.kind == TileKind::Pit || tile.kind == TileKind::Fence) {
         cfg.RemovePillar(cell);
     }
     grid.SetTile(cell, tile);
@@ -1412,7 +1486,7 @@ bool LevelEditor::PaintProp(TileCoord cell) {
         return false;
     }
     if (m_prop == 0) {
-        if (IsRouteTile(tile.kind) || tile.kind == TileKind::Pit) {
+        if (IsGroundWalkable(tile.kind) || tile.kind == TileKind::Pit) {
             SetMessage("石柱请放在路格和深坑以外", true);
             return false;
         }
@@ -1450,7 +1524,7 @@ bool LevelEditor::PaintProp(TileCoord cell) {
 
 bool LevelEditor::PaintPortal(TileCoord cell) {
     auto& portals = m_draft->config.portals;
-    if (!IsRouteTile(m_draft->grid.At(cell).kind)) {
+    if (!IsGroundWalkable(m_draft->grid.At(cell).kind)) {
         SetMessage("传送门入口和出口都必须在路格上", true);
         return false;
     }
@@ -1598,26 +1672,21 @@ void LevelEditor::ModelControls() {
     ImGui::SeparatorText("当前笔刷参数（右键短点返回选择）");
     switch (m_brush) {
         case Brush::Terrain: {
-            ImGui::Combo("地形类型", &m_terrain,
-                         "路格\0可建地面\0可建高台\0深坑\0地面出怪口\0飞行出怪口 (可放高台)\0基地终点\0虚空 (擦除地形)\0围栏 (敌不可达)\0");
-            if (m_terrain == 5) {
-                ImGui::TextDisabled("左键点击任意非基地格可放置/取消高空青蓝飞行口");
-            } else if (m_terrain == 7) {
-                ImGui::TextDisabled("左键刷过即可将地形格抠空为虚空（空位可随时重新刷回）");
-            } else if (m_terrain == 8) {
-                ImGui::TextDisabled("低矮工业护栏：地面干员可部署、高台不可；敌人绕行、飞行可越过、水体照常流过");
-            } else {
-                constexpr float heights[]{0.0F, 0.75F, 0.90F, 1.60F, 2.20F};
-                for (const float height : heights) {
-                    if (height > 0.0F) ImGui::SameLine();
-                    char label[24]{};
-                    std::snprintf(label, sizeof(label), "%.2f", static_cast<double>(height));
-                    if (ImGui::SmallButton(label)) m_height = height;
-                }
-                ImGui::SliderFloat("高度", &m_height, -0.90F, 2.40F, "%.2f");
+            if (ImGui::Combo("地形类型", &m_terrain, kTerrainLabels, IM_ARRAYSIZE(kTerrainLabels))) {
+                m_height = TerrainBrushHeight(kTerrainKinds[m_terrain], 0.0F);
+            }
+            const auto kind = kTerrainKinds[m_terrain];
+            if (kind != TileKind::Void) {
+                const float minHeight = kind == TileKind::Pit ? MapGrid::kMinPitHeight : 0.0F;
+                const float maxHeight = kind == TileKind::Pit ? -0.01F : 2.40F;
+                ImGui::SliderFloat("高度", &m_height, minHeight, maxHeight, "%.2f");
             }
             break;
         }
+        case Brush::Marker:
+            ImGui::Combo("标记类型", &m_marker, "地面出怪口\0飞行出怪口\0基地终点\0");
+            ImGui::TextDisabled("点击格子放置或取消标记");
+            break;
         case Brush::Effect:
             ImGui::Combo("功能地板", &m_effect, "清除功能\0源石\0治疗\0加速\0共鸣源\0允许放箱\0");
             break;
@@ -1734,7 +1803,10 @@ void LevelEditor::SelectionControls() {
         Tile tile = grid.At(cell);
         ImGui::TextColored(UiTheme::kAccentCyan, "单格精调：(%d, %d)", cell.x, cell.z);
         ImGui::SameLine();
-        if (ImGui::SmallButton("删物件/地形(X)")) DeleteSelectedObjects();
+        if (ImGui::SmallButton("删物件/地形(X)")) {
+            DeleteSelectedObjects();
+            return;
+        }
         ImGui::SameLine();
         if (ImGui::SmallButton("取消选择")) {
             m_selection.clear();
@@ -1746,45 +1818,24 @@ void LevelEditor::SelectionControls() {
             return;
         }
 
-        int kindIdx = 0;
-        switch (tile.kind) {
-            case TileKind::Path: kindIdx = 0; break;
-            case TileKind::Build: kindIdx = tile.height > 0.0F ? 2 : 1; break;
-            case TileKind::Pit: kindIdx = 3; break;
-            case TileKind::Start: kindIdx = 4; break;
-            case TileKind::Goal: kindIdx = 5; break;
-            case TileKind::Void: kindIdx = 6; break;
-            case TileKind::Fence: kindIdx = 7; break;
-            default: kindIdx = 1; break;
+        auto currentKind = tile.kind;
+        if (currentKind == TileKind::Start || currentKind == TileKind::Goal) currentKind = TileKind::Path;
+        const auto current = std::find(std::begin(kTerrainKinds), std::end(kTerrainKinds), currentKind);
+        if (ImGui::BeginCombo("该格地形", current == std::end(kTerrainKinds) ?
+                             "旧版地形" : kTerrainLabels[current - std::begin(kTerrainKinds)])) {
+            for (int i = 0; i < IM_ARRAYSIZE(kTerrainKinds); ++i) {
+                const auto kind = kTerrainKinds[i];
+                if (!ImGui::Selectable(kTerrainLabels[i], currentKind == kind)) continue;
+                auto before = *m_draft;
+                if (SetTerrain(cell, kind, TerrainBrushHeight(kind, tile.height))) {
+                    tile = grid.At(cell);
+                    Record(std::move(before));
+                    Mark(Refresh::Full);
+                }
+            }
+            ImGui::EndCombo();
         }
-        if (ImGui::Combo("该格地形", &kindIdx,
-                         "路格\0可建地面\0可建高台\0深坑\0地面出怪口\0基地终点\0虚空 (空位)\0围栏 (敌不可达)\0")) {
-            if (kindIdx == 6) {
-                DeleteSelectedTerrainToVoid();
-                return;
-            }
-            auto before = *m_draft;
-            switch (kindIdx) {
-                case 0: tile.kind = TileKind::Path; tile.height = std::max(0.0F, tile.height); break;
-                case 1: tile.kind = TileKind::Build; tile.height = 0.0F; break;
-                case 2: tile.kind = TileKind::Build; tile.height = tile.height > 0.0F ? tile.height : 0.75F; break;
-                case 3: tile.kind = TileKind::Pit; tile.height = MapGrid::kPitDepth; break;
-                case 4: tile.kind = TileKind::Start; tile.height = std::max(0.0F, tile.height); break;
-                case 5: tile.kind = TileKind::Goal; tile.height = std::max(0.0F, tile.height); break;
-                case 7: tile.kind = TileKind::Fence; tile.height = std::max(0.0F, tile.height); break;
-                default: break;
-            }
-            if (!IsRouteTile(tile.kind)) {
-                cfg.portals.erase(std::remove_if(cfg.portals.begin(), cfg.portals.end(),
-                    [&](const PortalPair& p) { return p.entryCell == cell || p.exitCell == cell; }),
-                    cfg.portals.end());
-            }
-            if (tile.kind != TileKind::Path) tile.boxAllowed = false;
-            grid.SetTile(cell, tile);
-            SyncSpawnAndGoalLists();
-            Record(std::move(before));
-            Mark(Refresh::Full);
-        }
+        if (tile.kind == TileKind::Void) return;
 
         float h = tile.height;
         const float minH = tile.kind == TileKind::Pit ? MapGrid::kMinPitHeight : 0.0F;
@@ -1793,7 +1844,7 @@ void LevelEditor::SelectionControls() {
             tile.height = h;
             grid.SetTile(cell, tile);
             MarkDirty();
-            Mark(Refresh::Geometry);
+            Mark(Refresh::Full);
         }
         if (!ImGui::IsItemActive() && m_uiBefore && m_uiBeforeOwner == 2) {
             Record(std::move(*m_uiBefore));
@@ -1833,7 +1884,7 @@ void LevelEditor::SelectionControls() {
         ImGui::EndDisabled();
         ImGui::SameLine();
         bool hasAir = std::find(cfg.airSpawns.begin(), cfg.airSpawns.end(), cell) != cfg.airSpawns.end();
-        ImGui::BeginDisabled(tile.kind == TileKind::Goal);
+        ImGui::BeginDisabled(!CanPlaceAirSpawn(tile.kind) || HasMarker(cfg.goals, cell));
         if (ImGui::Checkbox("飞行口", &hasAir)) {
             auto before = *m_draft;
             if (hasAir) cfg.airSpawns.push_back(cell);
@@ -2014,74 +2065,16 @@ void LevelEditor::SelectionControls() {
         }
     };
 
-    ImGui::TextUnformatted("批量地形：");
-    ImGui::SameLine();
-    if (ImGui::SmallButton("路格")) {
-        applyBatch([&](TileCoord c) {
-            Tile t = grid.At(c);
-            t.kind = TileKind::Path;
-            t.height = std::max(0.0F, t.height);
-            grid.SetTile(c, t);
-            return true;
-        }, "已批量设为路格");
-    }
-    ImGui::SameLine();
-    if (ImGui::SmallButton("地面")) {
-        applyBatch([&](TileCoord c) {
-            Tile t = grid.At(c);
-            t.kind = TileKind::Build;
-            t.height = 0.0F;
-            t.boxAllowed = false;
-            cfg.portals.erase(std::remove_if(cfg.portals.begin(), cfg.portals.end(),
-                [&](const PortalPair& p) { return p.entryCell == c || p.exitCell == c; }), cfg.portals.end());
-            grid.SetTile(c, t);
-            return true;
-        }, "已批量设为可建地面");
-    }
-    ImGui::SameLine();
-    if (ImGui::SmallButton("高台")) {
-        applyBatch([&](TileCoord c) {
-            Tile t = grid.At(c);
-            t.kind = TileKind::Build;
-            t.height = m_batchHeight > 0.0F ? m_batchHeight : 0.75F;
-            t.boxAllowed = false;
-            cfg.portals.erase(std::remove_if(cfg.portals.begin(), cfg.portals.end(),
-                [&](const PortalPair& p) { return p.entryCell == c || p.exitCell == c; }), cfg.portals.end());
-            grid.SetTile(c, t);
-            return true;
-        }, "已批量设为可建高台");
-    }
-    ImGui::SameLine();
-    if (ImGui::SmallButton("深坑")) {
-        applyBatch([&](TileCoord c) {
-            Tile t = grid.At(c);
-            t.kind = TileKind::Pit;
-            t.height = MapGrid::kPitDepth;
-            t.boxAllowed = false;
-            cfg.portals.erase(std::remove_if(cfg.portals.begin(), cfg.portals.end(),
-                [&](const PortalPair& p) { return p.entryCell == c || p.exitCell == c; }), cfg.portals.end());
-            grid.SetTile(c, t);
-            return true;
-        }, "已批量设为深坑");
-    }
-
-    ImGui::SameLine();
-    if (ImGui::SmallButton("围栏")) {
-        applyBatch([&](TileCoord c) {
-            Tile t = grid.At(c);
-            t.kind = TileKind::Fence;
-            t.height = std::clamp(m_batchHeight, 0.0F, 2.40F);
-            t.boxAllowed = false;
-            cfg.portals.erase(std::remove_if(cfg.portals.begin(), cfg.portals.end(),
-                [&](const PortalPair& p) { return p.entryCell == c || p.exitCell == c; }), cfg.portals.end());
-            grid.SetTile(c, t);
-            return true;
-        }, "已批量设为围栏（地面干员可部署、敌人绕行）");
-    }
-
-    ImGui::SameLine();
-    if (ImGui::SmallButton("虚空")) {
-        DeleteSelectedTerrainToVoid();
+    if (ImGui::BeginCombo("批量地形", "选择地形")) {
+        for (int i = 0; i < IM_ARRAYSIZE(kTerrainKinds); ++i) {
+            if (!ImGui::Selectable(kTerrainLabels[i])) continue;
+            const auto kind = kTerrainKinds[i];
+            applyBatch([&](TileCoord cell) {
+                const float height = TerrainBrushHeight(kind, grid.At(cell).height);
+                return SetTerrain(cell, kind, height);
+            }, "已更新选区地形");
+        }
+        ImGui::EndCombo();
     }
 
     ImGui::SetNextItemWidth(92.0F);
@@ -2395,7 +2388,8 @@ void LevelEditor::SpawnTimelineControls() {
     if (ImGui::Combo("出怪来源", &spawnType, "地面出怪口\0高空飞行口\0空降落点 (Airdrop)\0")) {
         ev.spawnType = static_cast<SpawnSourceType>(spawnType);
         ev.spawnIndex = 0;
-        if (ev.spawnType == SpawnSourceType::Airdrop && !CanAirdrop(m_draft->grid.At(ev.dropCell).kind)) {
+        if (ev.spawnType == SpawnSourceType::Airdrop &&
+            (!m_draft->grid.Contains(ev.dropCell) || !CanAirdrop(m_draft->grid.At(ev.dropCell).kind))) {
             ev.dropCell = cfg.entryCell;
         }
         if (ev.spawnType != SpawnSourceType::Airdrop) m_pickingAirdrop = false;
@@ -2636,6 +2630,13 @@ void LevelEditor::DrawTopToolbar(Actions& actions, float& topBarBottom) {
             m_anchor.reset();
             m_toolMode = ToolMode::Paint;
             m_brush = Brush::Terrain;
+            SyncSelectionView();
+        });
+        toolBtn("出入口", m_toolMode == ToolMode::Paint && m_brush == Brush::Marker, [&] {
+            FinishStroke();
+            m_anchor.reset();
+            m_toolMode = ToolMode::Paint;
+            m_brush = Brush::Marker;
             SyncSelectionView();
         });
         toolBtn("功能格", m_toolMode == ToolMode::Paint && m_brush == Brush::Effect, [&] {

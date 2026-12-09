@@ -272,7 +272,8 @@ std::optional<std::string> ReadLevelJson(const std::filesystem::path& file) {
 
 LevelData ParseLevelJson(std::string_view text, LevelId expected, bool requireConnected) {
 
-    constexpr std::string_view kinds[]{"ground", "build", "path", "start", "goal", "obstacle", "pit", "void", "fence"};
+    constexpr std::string_view kinds[]{"ground", "build", "path", "start", "goal", "obstacle", "pit",
+                                       "void", "fence", "no_deploy_ground", "no_deploy_high"};
     constexpr std::string_view effects[]{"none", "originium", "heal", "haste"};
     constexpr std::string_view facings[]{"north", "east", "south", "west"};
     constexpr std::string_view fungiKinds[]{"jelly", "stained_glass", "cluster"};
@@ -351,39 +352,32 @@ LevelData ParseLevelJson(std::string_view text, LevelId expected, bool requireCo
     loadOptionalCells("airSpawns", cfg.airSpawns);
     const bool hasGoalsField = loadOptionalCells("goals", cfg.goals);
 
-    if (!hasGroundSpawnsField) {
-        cfg.groundSpawns = tileStarts;
-        if (cfg.groundSpawns.empty() && grid.Contains(cfg.entryCell) && grid.At(cfg.entryCell).kind == TileKind::Start) {
-            cfg.groundSpawns.push_back(cfg.entryCell);
+    const auto validateMarkers = [&](bool explicitList, const auto& legacyTiles, auto& cells,
+                                     auto acceptsKind, std::string_view field) {
+        if (!explicitList) {
+            cells = legacyTiles;
+            return;
         }
-    } else {
-        if (cfg.groundSpawns.size() != tileStarts.size()) {
-            Invalid("groundSpawns", "must match all start tiles on the map");
-        }
-        for (const auto cell : cfg.groundSpawns) {
-            if (grid.At(cell).kind != TileKind::Start) {
-                Invalid("groundSpawns", "each ground spawn must be a start tile");
+        for (const auto cell : legacyTiles) {
+            if (std::find(cells.begin(), cells.end(), cell) == cells.end()) {
+                Invalid(field, "must include all legacy marker tiles");
             }
+        }
+        for (const auto cell : cells) {
+            if (!acceptsKind(grid.At(cell).kind)) Invalid(field, "invalid marker terrain");
+        }
+    };
+    validateMarkers(hasGroundSpawnsField, tileStarts, cfg.groundSpawns, CanPlaceGroundSpawn, "groundSpawns");
+    validateMarkers(hasGoalsField, tileGoals, cfg.goals, CanPlaceGoal, "goals");
+    for (const auto cell : cfg.goals) {
+        if (std::find(cfg.groundSpawns.begin(), cfg.groundSpawns.end(), cell) != cfg.groundSpawns.end()) {
+            Invalid("goals", "goal cannot share a ground spawn cell");
         }
     }
     for (const auto cell : cfg.airSpawns) {
-        if (grid.At(cell).kind == TileKind::Goal) {
-            Invalid("airSpawns", "air spawn cannot be placed on a goal tile");
-        }
-    }
-    if (!hasGoalsField) {
-        cfg.goals = tileGoals;
-        if (cfg.goals.empty() && grid.Contains(cfg.goalCell) && grid.At(cfg.goalCell).kind == TileKind::Goal) {
-            cfg.goals.push_back(cfg.goalCell);
-        }
-    } else {
-        if (cfg.goals.size() != tileGoals.size()) {
-            Invalid("goals", "must match all goal tiles on the map");
-        }
-        for (const auto cell : cfg.goals) {
-            if (grid.At(cell).kind != TileKind::Goal) {
-                Invalid("goals", "each goal must be a goal tile");
-            }
+        if (grid.At(cell).kind == TileKind::Goal ||
+            std::find(cfg.goals.begin(), cfg.goals.end(), cell) != cfg.goals.end()) {
+            Invalid("airSpawns", "air spawn cannot share a goal cell");
         }
     }
     const bool enforcePlayable = requireConnected && cfg.id != LevelId::Custom;
@@ -459,8 +453,8 @@ LevelData ParseLevelJson(std::string_view text, LevelId expected, bool requireCo
         } else {
             pair.color = DefaultPortalColor(pair.id);
         }
-        if (pair.entryCell == pair.exitCell || !IsRouteTile(grid.At(pair.entryCell).kind) ||
-            !IsRouteTile(grid.At(pair.exitCell).kind)) Invalid("portals", "endpoints must be distinct route cells");
+        if (pair.entryCell == pair.exitCell || !IsGroundWalkable(grid.At(pair.entryCell).kind) ||
+            !IsGroundWalkable(grid.At(pair.exitCell).kind)) Invalid("portals", "endpoints must be distinct route cells");
         for (const auto& other : cfg.portals) {
             if (other.id == pair.id || other.entryCell == pair.entryCell || other.entryCell == pair.exitCell ||
                 other.exitCell == pair.entryCell || other.exitCell == pair.exitCell) Invalid("portals", "duplicate endpoint or id");
@@ -523,7 +517,7 @@ LevelData ParseLevelJson(std::string_view text, LevelId expected, bool requireCo
                 ev.dropCell = grid.Contains(cfg.entryCell) ? cfg.entryCell : TileCoord{0, 0};
             }
             if (ev.spawnType == SpawnSourceType::Airdrop && !CanAirdrop(grid.At(ev.dropCell).kind)) {
-                Invalid("spawnEvents.dropCell", "airdrop landing must be a route cell (never fence/void/pit)");
+                Invalid("spawnEvents.dropCell", "airdrop landing requires walkable ground");
             }
             ev.templateIndex = Integer(Field(evJson, "templateIndex"), "spawnEvents.templateIndex", 0, 127);
             ev.pathMode = Choice<SpawnPathMode>(Field(evJson, "pathMode"), "spawnEvents.pathMode", pathModes);
@@ -532,6 +526,9 @@ LevelData ParseLevelJson(std::string_view text, LevelId expected, bool requireCo
                 for (const auto& wpJson : As<Json::Array>(*wps, "spawnEvents.waypoints")) {
                     PathWaypoint wp;
                     wp.cell = Cell(Field(wpJson, "cell"), "waypoints.cell", grid);
+                    if (grid.At(wp.cell).kind == TileKind::NoDeployHighGround) {
+                        Invalid("waypoints.cell", "waypoints cannot use no-deploy high ground");
+                    }
                     wp.waitSeconds = Scalar(Field(wpJson, "waitSeconds"), "waypoints.waitSeconds", 0.0, 60.0);
                     ev.waypoints.push_back(wp);
                 }
@@ -617,7 +614,8 @@ void WriteList(std::ostream& os, const Range& values, Write write) {
 std::string SerializeLevelJson(const LevelData& level) {
     const auto& cfg = level.config;
     const auto& grid = level.grid;
-    constexpr const char* kinds[]{"ground", "build", "path", "start", "goal", "obstacle", "pit", "void", "fence"};
+    constexpr const char* kinds[]{"ground", "build", "path", "start", "goal", "obstacle", "pit",
+                                  "void", "fence", "no_deploy_ground", "no_deploy_high"};
     constexpr const char* effects[]{"none", "originium", "heal", "haste"};
     constexpr const char* facings[]{"north", "east", "south", "west"};
     constexpr const char* fungi[]{"jelly", "stained_glass", "cluster"};

@@ -27,7 +27,7 @@ RouteField::RouteField(const MapGrid& grid, const std::vector<TileCoord>& goals,
             const Tile& tile = grid.At({x, z});
             const std::size_t idx = Index({x, z});
             m_heights[idx] = tile.height;
-            if (IsRouteTile(tile.kind)) {
+            if (IsGroundWalkable(tile.kind)) {
                 m_distance[idx] = kUnreachable;
             }
         }

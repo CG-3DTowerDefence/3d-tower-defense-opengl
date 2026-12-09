@@ -117,7 +117,7 @@ public:
 
 private:
     enum class ToolMode { Select, Paint };
-    enum class Brush { Terrain, Effect, Prop, Portal };
+    enum class Brush { Terrain, Marker, Effect, Prop, Portal };
     enum class PendingKind { None, LoadIndex, NewModal, ForkBuiltin, ExitEditor };
 
     struct PortalAnchor {
@@ -132,6 +132,8 @@ private:
         float pillarYaw = 0.0F;
         bool hasResonance = false;
         bool hasAirSpawn = false;
+        bool hasGroundSpawn = false;
+        bool hasGoal = false;
         std::vector<FungiPropSpec> fungi;
     };
 
@@ -169,6 +171,8 @@ private:
     void UpdatePathPreview();
     bool Paint(TileCoord cell);
     bool PaintTerrain(TileCoord cell);
+    bool SetTerrain(TileCoord cell, TileKind kind, float height);
+    bool PaintMarker(TileCoord cell);
     bool PaintEffect(TileCoord cell);
     bool PaintProp(TileCoord cell);
     bool PaintPortal(TileCoord cell);
@@ -239,7 +243,7 @@ private:
 
     ToolMode m_toolMode = ToolMode::Select;
     Brush m_brush = Brush::Terrain;
-    int m_terrain = 0, m_effect = 0, m_prop = 0, m_pair = 0, m_facing = 0, m_color = 0;
+    int m_terrain = 0, m_marker = 0, m_effect = 0, m_prop = 0, m_pair = 0, m_facing = 0, m_color = 0;
     float m_propPillarYaw = 0.0F;
     float m_propFungiYaw = 0.0F;
     int m_selectedTemplate = 0;
@@ -247,7 +251,7 @@ private:
     bool m_pickingWaypoints = false;
     bool m_pickingAirdrop = false;
     float m_defaultWaypointWait = 0.0F;
-    float m_batchHeight = 0.75F;
+    float m_batchHeight = kDefaultHighGroundHeight;
     int m_editCols = 16;
     int m_editRows = 8;
     bool m_randomColor = false;

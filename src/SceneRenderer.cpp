@@ -333,7 +333,10 @@ void SceneRenderer::RebuildMapTextures(const MapGrid& grid) {
     for (int z = 0; z < grid.CellsZ(); ++z) {
         for (int x = 0; x < grid.CellsX(); ++x) {
             const Tile& tile = grid.At({x, z});
-            m_terrainData.emplace_back(tile.kind == TileKind::Void ? -10.0F : tile.height, 0.0F);
+            const float surface = tile.kind == TileKind::NoDeployGround ? 1.0F :
+                                  tile.kind == TileKind::NoDeployHighGround ? 2.0F : 0.0F;
+            m_terrainData.emplace_back(tile.kind == TileKind::Void ? -10.0F : tile.height,
+                                       0.0F, surface, 0.0F);
         }
     }
     if (m_terrainTexture != 0) {
@@ -341,11 +344,11 @@ void SceneRenderer::RebuildMapTextures(const MapGrid& grid) {
         m_terrainTexture = 0;
     }
     glCreateTextures(GL_TEXTURE_2D, 1, &m_terrainTexture);
-    glTextureStorage2D(m_terrainTexture, 1, GL_RG32F, grid.CellsX(), grid.CellsZ());
+    glTextureStorage2D(m_terrainTexture, 1, GL_RGBA32F, grid.CellsX(), grid.CellsZ());
     glTextureParameteri(m_terrainTexture, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTextureParameteri(m_terrainTexture, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTextureSubImage2D(m_terrainTexture, 0, 0, 0, grid.CellsX(), grid.CellsZ(),
-                        GL_RG, GL_FLOAT, m_terrainData.data());
+                        GL_RGBA, GL_FLOAT, m_terrainData.data());
 
     std::vector<unsigned char> weightBytes;
     weightBytes.reserve(static_cast<std::size_t>(grid.CellsX()) * grid.CellsZ() * 4U);
@@ -359,9 +362,10 @@ void SceneRenderer::RebuildMapTextures(const MapGrid& grid) {
                 w = {0.15F, 0.00F, 0.00F, 0.85F};
             } else if (t.kind == TileKind::Pit) {
                 w = {0.00F, 0.55F, 0.00F, 0.45F};
-            } else if (t.kind == TileKind::Build && t.height > 0.25F) {
+            } else if ((t.kind == TileKind::Build && t.height > 0.25F) ||
+                       t.kind == TileKind::NoDeployHighGround) {
                 w = {0.08F, 0.00F, 0.92F, 0.00F};
-            } else if (IsRouteTile(t.kind)) {
+            } else if (IsGroundWalkable(t.kind)) {
                 w = (t.effect == TileEffect::Heal || t.effect == TileEffect::Haste)
                     ? glm::vec4{0.62F, 0.08F, 0.00F, 0.30F}
                     : glm::vec4{0.88F, 0.12F, 0.00F, 0.00F};
@@ -1331,7 +1335,8 @@ void SceneRenderer::UpdateDecalList(const Game& game, const DecalSettings& setti
 
             // 2) Frost Ice Fractures Decal (in Freeze environment on checkerboard ground/road tiles)
             if (settings.frost && envState == EnvironmentState::Freeze) {
-                if ((kind == TileKind::Path || kind == TileKind::Build || kind == TileKind::Ground) &&
+                if ((kind == TileKind::Path || kind == TileKind::Build || kind == TileKind::Ground ||
+                     kind == TileKind::NoDeployGround || kind == TileKind::NoDeployHighGround) &&
                     ((x + z) % 2 == 0)) {
                     m_frameDecals.push_back(DecalBox{
                         makeModel(top + glm::vec3{0.0F, 0.02F, 0.0F}, 1.24F, 0.45F, 1.24F, cellSeed * 6.283185F),
@@ -1851,7 +1856,7 @@ void SceneRenderer::DrawOpaque(const Game& game, const Camera& camera, const glm
             m_terrainData[i].y = light[i];
         }
         glTextureSubImage2D(m_terrainTexture, 0, 0, 0, game.Grid().CellsX(), game.Grid().CellsZ(),
-                            GL_RG, GL_FLOAT, m_terrainData.data());
+                            GL_RGBA, GL_FLOAT, m_terrainData.data());
     } else if (frost) {
         glClearColor(0.13F, 0.19F, 0.26F, 1.0F);
     } else if (storm) {
@@ -2573,7 +2578,7 @@ void SceneRenderer::DrawEditorOverlay(const Game& game, const glm::mat4& viewPro
         const glm::vec4 hoverFace{hoverEdge.r, hoverEdge.g, hoverEdge.b, editor.selectMode ? 0.14F : 0.19F};
         drawSelectionCube(*editor.hover, hoverFace, hoverEdge, 0.022F, 0.028F);
         if (editor.portalBrushActive) {
-            const bool validPortalTile = IsRouteTile(grid.At(*editor.hover).kind);
+            const bool validPortalTile = IsGroundWalkable(grid.At(*editor.hover).kind);
             drawPortalGhost(*editor.hover, editor.portalPreviewFacing, editor.portalPreviewColor, validPortalTile, 0.82F);
         }
     }

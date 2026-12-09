@@ -227,21 +227,15 @@ Game::Placement Game::CheckPlacement(TileCoord cell, TowerPreset preset) const {
     if (IsPortalCell(cell)) {
         return Placement::Blocked;
     }
-    const bool road = tile.kind == TileKind::Path;
-    if (!IsGroundDeployable(tile.kind) && !IsHighGroundDeployable(tile.kind)) {
+    // Flat legacy "build" tiles still accept ground operators.
+    const bool build = IsHighGroundDeployable(tile.kind);
+    const bool ground = IsGroundDeployable(tile.kind) || (build && tile.height <= 0.0F);
+    const bool high = build && tile.height > 0.0F;
+    if (!ground && !high) {
         return Placement::Blocked;
     }
-    if (IsFence(tile.kind)) {
-        // Ground-only platform: enemies can never reach it, so it blocks no route and
-        // behaves like a flat road tile for operator presets (Fan needs a raised deck).
-        if (preset == TowerPreset::Fan) {
-            return Placement::WrongHeight;
-        }
-    } else {
-        const bool raised = !road && tile.height > 0.0F;
-        if (preset == TowerPreset::Fan ? (road || !raised) : raised) {
-            return Placement::WrongHeight;
-        }
+    if (preset == TowerPreset::Fan ? !high : !ground) {
+        return Placement::WrongHeight;
     }
     return m_environment.IsDark(cell) ? Placement::Dark : CardAvailability(preset);
 }

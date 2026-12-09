@@ -22,7 +22,7 @@ uniform int uDarkness;
 uniform int uFrostSurface;
 uniform vec3 uGrid; // World origin X/Z and reciprocal tile width.
 
-layout(binding = 0) uniform sampler2D uTerrain;       // RG32F: r = tileHeight, g = darknessVision
+layout(binding = 0) uniform sampler2D uTerrain;       // RGBA32F: height, darkness vision, no-deploy surface
 layout(binding = 1) uniform sampler2D uGroundEffects; // RGBA16F: resonance (xyz) + originium (w)
 layout(binding = 7) uniform sampler2DArray uTerrainBaseColorArray; // 256x256x4 sRGB
 layout(binding = 8) uniform sampler2DArray uTerrainNormalArray;    // 256x256x4 linear (RGB = normal, A = height)
@@ -204,17 +204,38 @@ vec3 WetnessHeatmap(float w) {
     return mix(c2, c3, (w - 0.75) / 0.25);
 }
 
+vec3 NoDeployFinish(vec3 albedo, float surface, vec2 cellUv, bool top, float footprint) {
+    bool high = surface > 1.5;
+    vec3 stone = high ? vec3(0.085, 0.105, 0.135) : vec3(0.065, 0.072, 0.078);
+    albedo = mix(stone, albedo, 0.20);
+    if (!top) return albedo;
+
+    vec2 edge = abs(cellUv - 0.5);
+    float inset = 0.5 - max(edge.x, edge.y);
+    float aa = max(footprint, 0.001);
+    float frame = smoothstep(0.055 - aa, 0.055 + aa, inset) *
+                  (1.0 - smoothstep(0.12 - aa, 0.12 + aa, inset));
+    float stripePhase = (cellUv.x + cellUv.y) * 7.0;
+    float stripeAa = clamp(footprint * 7.0, 0.01, 0.25);
+    float stripe = smoothstep(-stripeAa, stripeAa, sin(stripePhase * 6.2831853));
+    vec3 paint = high ? vec3(0.34, 0.21, 0.09) : vec3(0.16, 0.17, 0.18);
+    return mix(albedo, paint, frame * mix(0.24, 0.85, stripe));
+}
+
 void main() {
     vec2 grid = (vWorldPosition.xz - uGrid.xy) * uGrid.z;
     vec3 lightDirection = uLightDirection;
     vec3 geometricNormal = SafeUnit(vNormal, vec3(0.0, 1.0, 0.0));
     vec3 dxWorld = dFdx(vWorldPosition);
     vec3 dyWorld = dFdy(vWorldPosition);
+    bool top = geometricNormal.y > 0.5;
+    // Inset wall samples to the cell whose side is visible.
+    vec2 sampleGrid = top ? grid : grid - geometricNormal.xz * 0.08;
+    float footprint = length(fwidth(grid));
+    ivec2 terrainCell = clamp(ivec2(floor(sampleGrid)), ivec2(0), textureSize(uTerrain, 0) - 1);
+    float noDeploySurface = texelFetch(uTerrain, terrainCell, 0).b;
 
     if (uPbr && uLit != 0) {
-        bool top = geometricNormal.y > 0.5;
-        // On vertical cliff faces, nudge inward along -normal.xz so every wall samples its own tile's material!
-        vec2 sampleGrid = top ? grid : (grid - geometricNormal.xz * 0.08);
         ivec2 effectCell = clamp(ivec2(floor(sampleGrid)), ivec2(0), textureSize(uGroundEffects, 0) - 1);
         vec4 effects = top ? texelFetch(uGroundEffects, effectCell, 0) : vec4(0.0);
         vec4 baseW = top ? ComputeTerrainBaseWeights(sampleGrid, effects)
@@ -312,6 +333,11 @@ void main() {
 
         m.normal = SafeUnit(m.normal + reliefNormal, m.normal);
 
+        if (noDeploySurface > 0.5) {
+            m.base.rgb = NoDeployFinish(m.base.rgb, noDeploySurface, fract(sampleGrid), top, footprint);
+            m.roughness = max(m.roughness, 0.78);
+        }
+
         // Frost environment ice coat on upward-facing terrain.
         if (uFrostSurface != 0) {
             float ice = smoothstep(0.1, 0.95, geometricNormal.y) * 0.52;
@@ -398,7 +424,11 @@ void main() {
     int layer = uUseCascades ? CascadeForDepth(viewDepth) : 0;
     float visibility = uLit != 0 ? DirectVisibility(vWorldPosition, dxWorld, dyWorld, diffuse, layer, viewDepth) : 1.0;
     float light = uLit != 0 ? 0.48 + 0.52 * diffuse * visibility : 1.0;
-    vec3 color = vColor * uTint.rgb * light;
+    vec3 albedo = vColor * uTint.rgb;
+    if (noDeploySurface > 0.5) {
+        albedo = NoDeployFinish(albedo, noDeploySurface, fract(sampleGrid), top, footprint);
+    }
+    vec3 color = albedo * light;
     if (uFrostSurface != 0) {
         float veins = sin(dot(vWorldPosition.xz, vec2(11.0, 23.0))) *
                       sin(dot(vWorldPosition.xz, vec2(-19.0, 15.0)));
