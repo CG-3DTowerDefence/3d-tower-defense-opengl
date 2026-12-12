@@ -1,0 +1,227 @@
+// M3：禾田封顶蔓延 / 入田锚点与空间回弹 / 凛冬多源聚合 / 千骑践踏。
+#include "Game.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+namespace {
+
+constexpr float kGoldenHealSeconds = 2.0F;
+constexpr float kRecallBeyondCells = 2.0F;
+constexpr int kStampedeMaxCells = 8;
+constexpr int kStampedeHits = 4;
+constexpr float kStampedeStagger = 0.35F;
+constexpr int kStampedeDamage = 2;
+constexpr float kBountyRefresh = 8.0F;
+
+std::size_t ClassIndex(td::TowerClass cls) {
+    return static_cast<std::size_t>(cls);
+}
+
+} // namespace
+
+bool Game::HasActiveWinterSource() const {
+    for (const Tower& tower : m_towers) {
+        if (tower.m1Combat && tower.cls == td::TowerClass::Supporter && tower.combat.skillActive) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::uint32_t Game::FindGoldenTileOwner(TileCoord cell) const {
+    for (const GoldenTile& tile : m_goldenTiles) {
+        if (tile.cell == cell) {
+            return tile.ownerId;
+        }
+    }
+    return td::kInvalidEntity;
+}
+
+bool Game::IsGoldenTileActive(TileCoord cell, std::uint32_t ownerId) const {
+    return FindGoldenTileOwner(cell) == ownerId && ownerId != td::kInvalidEntity;
+}
+
+void Game::SetEnemyBossTag(std::uint32_t id, bool boss) {
+    const auto found = std::find_if(m_enemies.begin(), m_enemies.end(),
+        [id](const Enemy& enemy) { return enemy.id == id; });
+    if (found != m_enemies.end()) {
+        found->isBossOrUnstoppable = boss;
+    }
+}
+
+float Game::DistanceToGoldenFieldBoundary(const glm::vec3& position, std::uint32_t ownerId) const {
+    float best = std::numeric_limits<float>::infinity();
+    for (const GoldenTile& tile : m_goldenTiles) {
+        if (tile.ownerId != ownerId) {
+            continue;
+        }
+        const glm::vec3 center = m_grid.CellCenter(tile.cell);
+        const float dx = position.x - center.x;
+        const float dz = position.z - center.z;
+        best = std::min(best, std::sqrt(dx * dx + dz * dz));
+    }
+    return best;
+}
+
+std::optional<TileCoord> Game::ResolveValidRecallTile(TileCoord entryTile, std::uint32_t ownerId) const {
+    const auto legal = [this](TileCoord cell) {
+        if (!m_grid.Contains(cell)) return false;
+        if (!IsGroundWalkable(m_grid.At(cell).kind)) return false;
+        if (FindTower(cell) != nullptr) return false;
+        return CanRejoinRoute(cell, m_routes);
+    };
+    if (IsGoldenTileActive(entryTile, ownerId) && legal(entryTile)) {
+        return entryTile;
+    }
+    TileCoord best = kInvalidCell;
+    float bestDistance = std::numeric_limits<float>::infinity();
+    const glm::vec3 from = m_grid.CellCenter(entryTile);
+    for (const GoldenTile& tile : m_goldenTiles) {
+        if (tile.ownerId != ownerId || !legal(tile.cell)) {
+            continue;
+        }
+        const glm::vec3 delta = m_grid.CellCenter(tile.cell) - from;
+        const float d2 = delta.x * delta.x + delta.z * delta.z;
+        if (d2 < bestDistance) {
+            bestDistance = d2;
+            best = tile.cell;
+        }
+    }
+    return best == kInvalidCell ? std::nullopt : std::optional<TileCoord>(best);
+}
+
+void Game::UpdateGoldenAnchors() {
+    for (Enemy& enemy : m_enemies) {
+        if (enemy.health <= 0 || enemy.inStasis || enemy.isFlying) continue;
+        if (enemy.goldenAnchor.valid) {
+            const bool portalMoved = enemy.teleportGeneration != enemy.anchorTeleportGen;
+            const bool fieldGone = !IsGoldenTileActive(enemy.goldenAnchor.entryTile,
+                                                       enemy.goldenAnchor.ownerId);
+            if (portalMoved || fieldGone) {
+                enemy.goldenAnchor.Clear();
+            }
+        }
+        if (enemy.goldenAnchor.valid) {
+            continue; // 已在田里：同领域移动不更新锚点
+        }
+        const auto cell = m_grid.WorldToCell(enemy.position);
+        if (!cell) continue;
+        const std::uint32_t owner = FindGoldenTileOwner(*cell);
+        if (owner == td::kInvalidEntity) continue;
+        enemy.goldenAnchor.ownerId = owner;
+        enemy.goldenAnchor.entryTile = *cell;
+        enemy.goldenAnchor.valid = true;
+        enemy.anchorTeleportGen = enemy.teleportGeneration;
+    }
+}
+
+void Game::UpdateDefenderRecalls(float nowSec) {
+    for (Enemy& enemy : m_enemies) {
+        if (enemy.health <= 0 || enemy.inStasis || enemy.isFlying) continue;
+        if (enemy.isBossOrUnstoppable || !enemy.goldenAnchor.valid) continue;
+        const Tower* owner = nullptr;
+        for (const Tower& tower : m_towers) {
+            if (tower.m1Combat && tower.cls == td::TowerClass::Defender &&
+                tower.combat.id == enemy.goldenAnchor.ownerId) {
+                owner = &tower;
+                break;
+            }
+        }
+        if (owner == nullptr || !owner->combat.skillActive) continue;
+        if (DistanceToGoldenFieldBoundary(enemy.position, enemy.goldenAnchor.ownerId) <=
+            kRecallBeyondCells) {
+            continue;
+        }
+        if (!enemy.recallLimiter.CanRecall(nowSec)) continue;
+        const auto dest = ResolveValidRecallTile(enemy.goldenAnchor.entryTile,
+                                                 enemy.goldenAnchor.ownerId);
+        if (!dest) continue; // 无合法落点：取消且不扣次数
+        PushCombatVisualEvent({td::CombatVfxKind::DefenderRecall, owner->combat.id, enemy.id,
+            enemy.position, m_grid.CellCenter(*dest), {0, 1, 0}, 0.0F, 0.45F});
+        // 严格顺序：解绑 -> 重置坐标 -> 自增代际号 -> 恢复寻路 -> 记账
+        enemy.blockedBy.reset();
+        enemy.forced.reset();
+        enemy.position = m_grid.CellCenter(*dest);
+        ++enemy.teleportGeneration;
+        enemy.anchorTeleportGen = enemy.teleportGeneration; // 回弹本身不算新入田
+        enemy.movementTarget = NextEnemyStep(enemy, *dest, false);
+        enemy.recallLimiter.RecordRecall(nowSec);
+    }
+}
+
+void Game::TickStampedes(float deltaSeconds) {
+    for (StampedeHorse& horse : m_stampedes) {
+        if (!horse.alive) continue;
+        if (horse.delay > 0.0F) {
+            horse.delay = std::max(0.0F, horse.delay - deltaSeconds);
+            continue;
+        }
+        horse.delay = StampedeHorse::kCellTravelSeconds; // 每格推进节奏
+        if (horse.step > 0) {
+            for (Enemy& enemy : m_enemies) {
+                if (enemy.health <= 0 || enemy.inStasis || enemy.isFlying) continue;
+                const auto cell = m_grid.WorldToCell(enemy.position);
+                if (!cell || *cell != horse.cell) continue;
+                enemy.bountyOwnerId = horse.sid; // 悬赏印记整体刷新（owner 记录本波 id）
+                enemy.bountyRemaining = kBountyRefresh;
+                if (enemy.lastStampedeId != horse.sid) {
+                    const auto impact = m_grid.CellCenter(horse.cell);
+                    PushCombatVisualEvent({td::CombatVfxKind::SteedImpact, horse.sid, enemy.id,
+                        impact, impact, {0, 1, 0}, 0.0F, 0.30F, 0, td::CombatVisualEvent::kSkill});
+                    enemy.lastStampedeId = horse.sid;
+                    ++enemy.stampedeHits;
+                    ApplyDamage(enemy.id, DamageEvent{horse.sid, m_grid.CellCenter(horse.cell),
+                                                      static_cast<float>(kStampedeDamage),
+                                                      DamageType::Physical,
+                                                      DamageCause::DirectAttack, true});
+                }
+            }
+        }
+        if (horse.step >= kStampedeMaxCells) {
+            if (m_grid.Contains(horse.cell)) {
+                const auto impact = m_grid.CellCenter(horse.cell);
+                PushCombatVisualEvent({td::CombatVfxKind::SteedImpact, horse.sid, td::kInvalidEntity,
+                    impact, impact, {0, 1, 0}, 0.0F, 0.30F, 0, td::CombatVisualEvent::kSkill});
+            }
+            horse.alive = false;
+            continue;
+        }
+        const TileCoord next{horse.cell.x + horse.axis.x, horse.cell.z + horse.axis.z};
+        if (m_grid.Contains(horse.cell) && !m_grid.Contains(next)) {
+            const auto impact = m_grid.CellCenter(horse.cell);
+            PushCombatVisualEvent({td::CombatVfxKind::SteedImpact, horse.sid, td::kInvalidEntity,
+                impact, impact, {0, 1, 0}, 0.0F, 0.30F, 0, td::CombatVisualEvent::kSkill});
+        }
+        horse.cell = next;
+        ++horse.step;
+    }
+    m_stampedes.erase(std::remove_if(m_stampedes.begin(), m_stampedes.end(),
+        [](const StampedeHorse& horse) { return !horse.alive; }),
+        m_stampedes.end());
+}
+
+void Game::ApplySupporterPulse(Tower& tower, bool /*second*/) {
+    const TileCoord origin = tower.placement.cell;
+    const glm::vec3 base = TowerBase(origin);
+    const float nowSec = static_cast<float>(m_waveClock);
+    const bool silence = tower.combat.activeSkillMode == td::TowerMode::Supporter_Silence ||
+                         (tower.combat.activeSkillMode == td::TowerMode::Default &&
+                          tower.combat.mode == td::TowerMode::Supporter_Silence);
+    for (Enemy& enemy : m_enemies) {
+        if (enemy.health <= 0 || enemy.inStasis) continue;
+        const auto cell = m_grid.WorldToCell(enemy.position);
+        if (!cell) continue;
+        const int manhattan = std::abs(cell->x - origin.x) + std::abs(cell->z - origin.z);
+        if (manhattan > 13) continue;
+        if (std::abs(enemy.position.y - base.y) > 3.0F) continue;
+        if (!silence) continue; // 浮律铃域只提供免代价层，不做冻结脉冲
+        if (enemy.isBossOrUnstoppable) continue;
+        const float granted = enemy.freezeLimiter.RequestFreezeDuration(
+            nowSec, 0.6F, enemy.freezeRemaining > 0.0F);
+        if (granted > 0.0F) {
+            enemy.freezeRemaining = granted;
+        }
+    }
+}

@@ -27,7 +27,8 @@ public:
                   WeatherKind weather);
     void Draw(const Environment& environment, const MapGrid& grid, const Camera& camera,
               const glm::mat4& projection, const glm::mat4& viewProjection,
-              int framebufferHeight, GLuint sceneDepthCopy, const ParticleSettings& settings, WeatherKind weather);
+              int framebufferHeight, GLuint sceneDepthCopy, const ParticleSettings& settings,
+              WeatherKind weather, float opacity = 1.0F);
     int ActiveCount() const { return m_activeCount; }
 
 private:

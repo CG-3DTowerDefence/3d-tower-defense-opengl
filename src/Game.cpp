@@ -31,6 +31,7 @@ Game::Game(int initialCost, LevelId level)
       m_grid(CreateLevelMap(level)),
       m_environment(m_grid, m_levelConfig.entryCell),
       m_routes(m_grid, m_levelConfig.EffectiveGoals(), m_boxes, std::nullopt, m_levelConfig.portals),
+      m_breachRoutes(m_grid, m_levelConfig.EffectiveGoals(), m_boxes, std::nullopt, m_levelConfig.portals),
       m_baseHealth(std::clamp(m_levelConfig.initialBaseHp, 1, 999)),
       m_maxBaseHealth(std::clamp(m_levelConfig.initialBaseHp, 1, 999)),
       m_initialCost(std::clamp(initialCost, 0, kMaxCost)),
@@ -50,7 +51,7 @@ bool Game::IsGoalCell(TileCoord cell) const {
     return std::find(goals.begin(), goals.end(), cell) != goals.end();
 }
 
-float Game::FlyingCruiseHeight(float worldX, float worldZ) const {
+float Game::FlyingCruiseHeight(float worldX, float worldZ, float lift) const {
     const glm::vec3 gridMin = m_grid.Min();
     const float tile = m_grid.TileSize();
     const int cx = std::clamp(static_cast<int>(std::floor((worldX - gridMin.x) / tile)), 0, m_grid.CellsX() - 1);
@@ -64,7 +65,16 @@ float Game::FlyingCruiseHeight(float worldX, float worldZ) const {
             }
         }
     }
-    return maxH + 0.95F;
+    return maxH + lift;
+}
+
+float Game::EnemyCruiseHeight(const Enemy& enemy, float worldX, float worldZ) const {
+    // An authored flightHeight is an absolute cruise altitude (B5), not a lift above
+    // whatever terrain happens to be under the enemy.
+    if (enemy.flightHeight > 0.0F) {
+        return enemy.flightHeight;
+    }
+    return FlyingCruiseHeight(worldX, worldZ);
 }
 
 void Game::RebuildCustomSchedule() {
@@ -92,7 +102,11 @@ void Game::RebuildCustomSchedule() {
                     group.pathMode,
                     group.targetGoalIndex,
                     group.waypoints,
-                    group.isKeyTarget});
+                    group.isKeyTarget,
+                    group.moveActivationTime,
+                    group.attackActivationTime,
+                    group.abilityActivationTime,
+                    group.unloadCell});
             }
             if (group.isKeyTarget) {
                 runtime.keyTotal += count;
@@ -181,6 +195,14 @@ bool Game::PreviousWaveSatisfiesTrigger(std::size_t waveIndex, WaveTriggerType t
                 if (enemy.health > 0) ++living;
             }
             return living <= m_effectiveWaves[waveIndex].trigger.remainingThreshold;
+        }
+        case WaveTriggerType::ObstacleDestroyed: {
+            // Batch 3: fires once the authored breakable obstacle is gone.
+            const TileCoord cell = m_effectiveWaves[waveIndex].trigger.obstacleCell;
+            if (!m_grid.Contains(cell)) {
+                return true; // Mis-authored trigger must never soft-lock the level.
+            }
+            return FindPillar(cell) == nullptr && !HasBox(cell);
         }
         case WaveTriggerType::AfterTime:
         case WaveTriggerType::Count:
@@ -327,7 +349,9 @@ std::optional<TileCoord> Game::NextEnemyStep(Enemy& enemy, TileCoord fromCell, b
     if (IsGoalCell(fromCell)) {
         return std::nullopt;
     }
-    return NextEnemyCell(fromCell, m_routes);
+    // Batch 3: E7 hammers walk the shared breach field, where breakable pillar
+    // footprints are passable so the hammer is actually routed into them.
+    return NextEnemyCell(fromCell, enemy.canBreachObstacles ? m_breachRoutes : m_routes);
 }
 
 bool Game::IsPortalCell(TileCoord cell) const {
@@ -424,6 +448,8 @@ Game::Placement Game::PlaceTower(const TowerPlacement& placement) {
         m_towers.push_back({placement});
         auto& tower = m_towers.back();
         tower.onPad = HasPad(placement.cell);
+        tower.deployOrder = ++m_nextDeployOrder;
+        tower.paidCost = StatsOf(placement.preset).cost;
         m_cost -= StatsOf(placement.preset).cost;
         if (m_environment.State() == EnvironmentState::Freeze) {
             tower.effects.frozenRemaining = kDeploymentFreezeSeconds;
@@ -449,12 +475,24 @@ bool Game::RetreatTower(TileCoord cell) {
         return false;
     }
     const auto preset = tower->placement.preset;
+    const bool m1 = tower->m1Combat;
+    const auto cls = tower->cls;
+    // M1 towers refund half of what they actually cost; legacy towers keep the
+    // preset-based refund (paidCost == StatsOf(preset).cost).
+    const int refund = tower->paidCost > 0 ? tower->paidCost / 2 : RetreatRefund(preset);
     RemoveTowerAt(cell);
-    m_cost = std::min(kMaxCost, m_cost + RetreatRefund(preset));
+    m_cost = std::min(kMaxCost, m_cost + refund);
     if (m_cost == kMaxCost) {
         m_costProgress = 0.0;
     }
-    m_redeploy[PresetIndex(preset)] = kRedeploySeconds;
+    if (!m1) {
+        m_redeploy[PresetIndex(preset)] = kRedeploySeconds;
+    } else {
+        // M2: 8 职业独立再部署槽，重进冷却时清零本轮已减秒数
+        const std::size_t classIndex = static_cast<std::size_t>(cls);
+        m_redeployM1[classIndex] = 10.0F;
+        m_redeployReducedM1[classIndex] = 0.0F;
+    }
     return true;
 }
 
@@ -539,6 +577,7 @@ bool Game::RetreatBox(TileCoord cell) {
 
 void Game::ApplyRoutes(RouteField routes) {
     m_routes = std::move(routes);
+    m_breachRoutes = BuildBreachRoutes();
     for (auto& enemy : m_enemies) {
         if (enemy.isFlying || enemy.IsAirdropping()) {
             continue;
@@ -612,6 +651,13 @@ void Game::Advance(float deltaSeconds) {
         [](const FallingEnemy& falling) { return falling.elapsed >= kPitFallSeconds; }),
         m_fallingEnemies.end());
     if (m_phase != Phase::Wave) {
+        UpdateGoldenTiles(deltaSeconds);
+        m_snowSkillWeight = std::max(0.0F, m_snowSkillWeight - 1.5F * deltaSeconds);
+        if (m_phase == Phase::Build || m_phase == Phase::Intermission) {
+            for (auto& tower : m_towers) {
+                if (tower.m1Combat) td::StepTower(tower.combat, deltaSeconds, false, false, true);
+            }
+        }
         if (m_phase == Phase::Intermission && m_wave.TickBuild(deltaSeconds)) {
             StartWave();
         }
@@ -620,9 +666,22 @@ void Game::Advance(float deltaSeconds) {
 
     UpdatePillars(deltaSeconds);
     SpawnEnemies(deltaSeconds);
+    // Batch 2: totem auras are refreshed once per tick before anything queries them.
+    RefreshEnemyAuras();
     MoveProjectiles(deltaSeconds);
     MoveEnemies(deltaSeconds);
     SpawnDeathBursts();
+    // M3: the 8-class layer advances strictly after positioning/blocking settles.
+    UpdateTowersM1(deltaSeconds);
+    // M3 凛冬视觉权重：渲染层只读，绝不改环境状态
+    {
+        const float target = HasActiveWinterSource() ? 1.0F : 0.0F;
+        const float rate = (target > m_snowSkillWeight) ? 2.5F : 1.5F;
+        const float step = rate * deltaSeconds;
+        m_snowSkillWeight = (target > m_snowSkillWeight)
+            ? std::min(target, m_snowSkillWeight + step)
+            : std::max(target, m_snowSkillWeight - step);
+    }
     if (m_baseHealth == 0) {
         m_phase = Phase::Defeat;
         m_projectiles.clear();
@@ -633,6 +692,8 @@ void Game::Advance(float deltaSeconds) {
             m_phase = m_wave.PrepareNext() ? Phase::Intermission : Phase::Victory;
         }
         m_projectiles.clear();
+    } else if (!UsesLegacyWavePlan() && m_ruleset == TowerRuleset::Classes8) {
+        // 阶段一：8 职业规则集下，攻击完全由 UpdateTowersM1 驱动，旧塔路不空转
     } else {
         FireTowers(deltaSeconds);
     }
@@ -643,8 +704,12 @@ void Game::UpdateEconomy(float deltaSeconds) {
         return;
     }
     for (float& cooldown : m_redeploy) {
+        if (m_ruleset == TowerRuleset::Classes8) {
+            break; // 8 职业规则集下旧的 5 预设冷却不参与
+        }
         cooldown = std::max(0.0F, cooldown - deltaSeconds);
     }
+    TickM1Redeploy(deltaSeconds);
     if ((m_phase == Phase::Wave || m_phase == Phase::Intermission) && m_cost < kMaxCost) {
         m_costProgress += deltaSeconds;
         const int earned = static_cast<int>(std::min(std::floor(m_costProgress),
@@ -656,9 +721,30 @@ void Game::UpdateEconomy(float deltaSeconds) {
 
 void Game::UpdateTowerEffects(float deltaSeconds) {
     const bool storm = m_environment.State() == EnvironmentState::OriginiumStorm && IsPlaying();
+    std::vector<TileCoord> burntOut;
     for (Tower& tower : m_towers) {
         auto& effects = tower.effects;
         effects.frozenRemaining = std::max(0.0F, effects.frozenRemaining - deltaSeconds);
+        // E1-B burn: accumulated fractionally, settled as integer health loss.
+        if (tower.burnRemaining > 0.0F && IsPlaying()) {
+            const float ticked = std::min(deltaSeconds, tower.burnRemaining);
+            tower.burnRemaining = std::max(0.0F, tower.burnRemaining - deltaSeconds);
+            if (tower.burnDps > 0.0F && ticked > 0.0F) {
+                tower.burnDamageAccum += tower.burnDps * ticked;
+                const int whole = static_cast<int>(std::floor(tower.burnDamageAccum));
+                if (whole > 0) {
+                    tower.burnDamageAccum -= static_cast<float>(whole);
+                    tower.health = std::max(0, tower.health - whole);
+                    tower.hitFlashRemaining = kHitFlashSeconds;
+                }
+            }
+            if (tower.burnRemaining <= 0.0F) {
+                tower.CleanseBurn();
+            }
+            if (tower.health == 0) {
+                burntOut.push_back(tower.placement.cell);
+            }
+        }
         if (storm && TowerFloor(tower) == TileEffect::Heal) {
             AdvanceHealingInStorm(tower, deltaSeconds);
             continue;
@@ -675,6 +761,11 @@ void Game::UpdateTowerEffects(float deltaSeconds) {
             effects.stormTickProgress -= ticks * kStormTickSeconds;
         } else {
             effects.stormTickProgress = 0.0;
+        }
+    }
+    for (const auto cell : burntOut) {
+        if (RemoveTowerAt(cell)) {
+            SetTerrainNotice("Tower burnt down");
         }
     }
 }
@@ -755,7 +846,7 @@ void Game::SpawnScheduledEnemy(const ScheduledSpawn& item, int waveIndex) {
         enemy.customSpeed = std::clamp(tpl.moveSpeed, 0.25F, 8.0F);
         enemy.customAttack = std::max(1, tpl.attackDamage);
         enemy.customGoalDamage = std::max(1, tpl.goalDamage);
-        enemy.baseWeight = std::clamp(tpl.baseWeight, 1, 3);
+        enemy.baseWeight = std::clamp(tpl.baseWeight, 0, 5);
         enemy.pitImmune = tpl.pitImmune || flying;
         enemy.visualScale = std::clamp(tpl.scale, 0.5F, 2.0F);
         enemy.colorTint = tpl.colorTint;
@@ -769,6 +860,74 @@ void Game::SpawnScheduledEnemy(const ScheduledSpawn& item, int waveIndex) {
         enemy.waypointWaitRemaining = 0.0F;
         enemy.waveIndex = waveIndex;
         enemy.isKeyTarget = item.isKeyTarget;
+        // Batch 1 combat skeleton: template stats + per-group activation gates.
+        enemy.defense = std::max(0, tpl.defense);
+        enemy.artsResist = std::clamp(tpl.artsResist, 0, 95);
+        enemy.hitCountHp = std::max(0, tpl.hitCountHp);
+        enemy.remainingHits = enemy.hitCountHp;
+        enemy.attackRange = std::max(0.0F, tpl.attackRange);
+        enemy.attackInterval = std::max(0.1F, tpl.attackInterval);
+        enemy.rangedCooldown = 0.0F;
+        enemy.flightHeight = std::max(0.0F, tpl.flightHeight);
+        enemy.deathrattle = tpl.deathrattle;
+        enemy.splitCount = std::max(0, tpl.splitCount);
+        enemy.splitTemplateIndex = tpl.splitTemplateIndex;
+        enemy.explodeRadius = std::max(0.1F, tpl.explodeRadius);
+        enemy.explodeDamage = std::max(0, tpl.explodeDamage);
+        enemy.burnDps = std::max(0.0F, tpl.burnDps);
+        enemy.burnDuration = std::max(0.0F, tpl.burnDuration);
+        enemy.selfBleedPctPerSec = std::clamp(tpl.selfBleedPctPerSec, 0.0F, 1.0F);
+        enemy.selfBleedAccum = 0.0F;
+        enemy.moveActivationTime = item.moveActivationTime;
+        enemy.attackActivationTime = item.attackActivationTime;
+        enemy.abilityActivationTime = item.abilityActivationTime;
+        enemy.silenced = false;
+        enemy.deathrattleFired = false;
+        // Batch 2: stealth / execution / refraction / overload / totem auras.
+        enemy.intrinsicStealth = tpl.intrinsicStealth;
+        enemy.auraStealth = false;
+        enemy.openingStrikeMultiplier = std::max(1.0F, tpl.openingStrikeMultiplier);
+        enemy.openingStrikeAvailable = enemy.openingStrikeMultiplier > 1.0F;
+        enemy.executeChargeSeconds = std::max(0.0F, tpl.executeChargeSeconds);
+        enemy.executeDamage = std::max(0, tpl.executeDamage);
+        enemy.executeCooldown = std::max(0.5F, tpl.executeCooldown);
+        enemy.executeCooldownRemaining = 0.0F;
+        enemy.executeChargeElapsed = 0.0F;
+        enemy.executeTargetCell.reset();
+        enemy.executeTargetOrder = 0;
+        enemy.refractionResistBonus = std::clamp(tpl.refractionResistBonus, 0, 95);
+        enemy.refractionBroken = false;
+        enemy.overloadWarmupSeconds = std::max(0.0F, tpl.overloadWarmupSeconds);
+        enemy.overloadSpeedMult = std::max(1.0F, tpl.overloadSpeedMult);
+        enemy.overloadAttackSpeedMult = std::max(1.0F, tpl.overloadAttackSpeedMult);
+        enemy.overloadState = Enemy::OverloadState::Dormant;
+        enemy.overloadWarmupRemaining = 0.0F;
+        enemy.totemAura = tpl.totemAura;
+        enemy.auraRadius = std::max(0.0F, tpl.auraRadius);
+        enemy.auraHasteBonus = std::max(0.0F, tpl.auraHasteBonus);
+        enemy.deflectDistance = std::max(0.5F, tpl.deflectDistance);
+        enemy.deflectReduction = std::clamp(tpl.deflectReduction, 0.0F, 0.95F);
+        enemy.auraHasteApplied = 0.0F;
+        enemy.auraDeflectActive = false;
+        enemy.auraDeflectDistance = enemy.deflectDistance;
+        enemy.auraDeflectReduction = enemy.deflectReduction;
+        enemy.frozenRemaining = 0.0F;
+        // Batch 3: spatial linkage.
+        enemy.canBreachObstacles = tpl.canBreachObstacles;
+        enemy.meleeSplashOrthogonal = tpl.meleeSplashOrthogonal;
+        enemy.meleeSplashMaxDeltaY = std::max(0.1F, tpl.meleeSplashMaxDeltaY);
+        enemy.breachProgress = 0.0F;
+        enemy.unblockable = tpl.unblockable;
+        enemy.transportable = tpl.transportable;
+        enemy.everTransported = false;
+        enemy.inStasis = false;
+        enemy.carriedById = 0;
+        enemy.carrierCapacity = std::clamp(tpl.carrierCapacity, 0, Enemy::kMaxCarrierPassengers);
+        enemy.carrierPickupRadius = std::max(0.2F, tpl.carrierPickupRadius);
+        enemy.unloadCell = item.unloadCell;
+        enemy.unloaded = false;
+        enemy.passengers = {};
+        enemy.passengerCount = 0;
 
         const auto goals = Goals();
         if (enemy.targetGoalIndex >= 0 && enemy.targetGoalIndex < static_cast<int>(goals.size())) {
@@ -778,12 +937,13 @@ void Game::SpawnScheduledEnemy(const ScheduledSpawn& item, int waveIndex) {
         if (isAirdrop) {
             const glm::vec3 groundCenter = m_grid.CellCenter(spawnCell);
             enemy.airdropCell = spawnCell;
-            enemy.airdropGroundY = flying ? FlyingCruiseHeight(groundCenter.x, groundCenter.z) : groundCenter.y;
+            enemy.airdropGroundY = flying
+                ? EnemyCruiseHeight(enemy, groundCenter.x, groundCenter.z) : groundCenter.y;
             enemy.airdropRemaining = kAirdropSeconds;
             enemy.position = {groundCenter.x, enemy.airdropGroundY + kAirdropDropHeight, groundCenter.z};
             enemy.movementTarget.reset();
         } else if (enemy.isFlying) {
-            enemy.position.y = FlyingCruiseHeight(enemy.position.x, enemy.position.z);
+            enemy.position.y = EnemyCruiseHeight(enemy, enemy.position.x, enemy.position.z);
             if (enemy.pathMode == SpawnPathMode::Waypoints && !enemy.waypoints.empty()) {
                 enemy.movementTarget = enemy.waypoints.front().cell;
             } else {
@@ -801,10 +961,67 @@ void Game::SpawnScheduledEnemy(const ScheduledSpawn& item, int waveIndex) {
     }
 }
 
-void Game::QueueDeathBurst(const Enemy& enemy) {
-    if (enemy.customMaxHp == 0 && enemy.archetype == EnemyArchetype::Armored) {
+void Game::QueueDeathBurst(Enemy& enemy) {
+    // Batch 3: a carrier dying to anything but the void first drops its cargo.
+    if (enemy.carrierCapacity > 0 && enemy.lastDeathCause != DamageCause::VoidKill) {
+        UnloadCarrierPassengers(enemy);
+    }
+    const bool legacySheep = enemy.customMaxHp == 0 && enemy.archetype == EnemyArchetype::Armored;
+    const bool rattle = enemy.deathrattle != DeathrattleKind::None;
+    if (!legacySheep && !rattle) {
+        return;
+    }
+    // Silence, a void kill or a second pass never fires a death rattle.
+    if (enemy.deathrattleFired || enemy.silenced || enemy.lastDeathCause == DamageCause::VoidKill) {
+        return;
+    }
+    enemy.deathrattleFired = true;
+
+    if (legacySheep) {
         m_pendingBursts.push_back(enemy.position);
         m_pendingBurstWaves.push_back(enemy.waveIndex);
+        return;
+    }
+
+    if (enemy.deathrattle == DeathrattleKind::Split) {
+        PendingSplit split;
+        split.origin = enemy.position;
+        split.waveIndex = enemy.waveIndex;
+        split.count = enemy.splitCount > 0 ? enemy.splitCount : kLambBurstCount;
+        split.templateIndex = enemy.splitTemplateIndex;
+        m_pendingSplits.push_back(split);
+        return;
+    }
+
+    if (enemy.deathrattle == DeathrattleKind::Explode) {
+        if (enemy.explodeDamage <= 0 && enemy.burnDps <= 0.0F) {
+            return;
+        }
+        std::vector<TileCoord> destroyed;
+        const float radiusSquared = enemy.explodeRadius * enemy.explodeRadius;
+        for (Tower& tower : m_towers) {
+            const glm::vec3 center = m_grid.CellCenter(tower.placement.cell);
+            const glm::vec2 delta{center.x - enemy.position.x, center.z - enemy.position.z};
+            if (glm::dot(delta, delta) > radiusSquared) {
+                continue;
+            }
+            tower.hitFlashRemaining = kHitFlashSeconds;
+            if (enemy.explodeDamage > 0) {
+                tower.health = std::max(0, tower.health - enemy.explodeDamage);
+            }
+            if (enemy.burnDuration > 0.0F && enemy.burnDps > 0.0F) {
+                tower.burnRemaining = std::max(tower.burnRemaining, enemy.burnDuration);
+                tower.burnDps = std::max(tower.burnDps, enemy.burnDps);
+            }
+            if (tower.health == 0) {
+                destroyed.push_back(tower.placement.cell);
+            }
+        }
+        for (const auto cell : destroyed) {
+            RemoveTowerAt(cell);
+        }
+        SetTerrainNotice(destroyed.empty() ? "Enemy self-destruct scorched the ground"
+                                           : "Enemy self-destruct destroyed a tower");
     }
 }
 
@@ -832,16 +1049,98 @@ void Game::SpawnDeathBursts() {
     }
     m_pendingBursts.clear();
     m_pendingBurstWaves.clear();
+
+    if (!m_pendingSplits.empty()) {
+        const auto defaultTemplates = DefaultEnemyTemplates();
+        const auto& templates = m_levelConfig.enemyTemplates.empty()
+            ? defaultTemplates : m_levelConfig.enemyTemplates;
+        for (const PendingSplit& split : m_pendingSplits) {
+            const auto originCell = m_grid.WorldToCell(split.origin);
+            const auto target = originCell ? NextEnemyCell(*originCell, m_routes) : std::nullopt;
+            const int count = std::clamp(split.count, 1, 16);
+            const bool useTemplate = split.templateIndex >= 0 &&
+                split.templateIndex < static_cast<int>(templates.size());
+            for (int i = 0; i < count; ++i) {
+                const float angle = 2.0F * kPi * static_cast<float>(i) / static_cast<float>(count) + 0.45F;
+                const glm::vec3 offset{std::cos(angle) * kLambBurstRadius, 0.0F,
+                                       std::sin(angle) * kLambBurstRadius};
+                Enemy child{m_nextEnemyId++, split.origin + offset, target};
+                if (useTemplate) {
+                    const EnemyTemplate& tpl = templates[static_cast<std::size_t>(split.templateIndex)];
+                    child.archetype = EnemyArchetype::Regular;
+                    child.customMaxHp = std::max(1, tpl.maxHp);
+                    child.health = child.customMaxHp;
+                    child.customSpeed = std::clamp(tpl.moveSpeed, 0.25F, 8.0F);
+                    child.customAttack = std::max(1, tpl.attackDamage);
+                    child.customGoalDamage = std::max(1, tpl.goalDamage);
+                    child.baseWeight = std::clamp(tpl.baseWeight, 0, 5);
+                    child.visualScale = std::clamp(tpl.scale, 0.5F, 2.0F);
+                    child.colorTint = tpl.colorTint;
+                    child.customVisual = tpl.visualVariant;
+                    child.customName = tpl.name;
+                    child.defense = std::max(0, tpl.defense);
+                    child.artsResist = std::clamp(tpl.artsResist, 0, 95);
+                    child.pitImmune = tpl.pitImmune;
+                    // Children never inherit the rattle: that would recurse forever.
+                } else {
+                    child.archetype = EnemyArchetype::Lamb;
+                    child.health = child.MaxHealth();
+                    child.baseWeight = 1;
+                }
+                child.waveIndex = split.waveIndex;
+                child.spawnBurstElapsed = -0.06F * static_cast<float>(i);
+                child.spawnOrigin = split.origin;
+                m_enemies.push_back(std::move(child));
+            }
+        }
+        m_pendingSplits.clear();
+    }
 }
 
 void Game::MoveEnemies(float deltaSeconds) {
     int breachDamage = 0;
     for (Enemy& enemy : m_enemies) {
+        // Batch 3: cargo held in Stasis is fully frozen — no timers, no DoT, no AI.
+        if (enemy.inStasis) {
+            continue;
+        }
         enemy.blockedFeedback = std::max(0.0F, enemy.blockedFeedback - deltaSeconds);
+        enemy.frozenRemaining = std::max(0.0F, enemy.frozenRemaining - deltaSeconds);
+        enemy.stunnedRemaining = std::max(0.0F, enemy.stunnedRemaining - deltaSeconds);
+        enemy.freezeRemaining = std::max(0.0F, enemy.freezeRemaining - deltaSeconds);
+        // M2 双刃祈愿：4s 后整体失效，共鸣标记同步清除
+        if (enemy.prayer.remainingTime > 0.0F) {
+            enemy.prayer.remainingTime = std::max(0.0F, enemy.prayer.remainingTime - deltaSeconds);
+            if (enemy.prayer.remainingTime <= 0.0F) {
+                enemy.prayer.mode = td::PrayerMode::None;
+                enemy.prayer.sourceId = 0;
+                enemy.resonantMarked = false;
+            }
+        }
         if (enemy.spawnBurstElapsed < kEnemySpawnBurstSeconds) {
             enemy.spawnBurstElapsed = std::min(kEnemySpawnBurstSeconds,
                                                enemy.spawnBurstElapsed + deltaSeconds);
             continue;
+        }
+        // E2 self-bleed: drains a max-HP percentage directly, ignoring defence and
+        // arts resistance. The accumulator keeps the integer health loss smooth.
+        // Freshly spawned enemies get one frame of grace so their spawn frame never
+        // already costs health.
+        const bool spawnGrace = !(enemy.ageSeconds > 0.0F);
+        enemy.ageSeconds += deltaSeconds;
+        if (!spawnGrace && enemy.selfBleedPctPerSec > 0.0F && enemy.health > 0 &&
+            m_waveClock >= static_cast<double>(enemy.abilityActivationTime)) {
+            enemy.selfBleedAccum += static_cast<float>(enemy.MaxHealth()) *
+                                    enemy.selfBleedPctPerSec * deltaSeconds;
+            while (enemy.selfBleedAccum >= 1.0F && enemy.health > 0) {
+                enemy.selfBleedAccum -= 1.0F;
+                ApplyDamage(enemy.id, DamageEvent{0, enemy.position, 1.0F, DamageType::True,
+                                                  DamageCause::SelfBleed, false});
+            }
+        }
+        // Batch 2: overload warm-up and charged execution tick every frame.
+        if (!spawnGrace) {
+            UpdateEnemyAbilities(enemy, deltaSeconds);
         }
         float moveDelta = deltaSeconds;
         if (enemy.airdropRemaining > 0.0F) {
@@ -873,10 +1172,59 @@ void Game::MoveEnemies(float deltaSeconds) {
                 }
             }
         }
+        // B4/E3 ranged attack: taunting towers first, otherwise the most recently
+        // deployed tower inside the horizontal range.
+        if (enemy.attackRange > 0.0F && enemy.health > 0 && !enemy.blockedBy &&
+            m_waveClock >= static_cast<double>(enemy.attackActivationTime)) {
+            const float attackRate = enemy.IsOverloaded() ? enemy.overloadAttackSpeedMult : 1.0F;
+            enemy.rangedCooldown = std::max(0.0F, enemy.rangedCooldown - deltaSeconds * attackRate);
+            if (enemy.rangedCooldown <= 0.0F) {
+                Tower* best = nullptr;
+                const float rangeSquared = enemy.attackRange * enemy.attackRange;
+                for (Tower& tower : m_towers) {
+                    const glm::vec3 center = m_grid.CellCenter(tower.placement.cell);
+                    const glm::vec2 delta{center.x - enemy.position.x, center.z - enemy.position.z};
+                    if (glm::dot(delta, delta) > rangeSquared) {
+                        continue;
+                    }
+                    if (best == nullptr) {
+                        best = &tower;
+                    } else if (tower.taunting != best->taunting) {
+                        if (tower.taunting) best = &tower;
+                    } else if (tower.deployOrder > best->deployOrder) {
+                        best = &tower;
+                    }
+                }
+                if (best != nullptr) {
+                    const TileCoord cell = best->placement.cell;
+                    best->hitFlashRemaining = kHitFlashSeconds;
+                    best->health = std::max(0, best->health - EnemyAttack(enemy));
+                    const bool destroyed = best->health == 0;
+                    enemy.rangedCooldown = enemy.attackInterval;
+                    if (destroyed) {
+                        RemoveTowerAt(cell);
+                        SetTerrainNotice("Tower defeated by ranged fire");
+                    }
+                }
+            }
+        }
+        // Batch 3: a hammer stops to smash the breakable obstacle on its next cell.
+        const bool breaching = TryBreachObstacle(enemy, deltaSeconds);
+        // Movement activation gate: a not-yet-activated, frozen, slam-stunned or
+        // breaching enemy holds position.
+        if (m_waveClock < static_cast<double>(enemy.moveActivationTime) || enemy.IsFrozenEnemy() ||
+            enemy.IsStunnedBySlam() || enemy.freezeRemaining > 0.0F || breaching) {
+            moveDelta = 0.0F;
+        }
         const bool slowed = enemy.slowedRemaining > 0.0F;
         enemy.slowedRemaining = std::max(0.0F, enemy.slowedRemaining - deltaSeconds);
-        const float baseSpeed = enemy.customSpeed > 0.0F
-            ? enemy.customSpeed : EnemyStatsOf(enemy.archetype).speed;
+        // M2 双刃祈愿：禁律 -40% / 浮律 +25%（与其它因子的乘法叠加、20% 保底）
+        const float prayerFactor = enemy.prayer.remainingTime > 0.0F
+            ? td::ComputeAutonomousMoveSpeed(1.0F, false, enemy.prayer, false) : 1.0F;
+        const float baseSpeed = (enemy.customSpeed > 0.0F
+            ? enemy.customSpeed : EnemyStatsOf(enemy.archetype).speed) *
+            (enemy.IsOverloaded() ? enemy.overloadSpeedMult : 1.0F) *
+            (1.0F + enemy.auraHasteApplied) * prayerFactor;
 
         if (enemy.isFlying) {
             float remaining = moveDelta;
@@ -885,7 +1233,7 @@ void Game::MoveEnemies(float deltaSeconds) {
                     const float waited = std::min(remaining, enemy.waypointWaitRemaining);
                     enemy.waypointWaitRemaining -= waited;
                     remaining -= waited;
-                    const float targetY = FlyingCruiseHeight(enemy.position.x, enemy.position.z);
+                    const float targetY = EnemyCruiseHeight(enemy, enemy.position.x, enemy.position.z);
                     enemy.position.y += (targetY - enemy.position.y) * std::min(1.0F, waited * 8.0F);
                     if (enemy.waypointWaitRemaining > 0.0F || !enemy.movementTarget) {
                         break;
@@ -927,7 +1275,7 @@ void Game::MoveEnemies(float deltaSeconds) {
                 const glm::vec2 dirXZ = offsetXZ / distance;
                 enemy.position.x += dirXZ.x * step;
                 enemy.position.z += dirXZ.y * step;
-                const float targetY = FlyingCruiseHeight(enemy.position.x, enemy.position.z);
+                const float targetY = EnemyCruiseHeight(enemy, enemy.position.x, enemy.position.z);
                 enemy.position.y += (targetY - enemy.position.y) * std::min(1.0F, spent * 8.0F);
                 if (distance - step <= epsilon) {
                     arriveFlying();
@@ -959,6 +1307,8 @@ void Game::MoveEnemies(float deltaSeconds) {
                         enemy.blockedBy.reset();
                         enemy.position = m_grid.CellCenter(portal->exitCell);
                         ++enemy.teleportGeneration;
+                        // Teleporting breaks an in-flight execution charge.
+                        InterruptExecute(enemy);
                         enemy.movementTarget = NextEnemyStep(enemy, portal->exitCell, true);
                     } else {
                         enemy.position = center;
@@ -1003,14 +1353,43 @@ void Game::MoveEnemies(float deltaSeconds) {
         }
 
         const auto curCell = m_grid.WorldToCell(enemy.position);
+        // Batch 3: E10 unloading waypoint (death unloading happens in QueueDeathBurst).
+        if (enemy.carrierCapacity > 0 && !enemy.unloaded && enemy.health > 0 &&
+            enemy.unloadCell != kInvalidCell && curCell && *curCell == enemy.unloadCell) {
+            UnloadCarrierPassengers(enemy);
+        }
+        // Batch 3: carriers pick up transportable enemies they walk past.
+        if (enemy.carrierCapacity > 0 && !enemy.unloaded && enemy.health > 0 &&
+            enemy.FreePassengerSlots() > 0) {
+            UpdateCarrierBoarding(enemy);
+        }
         const bool reachedGoal = !enemy.IsAirdropping() && !enemy.movementTarget &&
                                  enemy.waypointWaitRemaining <= 0.0F &&
                                  curCell && IsGoalCell(*curCell);
         if (enemy.health == 0) {
             ++m_kills;
+            AwardTowerBounty(enemy);
             QueueDeathBurst(enemy);
         } else if (reachedGoal) {
             breachDamage += (enemy.customGoalDamage > 0 ? enemy.customGoalDamage : EnemyAttack(enemy));
+            // A loaded carrier leaks its whole cargo through the blue gate too.
+            if (enemy.carrierCapacity > 0 && enemy.passengerCount > 0) {
+                for (int pi = 0; pi < enemy.passengerCount; ++pi) {
+                    const std::uint32_t pid = enemy.passengers[static_cast<std::size_t>(pi)];
+                    auto carried = std::find_if(m_enemies.begin(), m_enemies.end(),
+                        [pid](const Enemy& other) { return other.id == pid; });
+                    if (carried == m_enemies.end() || carried->health <= 0) {
+                        continue;
+                    }
+                    breachDamage += (carried->customGoalDamage > 0 ? carried->customGoalDamage
+                                                                  : EnemyAttack(*carried));
+                    carried->health = 0;
+                    carried->inStasis = false;
+                    carried->lastDeathCause = DamageCause::DirectAttack;
+                }
+                enemy.passengerCount = 0;
+                enemy.passengers = {};
+            }
         }
     }
 
@@ -1042,6 +1421,541 @@ bool Game::ApplyDamage(std::uint32_t id, int damage) {
     return true;
 }
 
+// Batch 1 combat skeleton: single settlement point for typed damage. Defence,
+// arts resistance, the 5% floor, E9 hit-count health and void kills all resolve
+// here so gameplay, VFX and tests observe the same numbers.
+bool Game::ApplyDamage(std::uint32_t id, const DamageEvent& event) {
+    const auto found = std::find_if(m_enemies.begin(), m_enemies.end(),
+        [id](const Enemy& enemy) { return enemy.id == id && enemy.health > 0; });
+    if (found == m_enemies.end()) {
+        return false;
+    }
+    Enemy& enemy = *found;
+    // Batch 3: cargo in Stasis is immune to every damage source.
+    if (enemy.inStasis) {
+        return false;
+    }
+
+    if (event.cause == DamageCause::VoidKill) {
+        enemy.health = 0;
+        enemy.remainingHits = 0;
+        enemy.lastDeathCause = DamageCause::VoidKill;
+        // A carrier falling into the void takes its whole load with it.
+        KillCarrierPassengers(enemy, DamageCause::VoidKill);
+        return true;
+    }
+    if (enemy.hitCountHp > 0) {
+        if (!event.countsAsHit) {
+            return true; // Pure push / pull never consumes a hit-count shield.
+        }
+        enemy.remainingHits = std::max(0, enemy.remainingHits - 1);
+        enemy.health = enemy.remainingHits > 0
+            ? std::max(1, (enemy.MaxHealth() * enemy.remainingHits + enemy.hitCountHp - 1) /
+                          enemy.hitCountHp)
+            : 0;
+        enemy.hitFlashRemaining = kHitFlashSeconds;
+        if (enemy.health == 0) {
+            enemy.lastDeathCause = event.cause;
+        }
+        return true;
+    }
+
+    float finalDamage = 0.0F;
+    if (event.cause == DamageCause::SelfBleed || event.type == DamageType::True) {
+        finalDamage = event.rawAmount;
+    } else if (event.type == DamageType::Arts) {
+        // E6: refraction only pads the arts resistance; breaking it keeps the base value.
+        const float resist = static_cast<float>(enemy.EffectiveArtsResist());
+        finalDamage = event.rawAmount * std::max(0.05F, 1.0F - resist / 100.0F);
+    } else {
+        const int defense = enemy.customMaxHp > 0 ? enemy.defense : EnemyStatsOf(enemy.archetype).armor;
+        // M3: 狙击精准/贯穿超载按比例无视护甲
+        const float ignore = std::clamp(event.armorIgnoreRatio, 0.0F, 1.0F);
+        const float effectiveArmor =
+            std::max(0.0F, static_cast<float>(defense) * (1.0F - ignore));
+        finalDamage = std::max(event.rawAmount * 0.05F, event.rawAmount - effectiveArmor);
+    }
+    // E11: deflection is resolved on the true 3D distance from the damage origin.
+    if (event.cause != DamageCause::SelfBleed && event.type != DamageType::True &&
+        enemy.auraDeflectActive &&
+        glm::distance(event.damageOriginPos, enemy.position) > enemy.auraDeflectDistance) {
+        finalDamage *= 1.0F - std::clamp(enemy.auraDeflectReduction, 0.0F, 0.95F);
+    }
+    const int applied = std::max(1, static_cast<int>(std::lround(finalDamage)));
+    enemy.health = std::max(0, enemy.health - applied);
+    enemy.hitFlashRemaining = kHitFlashSeconds;
+    // E8: the first real hit arms the overload warm-up; self bleed never does.
+    if (applied > 0 && event.cause != DamageCause::SelfBleed &&
+        enemy.overloadWarmupSeconds > 0.0F &&
+        enemy.overloadState == Enemy::OverloadState::Dormant) {
+        enemy.overloadState = Enemy::OverloadState::WarmingUp;
+        enemy.overloadWarmupRemaining = enemy.overloadWarmupSeconds;
+    }
+    if (enemy.health == 0) {
+        enemy.lastDeathCause = event.cause;
+    }
+    return true;
+}
+
+bool Game::SetEnemySilenced(std::uint32_t id, bool silenced) {
+    const auto found = std::find_if(m_enemies.begin(), m_enemies.end(),
+        [id](const Enemy& enemy) { return enemy.id == id && enemy.health > 0; });
+    if (found == m_enemies.end()) {
+        return false;
+    }
+    found->silenced = silenced;
+    if (silenced) {
+        // Batch 2: silence both interrupts a charge (E5) and shatters refraction (E6).
+        if (found->refractionResistBonus > 0) {
+            found->refractionBroken = true;
+        }
+        InterruptExecute(*found);
+    }
+    return true;
+}
+
+bool Game::SetEnemyFrozen(std::uint32_t id, float seconds) {
+    const auto found = std::find_if(m_enemies.begin(), m_enemies.end(),
+        [id](const Enemy& enemy) { return enemy.id == id && enemy.health > 0; });
+    if (found == m_enemies.end()) {
+        return false;
+    }
+    if (seconds > 0.0F) {
+        found->frozenRemaining = std::max(found->frozenRemaining, seconds);
+        if (found->refractionResistBonus > 0) {
+            found->refractionBroken = true;
+        }
+        InterruptExecute(*found);
+    } else {
+        found->frozenRemaining = 0.0F;
+    }
+    return true;
+}
+
+bool Game::IsEnemyStealthed(std::uint32_t id) const {
+    const Enemy* enemy = FindEnemy(id);
+    return enemy != nullptr && enemy->IsStealthed();
+}
+
+void Game::InterruptExecute(Enemy& enemy) {
+    if (!enemy.executeTargetCell) {
+        return;
+    }
+    enemy.executeTargetCell.reset();
+    enemy.executeTargetOrder = 0;
+    enemy.executeChargeElapsed = 0.0F;
+    enemy.executeCooldownRemaining = enemy.executeCooldown;
+}
+
+void Game::RefreshEnemyAuras() {
+    for (Enemy& enemy : m_enemies) {
+        enemy.auraStealth = false;
+        enemy.auraHasteApplied = 0.0F;
+        enemy.auraDeflectActive = false;
+    }
+    for (const Enemy& totem : m_enemies) {
+        if (totem.health <= 0 || totem.totemAura == TotemAuraKind::None) {
+            continue;
+        }
+        if (totem.IsAirdropping() || totem.silenced || totem.inStasis) {
+            continue;
+        }
+        if (m_waveClock < static_cast<double>(totem.abilityActivationTime)) {
+            continue;
+        }
+        for (Enemy& target : m_enemies) {
+            if (target.id == totem.id || target.health <= 0 || target.inStasis) {
+                continue;
+            }
+            // Totems never shield each other with stealth or deflect.
+            if (target.totemAura != TotemAuraKind::None &&
+                (totem.totemAura == TotemAuraKind::Stealth ||
+                 totem.totemAura == TotemAuraKind::Deflect)) {
+                continue;
+            }
+            const bool global = totem.totemAura == TotemAuraKind::Haste && totem.auraRadius <= 0.0F;
+            if (!global) {
+                const glm::vec2 offset{target.position.x - totem.position.x,
+                                       target.position.z - totem.position.z};
+                if (glm::dot(offset, offset) > totem.auraRadius * totem.auraRadius) {
+                    continue;
+                }
+            }
+            switch (totem.totemAura) {
+                case TotemAuraKind::Haste:
+                    target.auraHasteApplied = std::max(target.auraHasteApplied, totem.auraHasteBonus);
+                    break;
+                case TotemAuraKind::Stealth:
+                    target.auraStealth = true;
+                    break;
+                case TotemAuraKind::Deflect:
+                    if (!target.auraDeflectActive ||
+                        totem.deflectReduction > target.auraDeflectReduction) {
+                        target.auraDeflectActive = true;
+                        target.auraDeflectDistance = totem.deflectDistance;
+                        target.auraDeflectReduction = totem.deflectReduction;
+                    }
+                    break;
+                case TotemAuraKind::None:
+                    break;
+            }
+        }
+    }
+}
+
+void Game::UpdateEnemyAbilities(Enemy& enemy, float deltaSeconds) {
+    // E8: one hit starts a one-shot warm-up that ends in permanent overload.
+    if (enemy.overloadWarmupSeconds > 0.0F && enemy.overloadState == Enemy::OverloadState::WarmingUp) {
+        enemy.overloadWarmupRemaining = std::max(0.0F, enemy.overloadWarmupRemaining - deltaSeconds);
+        if (enemy.overloadWarmupRemaining <= 0.0F) {
+            enemy.overloadState = Enemy::OverloadState::Active;
+        }
+    }
+
+    // E5: charged execution.
+    if (enemy.executeChargeSeconds <= 0.0F || enemy.executeDamage <= 0) {
+        return;
+    }
+    if (enemy.silenced || enemy.IsFrozenEnemy()) {
+        InterruptExecute(enemy);
+        return;
+    }
+    if (m_waveClock < static_cast<double>(enemy.abilityActivationTime)) {
+        return;
+    }
+    enemy.executeCooldownRemaining = std::max(0.0F, enemy.executeCooldownRemaining - deltaSeconds);
+
+    if (enemy.executeTargetCell) {
+        const auto tower = std::find_if(m_towers.begin(), m_towers.end(),
+            [&enemy](const Tower& candidate) {
+                return candidate.placement.cell == *enemy.executeTargetCell &&
+                       candidate.deployOrder == enemy.executeTargetOrder;
+            });
+        if (tower == m_towers.end()) {
+            // Target died or was retreated: cancel and pay the normal cooldown.
+            InterruptExecute(enemy);
+            return;
+        }
+        // Leaving the original range does not break the charge, per design.
+        enemy.executeChargeElapsed += deltaSeconds;
+        if (enemy.executeChargeElapsed < enemy.executeChargeSeconds) {
+            return;
+        }
+        const TileCoord cell = tower->placement.cell;
+        tower->hitFlashRemaining = kHitFlashSeconds;
+        tower->health = std::max(0, tower->health - enemy.executeDamage);
+        const bool destroyed = tower->health == 0;
+        enemy.executeTargetCell.reset();
+        enemy.executeTargetOrder = 0;
+        enemy.executeChargeElapsed = 0.0F;
+        enemy.executeCooldownRemaining = enemy.executeCooldown;
+        if (destroyed) {
+            RemoveTowerAt(cell);
+            SetTerrainNotice("Tower executed");
+        }
+        return;
+    }
+
+    if (enemy.executeCooldownRemaining > 0.0F) {
+        return;
+    }
+    const float range = enemy.attackRange > 0.0F ? enemy.attackRange : 3.0F;
+    const float rangeSquared = range * range;
+    Tower* best = nullptr;
+    for (Tower& tower : m_towers) {
+        const glm::vec3 center = m_grid.CellCenter(tower.placement.cell);
+        const glm::vec2 delta{center.x - enemy.position.x, center.z - enemy.position.z};
+        if (glm::dot(delta, delta) > rangeSquared) {
+            continue;
+        }
+        if (best == nullptr) {
+            best = &tower;
+        } else if (tower.taunting != best->taunting) {
+            if (tower.taunting) best = &tower;
+        } else if (tower.deployOrder > best->deployOrder) {
+            best = &tower;
+        }
+    }
+    if (best == nullptr) {
+        return;
+    }
+    enemy.executeTargetCell = best->placement.cell;
+    enemy.executeTargetOrder = best->deployOrder;
+    enemy.executeChargeElapsed = 0.0F;
+}
+
+bool Game::CleanseTowerBurn(TileCoord cell) {
+    const auto found = std::find_if(m_towers.begin(), m_towers.end(),
+        [cell](const Tower& tower) { return tower.placement.cell == cell; });
+    if (found == m_towers.end()) {
+        return false;
+    }
+    found->CleanseBurn();
+    return true;
+}
+
+bool Game::SetTowerTaunt(TileCoord cell, bool taunting) {
+    const auto found = std::find_if(m_towers.begin(), m_towers.end(),
+        [cell](const Tower& tower) { return tower.placement.cell == cell; });
+    if (found == m_towers.end()) {
+        return false;
+    }
+    found->taunting = taunting;
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// Batch 3: spatial linkage (E7 breach hammer / E10 armoured carrier).
+// ---------------------------------------------------------------------------
+void Game::RefreshRouteFields() {
+    ApplyRoutes(BuildRoutes(m_boxes, m_rocks));
+}
+
+RouteField Game::BuildBreachRoutes() const {
+    if (m_pillars.empty()) {
+        return BuildRoutes(m_boxes, m_rocks);
+    }
+    // Share one field between all E7 hammers: breakable pillar footprints are
+    // walkable there, so the hammer is routed into the pillar it should smash.
+    // NoDeployGround is the walkable-but-not-deployable floor kind (plain "Ground"
+    // is displacement-only and would keep the pillar wall intact for routing).
+    MapGrid breachGrid = m_grid;
+    for (const Pillar& pillar : m_pillars) {
+        if (pillar.collapsed || !breachGrid.Contains(pillar.cell)) {
+            continue;
+        }
+        Tile tile = breachGrid.At(pillar.cell);
+        if (tile.kind == TileKind::Obstacle) {
+            tile.kind = TileKind::NoDeployGround;
+            breachGrid.SetTile(pillar.cell, tile);
+        }
+    }
+    auto blockers = m_boxes;
+    blockers.insert(blockers.end(), m_rocks.begin(), m_rocks.end());
+    return RouteField(breachGrid, m_levelConfig.EffectiveGoals(), blockers, std::nullopt,
+                      m_levelConfig.portals);
+}
+
+bool Game::TryBreachObstacle(Enemy& enemy, float deltaSeconds) {
+    if (!enemy.canBreachObstacles || !enemy.movementTarget || enemy.health <= 0) {
+        enemy.breachProgress = 0.0F;
+        return false;
+    }
+    const TileCoord target = *enemy.movementTarget;
+    const auto pillar = std::find_if(m_pillars.begin(), m_pillars.end(),
+        [target](const Pillar& candidate) {
+            return candidate.cell == target && !candidate.collapsed && !candidate.fallStep;
+        });
+    const bool box = HasBox(target);
+    if (pillar == m_pillars.end() && !box) {
+        enemy.breachProgress = 0.0F;
+        return false;
+    }
+    enemy.breachProgress += deltaSeconds;
+    if (enemy.breachProgress < kEnemyMeleeInterval) {
+        return true; // Still winding up: hold position next to the obstacle.
+    }
+    enemy.breachProgress -= kEnemyMeleeInterval;
+    if (pillar != m_pillars.end()) {
+        BreachPillar(enemy, *pillar);
+    } else {
+        const auto boxIt = std::find(m_boxes.begin(), m_boxes.end(), target);
+        if (boxIt != m_boxes.end()) {
+            m_boxes.erase(boxIt);
+            RefreshRouteFields();
+            SetTerrainNotice("Enemy hammer smashed a barricade");
+            enemy.movementTarget.reset();
+        }
+    }
+    return true;
+}
+
+void Game::BreachPillar(Enemy& enemy, Pillar& pillar) {
+    if (pillar.fallStep || pillar.collapsed) {
+        return;
+    }
+    pillar.hitFlashRemaining = kHitFlashSeconds;
+    if (pillar.health > 0) {
+        // A hammer swing lands its normal melee damage on the obstacle.
+        pillar.health = std::max(0, pillar.health - std::max(1, EnemyAttack(enemy)));
+        return;
+    }
+    const TileCoord cell = pillar.cell;
+    pillar.collapsed = true;
+    // The prop is gone, so its obstacle footprint opens into a walkable (but not
+    // deployable) floor at the same elevation: that is what re-routes the field.
+    if (m_grid.Contains(cell)) {
+        Tile tile = m_grid.At(cell);
+        if (tile.kind == TileKind::Obstacle) {
+            tile.kind = TileKind::NoDeployGround;
+            m_grid.SetTile(cell, tile);
+        }
+    }
+    m_levelConfig.RemovePillar(cell);
+    m_pillars.erase(std::remove_if(m_pillars.begin(), m_pillars.end(),
+        [cell](const Pillar& candidate) { return candidate.cell == cell; }), m_pillars.end());
+    enemy.breachProgress = 0.0F;
+    enemy.movementTarget.reset();
+    RefreshRouteFields();
+    SetTerrainNotice("Enemy hammer smashed a pillar");
+}
+
+void Game::MeleeSplashTowers(const Enemy& enemy, TileCoord centerCell, int damage) {
+    if (damage <= 0) {
+        return;
+    }
+    // Pure 3D gate: the tile kind never matters, only the world-space height gap.
+    const std::array<TileCoord, 4> neighbours{{
+        {centerCell.x + 1, centerCell.z},
+        {centerCell.x - 1, centerCell.z},
+        {centerCell.x, centerCell.z + 1},
+        {centerCell.x, centerCell.z - 1},
+    }};
+    std::vector<TileCoord> destroyed;
+    for (const TileCoord cell : neighbours) {
+        auto tower = std::find_if(m_towers.begin(), m_towers.end(),
+            [cell](const Tower& candidate) { return candidate.placement.cell == cell; });
+        if (tower == m_towers.end()) {
+            continue;
+        }
+        if (std::abs(TowerBase(cell).y - enemy.position.y) > enemy.meleeSplashMaxDeltaY) {
+            continue;
+        }
+        tower->hitFlashRemaining = kHitFlashSeconds;
+        tower->health = std::max(0, tower->health - damage);
+        if (tower->health == 0) {
+            destroyed.push_back(cell);
+        }
+    }
+    for (const auto cell : destroyed) {
+        RemoveTowerAt(cell);
+    }
+}
+
+std::optional<TileCoord> Game::FindCarrierDropCell(const Enemy& carrier) const {
+    const auto origin = m_grid.WorldToCell(carrier.position);
+    if (!origin) {
+        return std::nullopt;
+    }
+    const auto legal = [this](TileCoord cell) {
+        return m_grid.Contains(cell) && IsGroundWalkable(m_grid.At(cell).kind) &&
+               !HasBox(cell) && FindPillar(cell) == nullptr;
+    };
+    if (legal(*origin)) {
+        return origin;
+    }
+    const int width = m_grid.CellsX();
+    std::vector<bool> visited(static_cast<std::size_t>(width) * m_grid.CellsZ(), false);
+    std::vector<TileCoord> queue{*origin};
+    visited[static_cast<std::size_t>(origin->z) * width + origin->x] = true;
+    for (std::size_t i = 0; i < queue.size(); ++i) {
+        const TileCoord node = queue[i];
+        for (const TileCoord step : {TileCoord{1, 0}, TileCoord{-1, 0}, TileCoord{0, 1}, TileCoord{0, -1}}) {
+            const TileCoord next{node.x + step.x, node.z + step.z};
+            if (!m_grid.Contains(next) || visited[static_cast<std::size_t>(next.z) * width + next.x]) {
+                continue;
+            }
+            if (legal(next)) {
+                return next;
+            }
+            visited[static_cast<std::size_t>(next.z) * width + next.x] = true;
+            queue.push_back(next);
+        }
+    }
+    return std::nullopt;
+}
+
+void Game::UpdateCarrierBoarding(Enemy& carrier) {
+    if (carrier.carrierCapacity <= 0 || carrier.unloaded || carrier.health <= 0 ||
+        carrier.inStasis) {
+        return;
+    }
+    if (carrier.FreePassengerSlots() <= 0) {
+        return;
+    }
+    const float radiusSquared = carrier.carrierPickupRadius * carrier.carrierPickupRadius;
+    for (std::size_t i = 0; i < m_enemies.size(); ++i) {
+        if (carrier.FreePassengerSlots() <= 0) {
+            break;
+        }
+        Enemy& other = m_enemies[i];
+        if (other.id == carrier.id || other.health <= 0 || !other.transportable) {
+            continue;
+        }
+        if (other.everTransported || other.inStasis || other.isFlying || other.IsAirdropping()) {
+            continue;
+        }
+        if (other.blockedBy.has_value() || other.carrierCapacity != 0) {
+            continue;
+        }
+        if (other.totemAura != TotemAuraKind::None) {
+            continue;
+        }
+        const glm::vec2 offset{other.position.x - carrier.position.x,
+                               other.position.z - carrier.position.z};
+        if (glm::dot(offset, offset) > radiusSquared) {
+            continue;
+        }
+        other.inStasis = true;
+        other.everTransported = true;
+        other.carriedById = carrier.id;
+        other.blockedBy.reset();
+        carrier.passengers[static_cast<std::size_t>(carrier.passengerCount++)] = other.id;
+    }
+}
+
+void Game::UnloadCarrierPassengers(Enemy& carrier) {
+    if (carrier.unloaded) {
+        return;
+    }
+    carrier.unloaded = true;
+    if (carrier.passengerCount <= 0) {
+        carrier.passengers = {};
+        return;
+    }
+    const auto dropCell = FindCarrierDropCell(carrier);
+    for (int i = 0; i < carrier.passengerCount; ++i) {
+        const std::uint32_t pid = carrier.passengers[static_cast<std::size_t>(i)];
+        auto found = std::find_if(m_enemies.begin(), m_enemies.end(),
+            [pid](const Enemy& other) { return other.id == pid; });
+        if (found == m_enemies.end() || found->health <= 0) {
+            continue;
+        }
+        found->inStasis = false;
+        found->carriedById = 0;
+        if (dropCell) {
+            found->position = m_grid.CellCenter(*dropCell);
+            found->movementTarget = NextEnemyStep(*found, *dropCell, false);
+        }
+        // Bumping the generation resets prevWorldMatrix, so TAA stays clean when a
+        // passenger reappears after a cross-portal ride.
+        ++found->teleportGeneration;
+    }
+    carrier.passengerCount = 0;
+    carrier.passengers = {};
+}
+
+void Game::KillCarrierPassengers(Enemy& carrier, DamageCause cause) {
+    if (carrier.passengerCount <= 0) {
+        return;
+    }
+    for (int i = 0; i < carrier.passengerCount; ++i) {
+        const std::uint32_t pid = carrier.passengers[static_cast<std::size_t>(i)];
+        auto found = std::find_if(m_enemies.begin(), m_enemies.end(),
+            [pid](const Enemy& other) { return other.id == pid; });
+        if (found == m_enemies.end()) {
+            continue;
+        }
+        found->health = 0;
+        found->remainingHits = 0;
+        found->inStasis = false;
+        found->carriedById = 0;
+        found->lastDeathCause = cause;
+    }
+    carrier.passengerCount = 0;
+    carrier.passengers = {};
+}
+
 void Game::MoveProjectiles(float deltaSeconds) {
     const float step = kProjectileSpeed * deltaSeconds;
     for (auto shot = m_projectiles.begin(); shot != m_projectiles.end();) {
@@ -1056,8 +1970,11 @@ void Game::MoveProjectiles(float deltaSeconds) {
             const auto id = shot->targetId;
             enemy = std::find_if(m_enemies.begin(), m_enemies.end(),
                 [id](const Enemy& target) { return target.id == id; });
-            if (enemy != m_enemies.end() && enemy->health > 0 &&
-                (enemy->blockedBy == shot->source.cell || CoversEnemy(shot->source, *enemy))) {
+            // M1/M2/M3 的塔按各自射程自行选目标，不受旧 5 预设的固定图案约束
+            const Tower* source = FindTower(shot->source.cell);
+            const bool m1Shot = source != nullptr && source->m1Combat;
+            if (enemy != m_enemies.end() && enemy->health > 0 && !enemy->inStasis &&
+                (m1Shot || enemy->blockedBy == shot->source.cell || CoversEnemy(shot->source, *enemy))) {
                 aim = EnemyDisplayPosition(*enemy) + glm::vec3{0.0F, kEnemyCenterHeight, 0.0F};
             }
         }
@@ -1072,14 +1989,23 @@ void Game::MoveProjectiles(float deltaSeconds) {
             if (shot->pillar) {
                 HitPillar(*shot->pillar, *shot);
             } else {
-                const auto hitEnemy = [](Enemy& target, int damage) {
-                    DamageEnemy(target, damage);
+                // Batch 2: shots settle through DamageEvent so E11 deflect can use the
+                // true 3D muzzle distance. Splash still damages stealthed enemies.
+                const auto hitEnemy = [&](Enemy& target, int damage) {
+                    ApplyDamage(target.id,
+                                DamageEvent{0, shot->originPos, static_cast<float>(damage),
+                                            shot->damageType, DamageCause::DirectAttack, true,
+                                            shot->armorIgnoreRatio});
+                    // M3: 扇射超载对低重量敌人的命中顿挫
+                    if (shot->onHitStunSec > 0.0F && !target.isBossOrUnstoppable) {
+                        target.stunnedRemaining = std::max(target.stunnedRemaining, shot->onHitStunSec);
+                    }
                 };
                 hitEnemy(*enemy, shot->damage);
                 if (shot->source.preset == TowerPreset::Fan) {
                     for (auto& target : m_enemies) {
                         const glm::vec3 delta = target.position - enemy->position;
-                        if (&target != &*enemy && target.health > 0 &&
+                        if (&target != &*enemy && target.health > 0 && !target.inStasis &&
                             glm::dot(delta, delta) <= kSplashRadius * kSplashRadius) {
                             hitEnemy(target, std::max(1, shot->damage / 2));
                         }
@@ -1095,8 +2021,9 @@ void Game::MoveProjectiles(float deltaSeconds) {
         }
     }
 
-    for (const Enemy& enemy : m_enemies) {
+    for (Enemy& enemy : m_enemies) {
         if (enemy.health == 0) {
+            AwardTowerBounty(enemy);
             QueueDeathBurst(enemy);
         }
     }
@@ -1131,7 +2058,8 @@ void Game::FireTowers(float deltaSeconds) {
                 return !candidate.collapsed && !candidate.fallStep && CoversCell(placement, candidate.cell);
             });
         if (pillar != m_pillars.end()) {
-            m_projectiles.push_back({muzzle, 0, placement, TowerAttack(tower), pillar->cell});
+            m_projectiles.push_back({muzzle, 0, placement, TowerAttack(tower), pillar->cell,
+                                     TowerBase(placement.cell)});
             tower.cooldown = interval;
             continue;
         }
@@ -1140,6 +2068,11 @@ void Game::FireTowers(float deltaSeconds) {
         const Enemy* target = nullptr;
         float closest = std::numeric_limits<float>::infinity();
         for (const Enemy& enemy : m_enemies) {
+            // E4: stealthed enemies cannot be acquired, but still eat splash damage.
+            // Batch 3: cargo held in Stasis is out of reach for target acquisition.
+            if (enemy.IsStealthed() || enemy.inStasis) {
+                continue;
+            }
             if (enemy.forced || (enemy.blockedBy != tower.placement.cell &&
                                  !CoversEnemy(tower.placement, enemy))) {
                 continue;
@@ -1152,7 +2085,8 @@ void Game::FireTowers(float deltaSeconds) {
             }
         }
         if (target) {
-            m_projectiles.push_back({muzzle, target->id, placement, TowerAttack(tower), std::nullopt});
+            m_projectiles.push_back({muzzle, target->id, placement, TowerAttack(tower), std::nullopt,
+                                     center});
             tower.cooldown = interval;
         }
     }
@@ -1180,17 +2114,28 @@ void Game::Reset() {
     m_enemies.clear();
     m_pendingBursts.clear();
     m_pendingBurstWaves.clear();
+    m_pendingSplits.clear();
     m_fallingEnemies.clear();
     m_projectiles.clear();
+    m_nextArrowVisualId = 0;
     m_phase = Phase::Build;
     m_wave = {};
     RebuildCustomSchedule();
     m_nextEnemyId = 1;
+    m_nextDeployOrder = 0;
     m_baseHealth = m_maxBaseHealth;
     m_kills = 0;
     m_cost = m_initialCost;
     m_costProgress = 0.0;
     m_redeploy.fill(0.0F);
+    m_redeployM1.fill(0.0F);
+    m_redeployReducedM1.fill(0.0F);
+    m_goldenTiles.clear();
+    m_stampedes.clear();
+    m_nextStampedeId = 1;
+    m_combatVisualEvents.fill({});
+    m_nextCombatVisualEvent = 0;
+    m_snowSkillWeight = 0.0F;
     m_paused = false;
     m_demoLightening = false;
     m_speed = 1;
@@ -1203,5 +2148,5 @@ void Game::Reset() {
         m_environment.SetTideLevel(*m_levelConfig.defaultAtmosphere.tideLevel);
     }
     ResetResonance();
-    m_routes = BuildRoutes(m_boxes, m_rocks);
+    RefreshRouteFields();
 }

@@ -290,9 +290,11 @@ LevelData ParseLevelJson(std::string_view text, LevelId expected, bool requireCo
     constexpr std::string_view spawnTypes[]{"ground", "air", "airdrop"};
     constexpr std::string_view pathModes[]{"flow_field", "waypoints"};
     constexpr std::string_view triggerTypes[]{"after_time", "previous_wave_cleared", "remaining_at_most",
-                                              "target_defeated"};
+                                              "target_defeated", "obstacle_destroyed"};
     constexpr std::string_view iconKinds[]{"auto", "infantry", "heavy", "flying", "caster", "elite"};
     constexpr std::string_view enemyTiers[]{"normal", "elite", "boss"};
+    constexpr std::string_view deathrattleKinds[]{"none", "split", "explode"};
+    constexpr std::string_view totemAuraKinds[]{"none", "haste", "stealth", "deflect"};
     const auto root = Parser(text).Parse();
     const int cols = Integer(Field(root, "cols"), "cols", 6, 32);
     const int rowsCount = Integer(Field(root, "rows"), "rows", 6, 24);
@@ -533,7 +535,7 @@ LevelData ParseLevelJson(std::string_view text, LevelId expected, bool requireCo
             tpl.maxHp = Integer(Field(tplJson, "maxHp"), "enemyTemplates.maxHp", 1, 10000);
             tpl.moveSpeed = Scalar(Field(tplJson, "moveSpeed"), "enemyTemplates.moveSpeed", 0.25, 8.0);
             tpl.attackDamage = Integer(Field(tplJson, "attackDamage"), "enemyTemplates.attackDamage", 1, 999);
-            tpl.baseWeight = Integer(Field(tplJson, "baseWeight"), "enemyTemplates.baseWeight", 1, 3);
+            tpl.baseWeight = Integer(Field(tplJson, "baseWeight"), "enemyTemplates.baseWeight", 0, 5);
             tpl.pitImmune = As<bool>(Field(tplJson, "pitImmune"), "enemyTemplates.pitImmune");
             tpl.isFlying = As<bool>(Field(tplJson, "isFlying"), "enemyTemplates.isFlying");
             tpl.goalDamage = Integer(Field(tplJson, "goalDamage"), "enemyTemplates.goalDamage", 1, 99);
@@ -553,6 +555,119 @@ LevelData ParseLevelJson(std::string_view text, LevelId expected, bool requireCo
                     if (tag.empty() || tag.size() > 32) Invalid("enemyTemplates.tags", "tag length must be 1..32");
                     tpl.tags.push_back(tag);
                 }
+            }
+            // Batch 1 combat skeleton: every field below is optional so levels
+            // authored before it existed keep their exact behaviour.
+            if (const auto* f = OptionalField(tplJson, "defense")) {
+                tpl.defense = Integer(*f, "enemyTemplates.defense", 0, 9999);
+            }
+            if (const auto* f = OptionalField(tplJson, "artsResist")) {
+                tpl.artsResist = Integer(*f, "enemyTemplates.artsResist", 0, 95);
+            }
+            if (const auto* f = OptionalField(tplJson, "hitCountHp")) {
+                tpl.hitCountHp = Integer(*f, "enemyTemplates.hitCountHp", 0, 999);
+            }
+            if (const auto* f = OptionalField(tplJson, "attackRange")) {
+                tpl.attackRange = Scalar(*f, "enemyTemplates.attackRange", 0.0, 20.0);
+            }
+            if (const auto* f = OptionalField(tplJson, "attackInterval")) {
+                tpl.attackInterval = Scalar(*f, "enemyTemplates.attackInterval", 0.1, 30.0);
+            }
+            if (const auto* f = OptionalField(tplJson, "flightHeight")) {
+                tpl.flightHeight = Scalar(*f, "enemyTemplates.flightHeight", 0.0, 20.0);
+            }
+            if (const auto* f = OptionalField(tplJson, "deathrattle")) {
+                tpl.deathrattle = Choice<DeathrattleKind>(*f, "enemyTemplates.deathrattle", deathrattleKinds);
+            }
+            if (const auto* f = OptionalField(tplJson, "splitCount")) {
+                tpl.splitCount = Integer(*f, "enemyTemplates.splitCount", 0, 16);
+            }
+            if (const auto* f = OptionalField(tplJson, "splitTemplateIndex")) {
+                tpl.splitTemplateIndex = Integer(*f, "enemyTemplates.splitTemplateIndex", -1, 127);
+            }
+            if (const auto* f = OptionalField(tplJson, "explodeRadius")) {
+                tpl.explodeRadius = Scalar(*f, "enemyTemplates.explodeRadius", 0.1, 10.0);
+            }
+            if (const auto* f = OptionalField(tplJson, "explodeDamage")) {
+                tpl.explodeDamage = Integer(*f, "enemyTemplates.explodeDamage", 0, 9999);
+            }
+            if (const auto* f = OptionalField(tplJson, "burnDps")) {
+                tpl.burnDps = Scalar(*f, "enemyTemplates.burnDps", 0.0, 999.0);
+            }
+            if (const auto* f = OptionalField(tplJson, "burnDuration")) {
+                tpl.burnDuration = Scalar(*f, "enemyTemplates.burnDuration", 0.0, 60.0);
+            }
+            if (const auto* f = OptionalField(tplJson, "selfBleedPctPerSec")) {
+                tpl.selfBleedPctPerSec = Scalar(*f, "enemyTemplates.selfBleedPctPerSec", 0.0, 1.0);
+            }
+            // Batch 2: special combat rules.
+            if (const auto* f = OptionalField(tplJson, "intrinsicStealth")) {
+                tpl.intrinsicStealth = As<bool>(*f, "enemyTemplates.intrinsicStealth");
+            }
+            if (const auto* f = OptionalField(tplJson, "openingStrikeMultiplier")) {
+                tpl.openingStrikeMultiplier =
+                    Scalar(*f, "enemyTemplates.openingStrikeMultiplier", 1.0, 10.0);
+            }
+            if (const auto* f = OptionalField(tplJson, "executeChargeSeconds")) {
+                tpl.executeChargeSeconds = Scalar(*f, "enemyTemplates.executeChargeSeconds", 0.0, 30.0);
+            }
+            if (const auto* f = OptionalField(tplJson, "executeDamage")) {
+                tpl.executeDamage = Integer(*f, "enemyTemplates.executeDamage", 0, 9999);
+            }
+            if (const auto* f = OptionalField(tplJson, "executeCooldown")) {
+                tpl.executeCooldown = Scalar(*f, "enemyTemplates.executeCooldown", 0.5, 60.0);
+            }
+            if (const auto* f = OptionalField(tplJson, "refractionResistBonus")) {
+                tpl.refractionResistBonus = Integer(*f, "enemyTemplates.refractionResistBonus", 0, 95);
+            }
+            if (const auto* f = OptionalField(tplJson, "overloadWarmupSeconds")) {
+                tpl.overloadWarmupSeconds = Scalar(*f, "enemyTemplates.overloadWarmupSeconds", 0.0, 10.0);
+            }
+            if (const auto* f = OptionalField(tplJson, "overloadSpeedMult")) {
+                tpl.overloadSpeedMult = Scalar(*f, "enemyTemplates.overloadSpeedMult", 1.0, 5.0);
+            }
+            if (const auto* f = OptionalField(tplJson, "overloadAttackSpeedMult")) {
+                tpl.overloadAttackSpeedMult =
+                    Scalar(*f, "enemyTemplates.overloadAttackSpeedMult", 1.0, 5.0);
+            }
+            if (const auto* f = OptionalField(tplJson, "totemAura")) {
+                tpl.totemAura = Choice<TotemAuraKind>(*f, "enemyTemplates.totemAura", totemAuraKinds);
+            }
+            if (const auto* f = OptionalField(tplJson, "auraRadius")) {
+                tpl.auraRadius = Scalar(*f, "enemyTemplates.auraRadius", 0.0, 32.0);
+            }
+            if (const auto* f = OptionalField(tplJson, "auraHasteBonus")) {
+                tpl.auraHasteBonus = Scalar(*f, "enemyTemplates.auraHasteBonus", 0.0, 3.0);
+            }
+            if (const auto* f = OptionalField(tplJson, "deflectDistance")) {
+                tpl.deflectDistance = Scalar(*f, "enemyTemplates.deflectDistance", 0.5, 20.0);
+            }
+            if (const auto* f = OptionalField(tplJson, "deflectReduction")) {
+                tpl.deflectReduction = Scalar(*f, "enemyTemplates.deflectReduction", 0.0, 0.95);
+            }
+            // Batch 3: spatial linkage.
+            if (const auto* f = OptionalField(tplJson, "unblockable")) {
+                tpl.unblockable = As<bool>(*f, "enemyTemplates.unblockable");
+            }
+            if (const auto* f = OptionalField(tplJson, "transportable")) {
+                tpl.transportable = As<bool>(*f, "enemyTemplates.transportable");
+            }
+            if (const auto* f = OptionalField(tplJson, "canBreachObstacles")) {
+                tpl.canBreachObstacles = As<bool>(*f, "enemyTemplates.canBreachObstacles");
+            }
+            if (const auto* f = OptionalField(tplJson, "meleeSplashOrthogonal")) {
+                tpl.meleeSplashOrthogonal = As<bool>(*f, "enemyTemplates.meleeSplashOrthogonal");
+            }
+            if (const auto* f = OptionalField(tplJson, "meleeSplashMaxDeltaY")) {
+                tpl.meleeSplashMaxDeltaY =
+                    Scalar(*f, "enemyTemplates.meleeSplashMaxDeltaY", 0.1, 10.0);
+            }
+            if (const auto* f = OptionalField(tplJson, "carrierCapacity")) {
+                tpl.carrierCapacity = Integer(*f, "enemyTemplates.carrierCapacity", 0, 4);
+            }
+            if (const auto* f = OptionalField(tplJson, "carrierPickupRadius")) {
+                tpl.carrierPickupRadius =
+                    Scalar(*f, "enemyTemplates.carrierPickupRadius", 0.2, 3.0);
             }
             cfg.enemyTemplates.push_back(std::move(tpl));
         }
@@ -618,6 +733,9 @@ LevelData ParseLevelJson(std::string_view text, LevelId expected, bool requireCo
                 if (const auto* maxWait = OptionalField(*triggerField, "maxWaitSeconds")) {
                     wave.trigger.maxWaitSeconds = Scalar(*maxWait, "waves.trigger.maxWaitSeconds", 0.0, 3600.0);
                 }
+                if (const auto* obstacle = OptionalField(*triggerField, "obstacleCell")) {
+                    wave.trigger.obstacleCell = Cell(*obstacle, "waves.trigger.obstacleCell", grid);
+                }
             }
             const auto* groupsField = OptionalField(waveJson, "groups");
             if (!groupsField) Invalid("waves.groups", "missing field");
@@ -654,6 +772,18 @@ LevelData ParseLevelJson(std::string_view text, LevelId expected, bool requireCo
                 }
                 if (const auto* key = OptionalField(groupJson, "isKeyTarget")) {
                     group.isKeyTarget = As<bool>(*key, "waves.groups.isKeyTarget");
+                }
+                if (const auto* f = OptionalField(groupJson, "moveActivationTime")) {
+                    group.moveActivationTime = Scalar(*f, "waves.groups.moveActivationTime", -1.0, 3600.0);
+                }
+                if (const auto* f = OptionalField(groupJson, "attackActivationTime")) {
+                    group.attackActivationTime = Scalar(*f, "waves.groups.attackActivationTime", -1.0, 3600.0);
+                }
+                if (const auto* f = OptionalField(groupJson, "abilityActivationTime")) {
+                    group.abilityActivationTime = Scalar(*f, "waves.groups.abilityActivationTime", -1.0, 3600.0);
+                }
+                if (const auto* f = OptionalField(groupJson, "unloadCell")) {
+                    group.unloadCell = Cell(*f, "waves.groups.unloadCell", grid);
                 }
                 if (const auto* wps = OptionalField(groupJson, "waypoints")) {
                     for (const auto& wpJson : As<Json::Array>(*wps, "waves.groups.waypoints")) {
@@ -775,7 +905,9 @@ std::string SerializeLevelJson(const LevelData& level) {
     constexpr const char* spawnTypes[]{"ground", "air", "airdrop"};
     constexpr const char* pathModes[]{"flow_field", "waypoints"};
     constexpr const char* triggerTypes[]{"after_time", "previous_wave_cleared", "remaining_at_most",
-                                         "target_defeated"};
+                                         "target_defeated", "obstacle_destroyed"};
+    constexpr const char* deathrattleKeys[]{"none", "split", "explode"};
+    constexpr const char* totemAuraKeys[]{"none", "haste", "stealth", "deflect"};
     const auto effectiveGround = cfg.EffectiveGroundSpawns();
     const auto effectiveGoals = cfg.EffectiveGoals();
     const TileCoord entryCell = !effectiveGround.empty() ? effectiveGround.front()
@@ -882,6 +1014,7 @@ std::string SerializeLevelJson(const LevelData& level) {
     writeDecorations("sceneProps", cfg.sceneProps, kScenePropKeys);
     writeDecorations("surfaceDecals", cfg.surfaceDecals, kSurfaceDecalKeys);
     if (!cfg.enemyTemplates.empty()) {
+        const EnemyTemplate defaults;
         os << ",\n  \"enemyTemplates\": ";
         WriteList(os, cfg.enemyTemplates, [&](const EnemyTemplate& t) {
             os << "{\"name\": ";
@@ -911,6 +1044,95 @@ std::string SerializeLevelJson(const LevelData& level) {
                 }
                 os << ']';
             }
+            // Batch 1 combat skeleton: write a field only when it deviates from the
+            // default so pre-existing levels serialize byte-identically.
+            if (t.defense != defaults.defense) os << ", \"defense\": " << t.defense;
+            if (t.artsResist != defaults.artsResist) os << ", \"artsResist\": " << t.artsResist;
+            if (t.hitCountHp != defaults.hitCountHp) os << ", \"hitCountHp\": " << t.hitCountHp;
+            if (t.attackRange != defaults.attackRange) os << ", \"attackRange\": " << t.attackRange;
+            if (t.attackInterval != defaults.attackInterval) {
+                os << ", \"attackInterval\": " << t.attackInterval;
+            }
+            if (t.flightHeight != defaults.flightHeight) os << ", \"flightHeight\": " << t.flightHeight;
+            if (t.deathrattle != defaults.deathrattle) {
+                os << ", \"deathrattle\": \""
+                   << deathrattleKeys[std::clamp(static_cast<int>(t.deathrattle), 0,
+                                                 static_cast<int>(DeathrattleKind::Explode))]
+                   << '"';
+            }
+            if (t.splitCount != defaults.splitCount) os << ", \"splitCount\": " << t.splitCount;
+            if (t.splitTemplateIndex != defaults.splitTemplateIndex) {
+                os << ", \"splitTemplateIndex\": " << t.splitTemplateIndex;
+            }
+            if (t.explodeRadius != defaults.explodeRadius) {
+                os << ", \"explodeRadius\": " << t.explodeRadius;
+            }
+            if (t.explodeDamage != defaults.explodeDamage) {
+                os << ", \"explodeDamage\": " << t.explodeDamage;
+            }
+            if (t.burnDps != defaults.burnDps) os << ", \"burnDps\": " << t.burnDps;
+            if (t.burnDuration != defaults.burnDuration) {
+                os << ", \"burnDuration\": " << t.burnDuration;
+            }
+            if (t.selfBleedPctPerSec != defaults.selfBleedPctPerSec) {
+                os << ", \"selfBleedPctPerSec\": " << t.selfBleedPctPerSec;
+            }
+            // Batch 2 special combat rules, written only when they deviate.
+            if (t.intrinsicStealth) os << ", \"intrinsicStealth\": true";
+            if (t.openingStrikeMultiplier != defaults.openingStrikeMultiplier) {
+                os << ", \"openingStrikeMultiplier\": " << t.openingStrikeMultiplier;
+            }
+            if (t.executeChargeSeconds != defaults.executeChargeSeconds) {
+                os << ", \"executeChargeSeconds\": " << t.executeChargeSeconds;
+            }
+            if (t.executeDamage != defaults.executeDamage) {
+                os << ", \"executeDamage\": " << t.executeDamage;
+            }
+            if (t.executeCooldown != defaults.executeCooldown) {
+                os << ", \"executeCooldown\": " << t.executeCooldown;
+            }
+            if (t.refractionResistBonus != defaults.refractionResistBonus) {
+                os << ", \"refractionResistBonus\": " << t.refractionResistBonus;
+            }
+            if (t.overloadWarmupSeconds != defaults.overloadWarmupSeconds) {
+                os << ", \"overloadWarmupSeconds\": " << t.overloadWarmupSeconds;
+            }
+            if (t.overloadSpeedMult != defaults.overloadSpeedMult) {
+                os << ", \"overloadSpeedMult\": " << t.overloadSpeedMult;
+            }
+            if (t.overloadAttackSpeedMult != defaults.overloadAttackSpeedMult) {
+                os << ", \"overloadAttackSpeedMult\": " << t.overloadAttackSpeedMult;
+            }
+            if (t.totemAura != defaults.totemAura) {
+                os << ", \"totemAura\": \""
+                   << totemAuraKeys[std::clamp(static_cast<int>(t.totemAura), 0,
+                                               static_cast<int>(TotemAuraKind::Deflect))]
+                   << '"';
+            }
+            if (t.auraRadius != defaults.auraRadius) os << ", \"auraRadius\": " << t.auraRadius;
+            if (t.auraHasteBonus != defaults.auraHasteBonus) {
+                os << ", \"auraHasteBonus\": " << t.auraHasteBonus;
+            }
+            if (t.deflectDistance != defaults.deflectDistance) {
+                os << ", \"deflectDistance\": " << t.deflectDistance;
+            }
+            if (t.deflectReduction != defaults.deflectReduction) {
+                os << ", \"deflectReduction\": " << t.deflectReduction;
+            }
+            // Batch 3 spatial linkage, written only when it deviates.
+            if (t.unblockable) os << ", \"unblockable\": true";
+            if (t.transportable) os << ", \"transportable\": true";
+            if (t.canBreachObstacles) os << ", \"canBreachObstacles\": true";
+            if (t.meleeSplashOrthogonal) os << ", \"meleeSplashOrthogonal\": true";
+            if (t.meleeSplashMaxDeltaY != defaults.meleeSplashMaxDeltaY) {
+                os << ", \"meleeSplashMaxDeltaY\": " << t.meleeSplashMaxDeltaY;
+            }
+            if (t.carrierCapacity != defaults.carrierCapacity) {
+                os << ", \"carrierCapacity\": " << t.carrierCapacity;
+            }
+            if (t.carrierPickupRadius != defaults.carrierPickupRadius) {
+                os << ", \"carrierPickupRadius\": " << t.carrierPickupRadius;
+            }
             os << '}';
         });
     }
@@ -924,7 +1146,13 @@ std::string SerializeLevelJson(const LevelData& level) {
                                           static_cast<int>(WaveTriggerType::Count) - 1)]
                << "\", \"delaySeconds\": " << wave.trigger.delaySeconds
                << ", \"remainingThreshold\": " << wave.trigger.remainingThreshold
-               << ", \"maxWaitSeconds\": " << wave.trigger.maxWaitSeconds << "}, \"groups\": [";
+               << ", \"maxWaitSeconds\": " << wave.trigger.maxWaitSeconds;
+            if (wave.trigger.type == WaveTriggerType::ObstacleDestroyed &&
+                grid.Contains(wave.trigger.obstacleCell)) {
+                os << ", \"obstacleCell\": ";
+                WriteCell(os, wave.trigger.obstacleCell);
+            }
+            os << "}, \"groups\": [";
             for (std::size_t gi = 0; gi < wave.groups.size(); ++gi) {
                 const auto& g = wave.groups[gi];
                 if (gi) os << ", ";
@@ -940,8 +1168,22 @@ std::string SerializeLevelJson(const LevelData& level) {
                 }
                 os << ", \"pathMode\": \"" << pathModes[static_cast<int>(g.pathMode)]
                    << "\", \"targetGoalIndex\": " << g.targetGoalIndex
-                   << ", \"isKeyTarget\": " << g.isKeyTarget
-                   << ", \"waypoints\": [";
+                   << ", \"isKeyTarget\": " << g.isKeyTarget;
+                // Batch 1: only write activation times that were actually authored.
+                if (g.moveActivationTime >= 0.0F) {
+                    os << ", \"moveActivationTime\": " << g.moveActivationTime;
+                }
+                if (g.attackActivationTime >= 0.0F) {
+                    os << ", \"attackActivationTime\": " << g.attackActivationTime;
+                }
+                if (g.abilityActivationTime >= 0.0F) {
+                    os << ", \"abilityActivationTime\": " << g.abilityActivationTime;
+                }
+                if (grid.Contains(g.unloadCell)) {
+                    os << ", \"unloadCell\": ";
+                    WriteCell(os, g.unloadCell);
+                }
+                os << ", \"waypoints\": [";
                 for (std::size_t wi = 0; wi < g.waypoints.size(); ++wi) {
                     if (wi) os << ", ";
                     os << "{\"cell\": ";

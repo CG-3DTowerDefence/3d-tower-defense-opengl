@@ -8,6 +8,7 @@ uniform float uDispersion;
 uniform bool uRefract;
 uniform vec3 uIceTint = vec3(1.0);
 uniform float uIceDetail = 0.065;
+uniform float uIceOpacity = 1.0;
 in vec3 vWorld,vNormal,vLocal;
 
 vec2 Guard(vec2 uv, vec2 origin) {
@@ -33,5 +34,6 @@ void main() {
                                texture(uSceneColor,Guard(uv+offset*(1.0+0.10*uDispersion),uv)).b);
         color = background * vec3(0.64,0.84,0.94) + color*(0.45+0.55*edge);
     }
-    WriteTransparent(color * uIceTint, mix(0.30, 0.73, edge), 0.035 + 0.065 * edge);
+    WriteTransparent(color * uIceTint, mix(0.30, 0.73, edge) * uIceOpacity,
+                     (0.035 + 0.065 * edge) * uIceOpacity);
 }

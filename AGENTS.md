@@ -63,3 +63,40 @@
 - 统一使用 **CMake + Ninja + MSVC（VS 2022/2026）+ vcpkg (`x64-windows`)**；个人路径差异写入被 Git 忽略的 `CMakeUserPresets.json`，不修改共用 `CMakePresets.json`。
 - 所有提交遵循 [README 的「提交与分支规则」](README.md#提交与分支规则)：从最新 `main` 开英文短分支 → PR → `main`，合并后删除分支，不对共享分支强推；不提交 `build/`、`.tools/`、`imgui.ini`、`*.blend1`、个人绝对路径或无许可素材。
 - 用户偏好中文解释，涉及代码改动与评审时需讲清目标、原理、改动范围、可调参数、自检问题与实机验证结果。
+
+## 构建、测试与实窗验证操作口径（踩坑记录，必须按此执行）
+
+### 1. 构建与测试
+
+- **必须用 `danger-full-access`**（`workspace-write` 下 ninja 会无输出卡死，或 vcpkg 锁文件报 `Access denied`）。
+- 顺序固定：先 `vcvars64.bat`，再 `D:\mingw64\bin\ninja.exe -C build/windows-ninja-debug`（不要用 `Get-Command cmake` 找到的 mingw cmake 直接驱动 MSVC 构建目录）。
+- 测试前设 `TEMP` / `TMP` = `<repo>\build\tmptest`，否则 `route_test` 会以 `0x80000003` 静默崩溃。
+- Release 离线配置：`-DVCPKG_MANIFEST_INSTALL=OFF -DVCPKG_INSTALLED_DIR=<repo>/build/windows-ninja-debug/vcpkg_installed`。
+- 启动游戏用 `Start-Process -RedirectStandardOutput/-RedirectStandardError`，否则子进程继承管道会把命令挂住。
+
+### 2. 截图（历史最大坑）
+
+- 必须先 `SetProcessDPIAware()`。不调用时 PowerShell 是 DPI-unaware，`GetClientRect` 只返回 `1706×996`，而实际窗口是 `2560×1494`，于是底栏「消失」、右侧按钮「缺失」——其实是截歪了。
+- 正确流程：`SetProcessDPIAware()` → `GetClientRect` + `ClientToScreen` → `Graphics.CopyFromScreen` 保存 PNG。
+- 目前已能稳定截出 `2560×1494` 与 `1280×720` 两种实窗。
+
+### 3. 键鼠注入（第二大坑）
+
+- `PostMessage` / `SendKeys` 不可靠，`SetForegroundWindow` 也可能「返回成功但没真前台」。
+- 稳定做法：`AttachThreadInput` + `SetForegroundWindow`，然后校验 `GetForegroundWindow() == 目标 HWND`，再用 `keybd_event` / `SetCursorPos` + `mouse_event`。
+- `F3 = 0x72`；数字切换分类 = `0x31..0x37`；`Space` 在 Build 阶段第一次是开波，第二次才是暂停。
+- 鼠标坐标必须用扣除标题栏后的 client 坐标，再 `ClientToScreen` 转屏幕坐标。
+
+### 4. 验收口径
+
+- `TOTAL_GL_ERRORS` 只在 Debug 构建退出时打印；必须用 `WM_CLOSE` 正常关窗后再读 `game.out.log`。
+- 暂停像素误差：抓两帧 PNG，用 Pillow / numpy 计算 `abs(a-b)/255`。
+- 交付前一律核验：Debug/Release `/W4` 零警告 + 10/10 CTest 全绿 + 实窗 `TOTAL_GL_ERRORS=0` + 暂停像素误差 0 + `2.5K` 与 `1280×720` 两种布局截图。
+
+### 已取得的验收基线
+
+- Debug / Release `/W4`：0 警告。
+- CTest：10/10 全绿。
+- 实窗：`TOTAL_GL_ERRORS = 0`。
+- 暂停像素误差：`max = 0.0`、`mean = 0.0`。
+- 布局截图：`2560×1494` 与 `1280×720` 两套均已归档于 `build/`。

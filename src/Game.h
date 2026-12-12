@@ -4,8 +4,11 @@
 #include "LevelMap.h"
 #include "RouteField.h"
 #include "ResonanceField.h"
+#include "TowerCombatTypes.h"
+#include "TowerRenderSnapshot.h"
 #include "WaveManager.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -55,6 +58,22 @@ public:
                            WaterRequired, PadSiteRequired };
     enum class Displacement { Moved, Blocked, TooHeavy, PitImmune, Unavailable };
 
+    // Batch 1 combat skeleton: every damage instance travels as a DamageEvent so
+    // the owner of the damage and the origin of the hit are decoupled, and the
+    // settlement cause (direct hit / DoT / self bleed / void) stays observable.
+    enum class DamageCause { DirectAttack, DotTick, FallDamage, VoidKill, SelfBleed };
+
+    struct DamageEvent {
+        std::uint32_t damageOwnerId = 0;
+        glm::vec3 damageOriginPos{0.0F};
+        float rawAmount = 0.0F;
+        DamageType type = DamageType::Physical;
+        DamageCause cause = DamageCause::DirectAttack;
+        bool countsAsHit = true;
+        // M3: 0..1 物理护甲穿透（狙击精准/贯穿超载）
+        float armorIgnoreRatio = 0.0F;
+    };
+
     struct Tower {
         TowerPlacement placement;
         float cooldown = 0.0F;
@@ -66,6 +85,37 @@ public:
         float skillCooldown = 0.0F;
         float hitFlashRemaining = 0.0F;
         double resonanceCycle = 0.0;
+        // Batch 1 combat skeleton.
+        std::uint64_t deployOrder = 0; // Monotonic deploy stamp for ranged aggro.
+        bool taunting = false;         // Effective taunt flag for ranged aggro.
+        float burnRemaining = 0.0F;    // E1-B burn time left in seconds.
+        float burnDps = 0.0F;          // E1-B burn arts damage per second.
+        float burnDamageAccum = 0.0F;  // Fractional burn carry for integer health.
+        // M1 8-class combat. The legacy 5 presets keep m1Combat = false and are
+        // driven by the original FireTowers path, so old behaviour is untouched.
+        td::TowerClass cls = td::TowerClass::Sniper;
+        td::TowerCombatState combat{};
+        bool m1Combat = false;
+        int paidCost = 0;              // Refund base (legacy == StatsOf(preset).cost).
+        float bountyCooldown = 0.0F;   // #05 Vanguard phantom-horse recharge.
+        // M2 state: caster focus stacks, golden-tile aura bookkeeping.
+        int focusStacks = 0;
+        float focusDecayRemaining = 0.0F;
+        float goldenSpreadTimer = 0.0F;
+        int goldenAttackCounter = 0;
+        float goldenHealProgress = 0.0F;
+        // Read-only render trace for attacks that settle immediately in combat.
+        struct AttackVisual {
+            glm::vec3 from{0.0F};
+            glm::vec3 to{0.0F};
+            float startTime = -1.0F;
+        } attackVisual{};
+        void CleanseBurn() {
+            burnRemaining = 0.0F;
+            burnDps = 0.0F;
+            burnDamageAccum = 0.0F;
+        }
+        bool IsBurning() const { return burnRemaining > 0.0F && burnDps > 0.0F; }
         bool IsFrozen() const { return effects.frozenRemaining > 0.0F; }
         bool IsStunned() const { return resonanceCycle >= kResonanceFillSeconds; }
         float ResonanceMeter() const {
@@ -130,6 +180,130 @@ public:
         // Death-burst lambs spend this long popping out before they move or block.
         float spawnBurstElapsed = kEnemySpawnBurstSeconds;
         glm::vec3 spawnOrigin{0.0F};
+        // Batch 1 combat skeleton.
+        int defense = 0;
+        int artsResist = 0;
+        int hitCountHp = 0;
+        int remainingHits = 0;
+        float attackRange = 0.0F;
+        float attackInterval = 1.5F;
+        float rangedCooldown = 0.0F;
+        float flightHeight = 0.0F;
+        DeathrattleKind deathrattle = DeathrattleKind::None;
+        int splitCount = 0;
+        int splitTemplateIndex = -1;
+        float explodeRadius = 1.5F;
+        int explodeDamage = 0;
+        float burnDps = 0.0F;
+        float burnDuration = 0.0F;
+        float selfBleedPctPerSec = 0.0F;
+        float selfBleedAccum = 0.0F;
+        float moveActivationTime = -1.0F;
+        float attackActivationTime = -1.0F;
+        float abilityActivationTime = -1.0F;
+        bool silenced = false;
+        bool deathrattleFired = false;
+        DamageCause lastDeathCause = DamageCause::DirectAttack;
+        bool HasHitCountHp() const { return hitCountHp > 0; }
+
+        // Batch 2: stealth (E4), charged execution (E5), refraction (E6),
+        // overload (E8) and tactical totem auras (E11).
+        bool intrinsicStealth = false;
+        bool auraStealth = false;
+        float openingStrikeMultiplier = 1.0F;
+        bool openingStrikeAvailable = false;
+        bool IsStealthed() const {
+            return !blockedBy.has_value() && (intrinsicStealth || auraStealth);
+        }
+
+        float executeChargeSeconds = 0.0F;
+        int executeDamage = 0;
+        float executeCooldown = 6.0F;
+        float executeCooldownRemaining = 0.0F;
+        float executeChargeElapsed = 0.0F;
+        std::optional<TileCoord> executeTargetCell;
+        std::uint64_t executeTargetOrder = 0;
+
+        int refractionResistBonus = 0;
+        bool refractionBroken = false;
+        int EffectiveArtsResist() const {
+            return std::clamp(artsResist + (refractionBroken ? 0 : refractionResistBonus), 0, 95);
+        }
+
+        enum class OverloadState { Dormant, WarmingUp, Active };
+        float overloadWarmupSeconds = 0.0F;
+        float overloadSpeedMult = 2.5F;
+        float overloadAttackSpeedMult = 2.0F;
+        OverloadState overloadState = OverloadState::Dormant;
+        float overloadWarmupRemaining = 0.0F;
+        bool IsOverloaded() const { return overloadState == OverloadState::Active; }
+
+        TotemAuraKind totemAura = TotemAuraKind::None;
+        float auraRadius = 0.0F;
+        float auraHasteBonus = 0.50F;
+        float deflectDistance = 3.0F;
+        float deflectReduction = 0.75F;
+        // Per-frame aggregate produced by Game::RefreshEnemyAuras().
+        float auraHasteApplied = 0.0F;
+        bool auraDeflectActive = false;
+        float auraDeflectDistance = 3.0F;
+        float auraDeflectReduction = 0.75F;
+
+        // Hard crowd control used by E5 interrupts and E6 shield breaks.
+        float frozenRemaining = 0.0F;
+        bool IsFrozenEnemy() const { return frozenRemaining > 0.0F; }
+
+        // Batch 3: spatial linkage. Everything below is fixed-size POD so the
+        // Transported / Stasis lifecycle never allocates on the combat path.
+        static constexpr int kMaxCarrierPassengers = 4;
+        bool canBreachObstacles = false;
+        bool meleeSplashOrthogonal = false;
+        float meleeSplashMaxDeltaY = 0.75F;
+        float breachProgress = 0.0F;
+        bool unblockable = false;
+        bool transportable = false;
+        bool everTransported = false;
+        bool inStasis = false;
+        std::uint32_t carriedById = 0;
+        int carrierCapacity = 0;
+        float carrierPickupRadius = 0.85F;
+        TileCoord unloadCell = kInvalidCell;
+        bool unloaded = false;
+        std::array<std::uint32_t, kMaxCarrierPassengers> passengers{};
+        int passengerCount = 0;
+        // Per-enemy age in seconds; ability ticks get one frame of spawn grace.
+        float ageSeconds = 0.0F;
+        // M1 #05 Vanguard phantom-horse bounty mark.
+        std::uint32_t bountyOwnerId = 0;
+        float bountyRemaining = 0.0F;
+        bool HasBounty() const { return bountyOwnerId != 0 && bountyRemaining > 0.0F; }
+        // M2: supporter prayers, sniper resonance mark, specialist wall-slam stun.
+        td::PrayerStatus prayer{};
+        bool resonantMarked = false;
+        float stunnedRemaining = 0.0F;
+        td::WallSlamLimiter wallSlam{};
+        bool IsStunnedBySlam() const { return stunnedRemaining > 0.0F; }
+        // M3: defender recall anchor, anti-perma-freeze, stampede dedupe, boss immunity.
+        struct GoldenAnchor {
+            std::uint32_t ownerId = 0;
+            TileCoord entryTile{};
+            bool valid = false;
+            void Clear() { ownerId = 0; entryTile = TileCoord{}; valid = false; }
+        };
+        GoldenAnchor goldenAnchor{};
+        td::RecallLimiter recallLimiter{};
+        td::FreezeLimiter freezeLimiter{};
+        float freezeRemaining = 0.0F;
+        std::uint32_t anchorTeleportGen = 0;
+        std::uint32_t lastStampedeId = 0;
+        int stampedeHits = 0; // M3: 观测用，去重后应恒为 1/次技能
+        bool isBossOrUnstoppable = false;
+        bool IsMovementLocked() const {
+            return frozenRemaining > 0.0F || freezeRemaining > 0.0F || stunnedRemaining > 0.0F;
+        }
+        int FreePassengerSlots() const {
+            return carrierCapacity > passengerCount ? carrierCapacity - passengerCount : 0;
+        }
     };
 
     struct FallingEnemy {
@@ -144,6 +318,15 @@ public:
         TowerPlacement source;
         int damage = 1;
         std::optional<TileCoord> pillar;
+        // Batch 2: muzzle snapshot so E11 deflect can resolve a true 3D distance.
+        glm::vec3 originPos{0.0F};
+        // M1: arts / physical / true settlement for the 8-class attacks.
+        DamageType damageType = DamageType::Physical;
+        // M3: 狙击三模式弹道分化（护甲穿透 / 命中顿挫 / 箭矢种类）
+        float armorIgnoreRatio = 0.0F;
+        float onHitStunSec = 0.0F;
+        td::SniperArrowKind arrowKind = td::SniperArrowKind::Single;
+        std::uint64_t arrowVisualId = 0; // Zero keeps the existing projectile renderer.
     };
 
     struct Pillar {
@@ -166,7 +349,9 @@ public:
     const std::vector<TileCoord>& AirSpawns() const { return m_levelConfig.airSpawns; }
     std::vector<TileCoord> Goals() const { return m_levelConfig.EffectiveGoals(); }
     bool IsGoalCell(TileCoord cell) const;
-    float FlyingCruiseHeight(float worldX, float worldZ) const;
+    float FlyingCruiseHeight(float worldX, float worldZ, float lift = 0.95F) const;
+    // Batch 1: per-enemy cruise height (B5 flightHeight overrides the default lift).
+    float EnemyCruiseHeight(const Enemy& enemy, float worldX, float worldZ) const;
     const std::vector<PortalPair>& Portals() const { return m_levelConfig.portals; }
     bool IsPortalCell(TileCoord cell) const;
     const PortalPair* FindPortalEntry(TileCoord cell) const;
@@ -221,6 +406,9 @@ public:
     int WaveLiveCount(int index) const;
     int WaveKeyAlive(int index) const;
     double WaveClock() const { return m_waveClock; }
+    float SimTime() const { return m_environment.AnimationTime(); }
+    static constexpr std::size_t kCombatVisualEventCapacity = 128;
+    const auto& GetCombatVisualEvents() const { return m_combatVisualEvents; }
 
     void ForceEnvironment(EnvironmentState state, TideDirection tide = TideDirection::Rising);
     bool IsFlooded(TileCoord cell) const;
@@ -232,6 +420,45 @@ public:
     bool SetEnemyWeightReduction(std::uint32_t id, int reduction);
     // Apply direct damage after armor; used by projectiles and deterministic gameplay tests.
     bool ApplyDamage(std::uint32_t id, int damage);
+    // Batch 1 combat skeleton entry points.
+    bool ApplyDamage(std::uint32_t id, const DamageEvent& event);
+    bool SetEnemySilenced(std::uint32_t id, bool silenced);
+    bool SetEnemyFrozen(std::uint32_t id, float seconds);
+    bool IsEnemyStealthed(std::uint32_t id) const;
+    bool CleanseTowerBurn(TileCoord cell);
+    bool SetTowerTaunt(TileCoord cell, bool taunting);
+    // M1 8-class combat layer (parallel to the legacy 5-preset path).
+    Placement PlaceTowerM1(TileCoord cell, td::TowerClass cls, Facing facing);
+    Placement CheckPlacementM1(TileCoord cell, td::TowerClass cls) const;
+    bool ActivateTowerSkillM1(TileCoord cell);
+    bool SetTowerSp(TileCoord cell, float sp);
+    bool SetTowerHealth(TileCoord cell, int health);
+    bool SetTowerBurn(TileCoord cell, float dps, float seconds);
+    int TowerBlockCapacity(const Tower& tower) const;
+    static bool IsTowerM1(const Tower& tower) { return tower.m1Combat; }
+    // M2 mechanics: mode switching, golden tiles, per-class redeploy slots.
+    bool SwitchTowerModeM1(TileCoord cell, td::TowerMode mode);
+    float M1RedeployRemaining(td::TowerClass cls) const;
+    float M1RedeployReduced(td::TowerClass cls) const;
+    bool HasGoldenTile(TileCoord cell) const;
+    std::size_t GoldenTileCount() const { return m_goldenTiles.size(); }
+    // M3: winter aggregation is render-read-only; the snow weight is smoothed here.
+    bool HasActiveWinterSource() const;
+    float GetSnowSkillWeight() const { return m_snowSkillWeight; }
+    std::uint32_t FindGoldenTileOwner(TileCoord cell) const;
+    bool IsGoldenTileActive(TileCoord cell, std::uint32_t ownerId) const;
+    void SetEnemyBossTag(std::uint32_t id, bool boss);
+    // 阶段一：渲染层只读快照（内部 out.clear() 后复用调用方缓冲区，零每帧分配）
+    void CollectCasterDroneSnapshots(std::vector<td::CasterDroneSnapshot>& out) const;
+    void CollectPhantomSteedSnapshots(std::vector<td::PhantomSteedSnapshot>& out) const;
+    void CollectGoldenTileSnapshots(std::vector<td::GoldenTileSnapshot>& out) const;
+    td::ClassRedeploySnapshot GetRedeploySnapshotM1(td::TowerClass cls) const;
+    // 阶段一：规则集开关（新局可切 8 职业，旧回归保持 Legacy5）
+    enum class TowerRuleset : std::uint8_t { Legacy5 = 0, Classes8 = 1 };
+    void SetTowerRuleset(TowerRuleset ruleset) { m_ruleset = ruleset; }
+    TowerRuleset GetTowerRuleset() const { return m_ruleset; }
+    bool TrySwitchTowerModeM1(TileCoord cell, td::TowerMode mode) { return SwitchTowerModeM1(cell, mode); }
+    bool TryActivateSkillM1(TileCoord cell) { return ActivateTowerSkillM1(cell); }
     Displacement TryDisplaceEnemy(std::uint32_t id, TileCoord direction);
     TileEffect EnemyFloor(const Enemy& enemy) const;
     int EnemyAttack(const Enemy& enemy) const;
@@ -282,8 +509,45 @@ private:
     void SpawnEnemies(float deltaSeconds);
     void MoveEnemies(float deltaSeconds);
     static void DamageEnemy(Enemy& enemy, int damage);
-    void QueueDeathBurst(const Enemy& enemy);
+    void QueueDeathBurst(Enemy& enemy);
     void SpawnDeathBursts();
+    // M1 8-class combat layer (single source of truth: td::StepTower).
+    void UpdateTowersM1(float deltaSeconds);
+    bool HasValidTargetM1(const Tower& tower) const;
+    void ResolveTowerAttackM1(Tower& tower);
+    void ResolveTowerSkillM1(Tower& tower);
+    void AwardTowerBounty(Enemy& enemy);
+    // M2 mechanics.
+    void UpdateGoldenTiles(float deltaSeconds);
+    void SpreadGoldenTile(const Tower& owner);
+    void HealTowerFromGoldenTiles(float deltaSeconds);
+    void ApplyPrayer(Enemy& enemy, td::PrayerMode mode, float seconds, std::uint32_t sourceId);
+    void ReduceM1RedeployOnBounty();
+    void TickGoldenSpread(float deltaSeconds);
+    void TickM1Redeploy(float deltaSeconds);
+    // M3 modules.
+    void UpdateGoldenAnchors();
+    void UpdateDefenderRecalls(float nowSec);
+    void PushCombatVisualEvent(td::CombatVisualEvent event, float delay = 0.0F);
+    void RecordMedicBeam(const Tower& medic, const Tower& patient, std::uint8_t slot, std::uint8_t flags);
+    std::optional<TileCoord> ResolveValidRecallTile(TileCoord entryTile, std::uint32_t ownerId) const;
+    float DistanceToGoldenFieldBoundary(const glm::vec3& position, std::uint32_t ownerId) const;
+    void TickStampedes(float deltaSeconds);
+    void ApplySupporterPulse(Tower& tower, bool second);
+    // Batch 2: aura aggregation, charged execution / overload ticking, interrupts.
+    void RefreshEnemyAuras();
+    void UpdateEnemyAbilities(Enemy& enemy, float deltaSeconds);
+    void InterruptExecute(Enemy& enemy);
+    // Batch 3: breach routing, obstacle smashing and the carrier lifecycle.
+    RouteField BuildBreachRoutes() const;
+    void RefreshRouteFields();
+    bool TryBreachObstacle(Enemy& enemy, float deltaSeconds);
+    void BreachPillar(Enemy& enemy, Pillar& pillar);
+    void MeleeSplashTowers(const Enemy& enemy, TileCoord centerCell, int damage);
+    void UpdateCarrierBoarding(Enemy& carrier);
+    void UnloadCarrierPassengers(Enemy& carrier);
+    void KillCarrierPassengers(Enemy& carrier, DamageCause cause);
+    std::optional<TileCoord> FindCarrierDropCell(const Enemy& carrier) const;
     bool TryAssignBlock(Enemy& enemy, const Tower& tower);
     bool AdvanceBlocking(Enemy& enemy, TileCoord cell, float seconds);
     void ReleaseBlocks(TileCoord tower);
@@ -315,6 +579,10 @@ private:
         int targetGoalIndex = -1;
         std::vector<PathWaypoint> waypoints;
         bool isKeyTarget = false;
+        float moveActivationTime = -1.0F;
+        float attackActivationTime = -1.0F;
+        float abilityActivationTime = -1.0F;
+        TileCoord unloadCell = kInvalidCell;
     };
     struct WaveRuntime {
         bool started = false;
@@ -367,13 +635,23 @@ private:
     std::vector<TileCoord> m_rocks;
     std::vector<Pillar> m_pillars;
     RouteField m_routes;
+    RouteField m_breachRoutes; // Batch 3: E7-only field, breakable obstacles are passable.
     ResonanceField m_resonance;
     std::vector<Tower> m_towers;
     std::vector<Enemy> m_enemies;
     std::vector<glm::vec3> m_pendingBursts;
     std::vector<int> m_pendingBurstWaves;
+    // E1-A split rattle: origin, owning wave and the child template to spawn.
+    struct PendingSplit {
+        glm::vec3 origin{0.0F};
+        int waveIndex = -1;
+        int count = 0;
+        int templateIndex = -1;
+    };
+    std::vector<PendingSplit> m_pendingSplits;
     std::vector<FallingEnemy> m_fallingEnemies;
     std::vector<Projectile> m_projectiles;
+    std::uint64_t m_nextArrowVisualId = 0;
     Phase m_phase = Phase::Build;
     bool m_usesLegacyWavePlan = true;
     WaveManager m_wave;
@@ -384,6 +662,33 @@ private:
     std::size_t m_nextWave = 0;
     std::size_t m_defaultSpawnRoundRobin = 0;
     std::uint32_t m_nextEnemyId = 1;
+    std::uint64_t m_nextDeployOrder = 0;
+    // M2: 8-class redeploy slots (independent from the legacy 5-preset array).
+    struct GoldenTile {
+        TileCoord cell{};
+        std::uint32_t ownerId = 0;
+        float lingerRemaining = 0.0F;
+        bool decaying = false;
+    };
+    std::array<float, static_cast<std::size_t>(td::TowerClass::Count)> m_redeployM1{};
+    std::array<float, static_cast<std::size_t>(td::TowerClass::Count)> m_redeployReducedM1{};
+    std::vector<GoldenTile> m_goldenTiles;
+    // M3: vanguard stampede horses + supporter winter visual weight.
+    struct StampedeHorse {
+        static constexpr float kCellTravelSeconds = 0.08F;
+        TileCoord cell{};
+        TileCoord axis{0, 0};
+        float delay = 0.0F;
+        int step = 0;
+        std::uint32_t sid = 0;
+        bool alive = false;
+    };
+    std::vector<StampedeHorse> m_stampedes;
+    std::array<td::CombatVisualEvent, kCombatVisualEventCapacity> m_combatVisualEvents{};
+    std::size_t m_nextCombatVisualEvent = 0;
+    std::uint32_t m_nextStampedeId = 1;
+    float m_snowSkillWeight = 0.0F;
+    TowerRuleset m_ruleset = TowerRuleset::Legacy5;
     int m_baseHealth = kInitialBaseHealth;
     int m_maxBaseHealth = kInitialBaseHealth;
     int m_kills = 0;

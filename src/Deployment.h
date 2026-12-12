@@ -13,12 +13,14 @@ class Deployment {
 public:
     DeploymentStage Stage() const;
     std::optional<TowerPreset> Preset() const { return m_preset; }
+    std::optional<td::TowerClass> Class() const { return m_class; }
     std::optional<TowerPlacement> Locked() const { return m_locked; }
 
     std::optional<TileCoord> InspectedCell() const { return m_inspected; }
     std::optional<std::uint32_t> InspectedEnemy() const { return m_inspectedEnemy; }
 
     Game::Placement Select(const Game& game, TowerPreset preset);
+    Game::Placement SelectClass(const Game& game, td::TowerClass cls);
     Game::Placement SelectBox(const Game& game);
     Game::Placement ConfirmBox(Game& game, TileCoord cell);
     Game::Placement SelectPad(const Game& game);
@@ -35,6 +37,7 @@ public:
 
 private:
     std::optional<TowerPreset> m_preset;
+    std::optional<td::TowerClass> m_class;
     std::optional<TowerPlacement> m_locked;
     std::optional<TileCoord> m_inspected;
     std::optional<std::uint32_t> m_inspectedEnemy;

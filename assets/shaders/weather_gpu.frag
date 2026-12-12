@@ -5,6 +5,7 @@ layout(binding = 5) uniform sampler2D uSceneDepth;
 uniform int uStorm;
 uniform int uWeather;
 uniform float uEmissiveBoost;
+uniform float uOpacity;
 uniform bool uSoftParticles;
 uniform float uSoftParticleFade;
 uniform vec2 uProjZ;
@@ -48,7 +49,7 @@ void main() {
         }
     }
 
-    float alpha = shape * vAlpha * softFade;
+    float alpha = shape * vAlpha * softFade * uOpacity;
     if (alpha <= 0.002) {
         discard;
     }

@@ -17,6 +17,7 @@
 #include "SpotShadowAtlas.h"
 #include "StaticMesh.h"
 #include "TerrainMaterials.h"
+#include "TowerGallery.h"
 #include "WaterFluidSim.h"
 #include "WeatherParticles.h"
 
@@ -51,14 +52,17 @@ public:
     int ActiveLtcLights() const { return m_ltc.Count(); }
     int ActiveVfxParticles() const { return m_vfx.ParticleCount(); }
     int ActiveVfxEffects() const { return m_vfx.EffectCount(); }
+    std::size_t ActiveRibbonCount() const { return m_vfx.RibbonCount(); }
     void ResetHistory();
     void RebuildShaderAssets();
     void RebuildForLevel(const Game& game);
     void RefreshLevelGeometry(const MapGrid& grid);
     int ActiveLightCount() const { return m_lights.Count(); }
-    int ActiveParticleCount() const { return m_particles.ActiveCount(); }
+    int ActiveParticleCount() const { return m_particles.ActiveCount() + m_prayerSnow.ActiveCount(); }
     int ActiveDecalCount() const { return static_cast<int>(m_frameDecals.size()); }
     GpuDrivenStats GpuDrivenStatsNow(const RenderSettings& settings) const;
+    TowerGallery& Gallery() { return m_gallery; }
+    const TowerGallery& Gallery() const { return m_gallery; }
 
 private:
     struct EnemyPose {
@@ -127,7 +131,8 @@ private:
     void DrawTower(const glm::mat4& model, TowerPreset preset, float alpha,
                    float brightness = 1.0F, const Shader* depth = nullptr,
                    const glm::mat4* prevModel = nullptr) const;
-    void DrawStructures(const Game& game, const BeatFrame& beat, const Shader* depth = nullptr, bool pbr = false) const;
+    void DrawStructures(const Game& game, const BeatFrame& beat, const Shader* depth = nullptr,
+                        bool pbr = false, bool classesOnly = false) const;
     void DrawFungiOpaque(const Game& game, const BeatFrame& beat, const RenderSettings& settings,
                          const Shader* depth = nullptr) const;
     void DrawFungiTranslucent(const Game& game, const Camera& camera, const glm::mat4& viewProjection,
@@ -145,6 +150,7 @@ private:
     void DrawBeacon(const Game& game, const Shader* depth = nullptr) const;
     void DrawGateMarkers(const Game& game, const Shader* depth = nullptr, float alpha = 1.0F) const;
     void DrawGateHoverPreview(const MapGrid& grid, TileCoord cell, int markerKind) const;
+    void DrawGalleryModels(const Shader* depth, bool pbr) const;
     void DrawResonance(const Game& game) const;
     void DrawPad(glm::vec3 top, float alpha, const Shader* depth = nullptr) const;
     void DrawWater(const Environment& environment, const Camera& camera, const glm::mat4& view,
@@ -160,6 +166,8 @@ private:
     void DrawDeployment(const Game& game, const Deployment& deployment,
                         std::optional<TileCoord> hoveredCell) const;
     void DrawInspection(const Game& game, TileCoord cell) const;
+    void DrawClassRange(const Game& game, const TowerPlacement& placement, td::TowerClass cls,
+                        td::TowerMode mode, bool skillActive) const;
     void DrawSelection(const Game& game, const Deployment& deployment,
                        const glm::mat4& viewProjection, const BeatFrame& beat) const;
     void DrawHealthBars(const Game& game, const glm::mat4& view, const BeatFrame& beat) const;
@@ -167,6 +175,16 @@ private:
                        const glm::vec4& color) const;
     void SetEnemyPose(const EnemyPose& pose, const Shader& shader, const EnemyHistory* prev = nullptr) const;
     void UpdateMotionHistory(const Game& game, const BeatFrame& beat);
+    void PrepareTowerPoses(const Game& game, float deltaSeconds);
+    void PrepareSocketEffects(const Game& game, const Camera& camera, const BeatFrame& beat, float simDt);
+    void DrawSocketRings(const Game& game, const BeatFrame& beat) const;
+    void PrepareSnapshotVisuals(const Game& game);
+    void DrawDrones(const Shader* depth, bool pbr, bool glass) const;
+    void DrawArrows(bool pbr) const;
+    void DrawSnapshotTransparency(const Game& game, const BeatFrame& beat,
+                                  const glm::mat4& view) const;
+    void DrawTranslucentTowers(const Game& game, const BeatFrame& beat,
+                              const RenderSettings& settings, const glm::mat4& view, bool oit) const;
     bool HasSkinnedEnemy() const {
         return m_monsterMesh != nullptr || m_furMesh != nullptr ||
                m_pinkSheepMesh != nullptr || m_sheepMesh != nullptr;
@@ -223,6 +241,45 @@ private:
     std::unordered_map<int, EnemyHistory> m_enemyHistory;
     std::unordered_map<std::uint64_t, glm::mat4> m_towerPrevModels;
     std::unordered_map<std::uint64_t, glm::mat4> m_pillarPrevModels;
+    // 阶段 2A：M1 8 职业塔的逐节点姿态缓存（按 combat.id 索引，只读求值）
+    struct M1TowerVisual {
+        TowerRigRuntime runtime{};
+        std::vector<glm::mat4> world;
+        std::vector<glm::mat4> prevWorld;
+        bool translucent = false;
+        bool seen = false;
+        std::uint8_t deployedDocks = 0;
+        std::uint8_t physicalRibbons = 0;
+        float modeBlend = 0.0F;
+        struct BladeSample { glm::vec3 base, tip; float time; };
+        std::array<BladeSample, 16> bladeTrail{};
+        std::size_t nextBlade = 0;
+        std::size_t bladeCount = 0;
+        bool swinging = false;
+    };
+    std::unordered_map<std::uint32_t, M1TowerVisual> m_m1TowerVisuals;
+    struct SnapshotVisuals : IRenderModule {
+        struct Arrow {
+            std::uint64_t id;
+            td::SniperArrowKind kind;
+            glm::mat4 model;
+            glm::mat4 previous;
+        };
+        const char* Name() const override { return "SnapshotVisuals"; }
+        void OnResize(glm::ivec2) override { OnResetHistory(); }
+        void OnResetHistory() override;
+        void OnLevelRebuilt(const Game& game) override;
+        void Reserve(const MapGrid& grid);
+
+        std::vector<td::GoldenTileSnapshot> m_goldenTileSnaps;
+        std::vector<td::PhantomSteedSnapshot> m_steedSnaps;
+        std::vector<td::CasterDroneSnapshot> m_droneSnaps;
+        std::vector<glm::mat4> droneWorld;
+        std::vector<StaticRig::NodePose> droneScratch;
+        std::vector<Arrow> arrows;
+        std::vector<Arrow> previousArrows;
+        bool dronesDeployed = false;
+    } m_snapshotVisuals;
     std::vector<glm::mat4> m_fungiPrevModels;
     glm::mat4 m_prevUnjitteredViewProj{1.0F};
     glm::mat4 m_prevHiZViewProj{1.0F};
@@ -275,11 +332,17 @@ private:
     Mesh m_cube;
     Mesh m_hollowGateFrame;
     Mesh m_hollowGateCore;
+    TowerGallery m_gallery;
     Mesh m_quad;
     Mesh m_water;
     Mesh m_iceShell;
+    Mesh m_goldenHex;
+    Mesh m_silenceRing;
+    Mesh m_socketRing;
+    Mesh m_wallArc;
     Mesh m_windArrow;
     WeatherParticles m_particles;
+    WeatherParticles m_prayerSnow;
     SelectionCorners m_selection;
     HudRenderer m_hud;
     TerrainMaterials m_terrainMaterials;

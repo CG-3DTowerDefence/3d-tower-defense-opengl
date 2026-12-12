@@ -144,7 +144,7 @@ void WeatherParticles::Simulate(const Environment& environment, const MapGrid& g
 void WeatherParticles::Draw(const Environment& /*environment*/, const MapGrid& /*grid*/, const Camera& camera,
                             const glm::mat4& projection, const glm::mat4& viewProjection,
                             int framebufferHeight, GLuint sceneDepthCopy,
-                            const ParticleSettings& settings, WeatherKind weather) {
+                            const ParticleSettings& settings, WeatherKind weather, float opacity) {
     if (weather == WeatherKind::None || m_activeCount <= 0) {
         return;
     }
@@ -182,6 +182,7 @@ void WeatherParticles::Draw(const Environment& /*environment*/, const MapGrid& /
     m_gpuShader.SetInt("uStorm", storm);
     m_gpuShader.SetInt("uWeather", static_cast<int>(weather));
     m_gpuShader.SetFloat("uEmissiveBoost", settings.emissiveBoost);
+    m_gpuShader.SetFloat("uOpacity", opacity);
     const bool useSoft = settings.softParticles && sceneDepthCopy != 0;
     m_gpuShader.SetInt("uSoftParticles", useSoft ? 1 : 0);
     m_gpuShader.SetFloat("uSoftParticleFade", settings.softParticleFade);

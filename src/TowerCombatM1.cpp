@@ -1,0 +1,878 @@
+// M1 8 职业最小实战闭环：把 td::TowerCombatState 接进 Game::Tower。
+//
+// 分层原则（与既有 5 预设路径完全并行，零回归）：
+//   * m1Combat == false 的塔仍由 FireTowers / StatsOf 驱动，行为一字不改；
+//   * m1Combat == true 的塔只有一个真相源：td::StepTower（冷却 / 攻速 / 触发帧 /
+//     技能计时 / 技力），本文件只负责"触发帧到了之后结算什么效果"。
+#include "Game.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
+
+namespace {
+
+constexpr std::array<int, static_cast<std::size_t>(td::TowerClass::Count)> kM1Damage{
+    {2, 2, 3, 2, 2, 0, 1, 2}};
+constexpr int kBountyReward = 2;
+constexpr float kBountySeconds = 8.0F;
+constexpr float kMedicRadius = 12.0F;
+constexpr float kMedicMaxDeltaY = 3.0F;
+constexpr int kMedicHeal = 3;
+
+std::size_t ClassIndex(td::TowerClass cls) {
+    return static_cast<std::size_t>(cls);
+}
+
+// 地图地块 -> td 部署契约地块（M1 部署判定的唯一映射）
+td::TileKind ToTdTile(const Tile& tile) {
+    switch (tile.kind) {
+        case TileKind::Fence:
+            return td::TileKind::Fence;
+        case TileKind::Pit:
+        case TileKind::Void:
+            return td::TileKind::Void;
+        case TileKind::Build:
+            return tile.height > 0.0F ? td::TileKind::HighGround : td::TileKind::Ground;
+        case TileKind::Path:
+        case TileKind::Start:
+        case TileKind::Goal:
+        case TileKind::NoDeployGround:
+            return td::TileKind::Ground;
+        case TileKind::Ground:
+        case TileKind::Obstacle:
+        case TileKind::NoDeployHighGround:
+            return td::TileKind::Wall;
+    }
+    return td::TileKind::Wall;
+}
+
+} // namespace
+
+int Game::TowerBlockCapacity(const Tower& tower) const {
+    if (!tower.m1Combat) {
+        return StatsOf(tower.placement.preset).blockCount;
+    }
+    // M1：围栏/高台恒 0，近卫地面 0 -> 技能期 2，重装 3，先锋/特种 2。
+    return td::GetEffectiveBlock(tower.cls, tower.combat.deployedTile, tower.combat.skillActive);
+}
+
+Game::Placement Game::CheckPlacementM1(TileCoord cell, td::TowerClass cls) const {
+    if (m_phase == Phase::Victory || m_phase == Phase::Defeat) {
+        return Placement::GameOver;
+    }
+    if (!m_grid.Contains(cell)) {
+        return Placement::OutsideMap;
+    }
+    const auto structures = StructuresAt(cell);
+    if (structures.blocksTower) {
+        return Placement::Occupied;
+    }
+    if (IsPortalCell(cell)) {
+        return Placement::Blocked;
+    }
+    if (!structures.pad && !td::CanDeployOn(cls, ToTdTile(m_grid.At(cell)))) {
+        return Placement::WrongHeight;
+    }
+    if (m_redeployM1[ClassIndex(cls)] > 0.0F) {
+        return Placement::Redeploying;
+    }
+    if (m_cost < td::kTowerSpecs[ClassIndex(cls)].deployCost) {
+        return Placement::InsufficientCost;
+    }
+    if (!structures.pad && m_environment.IsDark(cell)) {
+        return Placement::Dark;
+    }
+    return Placement::Allowed;
+}
+
+Game::Placement Game::PlaceTowerM1(TileCoord cell, td::TowerClass cls, Facing facing) {
+    const Placement check = CheckPlacementM1(cell, cls);
+    if (check != Placement::Allowed) {
+        return check;
+    }
+    const int cost = td::kTowerSpecs[ClassIndex(cls)].deployCost;
+    const bool onPad = HasPad(cell);
+    const td::TileKind tdTile = onPad ? td::TileKind::HighGround : ToTdTile(m_grid.At(cell));
+    const TowerPlacement placement{cell, TowerPreset::Line, facing};
+    m_towers.push_back({placement});
+    Tower& tower = m_towers.back();
+    tower.onPad = onPad;
+    tower.deployOrder = ++m_nextDeployOrder;
+    tower.m1Combat = true;
+    tower.cls = cls;
+    tower.paidCost = cost;
+    tower.combat.id = static_cast<td::EntityId>(tower.deployOrder);
+    tower.combat.cls = cls;
+    tower.combat.deployedTile = tdTile;
+    tower.combat.state = td::TowerState::Idle;
+    tower.combat.sp = 0.0F;
+    tower.combat.maxSp = 100.0F;
+
+    m_cost -= cost;
+    m_environment.AddTowerLight(placement);
+    // M2/M3: 重装部署脚下立刻生田（只种自己那一格，之后按 3×3 逐格蔓延）
+    if (cls == td::TowerClass::Defender) {
+        m_towers.back().goldenSpreadTimer = 0.0F;
+        m_goldenTiles.push_back(GoldenTile{cell, static_cast<std::uint32_t>(m_towers.back().deployOrder),
+                                          0.0F, false});
+    }
+    if (m_phase == Phase::Wave) {
+        for (auto& enemy : m_enemies) {
+            if (m_grid.WorldToCell(enemy.position) == placement.cell) {
+                TryAssignBlock(enemy, tower);
+            }
+        }
+    }
+    return Placement::Allowed;
+}
+
+bool Game::ActivateTowerSkillM1(TileCoord cell) {
+    const auto tower = std::find_if(m_towers.begin(), m_towers.end(),
+        [cell](const Tower& candidate) { return candidate.placement.cell == cell; });
+    if (tower == m_towers.end() || !tower->m1Combat) {
+        return false;
+    }
+    if (!td::TryActivateSkill(tower->combat)) {
+        return false;
+    }
+    return true;
+}
+
+bool Game::SetTowerSp(TileCoord cell, float sp) {
+    const auto tower = std::find_if(m_towers.begin(), m_towers.end(),
+        [cell](const Tower& candidate) { return candidate.placement.cell == cell; });
+    if (tower == m_towers.end()) {
+        return false;
+    }
+    tower->combat.sp = std::clamp(sp, 0.0F, tower->combat.maxSp);
+    return true;
+}
+
+bool Game::SetTowerHealth(TileCoord cell, int health) {
+    const auto tower = std::find_if(m_towers.begin(), m_towers.end(),
+        [cell](const Tower& candidate) { return candidate.placement.cell == cell; });
+    if (tower == m_towers.end()) {
+        return false;
+    }
+    tower->health = std::clamp(health, 0, kTowerHealth);
+    return true;
+}
+
+bool Game::SetTowerBurn(TileCoord cell, float dps, float seconds) {
+    const auto tower = std::find_if(m_towers.begin(), m_towers.end(),
+        [cell](const Tower& candidate) { return candidate.placement.cell == cell; });
+    if (tower == m_towers.end()) {
+        return false;
+    }
+    tower->burnDps = std::max(0.0F, dps);
+    tower->burnRemaining = std::max(0.0F, seconds);
+    tower->burnDamageAccum = 0.0F;
+    return true;
+}
+
+bool Game::HasValidTargetM1(const Tower& tower) const {
+    const TileCoord origin = tower.placement.cell;
+    const glm::vec3 base = TowerBase(origin);
+    const auto usable = [](const Enemy& e) { return e.health > 0 && !e.inStasis; };
+    const auto within = [&base, &usable](const Enemy& e, float radius, float maxDy) {
+        if (!usable(e)) return false;
+        const glm::vec3 delta = e.position - base;
+        if (std::abs(delta.y) > maxDy) return false;
+        return delta.x * delta.x + delta.z * delta.z <= radius * radius;
+    };
+
+    switch (tower.cls) {
+        case td::TowerClass::Sniper: {
+            // M3：贯穿模式按轴向射程取目标（常态 5.5 格 / 超载 8.0 格）
+            const bool overload = tower.combat.skillActive;
+            const td::TowerMode mode = overload ? tower.combat.activeSkillMode : tower.combat.mode;
+            if (mode == td::TowerMode::Sniper_Pierce) {
+                const TileCoord axis = ForwardStep(tower.placement.facing);
+                const float reach = overload ? 8.0F : 5.5F;
+                for (const Enemy& enemy : m_enemies) {
+                    if (!usable(enemy)) continue;
+                    const auto cell = m_grid.WorldToCell(enemy.position);
+                    if (!cell) continue;
+                    const int dx = cell->x - origin.x;
+                    const int dz = cell->z - origin.z;
+                    const int forward = dx * axis.x + dz * axis.z;
+                    const int across = -dx * axis.z + dz * axis.x;
+                    if (forward >= 1 && across == 0 && static_cast<float>(forward) <= reach) return true;
+                }
+                return false;
+            }
+            for (const Enemy& e : m_enemies) {
+                if (within(e, 4.5F, 1.6F)) return true;
+            }
+            return false;
+        }
+        case td::TowerClass::Caster:
+            for (const Enemy& e : m_enemies) {
+                if (within(e, 3.5F, 1.6F)) return true;
+            }
+            return false;
+        case td::TowerClass::Guard:
+            // 近卫常态纯蛰伏：未开大时永远没有攻击目标。
+            if (!tower.combat.skillActive) return false;
+            for (const Enemy& e : m_enemies) {
+                if (within(e, 4.5F, 1.2F)) return true;
+            }
+            return false;
+        case td::TowerClass::Defender:
+            if (BlockedCount(origin) > 0) return true;
+            for (const Enemy& e : m_enemies) {
+                if (within(e, 1.8F, 1.2F)) return true;
+            }
+            return false;
+        case td::TowerClass::Vanguard:
+            for (const Enemy& e : m_enemies) {
+                if (!usable(e) || e.isFlying) continue;
+                if (within(e, 1.8F, 1.2F) || within(e, 6.5F, 1.2F)) return true;
+            }
+            return false;
+        case td::TowerClass::Medic: {
+            for (const Tower& other : m_towers) {
+                const glm::vec3 delta = TowerBase(other.placement.cell) - base;
+                if (std::abs(delta.y) > kMedicMaxDeltaY) continue;
+                if (delta.x * delta.x + delta.z * delta.z > kMedicRadius * kMedicRadius) continue;
+                if (other.health < kTowerHealth) return true;
+                // M3：满血但带可驱散负面 -> 纯净化也算合法目标
+                if (other.effects.frozenRemaining > 0.0F || other.burnRemaining > 0.0F) return true;
+            }
+            return false;
+        }
+        case td::TowerClass::Supporter:
+            for (const Enemy& e : m_enemies) {
+                if (!usable(e)) continue;
+                const auto cell = m_grid.WorldToCell(e.position);
+                const int manhattan = cell
+                    ? std::abs(cell->x - origin.x) + std::abs(cell->z - origin.z) : 9999;
+                if (manhattan <= 13 && std::abs(e.position.y - base.y) <= 3.0F) return true;
+            }
+            return false;
+        case td::TowerClass::Specialist: {
+            if (BlockedCount(origin) > 0) return true;
+            const TileCoord axis = ForwardStep(tower.placement.facing);
+            for (const Enemy& e : m_enemies) {
+                if (!usable(e) || e.isFlying) continue;
+                const auto cell = m_grid.WorldToCell(e.position);
+                if (!cell) continue;
+                const int dx = cell->x - origin.x;
+                const int dz = cell->z - origin.z;
+                const int forward = dx * axis.x + dz * axis.z;
+                const int across = -dx * axis.z + dz * axis.x;
+                if (forward >= 1 && forward <= 2 && std::abs(across) <= 1) return true;
+            }
+            return false;
+        }
+        case td::TowerClass::Count:
+            break;
+    }
+    return false;
+}
+
+void Game::UpdateTowersM1(float deltaSeconds) {
+    if (m_towers.empty()) {
+        UpdateGoldenTiles(deltaSeconds);
+        return;
+    }
+    // 悬赏印记自然衰减
+    for (Enemy& enemy : m_enemies) {
+        if (enemy.bountyRemaining <= 0.0F) continue;
+        enemy.bountyRemaining = std::max(0.0F, enemy.bountyRemaining - deltaSeconds);
+        if (enemy.bountyRemaining <= 0.0F) {
+            enemy.bountyOwnerId = 0;
+        }
+    }
+    // M2: 禾田蔓延 / 残留 / HoT
+    TickGoldenSpread(deltaSeconds);
+    UpdateGoldenTiles(deltaSeconds);
+    HealTowerFromGoldenTiles(deltaSeconds);
+    // M3: 入田锚点 + 重装空间回弹 + 千骑践踏 + 翡翠晶幕衰减
+    UpdateGoldenAnchors();
+    UpdateDefenderRecalls(static_cast<float>(m_waveClock));
+    TickStampedes(deltaSeconds);
+    for (Tower& tower : m_towers) {
+        if (tower.m1Combat) {
+            tower.combat.emeraldVeilSec = std::max(0.0F, tower.combat.emeraldVeilSec - deltaSeconds);
+        }
+    }
+
+    // M3 凛冬多源聚合：冻结环境 + 任意存活辅助大招；视觉权重在 Advance 内平滑。
+    const bool winterActive = m_environment.State() == EnvironmentState::Freeze ||
+                              HasActiveWinterSource();
+
+    for (Tower& tower : m_towers) {
+        if (!tower.m1Combat) {
+            continue;
+        }
+        if (tower.bountyCooldown > 0.0F) {
+            tower.bountyCooldown = std::max(0.0F, tower.bountyCooldown - deltaSeconds);
+        }
+        // M2: 术士集火叠层 2.5s 逐层衰减
+        if (tower.cls == td::TowerClass::Caster && tower.focusStacks > 0) {
+            tower.focusDecayRemaining = std::max(0.0F, tower.focusDecayRemaining - deltaSeconds);
+            if (tower.focusDecayRemaining <= 0.0F) {
+                tower.focusStacks = 0;
+            }
+        }
+        const bool hadSkill = tower.combat.skillActive;
+        const bool hasTarget = HasValidTargetM1(tower);
+        const td::StepEvents events = td::StepTower(tower.combat, deltaSeconds, hasTarget, winterActive);
+        if (events.attackTriggered) {
+            ResolveTowerAttackM1(tower);
+        }
+        if (events.skillTriggered) {
+            ResolveTowerSkillM1(tower);
+        }
+        if (events.skillSecondTriggered) {
+            // 术士 / 辅助的次级事件帧：双响脉冲
+            if (tower.cls == td::TowerClass::Supporter) {
+                ApplySupporterPulse(tower, true);
+            } else {
+                ResolveTowerSkillM1(tower);
+            }
+        }
+        if (tower.cls == td::TowerClass::Supporter && events.skillTriggered) {
+            ApplySupporterPulse(tower, false);
+        }
+        if (hadSkill && !tower.combat.skillActive) {
+            // 近卫收刀立刻解绑阻挡（阻挡上限从 2 掉回 0）。
+            ReleaseBlocks(tower.placement.cell);
+            RefreshBlocks();
+        }
+    }
+}
+
+void Game::ResolveTowerAttackM1(Tower& tower) {
+    const int damage = kM1Damage[ClassIndex(tower.cls)];
+    const TileCoord origin = tower.placement.cell;
+    const glm::vec3 base = TowerBase(origin);
+    const TowerPlacement& placement = tower.placement;
+    const std::uint32_t owner = static_cast<std::uint32_t>(tower.deployOrder);
+
+    const auto nearest = [&](float radius, float maxDy, bool groundOnly, bool preferAir) -> Enemy* {
+        Enemy* best = nullptr;
+        float bestScore = std::numeric_limits<float>::infinity();
+        for (Enemy& enemy : m_enemies) {
+            if (enemy.health <= 0 || enemy.inStasis) continue;
+            if (groundOnly && enemy.isFlying) continue;
+            const glm::vec3 delta = enemy.position - base;
+            if (std::abs(delta.y) > maxDy) continue;
+            const float d2 = delta.x * delta.x + delta.z * delta.z;
+            if (d2 > radius * radius) continue;
+            const float score = (preferAir && enemy.isFlying) ? d2 - 1.0e4F : d2;
+            if (score < bestScore) {
+                bestScore = score;
+                best = &enemy;
+            }
+        }
+        return best;
+    };
+    const auto damageEnemy = [&](Enemy& enemy, int amount, DamageType type) {
+        ApplyDamage(enemy.id, DamageEvent{owner, base, static_cast<float>(amount), type,
+                                         DamageCause::DirectAttack, true});
+    };
+    const auto fire = [&](Enemy& target, int amount, DamageType type) {
+        m_projectiles.push_back({BarrelTip(placement, m_grid), target.id, placement, amount,
+                                 std::nullopt, base, type});
+    };
+    const auto cleave = [&](float radius, float maxDy, int maxTargets, int amount, DamageType type) {
+        int hits = 0;
+        for (Enemy& enemy : m_enemies) {
+            if (hits >= maxTargets) break;
+            if (enemy.health <= 0 || enemy.inStasis) continue;
+            const glm::vec3 delta = enemy.position - base;
+            if (std::abs(delta.y) > maxDy) continue;
+            if (delta.x * delta.x + delta.z * delta.z > radius * radius) continue;
+            damageEnemy(enemy, amount, type);
+            ++hits;
+        }
+    };
+    // 特种固定部署轴向推离（Void / 深坑走既有 forced-motion 坠落杀）
+    const auto pushAlongFacing = [&](int cells, bool slamAllowed) {
+        const TileCoord axis = ForwardStep(placement.facing);
+        const glm::vec3 unit{static_cast<float>(axis.x), 0.0F, static_cast<float>(axis.z)};
+        for (Enemy& enemy : m_enemies) {
+            if (enemy.health <= 0 || enemy.inStasis || enemy.isFlying) continue;
+            const auto cell = m_grid.WorldToCell(enemy.position);
+            if (!cell) continue;
+            const int dx = cell->x - origin.x;
+            const int dz = cell->z - origin.z;
+            const int forward = dx * axis.x + dz * axis.z;
+            const int across = -dx * axis.z + dz * axis.x;
+            const bool blockedHere = enemy.blockedBy == origin;
+            if (!blockedHere && !(forward >= 1 && forward <= 2 && std::abs(across) <= 1)) continue;
+            TileCoord dest = *cell;
+            int travelCells = 0;
+            bool blockedByWall = false;
+            for (int step = 0; step < cells; ++step) {
+                const TileCoord candidate{dest.x + axis.x, dest.z + axis.z};
+                if (!m_grid.Contains(candidate)) {
+                    break; // 地图外围无形边界：只阻止位移，无撞伤无眩晕
+                }
+                const TileKind kind = m_grid.At(candidate).kind;
+                const bool pit = kind == TileKind::Pit || kind == TileKind::Void;
+                if (pit) {
+                    dest = candidate;
+                    ++travelCells;
+                    break;
+                }
+                if (FindTower(candidate) != nullptr || !WalkableForRecovery(candidate, std::nullopt)) {
+                    blockedByWall = kind == TileKind::Obstacle || kind == TileKind::NoDeployHighGround ||
+                                    kind == TileKind::Fence || FindPillar(candidate) != nullptr;
+                    break;
+                }
+                dest = candidate;
+                ++travelCells;
+            }
+            // 额外探一步：推满 `cells` 格后再撞到的墙也算撞墙（紧贴墙面时 travelCells = 0 不计）。
+            if (travelCells == cells) {
+                const TileCoord probe{dest.x + axis.x, dest.z + axis.z};
+                if (m_grid.Contains(probe)) {
+                    const TileKind probeKind = m_grid.At(probe).kind;
+                    const bool probePit = probeKind == TileKind::Pit || probeKind == TileKind::Void;
+                    if (!probePit &&
+                        (FindTower(probe) != nullptr || !WalkableForRecovery(probe, std::nullopt))) {
+                        blockedByWall = probeKind == TileKind::Obstacle ||
+                                        probeKind == TileKind::NoDeployHighGround ||
+                                        probeKind == TileKind::Fence ||
+                                        FindPillar(probe) != nullptr;
+                    }
+                }
+            }
+            const bool intoPit = m_grid.At(dest).kind == TileKind::Pit ||
+                                 m_grid.At(dest).kind == TileKind::Void;
+            if (intoPit && enemy.pitImmune) continue;
+            if (dest != *cell) {
+                enemy.blockedBy.reset();
+                enemy.blockedFeedback = 0.0F;
+                enemy.forced = ForcedMotion{*cell, dest, enemy.position,
+                                            enemy.position + unit * m_grid.TileSize(),
+                                            kDisplacementSeconds * 0.5F, 0.0F, intoPit};
+            }
+            // 撞墙顿挫：必须有有效位移（travelCells >= 1），紧贴墙面原地推不触发。
+            if (slamAllowed && blockedByWall && travelCells >= 1 &&
+                enemy.wallSlam.TryTriggerSlamStun(static_cast<float>(m_waveClock))) {
+                const glm::vec3 impact = m_grid.CellCenter(dest) + unit * (m_grid.TileHalfWidth() - 0.035F) +
+                                         glm::vec3{0, 0.23F, 0};
+                PushCombatVisualEvent({td::CombatVfxKind::SpecialistWallSlam, owner, enemy.id,
+                    impact, impact, -unit, 0.0F, 0.35F});
+                ApplyDamage(enemy.id, DamageEvent{owner, base, 1.0F, DamageType::Physical,
+                                                  DamageCause::DirectAttack, true});
+                enemy.stunnedRemaining = 1.0F;
+            }
+        }
+    };
+    // 特种牵引：拉向正前第 1 格锚点，到达锚点即停（锚点是 Void 时允许地形杀）
+    const auto pullToAnchor = [&]() {
+        const TileCoord axis = ForwardStep(placement.facing);
+        const TileCoord anchor{origin.x + axis.x, origin.z + axis.z};
+        for (Enemy& enemy : m_enemies) {
+            if (enemy.health <= 0 || enemy.inStasis || enemy.isFlying) continue;
+            const auto cell = m_grid.WorldToCell(enemy.position);
+            if (!cell || *cell == anchor) continue;
+            const int dx = anchor.x - cell->x;
+            const int dz = anchor.z - cell->z;
+            if (dx == 0 && dz == 0) continue;
+            if (std::abs(dx) > 2 || std::abs(dz) > 2) continue;
+            const TileCoord next{cell->x + (dx > 0 ? 1 : (dx < 0 ? -1 : 0)),
+                                 cell->z + (dz > 0 ? 1 : (dz < 0 ? -1 : 0))};
+            if (!m_grid.Contains(next)) continue;
+            const TileKind kind = m_grid.At(next).kind;
+            const bool pit = kind == TileKind::Pit || kind == TileKind::Void;
+            if (pit && enemy.pitImmune) continue;
+            if (!pit && (FindTower(next) != nullptr || !WalkableForRecovery(next, std::nullopt))) continue;
+            const glm::vec3 delta = m_grid.CellCenter(next) - enemy.position;
+            const float length = glm::length(delta);
+            const glm::vec3 unitDir = length > 1e-4F ? delta / length : glm::vec3(0.0F);
+            enemy.blockedBy.reset();
+            enemy.blockedFeedback = 0.0F;
+            enemy.forced = ForcedMotion{*cell, next, enemy.position,
+                                        enemy.position + unitDir * m_grid.TileSize(),
+                                        kDisplacementSeconds * 0.5F, 0.0F, pit};
+        }
+    };
+    const auto healTower = [&](Tower& target, int amount) {
+        target.health = std::min(kTowerHealth, target.health + amount);
+    };
+    // 医疗白名单：只认友方防御塔（阻路箱/浮板没有 HP，敌人永不入选）。
+    const auto lowestHpFriendly = [&]() -> Tower* {
+        Tower* best = nullptr;
+        float bestFraction = 2.0F;
+        for (Tower& other : m_towers) {
+            if (other.health >= kTowerHealth) continue;
+            const glm::vec3 delta = TowerBase(other.placement.cell) - base;
+            if (std::abs(delta.y) > kMedicMaxDeltaY) continue;
+            if (delta.x * delta.x + delta.z * delta.z > kMedicRadius * kMedicRadius) continue;
+            const float fraction = static_cast<float>(other.health) / static_cast<float>(kTowerHealth);
+            if (fraction < bestFraction) {
+                bestFraction = fraction;
+                best = &other;
+            }
+        }
+        return best;
+    };
+
+    switch (tower.cls) {
+        case td::TowerClass::Sniper: {
+            // M3 三模式 + 超载：精准（护甲穿透/攻速翻倍）、扇射（5 目标 + 顿挫）、贯穿（8 格破甲）
+            const bool overload = tower.combat.skillActive;
+            const td::TowerMode mode = overload ? tower.combat.activeSkillMode : tower.combat.mode;
+            const auto pushArrow = [&](Enemy& target, int dmg, td::SniperArrowKind kind,
+                                       float ignore, float stunSec) {
+                Projectile shot{BarrelTip(placement, m_grid), target.id, placement, dmg,
+                                std::nullopt, base, DamageType::Physical};
+                shot.armorIgnoreRatio = ignore;
+                shot.onHitStunSec = stunSec;
+                shot.arrowKind = kind;
+                shot.arrowVisualId = ++m_nextArrowVisualId;
+                m_projectiles.push_back(shot);
+            };
+            if (mode == td::TowerMode::Sniper_Pierce) {
+                const TileCoord axis = ForwardStep(placement.facing);
+                const float reach = overload ? 8.0F : 5.5F;
+                const float ignore = overload ? 0.50F : 0.0F;
+                int hits = 0;
+                int furthest = 0;
+                glm::vec3 endpoint{0.0F};
+                for (Enemy& enemy : m_enemies) {
+                    if (hits >= 4) break;
+                    if (enemy.health <= 0 || enemy.inStasis) continue;
+                    const auto cell = m_grid.WorldToCell(enemy.position);
+                    if (!cell) continue;
+                    const int dx = cell->x - origin.x;
+                    const int dz = cell->z - origin.z;
+                    const int forward = dx * axis.x + dz * axis.z;
+                    const int across = -dx * axis.z + dz * axis.x;
+                    if (forward < 1 || across != 0 || static_cast<float>(forward) > reach) continue;
+                    if (forward > furthest) {
+                        furthest = forward;
+                        endpoint = EnemyDisplayPosition(enemy) + glm::vec3{0.0F, kEnemyCenterHeight, 0.0F};
+                    }
+                    // 贯穿是瞬时穿刺，直接结算；护甲穿透按超载与否生效
+                    ApplyDamage(enemy.id, DamageEvent{owner, base,
+                                                      static_cast<float>(damage + 1),
+                                                      DamageType::Physical,
+                                                      DamageCause::DirectAttack, true, ignore});
+                    ++hits;
+                }
+                if (hits > 0) {
+                    tower.attackVisual = {BarrelTip(placement, m_grid), endpoint, m_environment.AnimationTime()};
+                }
+            } else if (mode == td::TowerMode::Sniper_Fan) {
+                const int maxTargets = overload ? 5 : 3;
+                int shots = 0;
+                for (Enemy& enemy : m_enemies) {
+                    if (shots >= maxTargets) break;
+                    if (enemy.health <= 0 || enemy.inStasis) continue;
+                    const glm::vec3 delta = enemy.position - base;
+                    if (std::abs(delta.y) > 1.6F) continue;
+                    if (delta.x * delta.x + delta.z * delta.z > 4.5F * 4.5F) continue;
+                    const bool lowWeight = !enemy.isBossOrUnstoppable && EffectiveWeight(enemy) <= 1;
+                    const float stun = (overload && lowWeight) ? 0.25F : 0.0F;
+                    pushArrow(enemy, damage, td::SniperArrowKind::Triple, 0.0F, stun);
+                    ++shots;
+                }
+            } else {
+                Enemy* target = nullptr;
+                for (Enemy& enemy : m_enemies) {
+                    if (enemy.health <= 0 || enemy.inStasis) continue;
+                    const glm::vec3 delta = enemy.position - base;
+                    if (std::abs(delta.y) > 1.6F) continue;
+                    if (delta.x * delta.x + delta.z * delta.z > 4.5F * 4.5F) continue;
+                    if (!enemy.resonantMarked) continue;
+                    target = &enemy;
+                    break;
+                }
+                if (target == nullptr) {
+                    target = nearest(4.5F, 1.6F, false, true);
+                }
+                if (target != nullptr) {
+                    pushArrow(*target, damage, td::SniperArrowKind::Single,
+                              overload ? 0.35F : 0.0F, 0.0F);
+                }
+            }
+            break;
+        }
+        case td::TowerClass::Caster: {
+            if (tower.combat.mode == td::TowerMode::Caster_Focus) {
+                // 集火：同一目标连续命中叠层（0~5），2.5s 无命中逐层清空
+                if (Enemy* target = nearest(3.5F, 1.6F, false, false)) {
+                    tower.focusStacks = std::min(5, tower.focusStacks + 1);
+                    tower.focusDecayRemaining = 2.5F;
+                    fire(*target, damage + tower.focusStacks - 1, DamageType::Arts);
+                }
+            } else {
+                int hits = 0;
+                for (Enemy& enemy : m_enemies) {
+                    if (hits >= 2) break;
+                    if (enemy.health <= 0 || enemy.inStasis) continue;
+                    const glm::vec3 delta = enemy.position - base;
+                    if (std::abs(delta.y) > 1.6F) continue;
+                    if (delta.x * delta.x + delta.z * delta.z > 3.5F * 3.5F) continue;
+                    fire(enemy, damage, DamageType::Arts);
+                    ++hits;
+                }
+            }
+            break;
+        }
+        case td::TowerClass::Guard:
+            cleave(4.5F, 1.2F, 4, damage, DamageType::Physical);
+            break;
+        case td::TowerClass::Defender:
+            cleave(1.8F, 1.2F, 8, damage, DamageType::Physical);
+            healTower(tower, 1);
+            // M2: 每 2 次攻击额外蔓延一次禾田
+            tower.goldenAttackCounter += 1;
+            if (tower.goldenAttackCounter % 2 == 0) {
+                SpreadGoldenTile(tower);
+            }
+            break;
+        case td::TowerClass::Vanguard: {
+            Enemy* target = nearest(1.8F, 1.2F, true, false);
+            if (target == nullptr) {
+                target = nearest(6.5F, 1.2F, true, false);
+            }
+            if (target != nullptr) {
+                tower.attackVisual = {base, EnemyDisplayPosition(*target), m_environment.AnimationTime()};
+                const auto impact = tower.attackVisual.to;
+                PushCombatVisualEvent({td::CombatVfxKind::SteedImpact, owner, target->id,
+                    impact, impact, {0, 1, 0}, 0.0F, 0.30F}, td::kPhantomSteedTravelSec);
+                damageEnemy(*target, damage, DamageType::Physical);
+                // 幻影战马按攻击节奏就绪：每次攻击挂/刷新 8s 悬赏印记。
+                target->bountyOwnerId = owner;
+                target->bountyRemaining = kBountySeconds;
+            }
+            break;
+        }
+        case td::TowerClass::Medic:
+            // 17f 触发帧处重新复核最低 HP% 友塔，期间被奶满会自动转向下一个。
+            if (Tower* patient = lowestHpFriendly()) {
+                std::uint8_t flags = tower.combat.skillActive ? td::CombatVisualEvent::kSkill : 0;
+                if (patient->health * 5 < kTowerHealth * 2) flags |= td::CombatVisualEvent::kCritical;
+                RecordMedicBeam(tower, *patient, 0, flags);
+                // M2 净化：每次有效治疗清 1 项可驱散状态（控制 -> DoT）
+                if (patient->effects.frozenRemaining > 0.0F) {
+                    patient->effects.frozenRemaining = 0.0F;
+                } else if (patient->burnRemaining > 0.0F) {
+                    patient->CleanseBurn();
+                }
+                healTower(*patient, kMedicHeal);
+                // M3：强化期同时刷新翡翠晶幕
+                if (tower.combat.skillActive) {
+                    patient->combat.emeraldVeilSec = 2.0F;
+                }
+            } else if (tower.combat.skillActive == false) {
+                // M3 常态满血纯净化：只清 1 项，不治疗、不产 SP
+                for (Tower& other : m_towers) {
+                    if (other.health < kTowerHealth) continue;
+                    const glm::vec3 delta = TowerBase(other.placement.cell) - base;
+                    if (std::abs(delta.y) > kMedicMaxDeltaY) continue;
+                    if (delta.x * delta.x + delta.z * delta.z > kMedicRadius * kMedicRadius) continue;
+                    if (other.effects.frozenRemaining > 0.0F) {
+                        other.effects.frozenRemaining = 0.0F;
+                        break;
+                    }
+                    if (other.burnRemaining > 0.0F) {
+                        other.CleanseBurn();
+                        break;
+                    }
+                }
+            }
+            break;
+        case td::TowerClass::Supporter:
+            if (Enemy* target = nearest(3.5F, 1.6F, false, false)) {
+                damageEnemy(*target, damage, DamageType::Arts);
+                target->slowedRemaining = std::max(target->slowedRemaining, 1.5F);
+                // M2 双刃祈愿：禁律 / 浮律整体绑定 4s（互斥覆盖，旧代价不残留）
+                const td::PrayerMode prayer = tower.combat.mode == td::TowerMode::Supporter_Weightless
+                    ? td::PrayerMode::Weightless : td::PrayerMode::Silence;
+                ApplyPrayer(*target, prayer, 4.0F, owner);
+            }
+            break;
+        case td::TowerClass::Specialist:
+            if (tower.combat.mode == td::TowerMode::Specialist_Pull) {
+                pullToAnchor();
+            } else {
+                pushAlongFacing(1, true);
+            }
+            break;
+        case td::TowerClass::Count:
+            break;
+    }
+}
+
+void Game::ResolveTowerSkillM1(Tower& tower) {
+    const TileCoord origin = tower.placement.cell;
+    const glm::vec3 base = TowerBase(origin);
+    const std::uint32_t owner = static_cast<std::uint32_t>(tower.deployOrder);
+    const auto damageEnemy = [&](Enemy& enemy, int amount, DamageType type) {
+        ApplyDamage(enemy.id, DamageEvent{owner, base, static_cast<float>(amount), type,
+                                         DamageCause::DirectAttack, true});
+    };
+
+    switch (tower.cls) {
+        case td::TowerClass::Guard: {
+            // M3：拔刀横斩按开大瞬间的剑意比例缩放（baseDmg * (1 + 1.5 * ratio)）
+            const float scale = 1.0F + 1.5F * std::clamp(tower.combat.activeChargeRatio, 0.4F, 1.0F);
+            const int burst = std::max(1, static_cast<int>(std::lround(3.0F * scale)));
+            for (Enemy& enemy : m_enemies) {
+                if (enemy.health <= 0 || enemy.inStasis) continue;
+                const glm::vec3 delta = enemy.position - base;
+                if (std::abs(delta.y) > 1.2F) continue;
+                if (delta.x * delta.x + delta.z * delta.z > 4.5F * 4.5F) continue;
+                damageEnemy(enemy, burst, DamageType::Physical);
+            }
+            break;
+        }
+        case td::TowerClass::Medic: {
+            // M3 群抬 + 全净化 + 翡翠晶幕（2.0s，不叠加，只看 presence）
+            struct Recipient { const Tower* tower = nullptr; int priorHealth = kTowerHealth + 1; };
+            std::array<Recipient, 3> recipients{};
+            for (Tower& other : m_towers) {
+                const glm::vec3 delta = TowerBase(other.placement.cell) - base;
+                if (std::abs(delta.y) > kMedicMaxDeltaY) continue;
+                if (delta.x * delta.x + delta.z * delta.z > kMedicRadius * kMedicRadius) continue;
+                Recipient candidate{&other, other.health};
+                for (auto& recipient : recipients) {
+                    if (candidate.priorHealth < recipient.priorHealth) std::swap(candidate, recipient);
+                }
+                if (other.health < kTowerHealth) {
+                    other.health = std::min(kTowerHealth, other.health + 2);
+                }
+                other.effects.frozenRemaining = 0.0F;
+                other.CleanseBurn();
+                other.combat.emeraldVeilSec = 2.0F;
+            }
+            for (std::size_t i = 0; i < recipients.size(); ++i) {
+                const auto& recipient = recipients[i];
+                if (!recipient.tower) break;
+                const auto flags = static_cast<std::uint8_t>(td::CombatVisualEvent::kSkill |
+                    (recipient.priorHealth * 5 < kTowerHealth * 2 ? td::CombatVisualEvent::kCritical : 0));
+                RecordMedicBeam(tower, *recipient.tower, static_cast<std::uint8_t>(i), flags);
+            }
+            break;
+        }
+        case td::TowerClass::Sniper: {
+            Enemy* best = nullptr;
+            float bestDistance = -1.0F;
+            for (Enemy& enemy : m_enemies) {
+                if (enemy.health <= 0 || enemy.inStasis) continue;
+                const glm::vec3 delta = enemy.position - base;
+                if (std::abs(delta.y) > 1.6F) continue;
+                const float d2 = delta.x * delta.x + delta.z * delta.z;
+                if (d2 > 4.5F * 4.5F) continue;
+                if (d2 > bestDistance) {
+                    bestDistance = d2;
+                    best = &enemy;
+                }
+            }
+            if (best != nullptr) {
+                Projectile shot{BarrelTip(tower.placement, m_grid), best->id, tower.placement,
+                                4, std::nullopt, base, DamageType::Physical};
+                shot.arrowVisualId = ++m_nextArrowVisualId;
+                if (tower.combat.activeSkillMode == td::TowerMode::Sniper_Fan) {
+                    shot.arrowKind = td::SniperArrowKind::Triple;
+                } else if (tower.combat.activeSkillMode == td::TowerMode::Sniper_Pierce) {
+                    shot.arrowKind = td::SniperArrowKind::Charged;
+                }
+                m_projectiles.push_back(shot);
+            }
+            break;
+        }
+        case td::TowerClass::Caster: {
+            int hits = 0;
+            for (Enemy& enemy : m_enemies) {
+                if (hits >= 3) break;
+                if (enemy.health <= 0 || enemy.inStasis) continue;
+                const glm::vec3 delta = enemy.position - base;
+                if (std::abs(delta.y) > 1.6F) continue;
+                if (delta.x * delta.x + delta.z * delta.z > 3.5F * 3.5F) continue;
+                PushCombatVisualEvent({td::CombatVfxKind::CasterSkillBeam, owner, enemy.id,
+                    base + glm::vec3{0, 1.2F, 0},
+                    EnemyDisplayPosition(enemy) + glm::vec3{0, kEnemyCenterHeight, 0},
+                    {0, 1, 0}, 0.0F, 0.25F});
+                damageEnemy(enemy, 3, DamageType::Arts);
+                ++hits;
+            }
+            break;
+        }
+        case td::TowerClass::Defender:
+            for (Enemy& enemy : m_enemies) {
+                if (enemy.health <= 0 || enemy.inStasis) continue;
+                const glm::vec3 delta = enemy.position - base;
+                if (std::abs(delta.y) > 1.2F) continue;
+                if (delta.x * delta.x + delta.z * delta.z > 1.8F * 1.8F) continue;
+                damageEnemy(enemy, 3, DamageType::Physical);
+            }
+            tower.health = std::min(kTowerHealth, tower.health + 3);
+            break;
+        case td::TowerClass::Vanguard: {
+            // M3 千骑：立刻 +3 费，并按 0.35s 间隔放出 4 匹穿透战马（单次技能同敌只踩 1 次）
+            m_cost = std::min(kMaxCost, m_cost + 3);
+            m_costProgress = m_cost == kMaxCost ? 0.0 : m_costProgress;
+            const std::uint32_t sid = m_nextStampedeId++;
+            const TileCoord axis = ForwardStep(tower.placement.facing);
+            for (int i = 0; i < 4; ++i) {
+                StampedeHorse horse;
+                horse.cell = origin;
+                horse.axis = axis;
+                horse.delay = 0.35F * static_cast<float>(i);
+                horse.step = 0;
+                horse.sid = sid;
+                horse.alive = true;
+                m_stampedes.push_back(horse);
+            }
+            tower.bountyCooldown = 0.0F;
+            break;
+        }
+        case td::TowerClass::Supporter:
+            for (Enemy& enemy : m_enemies) {
+                if (enemy.health <= 0 || enemy.inStasis) continue;
+                const glm::vec3 delta = enemy.position - base;
+                if (std::abs(delta.y) > 1.6F) continue;
+                if (delta.x * delta.x + delta.z * delta.z > 3.5F * 3.5F) continue;
+                damageEnemy(enemy, 2, DamageType::Arts);
+                enemy.slowedRemaining = std::max(enemy.slowedRemaining, 3.0F);
+            }
+            break;
+        case td::TowerClass::Specialist: {
+            // M3：技能 = 强牵引 / 两格强推；普攻实现复用 ResolveTowerAttackM1
+            ResolveTowerAttackM1(tower);
+            const bool pull = tower.combat.activeSkillMode == td::TowerMode::Specialist_Pull ||
+                              (tower.combat.activeSkillMode == td::TowerMode::Default &&
+                               tower.combat.mode == td::TowerMode::Specialist_Pull);
+            if (pull) {
+                // 强牵引只对真正产生位移的非霸体敌施加 0.8s 眩晕
+                const TileCoord axis = ForwardStep(tower.placement.facing);
+                const TileCoord anchor{origin.x + axis.x, origin.z + axis.z};
+                for (Enemy& enemy : m_enemies) {
+                    if (enemy.health <= 0 || enemy.inStasis || enemy.isBossOrUnstoppable) continue;
+                    if (enemy.forced && enemy.forced->destination == anchor) {
+                        enemy.stunnedRemaining = std::max(enemy.stunnedRemaining, 0.8F);
+                    }
+                }
+            }
+            break;
+        }
+        case td::TowerClass::Count:
+            break;
+    }
+}
+
+void Game::AwardTowerBounty(Enemy& enemy) {
+    if (!enemy.HasBounty()) {
+        return;
+    }
+    enemy.bountyOwnerId = 0;
+    enemy.bountyRemaining = 0.0F;
+    if (m_cost < kMaxCost) {
+        m_cost = std::min(kMaxCost, m_cost + kBountyReward);
+        SetTerrainNotice("Phantom horse bounty claimed");
+    }
+    // M2：悬赏兑现同时对正在冷却的 8 职业各减 1.0s（单轮上限 4.0s）
+    ReduceM1RedeployOnBounty();
+}

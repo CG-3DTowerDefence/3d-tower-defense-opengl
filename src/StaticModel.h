@@ -22,6 +22,10 @@ struct StaticVertex {
 class StaticModel {
 public:
     bool Load(const std::filesystem::path& path, std::string& error);
+    // Node-local variant used by StaticRig: geometry stays in each glTF node's
+    // local space and partNodes receives the owning node index per material part.
+    bool LoadLocal(const std::filesystem::path& path, std::string& error,
+                   std::vector<int>& partNodes);
 
     const std::vector<StaticVertex>& Vertices() const { return m_vertices; }
     const std::vector<std::uint32_t>& Indices() const { return m_indices; }
@@ -31,6 +35,8 @@ public:
     glm::vec3 BoundsMax() const { return m_boundsMax; }
 
 private:
+    bool LoadImpl(const std::filesystem::path& path, std::string& error, bool bakeNodeTransforms,
+                  std::vector<int>* partNodes);
     std::vector<StaticVertex> m_vertices;
     std::vector<std::uint32_t> m_indices;
     std::vector<MaterialPart> m_parts;

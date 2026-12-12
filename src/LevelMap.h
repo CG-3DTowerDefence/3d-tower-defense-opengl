@@ -96,6 +96,29 @@ enum class EnemyIconKind : int {
     Elite = 5,
 };
 
+// Batch 1 combat skeleton: damage schools and death rattle behaviours. Both are
+// authored per enemy template and default to the legacy behaviour.
+enum class DamageType : int {
+    Physical = 0,
+    Arts = 1,
+    True = 2,
+};
+
+enum class DeathrattleKind : int {
+    None = 0,
+    Split = 1,   // E1-A: death splits into several children.
+    Explode = 2, // E1-B: death deals area arts damage and applies burn.
+};
+
+// Batch 2: tactical totem auras (E11). A totem is just an enemy carrying one of
+// these auras; effects are summed every frame by Game::RefreshEnemyAuras().
+enum class TotemAuraKind : int {
+    None = 0,
+    Haste = 1,   // Haste: +50% move speed (auraRadius <= 0 means the whole map).
+    Stealth = 2, // Stealth: unblocked enemies in range gain stealth.
+    Deflect = 3, // Deflect: shots beyond deflectDistance lose 75% damage.
+};
+
 struct EnemyTemplate {
     std::string name = "普通红怪";
     EnemyVisualVariant visualVariant = EnemyVisualVariant::RedMonster;
@@ -111,6 +134,45 @@ struct EnemyTemplate {
     EnemyIconKind iconKind = EnemyIconKind::Auto;
     EnemyTier tier = EnemyTier::Normal;
     std::vector<std::string> tags;
+    // Batch 1: combat skeleton extension fields (all optional in JSON, missing
+    // values fall back to the legacy behaviour so old levels load unchanged).
+    int defense = 0;                 // Physical defence.
+    int artsResist = 0;              // Arts resistance percent, [0, 95].
+    int hitCountHp = 0;              // > 0 enables E9 hit-count health.
+    float attackRange = 0.0F;        // > 0 enables B4/E3 ranged attacks (world units).
+    float attackInterval = 1.5F;     // Ranged attack interval in seconds.
+    float flightHeight = 0.0F;       // > 0 overrides the default B5 cruise height.
+    DeathrattleKind deathrattle = DeathrattleKind::None;
+    int splitCount = 0;              // E1-A child count.
+    int splitTemplateIndex = -1;     // E1-A child template index (-1 reuses Lamb).
+    float explodeRadius = 1.5F;      // E1-B self-destruct radius.
+    int explodeDamage = 0;           // E1-B self-destruct arts damage.
+    float burnDps = 0.0F;            // E1-B burn arts damage per second.
+    float burnDuration = 0.0F;       // E1-B burn duration in seconds.
+    float selfBleedPctPerSec = 0.0F; // E2 self-bleed: fraction of max HP per second.
+    // Batch 2: special combat rules (all optional, defaults keep them off).
+    bool intrinsicStealth = false;          // E4: built-in stealth.
+    float openingStrikeMultiplier = 1.0F;   // E4: first melee hit multiplier (> 1 enables).
+    float executeChargeSeconds = 0.0F;      // E5: > 0 enables charged execution.
+    int executeDamage = 0;                  // E5: execution arts damage.
+    float executeCooldown = 6.0F;           // E5: cooldown after an execution / interrupt.
+    int refractionResistBonus = 0;          // E6: > 0 enables the refraction shield.
+    float overloadWarmupSeconds = 0.0F;     // E8: > 0 enables the overload warm-up.
+    float overloadSpeedMult = 2.5F;         // E8: overloaded move speed multiplier.
+    float overloadAttackSpeedMult = 2.0F;   // E8: overloaded attack speed multiplier.
+    TotemAuraKind totemAura = TotemAuraKind::None; // E11: totem aura kind.
+    float auraRadius = 0.0F;                // E11: aura radius (haste <= 0 == whole map).
+    float auraHasteBonus = 0.50F;           // E11 haste bonus.
+    float deflectDistance = 3.0F;           // E11 deflect 3D distance threshold.
+    float deflectReduction = 0.75F;         // E11 deflect damage reduction.
+    // Batch 3: spatial linkage (all optional, defaults keep them off).
+    bool unblockable = false;             // E10: cannot be blocked.
+    bool transportable = false;           // Can be picked up by an E10 carrier.
+    bool canBreachObstacles = false;      // E7: attacks and destroys breakable obstacles.
+    bool meleeSplashOrthogonal = false;   // E7: cross-shaped 4-cell melee splash.
+    float meleeSplashMaxDeltaY = 0.75F;   // E7: pure 3D height gate for the splash.
+    int carrierCapacity = 0;              // E10: > 0 turns this enemy into a carrier.
+    float carrierPickupRadius = 0.85F;    // E10: along-the-way pickup radius.
 };
 
 EnemyIconKind ResolveEnemyIcon(const EnemyTemplate& tpl);
@@ -158,6 +220,7 @@ enum class WaveTriggerType : int {
     PreviousWaveCleared = 1, // all enemies belonging to the previous wave are dead / entered a goal
     RemainingAtMost = 2,     // live enemy count on the field <= remainingThreshold
     TargetDefeated = 3,      // every isKeyTarget enemy of the previous wave has been defeated
+    ObstacleDestroyed = 4,   // the authored breakable obstacle is gone (Batch 3)
     // Extend new trigger types here (mechanism / pillar / water level). Unknown
     // runtime types fall back to AfterTime so JSON authored by a newer build
     // still loads instead of soft-locking.
@@ -169,6 +232,7 @@ struct WaveTrigger {
     float delaySeconds = 0.0F;       // Grace period after the condition becomes true.
     int remainingThreshold = 0;      // Only used by RemainingAtMost.
     float maxWaitSeconds = 0.0F;     // 0 = disabled; > 0 forces the wave after this long.
+    TileCoord obstacleCell = kInvalidCell; // Only used by ObstacleDestroyed.
 };
 
 struct WaveSpawnGroup {
@@ -183,6 +247,13 @@ struct WaveSpawnGroup {
     int targetGoalIndex = -1;
     std::vector<PathWaypoint> waypoints;
     bool isKeyTarget = false;        // Elite / Boss checkpoints for TargetDefeated.
+    // Batch 1: independent activation times, all measured against the level clock
+    // (m_waveClock). A negative value means "active as soon as the enemy spawns".
+    float moveActivationTime = -1.0F;
+    float attackActivationTime = -1.0F;
+    float abilityActivationTime = -1.0F;
+    // Batch 3: authored unloading waypoint for E10 carriers (kInvalidCell = on death / goal).
+    TileCoord unloadCell = kInvalidCell;
 };
 
 struct Wave {

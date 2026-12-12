@@ -43,6 +43,11 @@ set(TD_CORE_SOURCES
     src/ResonanceField.cpp
     src/RouteField.cpp
     src/Terrain.cpp
+    src/TowerCombatM1.cpp
+    src/TowerCombatM2.cpp
+    src/TowerCombatM3.cpp
+    src/TowerCombatSnapshots.cpp
+    src/TowerRangePreview.cpp
 )
 
 add_executable(tower_defense
@@ -85,6 +90,9 @@ add_executable(tower_defense
     src/SpotShadowAtlas.cpp
     src/StaticMesh.cpp
     src/StaticModel.cpp
+    src/StaticRig.cpp
+    src/TowerRigPose.cpp
+    src/TowerGallery.cpp
     src/TerrainMaterials.cpp
     src/TileLights.cpp
     src/WaterFluidSim.cpp
@@ -142,6 +150,7 @@ set(TD_RUNTIME_SHADER_FILES
 )
 list(TRANSFORM TD_RUNTIME_SHADER_FILES PREPEND "${TD_ASSETS}/shaders/")
 file(GLOB TD_BUILTIN_LEVEL_FILES CONFIGURE_DEPENDS "${TD_ASSETS}/levels/*.json")
+file(GLOB TD_RUNTIME_MODEL_FILES CONFIGURE_DEPENDS "${TD_ASSETS}/models/*.glb")
 add_custom_target(tower_defense_assets
     COMMAND ${CMAKE_COMMAND} -E make_directory
         "${TD_RUNTIME_ASSETS}/shaders" "${TD_RUNTIME_ASSETS}/models" "${TD_RUNTIME_ASSETS}/audio" "${TD_RUNTIME_ASSETS}/levels"
@@ -151,26 +160,7 @@ add_custom_target(tower_defense_assets
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${TD_RUNTIME_SHADER_FILES} "${TD_RUNTIME_ASSETS}/shaders"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${TD_ASSETS}/LTC-LICENSE.txt" "${TD_RUNTIME_ASSETS}"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${TD_ASSETS}/models/monster.glb" "${TD_RUNTIME_ASSETS}/models/monster.glb"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${TD_ASSETS}/models/furmonster.glb"
-        "${TD_ASSETS}/models/chiikawa.glb"
-        "${TD_ASSETS}/models/zhang_xiaozhen.glb"
-        "${TD_ASSETS}/models/pink_sheep.glb"
-        "${TD_ASSETS}/models/sheep.glb"
-        "${TD_ASSETS}/models/tower_linear.glb"
-        "${TD_ASSETS}/models/tower_fan.glb"
-        "${TD_ASSETS}/models/tower_pusher.glb"
-        "${TD_ASSETS}/models/tower_puller.glb"
-        "${TD_ASSETS}/models/route_box.glb"
-        "${TD_ASSETS}/models/pillar.glb"
-        "${TD_ASSETS}/models/rubble.glb"
-        "${TD_ASSETS}/models/float_pad.glb"
-        "${TD_ASSETS}/models/mushroom_jelly.glb"
-        "${TD_ASSETS}/models/mushroom_glass.glb"
-        "${TD_ASSETS}/models/mushroom_cluster.glb"
-        "${TD_RUNTIME_ASSETS}/models"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${TD_RUNTIME_MODEL_FILES} "${TD_RUNTIME_ASSETS}/models"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${TD_ASSETS}/audio/party-dj.mp3" "${TD_ASSETS}/audio/party-beat.txt" "${TD_ASSETS}/audio/README.md"
         "${TD_RUNTIME_ASSETS}/audio"
@@ -241,7 +231,46 @@ target_link_libraries(blocking_test PRIVATE glm::glm)
 td_set_warnings(blocking_test)
 add_test(NAME blocking_test COMMAND blocking_test)
 
-add_executable(model_test tests/model_test.cpp src/SkinnedModel.cpp src/StaticModel.cpp src/ImageDecode.cpp)
+add_executable(enemy_combat_test tests/enemy_combat_test.cpp ${TD_CORE_SOURCES})
+target_include_directories(enemy_combat_test PRIVATE src)
+target_link_libraries(enemy_combat_test PRIVATE glm::glm)
+td_set_warnings(enemy_combat_test)
+add_test(NAME enemy_combat_test COMMAND enemy_combat_test)
+
+# 纯头文件的无依赖塔防战斗骨架测试（8 职业契约 / 限制器 / 状态机）。
+add_executable(tower_combat_m1_test tests/tower_combat_m1_test.cpp)
+target_include_directories(tower_combat_m1_test PRIVATE src)
+td_set_warnings(tower_combat_m1_test)
+add_test(NAME tower_combat_m1_test COMMAND tower_combat_m1_test)
+
+add_executable(tower_m1_loop_test tests/tower_m1_loop_test.cpp ${TD_CORE_SOURCES})
+target_include_directories(tower_m1_loop_test PRIVATE src)
+target_link_libraries(tower_m1_loop_test PRIVATE glm::glm)
+td_set_warnings(tower_m1_loop_test)
+add_test(NAME tower_m1_loop_test COMMAND tower_m1_loop_test)
+
+add_executable(tower_m2_mechanics_test tests/tower_m2_mechanics_test.cpp ${TD_CORE_SOURCES})
+target_include_directories(tower_m2_mechanics_test PRIVATE src)
+target_link_libraries(tower_m2_mechanics_test PRIVATE glm::glm)
+td_set_warnings(tower_m2_mechanics_test)
+add_test(NAME tower_m2_mechanics_test COMMAND tower_m2_mechanics_test)
+
+add_executable(tower_m3_skills_test tests/tower_m3_skills_test.cpp ${TD_CORE_SOURCES})
+target_include_directories(tower_m3_skills_test PRIVATE src)
+target_link_libraries(tower_m3_skills_test PRIVATE glm::glm)
+td_set_warnings(tower_m3_skills_test)
+add_test(NAME tower_m3_skills_test COMMAND tower_m3_skills_test)
+
+add_executable(tower_anim_bridge_test tests/tower_anim_bridge_test.cpp)
+target_include_directories(tower_anim_bridge_test PRIVATE src ${CGLTF_INCLUDE_DIR})
+target_compile_definitions(tower_anim_bridge_test PRIVATE
+    TD_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
+)
+target_link_libraries(tower_anim_bridge_test PRIVATE glm::glm)
+td_set_warnings(tower_anim_bridge_test)
+add_test(NAME tower_anim_bridge_test COMMAND tower_anim_bridge_test)
+
+add_executable(model_test tests/model_test.cpp src/SkinnedModel.cpp src/StaticModel.cpp src/StaticRig.cpp src/ImageDecode.cpp)
 target_include_directories(model_test PRIVATE src ${CGLTF_INCLUDE_DIR})
 target_include_directories(model_test SYSTEM PRIVATE ${STB_INCLUDE_DIR})
 target_compile_definitions(model_test PRIVATE

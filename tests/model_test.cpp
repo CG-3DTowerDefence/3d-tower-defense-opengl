@@ -1,6 +1,7 @@
 #include "ImageDecode.h"
 #include "SkinnedModel.h"
 #include "StaticModel.h"
+#include "StaticRig.h"
 
 #include <glm/glm.hpp>
 
@@ -266,6 +267,99 @@ int main() {
         Expect(std::abs(bMin.x) <= maxFootprint && std::abs(bMax.x) <= maxFootprint &&
                std::abs(bMin.z) <= maxFootprint && std::abs(bMax.z) <= maxFootprint,
                "static model footprint fits within tile bounds");
+    }
+
+    const char* towerRigAssets[] = {
+        "tower_vanguard_crystal_knight_pbr.glb",
+        "tower_guard_susanoo_arm_pbr.glb",
+        "tower_defender_shu_bean_pbr.glb",
+        "tower_sniper_sami_longbow_pbr.glb",
+        "tower_caster_mech_accord_pbr.glb",
+        "tower_medic_bio_crystal_pbr.glb",
+        "tower_supporter_prayer_bell_pbr.glb",
+        "tower_specialist_folding_fan_pbr.glb",
+    };
+    static_assert(std::size(towerRigAssets) == 8U, "gallery expects eight tower rigs");
+    std::size_t towerVertices = 0;
+    std::size_t towerParts = 0;
+    std::size_t towerClipChannels = 0;
+    for (const char* filename : towerRigAssets) {
+        StaticRig rig;
+        std::string rigError;
+        const std::filesystem::path rigPath = modelDir / filename;
+        if (!rig.Load(rigPath, rigError)) {
+            std::cerr << "FAIL: " << rigError << '\n';
+            ++g_failures;
+            continue;
+        }
+        towerVertices += rig.Geometry().Vertices().size();
+        towerParts += rig.Geometry().Parts().size();
+        Expect(!rig.Geometry().Vertices().empty() && !rig.Geometry().Indices().empty(),
+               "tower rig has triangle geometry");
+        Expect(rig.PartNodes().size() == rig.Geometry().Parts().size(),
+               "tower rig maps every material part to an animated node");
+        // 2A：新资产按职业拆分攻击轨道（Attack_Single / Attack_Push ...），
+        // 不再保证存在通用的 "Attack"，这里按"任意一条攻击轨"验收。
+        const bool hasAttackTrack =
+            rig.FindAnimation("Attack") >= 0 ||
+            rig.FindAnimation("Attack_Single") >= 0 ||
+            rig.FindAnimation("Attack_Triple") >= 0 ||
+            rig.FindAnimation("Attack_Charged") >= 0 ||
+            rig.FindAnimation("Attack_Push") >= 0 ||
+            rig.FindAnimation("Attack_Pull") >= 0;
+        Expect(rig.FindAnimation("Idle") >= 0 && hasAttackTrack,
+               "tower rig has Idle and attack node animations");
+        Expect(std::abs(rig.BoundsMin().y) < 1.0e-3F && rig.Height() > 0.5F,
+               "tower rig rests on Y = 0 with positive height");
+        std::vector<glm::mat4> rest;
+        std::vector<glm::mat4> posed;
+        rig.RestWorld(rest);
+        const int idleClip = rig.FindAnimation("Idle");
+        rig.SampleWorld(idleClip, 0.37F, posed);
+        Expect(rest.size() == posed.size() && !rest.empty(),
+               "tower rig samples one world matrix per node");
+        bool partNodesValid = true;
+        for (const int node : rig.PartNodes()) {
+            partNodesValid = partNodesValid && node >= 0 && node < static_cast<int>(rest.size());
+        }
+        Expect(partNodesValid, "every tower rig material part references a valid node");
+        bool matricesFinite = true;
+        bool animationMoves = false;
+        for (std::size_t i = 0; i < posed.size(); ++i) {
+            matricesFinite = matricesFinite && MatrixFinite(posed[i]);
+            for (int c = 0; c < 4; ++c) {
+                for (int r = 0; r < 4; ++r) {
+                    animationMoves |= std::abs(rest[i][c][r] - posed[i][c][r]) > 1.0e-5F;
+                }
+            }
+        }
+        Expect(matricesFinite, "tower rig animated node matrices are finite");
+        Expect(animationMoves, "tower rig Idle animation actually moves a node");
+        if (idleClip >= 0) {
+            for (const auto& channel : rig.Animations()[static_cast<std::size_t>(idleClip)].channels) {
+                towerClipChannels += channel.keys.size();
+            }
+        }
+    }
+    Expect(towerVertices > 1000U && towerParts >= 50U && towerClipChannels > 100U,
+           "eight tower rigs provide substantial geometry, PBR parts, and animation keys");
+
+    const char* smallPartAssets[] = {
+        "drone_carlton_pbr.glb",
+        "proj_sniper_arrow_single.glb",
+        "proj_sniper_arrow_triple.glb",
+        "proj_sniper_arrow_charged.glb",
+    };
+    for (const char* filename : smallPartAssets) {
+        StaticRig part;
+        std::string partError;
+        if (!part.Load(modelDir / filename, partError)) {
+            std::cerr << "FAIL: " << partError << '\n';
+            ++g_failures;
+            continue;
+        }
+        Expect(!part.Geometry().Vertices().empty() && !part.Geometry().Parts().empty(),
+               "gallery small part has geometry and materials");
     }
 
     if (g_failures == 0) {

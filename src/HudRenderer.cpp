@@ -1,10 +1,12 @@
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
-#include <windows.h>
-
 #include "HudRenderer.h"
 
+#include <array>
+#include <cstdio>
+
 #include <glm/gtc/matrix_transform.hpp>
+
+#define NOMINMAX
+#include <windows.h>
 
 #include <array>
 #include <cmath>
@@ -203,7 +205,8 @@ float HudRenderer::TextWidth(std::string_view text, float size) const {
 void HudRenderer::Draw(const Game& game, const Deployment& deployment, const HudLayout& layout,
                        glm::vec2 cursor, int width, int height, const char* partyStatus) {
     m_vertices.clear();
-    DrawCards(game, deployment, layout, cursor);
+    const bool classes8 = game.GetTowerRuleset() == Game::TowerRuleset::Classes8;
+    DrawCards(game, deployment, layout, cursor, classes8);
     DrawDetails(game, deployment, layout, cursor);
     const float s = layout.scale;
     const HudRect status{width * 0.5F - 185.0F * s, 18.0F * s, 370.0F * s, 51.0F * s};
@@ -255,11 +258,11 @@ void HudRenderer::Draw(const Game& game, const Deployment& deployment, const Hud
 }
 
 void HudRenderer::DrawCards(const Game& game, const Deployment& deployment, const HudLayout& layout,
-                            glm::vec2 cursor) {
+                            glm::vec2 cursor, bool classes8) {
     const float s = layout.scale;
     const HudRect cost = layout.cost;
     Quad(cost, kPanel);
-    Text({cost.x + 12.0F * s, cost.y + 5.0F * s}, "COST", 14.0F * s, kGold);
+    Text({cost.x + 12.0F * s, cost.y + 5.0F * s}, classes8 ? "COST  |  8 CLASSES" : "COST", 14.0F * s, kGold);
     const std::string total = std::to_string(game.Cost()) + " / " + std::to_string(Game::kMaxCost);
     Text({cost.x + cost.width - 12.0F * s - TextWidth(total, 15.0F * s), cost.y + 4.0F * s},
          total, 15.0F * s, kText);
@@ -285,6 +288,70 @@ void HudRenderer::DrawCards(const Game& game, const Deployment& deployment, cons
     Text({cost.x + (cost.width - TextWidth(time, 12.0F * s)) * 0.5F, cost.y - 17.0F * s},
          time, 12.0F * s, kText);
 
+    if (classes8) {
+        static constexpr std::array<const char*, 8> kClassNames{
+            "Sniper", "Caster", "Guard", "Defender", "Vanguard", "Medic", "Supporter", "Specialist"};
+        static constexpr std::array<const char*, 8> kClassKeys{
+            "1", "2", "3", "4", "5", "6", "7", "8"};
+        for (std::size_t i = 0; i < layout.classCards.size(); ++i) {
+            const HudRect card = layout.classCards[i];
+            const td::TowerClass cls = static_cast<td::TowerClass>(i);
+            const td::ClassRedeploySnapshot snap = game.GetRedeploySnapshotM1(cls);
+            const bool cooling = snap.remainingSec > 0.0F;
+            const bool affordable = game.Cost() >= snap.deployCost;
+            const bool available = !cooling && affordable &&
+                game.GetPhase() != Game::Phase::Victory && game.GetPhase() != Game::Phase::Defeat;
+            const bool selected = deployment.Class() == cls;
+            const glm::vec4 tint = available ? kIce : glm::vec4{0.52F, 0.56F, 0.61F, 1.0F};
+            Quad(card, selected ? kGold : kTrack);
+            const float edge = (selected ? 2.0F : 1.0F) * s;
+            Quad({card.x + edge, card.y + edge, card.width - 2.0F * edge, card.height - 2.0F * edge},
+                 available && card.Contains(cursor) ? glm::vec4{0.12F, 0.19F, 0.27F, 0.97F} : kPanel);
+            Text({card.x + 7.0F * s, card.y + 4.0F * s}, kClassKeys[i], 12.0F * s, kMuted);
+            Text({card.x + 21.0F * s, card.y + 3.0F * s}, kClassNames[i], 15.0F * s, tint);
+            const std::string price = std::to_string(snap.deployCost);
+            Text({card.x + card.width - 8.0F * s - TextWidth(price, 18.0F * s), card.y + 20.0F * s},
+                 price, 18.0F * s, affordable ? kGold : tint);
+            // 冷却遮罩：按剩余冷却占基准 10s 的比例压暗下半部分
+            if (cooling) {
+                const float ratio = std::min(1.0F, snap.remainingSec / 10.0F);
+                Quad({card.x + edge, card.y + card.height * (1.0F - ratio),
+                      card.width - 2.0F * edge, card.height * ratio},
+                     glm::vec4{0.03F, 0.05F, 0.08F, 0.72F});
+            }
+            // 先锋悬赏减 CD 角标
+            if (snap.reducedSec > 0.0F) {
+                char badge[16];
+                std::snprintf(badge, sizeof(badge), "-%.1fs", static_cast<double>(snap.reducedSec));
+                const float bw = TextWidth(badge, 11.0F * s) + 8.0F * s;
+                Quad({card.x + card.width - bw - 4.0F * s, card.y + card.height - 20.0F * s,
+                      bw, 15.0F * s}, kGold);
+                Text({card.x + card.width - bw - 2.0F * s, card.y + card.height - 19.0F * s},
+                     badge, 11.0F * s, glm::vec4{0.06F, 0.09F, 0.12F, 1.0F});
+            }
+            const std::string footer = cooling
+                ? std::to_string(static_cast<int>(std::ceil(snap.remainingSec))) + "s"
+                : (available ? "DEPLOY" : (affordable ? "UNAVAILABLE" : "LOW COST"));
+            Text({card.x + 7.0F * s, card.y + card.height - 18.0F * s}, footer,
+                 11.0F * s, available ? kMuted : tint);
+        }
+        const auto drawUtility = [&](HudRect rect, const char* name, const std::string& status,
+                                     glm::vec4 accent, bool available, bool selected) {
+            Quad(rect, selected ? accent : kTrack);
+            Quad({rect.x + s, rect.y + s, rect.width - 2.0F * s, rect.height - 2.0F * s},
+                 available && rect.Contains(cursor) ? glm::vec4{0.12F, 0.19F, 0.27F, 0.97F} : kPanel);
+            Text({rect.x + 7.0F * s, rect.y + 4.0F * s}, name, 13.0F * s, available ? accent : kMuted);
+            Text({rect.x + 7.0F * s, rect.y + 20.0F * s}, status, 11.0F * s, kMuted);
+        };
+        drawUtility(layout.box, "Route Box",
+                    std::to_string(game.AvailableBoxes()) + " / " + std::to_string(Game::kMaxBoxes),
+                    kBoxAccent, game.BoxAvailability() == Game::Placement::Allowed,
+                    deployment.Stage() == DeploymentStage::BoxHover);
+        const bool padAvailable = game.PadAvailability() == Game::Placement::Allowed;
+        drawUtility(layout.pad, "Float Pad", padAvailable ? "PLACE" : "HIGH TIDE ONLY", kPadAccent,
+                    padAvailable, deployment.Stage() == DeploymentStage::PadHover);
+        return;
+    }
     for (const auto preset : kTowerPresets) {
         const HudRect card = layout.cards[PresetIndex(preset)];
         const auto stats = StatsOf(preset);
@@ -375,6 +442,10 @@ void HudRenderer::DrawDetails(const Game& game, const Deployment& deployment, co
     }
     const auto inspected = deployment.InspectedCell();
     const Game::Tower* tower = inspected ? game.FindTower(*inspected) : nullptr;
+    if (tower != nullptr && tower->m1Combat) {
+        DrawClassDetails(game, *tower, layout, cursor);
+        return;
+    }
     if (!tower && !deployment.Preset()) {
         return;
     }
@@ -641,4 +712,121 @@ void HudRenderer::DrawBoxDetails(const Game& game, const Deployment& deployment,
         Text({button.x + button.width - 10.0F * s - TextWidth(refund, 14.0F * s), button.y + 7.0F * s},
              refund, 14.0F * s, active ? kBoxAccent : kMuted);
     }
+}
+
+namespace {
+
+const char* ClassDisplayName(td::TowerClass cls) {
+    switch (cls) {
+        case td::TowerClass::Sniper:     return "Sniper";
+        case td::TowerClass::Caster:     return "Caster";
+        case td::TowerClass::Guard:      return "Guard";
+        case td::TowerClass::Defender:   return "Defender";
+        case td::TowerClass::Vanguard:   return "Vanguard";
+        case td::TowerClass::Medic:      return "Medic";
+        case td::TowerClass::Supporter:  return "Supporter";
+        case td::TowerClass::Specialist: return "Specialist";
+        case td::TowerClass::Count:      break;
+    }
+    return "Tower";
+}
+
+const char* ModeDisplayName(td::TowerMode mode) {
+    switch (mode) {
+        case td::TowerMode::Sniper_Precision:     return "Precision";
+        case td::TowerMode::Sniper_Fan:           return "Fan";
+        case td::TowerMode::Sniper_Pierce:        return "Pierce";
+        case td::TowerMode::Caster_Focus:         return "Focus";
+        case td::TowerMode::Caster_Disperse:      return "Disperse";
+        case td::TowerMode::Supporter_Silence:    return "Silence";
+        case td::TowerMode::Supporter_Weightless: return "Weightless";
+        case td::TowerMode::Specialist_Push:      return "Push";
+        case td::TowerMode::Specialist_Pull:      return "Pull";
+        case td::TowerMode::Default:              break;
+    }
+    return "Default";
+}
+
+const char* SkillDisplayName(td::TowerClass cls, td::TowerMode mode) {
+    switch (cls) {
+        case td::TowerClass::Sniper:
+            if (mode == td::TowerMode::Sniper_Fan) return "Fan Overload";
+            if (mode == td::TowerMode::Sniper_Pierce) return "Pierce Overload";
+            return "Precision Overload";
+        case td::TowerClass::Caster:     return "Twin Beam";
+        case td::TowerClass::Guard:      return "Blade Release";
+        case td::TowerClass::Defender:   return "Barrier Surge";
+        case td::TowerClass::Vanguard:   return "Stampede";
+        case td::TowerClass::Medic:      return "Emerald Veil";
+        case td::TowerClass::Supporter:  return "Snow Pulse";
+        case td::TowerClass::Specialist:
+            return mode == td::TowerMode::Specialist_Pull ? "Hard Pull" : "Hard Push";
+        case td::TowerClass::Count:      break;
+    }
+    return "技能";
+}
+
+} // namespace
+
+void HudRenderer::DrawClassDetails(const Game& game, const Game::Tower& tower, const HudLayout& layout,
+                                   glm::vec2 cursor) {
+    const float s = layout.scale;
+    const HudRect panel = layout.panel;
+    const float left = panel.x + 14.0F * s;
+    const auto line = [&](float y, std::string_view text, float size, glm::vec4 color) {
+        Text({left, panel.y + y * s}, text, size * s, color);
+    };
+    Quad(panel, kPanel);
+    Quad({panel.x, panel.y, panel.width, 3.0F * s}, kIce);
+    line(27, ClassDisplayName(tower.cls), 23, kText);
+    const auto mode = td::EffectiveTowerMode(tower.cls, tower.combat.mode);
+    const auto next = td::NextTowerMode(tower.cls, mode);
+    if (next != td::TowerMode::Default) {
+        line(58, ModeDisplayName(mode), 15, kGold);
+    }
+    Quad({left, panel.y + 82.0F * s, panel.width - 28.0F * s, s}, kTrack);
+    line(90, "HP  " + std::to_string(tower.health) + " / " + std::to_string(Game::kTowerHealth), 16, kText);
+    line(114, "Block  " + std::to_string(game.BlockedCount(tower.placement.cell)) + " / " +
+              std::to_string(game.TowerBlockCapacity(tower)), 15, kText);
+    if (tower.combat.emeraldVeilSec > 0.0F) {
+        Text({panel.x + panel.width - 14.0F * s - TextWidth("VEIL", 12.0F * s),
+              panel.y + 114.0F * s}, "VEIL", 12.0F * s, glm::vec4{0.42F, 0.86F, 0.66F, 1.0F});
+    }
+    const float ratio = tower.combat.maxSp > 0.0F
+        ? std::clamp(tower.combat.sp / tower.combat.maxSp, 0.0F, 1.0F) : 0.0F;
+    const HudRect spBar{left, panel.y + 142.0F * s, panel.width - 28.0F * s, 9.0F * s};
+    Quad(spBar, kTrack);
+    Quad({spBar.x, spBar.y, spBar.width * ratio, spBar.height}, kGold);
+    if (tower.cls == td::TowerClass::Guard) {
+        Quad({spBar.x + spBar.width * 0.4F, spBar.y - 3.0F * s, 2.0F * s, spBar.height + 6.0F * s}, kIce);
+        line(156, "Blade " + std::to_string(static_cast<int>(ratio * 100.0F)) + "%  (40% = draw)", 14, kText);
+    } else {
+        line(156, "SP " + std::to_string(static_cast<int>(tower.combat.sp)) + " / " +
+                  std::to_string(static_cast<int>(tower.combat.maxSp)), 14, kText);
+    }
+    if (next != td::TowerMode::Default) {
+        if (tower.combat.modeSwitchCdSec > 0.0F) {
+            char buf[48];
+            std::snprintf(buf, sizeof(buf), "Switch cd %.1fs", static_cast<double>(tower.combat.modeSwitchCdSec));
+            line(178, buf, 12, kDanger);
+        } else {
+            line(178, std::string("Next  ") + ModeDisplayName(next), 12, kMuted);
+        }
+    }
+    const bool ready = td::CanActivateSkill(tower.combat);
+    const bool active = tower.combat.skillActive || tower.combat.state == td::TowerState::SkillStart;
+    line(200, std::string(SkillDisplayName(tower.cls, mode)) + (active ? "  ACTIVE" : ""), 14,
+         active ? glm::vec4{0.42F, 0.86F, 0.66F, 1.0F} : (ready ? kGold : kMuted));
+    line(219, "Retreat refund  +" + std::to_string(tower.paidCost / 2), 12, kMuted);
+    const auto button = [&](HudRect rect, const char* label, glm::vec4 accent, bool enabled) {
+        Quad(rect, enabled && rect.Contains(cursor) ? glm::vec4{0.16F, 0.25F, 0.34F, 1.0F} : kTrack);
+        const float size = 12.0F * s;
+        Text({rect.x + (rect.width - TextWidth(label, size)) * 0.5F, rect.y + 7.0F * s},
+             label, size, enabled ? accent : kMuted);
+    };
+    if (next != td::TowerMode::Default) {
+        button(layout.classMode, "Mode [C]", kIce, td::CanSwitchTowerMode(tower.combat, next));
+    }
+    button(layout.classSkill, "Skill [Z]", kGold, ready);
+    button(layout.classRetreat, "Retreat [X]", kDanger, true);
 }

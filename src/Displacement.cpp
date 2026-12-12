@@ -29,7 +29,8 @@ bool Game::SetEnemyWeightReduction(std::uint32_t id, int reduction) {
     if (found == m_enemies.end()) {
         return false;
     }
-    found->weightReduction = std::clamp(reduction, 0, found->baseWeight - 1);
+    // Batch 1 now allows weight 0, so upper bound must never fall below the lower bound.
+    found->weightReduction = std::clamp(reduction, 0, std::max(0, found->baseWeight - 1));
     return true;
 }
 
@@ -150,6 +151,8 @@ Game::Displacement Game::TryDisplaceEnemy(std::uint32_t id, TileCoord direction)
     enemy.forced = ForcedMotion{*source, destination, enemy.position, enemy.position + unit * size,
                                 entry, 0.0F, pit};
     enemy.blockedFeedback = 0.0F;
+    // Batch 2: a real displacement breaks an in-flight execution charge.
+    InterruptExecute(enemy);
     return Displacement::Moved;
 }
 
@@ -172,6 +175,11 @@ float Game::AdvanceForcedMotion(Enemy& enemy, float remaining) {
         if (motion.intoPit && enemy.health > 0) {
             m_fallingEnemies.push_back({enemy.position, m_grid.CellCenter(motion.destination)});
             enemy.health = 0;
+            enemy.remainingHits = 0;
+            // Batch 1: falling into a pit / void never fires a death rattle.
+            // Batch 3: a carrier takes its whole load down with it.
+            enemy.lastDeathCause = DamageCause::VoidKill;
+            KillCarrierPassengers(enemy, DamageCause::VoidKill);
         }
         enemy.movementTarget = motion.destination;
         enemy.forced.reset();

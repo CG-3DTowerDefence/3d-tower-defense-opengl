@@ -7,6 +7,7 @@
 
 namespace {
 constexpr GLuint kParticles = 9, kSpawns = 10, kBeams = 11;
+constexpr GLuint kSocketStrips = 12, kRibbonParticles = 13, kRibbonCommands = 14;
 constexpr int kMaxBeams = 256;
 
 glm::vec3 Color(TowerPreset preset) {
@@ -45,12 +46,70 @@ CombatVfxSystem::CombatVfxSystem(const std::filesystem::path& shaders)
     glCreateBuffers(1, &m_pool);
     glNamedBufferStorage(m_pool, sizeof(glm::vec4) * 3 * kCapacity, nullptr, 0);
     glCreateVertexArrays(1, &m_vao);
+    glCreateBuffers(1, &m_socketBuffer);
+    glCreateBuffers(1, &m_ribbonPool);
+    glCreateBuffers(1, &m_ribbonInputs);
+    glNamedBufferStorage(m_socketBuffer, sizeof(SocketStrip) * kMaxSocketStrips, nullptr, GL_DYNAMIC_STORAGE_BIT);
+    glNamedBufferStorage(m_ribbonPool, 2 * sizeof(glm::vec4) * kRibbonPoints * kMaxRibbons, nullptr, 0);
+    glNamedBufferStorage(m_ribbonInputs, sizeof(RibbonCommand) * kMaxRibbons, nullptr, GL_DYNAMIC_STORAGE_BIT);
+    m_socketStrips.reserve(kMaxSocketStrips);
+    m_ribbonCommands.reserve(kMaxRibbons);
+    m_ribbonSlots.resize(kMaxRibbons);
     Reset();
 }
 
 CombatVfxSystem::~CombatVfxSystem() {
     glDeleteVertexArrays(1, &m_vao);
     glDeleteBuffers(1, &m_pool);
+    glDeleteBuffers(1, &m_socketBuffer);
+    glDeleteBuffers(1, &m_ribbonPool);
+    glDeleteBuffers(1, &m_ribbonInputs);
+}
+
+void CombatVfxSystem::OnResetHistory() {
+    Reset();
+    m_socketStrips.clear();
+    m_ribbonCommands.clear();
+    std::fill(m_ribbonSlots.begin(), m_ribbonSlots.end(), RibbonSlot{});
+    m_ribbonFrame = 0;
+    m_ribbonDrawFrame = 0;
+}
+
+void CombatVfxSystem::BeginSocketFrame() {
+    m_socketStrips.clear();
+    m_ribbonCommands.clear();
+    ++m_ribbonFrame;
+    m_hasNewRibbon = false;
+}
+
+void CombatVfxSystem::QueueSocketBeam(glm::vec3 from, glm::vec3 to, glm::vec3 eye, float width,
+                                      glm::vec4 startTint, glm::vec4 endTint) {
+    const auto delta = to - from;
+    if (glm::dot(delta, delta) <= 1.0e-7F || m_socketStrips.size() == kMaxSocketStrips) return;
+    const auto side = width * Unit(glm::cross(delta, eye - (from + to) * 0.5F),
+                                  Unit(glm::cross(delta, glm::vec3{1, 0, 0}), {0, 1, 0}));
+    m_socketStrips.push_back({{from - side, 0}, {from + side, 0}, {to - side, 0}, {to + side, 0},
+                              startTint, endTint});
+}
+
+void CombatVfxSystem::QueueBladeStrip(glm::vec3 baseA, glm::vec3 tipA, glm::vec3 baseB, glm::vec3 tipB,
+                                      glm::vec4 tintA, glm::vec4 tintB) {
+    if (m_socketStrips.size() == kMaxSocketStrips) return;
+    m_socketStrips.push_back({{baseA, 1}, {tipA, 0}, {baseB, 0}, {tipB, 0}, tintA, tintB});
+}
+
+bool CombatVfxSystem::QueueRibbon(std::size_t slot, td::EntityId owner, glm::vec3 top, glm::vec3 bottom,
+                                   glm::vec3 tint) {
+    if (slot >= m_ribbonSlots.size() || m_ribbonCommands.size() >= kMaxRibbons) return false;
+    if (glm::distance(top, bottom) < 0.025F) return false;
+    auto& previous = m_ribbonSlots[slot];
+    const bool reset = previous.owner != owner || previous.frame + 1 != m_ribbonFrame ||
+                       previous.frame != m_ribbonDrawFrame;
+    previous = {owner, m_ribbonFrame};
+    m_hasNewRibbon |= reset;
+    m_ribbonCommands.push_back({{top, 0}, {bottom, 0}, {tint, 1},
+                                {static_cast<glm::uint>(slot), reset ? 1U : 0U, 0U, 0U}});
+    return true;
 }
 
 void CombatVfxSystem::Reset() {
@@ -94,6 +153,7 @@ void CombatVfxSystem::Observe(const Game& game, float dt) {
     std::vector<bool> matched(m_projectiles.size(), false);
     m_nextProjectiles.clear();
     for (const auto& p : game.Projectiles()) {
+        if (p.arrowVisualId != 0) continue;
         std::size_t best = m_projectiles.size();
         float closest = 2.25F;
         for (std::size_t i = 0; i < m_projectiles.size(); ++i) {
@@ -367,11 +427,67 @@ void CombatVfxSystem::Draw(const glm::mat4& view, const glm::mat4& projection, c
     }
     if (!m_beams.empty()) {
         prepare(m_effects);
+        m_effects.SetInt("uSocketDrawMode", 0);
         m_instances.Bind(kBeams);
         glDrawArraysInstanced(GL_TRIANGLES, 0, 72, EffectCount());
     }
     glBindVertexArray(0);
     glBindTextureUnit(5, 0);
+}
+
+void CombatVfxSystem::DrawSockets(const glm::mat4& viewProjection, glm::vec3 eye, glm::vec3 right,
+                                 bool oit, float simDt, float simTime, glm::vec2 wind) const {
+    if (!HasSocketDraws()) return;
+    GLint program = 0, vao = 0, buffers[3]{};
+    glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+    glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao);
+    glGetIntegeri_v(GL_SHADER_STORAGE_BUFFER_BINDING, kSocketStrips, &buffers[0]);
+    glGetIntegeri_v(GL_SHADER_STORAGE_BUFFER_BINDING, kRibbonParticles, &buffers[1]);
+    glGetIntegeri_v(GL_SHADER_STORAGE_BUFFER_BINDING, kRibbonCommands, &buffers[2]);
+    const bool cull = glIsEnabled(GL_CULL_FACE) != GL_FALSE;
+    glDisable(GL_CULL_FACE);
+    if (!m_ribbonCommands.empty()) {
+        m_ribbonDrawFrame = m_ribbonFrame;
+        glNamedBufferSubData(m_ribbonInputs, 0, m_ribbonCommands.size() * sizeof(RibbonCommand),
+                             m_ribbonCommands.data());
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, kRibbonCommands, m_ribbonInputs);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, kRibbonParticles, m_ribbonPool);
+        if (simDt > 0.0F || m_hasNewRibbon) {
+            const auto count = static_cast<int>(m_ribbonCommands.size());
+            m_compute.Use();
+            m_compute.SetInt("uRibbonSolve", count);
+            m_compute.SetFloat("uDt", std::clamp(simDt, 0.0F, 0.05F));
+            m_compute.SetFloat("uSeedTime", simTime);
+            m_compute.SetVec3("uWind", {wind.x, 0.0F, wind.y});
+            glDispatchCompute(static_cast<GLuint>((count + 127) / 128), 1, 1);
+            glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+            m_compute.SetInt("uRibbonSolve", 0);
+        }
+    }
+    glBindVertexArray(m_vao);
+    m_effects.Use();
+    m_effects.SetMat4("uViewProj", viewProjection);
+    m_effects.SetVec3("uEye", eye);
+    m_effects.SetVec3("uRight", right);
+    m_effects.SetInt("uOit", oit);
+    if (!m_socketStrips.empty()) {
+        glNamedBufferSubData(m_socketBuffer, 0, m_socketStrips.size() * sizeof(SocketStrip), m_socketStrips.data());
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, kSocketStrips, m_socketBuffer);
+        m_effects.SetInt("uSocketDrawMode", 1);
+        glDrawArraysInstanced(GL_TRIANGLES, 0, 6, static_cast<GLsizei>(m_socketStrips.size()));
+    }
+    if (!m_ribbonCommands.empty()) {
+        m_effects.SetInt("uSocketDrawMode", 2);
+        glDrawArraysInstanced(GL_TRIANGLES, 0, static_cast<GLsizei>(kRibbonPoints * 6),
+                              static_cast<GLsizei>(m_ribbonCommands.size()));
+    }
+    m_effects.SetInt("uSocketDrawMode", 0);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, kSocketStrips, static_cast<GLuint>(buffers[0]));
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, kRibbonParticles, static_cast<GLuint>(buffers[1]));
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, kRibbonCommands, static_cast<GLuint>(buffers[2]));
+    glBindVertexArray(static_cast<GLuint>(vao));
+    glUseProgram(static_cast<GLuint>(program));
+    if (cull) glEnable(GL_CULL_FACE);
 }
 
 const Shader& CombatVfxSystem::Ice(const glm::mat4& viewProj, const glm::vec3& eye, const glm::vec3& sun,

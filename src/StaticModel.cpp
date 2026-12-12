@@ -111,7 +111,8 @@ void GenerateStaticTangents(std::vector<StaticVertex>& vertices, const std::vect
 
 } // namespace
 
-bool StaticModel::Load(const std::filesystem::path& path, std::string& error) {
+bool StaticModel::LoadImpl(const std::filesystem::path& path, std::string& error,
+                           bool bakeNodeTransforms, std::vector<int>* partNodes) {
     m_vertices.clear();
     m_indices.clear();
     m_parts.clear();
@@ -148,7 +149,7 @@ bool StaticModel::Load(const std::filesystem::path& path, std::string& error) {
         m_images.push_back(std::move(out));
     }
 
-    auto appendMesh = [&](const cgltf_mesh& mesh, const glm::mat4& world) {
+    auto appendMesh = [&](const cgltf_mesh& mesh, const glm::mat4& world, int nodeIndex) {
         const glm::mat3 linearWorld(world);
         const glm::mat3 normalMat = glm::inverseTranspose(linearWorld);
         const float handFlip = glm::determinant(linearWorld) < 0.0F ? -1.0F : 1.0F;
@@ -245,6 +246,9 @@ bool StaticModel::Load(const std::filesystem::path& path, std::string& error) {
             }
             if (part.indexCount > 0) {
                 m_parts.push_back(part);
+                if (partNodes != nullptr) {
+                    partNodes->push_back(nodeIndex);
+                }
             }
         }
     };
@@ -255,13 +259,17 @@ bool StaticModel::Load(const std::filesystem::path& path, std::string& error) {
             if (node.mesh == nullptr) {
                 continue;
             }
-            cgltf_float mat[16];
-            cgltf_node_transform_world(&node, mat);
-            appendMesh(*node.mesh, glm::make_mat4(mat));
+            glm::mat4 world{1.0F};
+            if (bakeNodeTransforms) {
+                cgltf_float mat[16];
+                cgltf_node_transform_world(&node, mat);
+                world = glm::make_mat4(mat);
+            }
+            appendMesh(*node.mesh, world, static_cast<int>(n));
         }
     } else {
         for (cgltf_size m = 0; m < data->meshes_count; ++m) {
-            appendMesh(data->meshes[m], glm::mat4{1.0F});
+            appendMesh(data->meshes[m], glm::mat4{1.0F}, -1);
         }
     }
 
@@ -270,4 +278,14 @@ bool StaticModel::Load(const std::filesystem::path& path, std::string& error) {
         return false;
     }
     return true;
+}
+
+bool StaticModel::Load(const std::filesystem::path& path, std::string& error) {
+    return LoadImpl(path, error, true, nullptr);
+}
+
+bool StaticModel::LoadLocal(const std::filesystem::path& path, std::string& error,
+                            std::vector<int>& partNodes) {
+    partNodes.clear();
+    return LoadImpl(path, error, false, &partNodes);
 }
