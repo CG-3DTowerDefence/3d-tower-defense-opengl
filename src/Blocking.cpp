@@ -69,6 +69,7 @@ bool Game::TryAssignBlock(Enemy& enemy, const Tower& tower) {
         return other.health > 0 && other.blockedBy == cell && other.blockOffset < 0.0F;
     });
     enemy.blockedBy = cell;
+    enemy.blockedById = tower.combat.id;
     enemy.blockOffset = capacity == 1 ? 0.0F : (leftTaken ? 0.24F : -0.24F);
     enemy.meleeProgress = 0.0;
     return true;
@@ -95,6 +96,7 @@ bool Game::AdvanceBlocking(Enemy& enemy, TileCoord cell, float seconds) {
         enemy.blockedBy.reset();
         return true;
     }
+    if (!enemy.CanPerformAttack()) return true;
     // E8: overloaded enemies swing faster. E4: the opening strike is a one-time nuke.
     const float swingSeconds = seconds * (enemy.IsOverloaded() ? enemy.overloadAttackSpeedMult : 1.0F);
     enemy.meleeProgress += static_cast<double>(swingSeconds);

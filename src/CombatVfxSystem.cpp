@@ -158,7 +158,8 @@ void CombatVfxSystem::Observe(const Game& game, float dt) {
         float closest = 2.25F;
         for (std::size_t i = 0; i < m_projectiles.size(); ++i) {
             const auto& old = m_projectiles[i].projectile;
-            if (matched[i] || p.source.cell != old.source.cell || p.targetId != old.targetId || p.pillar != old.pillar) continue;
+            if (matched[i] || p.damageOwnerId != old.damageOwnerId || p.targetGeneration != old.targetGeneration ||
+                p.targetId != old.targetId || p.pillar != old.pillar) continue;
             const float d = glm::dot(p.position - old.position, p.position - old.position);
             if (d < closest) { closest = d; best = i; }
         }

@@ -63,7 +63,7 @@ bool Game::HasGoldenTile(TileCoord cell) const {
     return false;
 }
 
-void Game::EnsureGoldenTile(TileCoord cell, std::uint32_t ownerId) {
+void Game::EnsureGoldenTile(TileCoord cell, td::TowerInstanceId ownerId) {
     for (auto& tile : m_goldenTiles) {
         if (tile.cell == cell) {
             tile = {cell, ownerId, 0.0F, false};
@@ -78,7 +78,7 @@ void Game::SpreadGoldenTile(const Tower& owner) {
     if (!m_grid.Contains(origin)) {
         return;
     }
-    const std::uint32_t ownerId = static_cast<std::uint32_t>(owner.deployOrder);
+    const td::TowerInstanceId ownerId = owner.combat.id;
     const float baseHeight = m_grid.At(origin).height;
     // M3 封顶：只用 owner 自己那 3×3，每次触发按"正交优先、四角次之"铺 1 格，铺满即停。
     static constexpr TileCoord kOrder[9] = {
@@ -103,7 +103,7 @@ void Game::UpdateGoldenTiles(float deltaSeconds) {
         const bool ownerAlive = std::any_of(m_towers.begin(), m_towers.end(),
             [&tile](const Tower& tower) {
                 return tower.m1Combat && tower.cls == td::TowerClass::Defender &&
-                       static_cast<std::uint32_t>(tower.deployOrder) == tile.ownerId;
+                       tower.combat.id == tile.ownerId;
             });
         if (!ownerAlive) {
             if (!tile.decaying) {
@@ -137,7 +137,7 @@ void Game::HealTowerFromGoldenTiles(float deltaSeconds) {
     }
 }
 
-void Game::ApplyPrayer(Enemy& enemy, td::PrayerMode mode, float seconds, std::uint32_t sourceId) {
+void Game::ApplyPrayer(Enemy& enemy, td::PrayerMode mode, float seconds, td::TowerInstanceId sourceId) {
     // 禁律 / 浮律整体绑定、互斥覆盖：旧代价不残留。
     enemy.prayer.mode = mode;
     enemy.prayer.remainingTime = std::max(0.0F, seconds);

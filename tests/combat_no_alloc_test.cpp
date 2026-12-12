@@ -280,7 +280,12 @@ struct CombatStorageTest {
         CHECK(g.Projectiles().size() == 200);
         g.MoveProjectiles(1.0F / 60);
         g.UpdateTowerEffects(1.0F / 60);
-        CHECK(g.Towers().empty() && g.Projectiles().empty());
+        CHECK(g.Towers().empty() && g.Projectiles().size() == 200);
+        for (const auto& shot : g.Projectiles()) CHECK(shot.damageOwnerId > UINT32_MAX);
+        for (int i = 0; i < 60; ++i) g.MoveProjectiles(1.0F / 60);
+        CHECK(g.Projectiles().empty() && !g.ProjectileTimeouts());
+        CHECK(std::any_of(g.Enemies().begin(), g.Enemies().end(),
+            [](const auto& enemy) { return enemy.lastDamageOwnerId > UINT32_MAX; }));
         End("200 projectiles and burnout");
     }
 
@@ -316,6 +321,7 @@ struct CombatStorageTest {
         shot.position = glm::vec3{1000.0F};
         shot.source.cell = {1, 1};
         shot.targetId = 2;
+        shot.targetGeneration = g.LevelGeneration();
         CheckedPush(g.m_projectiles, shot);
         for (unsigned i = 1; i < 600; ++i) g.MoveProjectiles(1.0F / 60);
         CHECK(g.m_projectiles.size() == 1);
@@ -344,6 +350,8 @@ int main() {
 #if defined(_MSC_VER) && defined(_DEBUG)
     CHECK(crtAllocations >= 4);
 #endif
+    std::printf("sizeof Enemy=%zu Tower=%zu Projectile=%zu DeathRecord=%zu\n",
+        sizeof(Game::Enemy), sizeof(Game::Tower), sizeof(Game::Projectile), sizeof(Game::DeathRecord));
     TestReset();
     CombatStorageTest::Edges();
     TestCapacity();

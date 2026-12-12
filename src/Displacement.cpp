@@ -107,14 +107,14 @@ bool Game::EnemyOverlaps(TileCoord cell, float halfWidth) const {
     });
 }
 
-Game::Displacement Game::TryDisplaceEnemy(std::uint32_t id, TileCoord direction) {
+Game::Displacement Game::TryDisplaceEnemy(std::uint32_t id, TileCoord direction, td::TowerInstanceId owner) {
     if (m_phase != Phase::Wave ||
         std::find(kSteps.begin(), kSteps.end(), direction) == kSteps.end()) {
         return Displacement::Unavailable;
     }
     const auto found = std::find_if(m_enemies.begin(), m_enemies.end(),
         [id](const Enemy& enemy) { return enemy.id == id; });
-    if (found == m_enemies.end() || found->forced || found->health <= 0 || found->isFlying || found->IsAirdropping()) {
+    if (found == m_enemies.end() || found->inStasis || found->forced || found->health <= 0 || found->isFlying || found->IsAirdropping()) {
         return Displacement::Unavailable;
     }
     auto& enemy = *found;
@@ -151,7 +151,7 @@ Game::Displacement Game::TryDisplaceEnemy(std::uint32_t id, TileCoord direction)
     const float entry = std::clamp(portion, 0.0F, 1.0F) * kDisplacementSeconds;
     enemy.blockedBy.reset();
     enemy.forced = ForcedMotion{*source, destination, enemy.position, enemy.position + unit * size,
-                                entry, 0.0F, pit};
+                                entry, 0.0F, pit, owner};
     enemy.blockedFeedback = 0.0F;
     // Batch 2: a real displacement breaks an in-flight execution charge.
     InterruptExecute(enemy);
@@ -164,13 +164,32 @@ float Game::AdvanceForcedMotion(Enemy& enemy, float remaining) {
     const float toEnd = endTime - motion.elapsed;
     const bool finished = remaining >= toEnd;
     const float used = finished ? toEnd : remaining;
-    const float beforeBoundary = std::clamp(motion.entryTime - motion.elapsed, 0.0F, used);
-    if (beforeBoundary > 0.0F) {
-        AdvanceEnemyFloor(enemy, m_grid.At(motion.source).effect, beforeBoundary);
+    // Integrate each crossed floor separately. Two-cell pushes and diagonal
+    // pulls can cross two boundaries in a single motion.
+    const float until = motion.elapsed + used;
+    TileCoord cell = motion.source;
+    const glm::vec3 delta = motion.end - motion.start;
+    float cursor = motion.elapsed;
+    const int dx = motion.destination.x - cell.x;
+    const int dz = motion.destination.z - cell.z;
+    const TileCoord step{(dx > 0) - (dx < 0), (dz > 0) - (dz < 0)};
+    for (int i = 0; i < 2 && cell != motion.destination; ++i) {
+        const auto center = m_grid.CellCenter(cell);
+        const auto boundary = [&](float base, float start, float change, int direction) {
+            return (base + static_cast<float>(direction) * m_grid.TileHalfWidth() - start)
+                / change * kDisplacementSeconds;
+        };
+        const float tx = cell.x == motion.destination.x ? 2.0F : boundary(center.x, motion.start.x, delta.x, step.x);
+        const float tz = cell.z == motion.destination.z ? 2.0F : boundary(center.z, motion.start.z, delta.z, step.z);
+        const float crossing = std::min(tx, tz);
+        const float stop = std::clamp(crossing, cursor, until);
+        if (stop > cursor && enemy.health > 0) AdvanceEnemyFloor(enemy, m_grid.At(cell).effect, stop - cursor);
+        cursor = stop;
+        if (tx <= tz) cell.x += step.x;
+        if (tz <= tx) cell.z += step.z;
     }
-    if (used > beforeBoundary && enemy.health > 0 && !motion.intoPit) {
-        AdvanceEnemyFloor(enemy, m_grid.At(motion.destination).effect, used - beforeBoundary);
-    }
+    if (until > cursor && enemy.health > 0 && !motion.intoPit)
+        AdvanceEnemyFloor(enemy, m_grid.At(motion.destination).effect, until - cursor);
     motion.elapsed = finished ? endTime : motion.elapsed + used;
     enemy.position = glm::mix(motion.start, motion.end, motion.elapsed / kDisplacementSeconds);
     if (finished) {
@@ -180,6 +199,7 @@ float Game::AdvanceForcedMotion(Enemy& enemy, float remaining) {
             enemy.remainingHits = 0;
             // Batch 1: falling into a pit / void never fires a death rattle.
             // Batch 3: a carrier takes its whole load down with it.
+            enemy.lastDamageOwnerId = enemy.killingOwnerId = motion.ownerId;
             enemy.lastDeathCause = DamageCause::VoidKill;
             KillCarrierPassengers(enemy, DamageCause::VoidKill);
         }
@@ -213,7 +233,7 @@ void Game::TryTowerDisplacement(Tower& tower, float deltaSeconds) {
     }
     if (target) {
         const auto step = ForwardStep(tower.placement.facing);
-        TryDisplaceEnemy(target->id, {sign * step.x, sign * step.z});
+        TryDisplaceEnemy(target->id, {sign * step.x, sign * step.z}, tower.combat.id);
         tower.skillCooldown = kDisplacementCooldown;
     }
 }

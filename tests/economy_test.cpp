@@ -97,9 +97,24 @@ void TestEnvironmentalRetreat() {
     capped.Update(7.0F);
     Expect(capped.FindTower(kFirst) && capped.FindTower(kFirst)->health < Game::kTowerHealth,
            "storm damages the tower before retreat");
+    const auto inFlight = capped.Projectiles().size();
     Expect(capped.Cost() == 97 && capped.RetreatTower(kFirst) && capped.Cost() == Game::kMaxCost,
            "retreat of a damaged tower caps the refund at 99");
-    Expect(capped.Projectiles().empty(), "retreat clears in-flight shots from that tower");
+    Expect(capped.Projectiles().size() == inFlight && !capped.FindTower(kFirst) &&
+           capped.RedeployRemaining(kLine) > 0, "retreat preserves the flight queue and starts cooldown");
+
+    Game firing(99);
+    firing.PlaceTower({kFirst, kLine, Facing::South});
+    firing.StartWave();
+    for (int i = 0; i < 60 && firing.Projectiles().empty(); ++i) firing.Update(1.0F / 60);
+    const auto owner = firing.Towers().front().combat.id;
+    Expect(firing.Projectiles().size() == 1, "first line shot is airborne before retreat");
+    Expect(firing.RetreatTower(kFirst) && !firing.FindTower(kFirst), "retire the shooter before impact");
+    Expect(firing.Projectiles().size() == 1 && firing.Projectiles().front().damageOwnerId == owner,
+           "a live projectile retains the retired tower identity");
+    firing.Update(0.5F);
+    Expect(firing.Projectiles().empty() && firing.FindEnemy(1) &&
+           firing.FindEnemy(1)->lastDamageOwnerId == owner, "the retired tower's shot lands exactly once");
 
     Game game;
     game.PlaceTower({kFirst, kLine, Facing::South});

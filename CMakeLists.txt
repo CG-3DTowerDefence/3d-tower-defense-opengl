@@ -192,6 +192,18 @@ target_link_libraries(fixed_timestep_test PRIVATE glm::glm)
 td_set_warnings(fixed_timestep_test)
 add_test(NAME fixed_timestep_test COMMAND fixed_timestep_test)
 
+add_executable(damage_ownership_test tests/damage_ownership_test.cpp ${TD_CORE_SOURCES})
+target_include_directories(damage_ownership_test PRIVATE src)
+target_link_libraries(damage_ownership_test PRIVATE glm::glm)
+td_set_warnings(damage_ownership_test)
+add_test(NAME damage_ownership_test COMMAND damage_ownership_test)
+
+add_executable(freeze_control_test tests/freeze_control_test.cpp ${TD_CORE_SOURCES})
+target_include_directories(freeze_control_test PRIVATE src)
+target_link_libraries(freeze_control_test PRIVATE glm::glm)
+td_set_warnings(freeze_control_test)
+add_test(NAME freeze_control_test COMMAND freeze_control_test)
+
 add_executable(combat_no_alloc_test tests/combat_no_alloc_test.cpp ${TD_CORE_SOURCES})
 target_include_directories(combat_no_alloc_test PRIVATE src)
 target_link_libraries(combat_no_alloc_test PRIVATE glm::glm)

@@ -67,6 +67,7 @@ void Game::PrepareCombatStorage() {
     const auto volleys = [](unsigned interval) {
         return (kMaxProjectileLifetimeTicks + interval - 1) / interval;
     };
+    std::size_t firingSites = 0, timeBound = 0, vanguardSites = 0;
     const float maxWater = std::max(Environment::kHighWater,
         m_levelConfig.defaultAtmosphere.tideLevel.value_or(Environment::kHighWater));
     for (int z = 0; z < m_grid.CellsZ(); ++z) {
@@ -86,18 +87,36 @@ void Game::PrepareCombatStorage() {
                 std::find(m_levelConfig.pillarCells.begin(), m_levelConfig.pillarCells.end(), cell)
                     != m_levelConfig.pillarCells.end();
             if (site || (!portal && ground)) {
+                ++firingSites;
+                timeBound += kMaxProjectileLifetimeTicks; // at most one Legacy shot per tick
                 p.maxProjectiles += volleys(tile.effect == TileEffect::Haste ? 29 : 44);
             }
             if (portal) continue;
             // Fastest fan volley: 30 animation frames, five arrows. A skill
             // launch can interrupt an attack once per six seconds.
             const bool high = kind == TileKind::Build && tile.height > 0.0F;
-            if (pad || high) p.maxProjectiles += 5 * volleys(60) + volleys(360);
+            if (pad || high) {
+                p.maxProjectiles += 5 * volleys(60) + volleys(360);
+                timeBound += 5 * volleys(24); // even a fresh sniper needs 12 animation frames
+            }
             // Last horse: up to 64 delay ticks + eight 6-tick steps + launch. Even replacing
             // the tower requires a fresh 24-frame windup for each group of four.
-            if (pad || ground || (kind == TileKind::Build && !high)) p.maxStampedes += 4 * ((120 + 47) / 48);
+            if (pad || ground || (kind == TileKind::Build && !high)) ++vanguardSites;
         }
     }
+    p.maxStampedes = vanguardSites * 4 * ((120 + 47) / 48);
+    // A shot survives retirement. Split each site's 600-tick interval into
+    // deployment segments. ceil(a/d)+ceil(b/d) <= ceil((a+b)/d)+1:
+    // another segment costs at most one Legacy, five fan and one skill shot.
+    // Starting inventory refunds <= 7 per site. New purchases cost >= 4 net
+    // even after refunds. A bounty pays once per enemy, including children.
+    const auto replacements = [&](std::size_t cash, std::size_t inventory) {
+        const auto income = volleys(60) + 2 * p.maxEnemies + 3 * volleys(48) * vanguardSites;
+        return (cash + inventory * 7 + income) / 4;
+    };
+    const auto first = replacements(static_cast<std::size_t>(m_initialCost), 0);
+    const auto rolling = replacements(kMaxCost, firingSites);
+    p.maxProjectiles = std::min(timeBound, p.maxProjectiles + 7 * std::max(first, rolling));
     // Conservative per-cell allowance for grid copies, four flow fields,
     // light, resonance, BFS queues and tower-removal scratch.
     charge(p.gridCells, 512);
@@ -107,6 +126,7 @@ void Game::PrepareCombatStorage() {
         v.reserve(count);
     };
     pool(m_enemies, p.maxEnemies);
+    pool(m_deaths, p.maxEnemies);
     pool(m_fallingEnemies, p.maxEnemies);
     pool(m_pendingSplits, p.maxSplits);
     pool(m_pendingBursts, p.maxLegacyBursts);

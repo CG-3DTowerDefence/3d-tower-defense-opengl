@@ -257,7 +257,7 @@ private:
         std::size_t bladeCount = 0;
         bool swinging = false;
     };
-    std::unordered_map<std::uint32_t, M1TowerVisual> m_m1TowerVisuals;
+    std::unordered_map<td::TowerInstanceId, M1TowerVisual> m_m1TowerVisuals;
     struct SnapshotVisuals : IRenderModule {
         struct Arrow {
             std::uint64_t id;

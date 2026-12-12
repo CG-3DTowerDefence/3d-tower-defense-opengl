@@ -399,6 +399,7 @@ void Game::LoadLevel(LevelData level, bool useLegacyWavePlan) {
     const int cost = m_ctorCostOverride ? m_initialCost : level.config.initialCost;
     Game next(std::move(level), useLegacyWavePlan, cost, m_ctorCostOverride);
     next.m_ruleset = m_ruleset;
+    next.m_generation = m_generation;
     const auto& spawns = next.GroundSpawns();
     TileCoord lightSeed = kInvalidCell;
     if (!spawns.empty() && next.m_grid.Contains(spawns.front())) lightSeed = spawns.front();
@@ -472,7 +473,9 @@ Game::Placement Game::CheckPlacement(TileCoord cell, TowerPreset preset) const {
 Game::Placement Game::PlaceTower(const TowerPlacement& placement) {
     const Placement result = CheckPlacement(placement.cell, placement.preset);
     if (result == Placement::Allowed) {
+        const auto instance = NewTowerId(placement.cell);
         CheckedPush(m_towers, {placement});
+        m_towers.back().combat.id = instance;
         auto& tower = m_towers.back();
         tower.onPad = HasPad(placement.cell);
         tower.deployOrder = ++m_nextDeployOrder;
@@ -532,8 +535,6 @@ bool Game::RemoveTowerAt(TileCoord cell) {
     ReleaseBlocks(cell);
     m_towers.erase(tower);
     m_resonance.Restart(m_grid, cell);
-    m_projectiles.erase(std::remove_if(m_projectiles.begin(), m_projectiles.end(),
-        [cell](const Projectile& shot) { return shot.source.cell == cell; }), m_projectiles.end());
     m_environment.ResetLights();
     for (const Tower& remaining : m_towers) {
         m_environment.AddTowerLight(remaining.placement);
@@ -919,7 +920,7 @@ void Game::SpawnScheduledEnemy(const ScheduledSpawn& item, int waveIndex) {
         enemy.executeCooldownRemaining = 0.0F;
         enemy.executeChargeElapsed = 0.0F;
         enemy.executeTargetCell.reset();
-        enemy.executeTargetOrder = 0;
+        enemy.executeTargetId = 0;
         enemy.refractionResistBonus = std::clamp(tpl.refractionResistBonus, 0, 95);
         enemy.refractionBroken = false;
         enemy.overloadWarmupSeconds = std::max(0.0F, tpl.overloadWarmupSeconds);
@@ -936,7 +937,6 @@ void Game::SpawnScheduledEnemy(const ScheduledSpawn& item, int waveIndex) {
         enemy.auraDeflectActive = false;
         enemy.auraDeflectDistance = enemy.deflectDistance;
         enemy.auraDeflectReduction = enemy.deflectReduction;
-        enemy.frozenRemaining = 0.0F;
         // Batch 3: spatial linkage.
         enemy.canBreachObstacles = tpl.canBreachObstacles;
         enemy.meleeSplashOrthogonal = tpl.meleeSplashOrthogonal;
@@ -1123,13 +1123,21 @@ void Game::MoveEnemies(float deltaSeconds) {
     int breachDamage = 0;
     for (Enemy& enemy : m_enemies) {
         // Batch 3: cargo held in Stasis is fully frozen — no timers, no DoT, no AI.
-        if (enemy.inStasis) {
+        if (enemy.inStasis || enemy.health <= 0) {
             continue;
         }
         enemy.blockedFeedback = std::max(0.0F, enemy.blockedFeedback - deltaSeconds);
-        enemy.frozenRemaining = std::max(0.0F, enemy.frozenRemaining - deltaSeconds);
         enemy.stunnedRemaining = std::max(0.0F, enemy.stunnedRemaining - deltaSeconds);
-        enemy.freezeRemaining = std::max(0.0F, enemy.freezeRemaining - deltaSeconds);
+        // All decisions in this tick see the same freeze state, including the last
+        // covered tick. Spawn and airdrop early exits must also consume the timer.
+        struct FreezeTick {
+            Enemy& target;
+            float dt;
+            ~FreezeTick() {
+                target.freezeRemaining -= dt;
+                if (target.freezeRemaining < 1.0e-6F) target.freezeRemaining = 0.0F;
+            }
+        } freezeTick{enemy, deltaSeconds};
         // M2 双刃祈愿：4s 后整体失效，共鸣标记同步清除
         if (enemy.prayer.remainingTime > 0.0F) {
             enemy.prayer.remainingTime = std::max(0.0F, enemy.prayer.remainingTime - deltaSeconds);
@@ -1161,7 +1169,7 @@ void Game::MoveEnemies(float deltaSeconds) {
             }
         }
         // Batch 2: overload warm-up and charged execution tick every frame.
-        if (!spawnGrace) {
+        if (!spawnGrace && enemy.CanActivateAbility()) {
             UpdateEnemyAbilities(enemy, deltaSeconds);
         }
         float moveDelta = deltaSeconds;
@@ -1196,7 +1204,7 @@ void Game::MoveEnemies(float deltaSeconds) {
         }
         // B4/E3 ranged attack: taunting towers first, otherwise the most recently
         // deployed tower inside the horizontal range.
-        if (enemy.attackRange > 0.0F && enemy.health > 0 && !enemy.blockedBy &&
+        if (enemy.attackRange > 0.0F && enemy.CanPerformAttack() && !enemy.blockedBy &&
             m_waveClock >= static_cast<double>(enemy.attackActivationTime)) {
             const float attackRate = enemy.IsOverloaded() ? enemy.overloadAttackSpeedMult : 1.0F;
             enemy.rangedCooldown = std::max(0.0F, enemy.rangedCooldown - deltaSeconds * attackRate);
@@ -1231,12 +1239,16 @@ void Game::MoveEnemies(float deltaSeconds) {
             }
         }
         // Batch 3: a hammer stops to smash the breakable obstacle on its next cell.
-        const bool breaching = TryBreachObstacle(enemy, deltaSeconds);
-        // Movement activation gate: a not-yet-activated, frozen, slam-stunned or
-        // breaching enemy holds position.
-        if (m_waveClock < static_cast<double>(enemy.moveActivationTime) || enemy.IsFrozenEnemy() ||
-            enemy.IsStunnedBySlam() || enemy.freezeRemaining > 0.0F || breaching) {
-            moveDelta = 0.0F;
+        const float forcedMotionDelta = moveDelta;
+        const float unused = enemy.forced && enemy.health > 0
+            ? AdvanceForcedMotion(enemy, forcedMotionDelta) : forcedMotionDelta;
+        const bool breaching = enemy.CanPerformAttack() && unused > 0.0F &&
+            TryBreachObstacle(enemy, unused);
+        const float autonomousMoveDelta = enemy.CanMoveAutonomously() && !breaching &&
+            m_waveClock >= static_cast<double>(enemy.moveActivationTime) ? unused : 0.0F;
+        if (enemy.IsFrozen() && unused > 0.0F && !enemy.isFlying && enemy.health > 0) {
+            if (const auto cell = m_grid.WorldToCell(enemy.position))
+                AdvanceEnemyFloor(enemy, m_grid.At(*cell).effect, unused);
         }
         const bool slowed = enemy.slowedRemaining > 0.0F;
         enemy.slowedRemaining = std::max(0.0F, enemy.slowedRemaining - deltaSeconds);
@@ -1249,7 +1261,7 @@ void Game::MoveEnemies(float deltaSeconds) {
             (1.0F + enemy.auraHasteApplied) * prayerFactor;
 
         if (enemy.isFlying) {
-            float remaining = moveDelta;
+            float remaining = autonomousMoveDelta;
             while (remaining > 0.0F && enemy.health > 0 && (enemy.movementTarget || enemy.waypointWaitRemaining > 0.0F)) {
                 if (enemy.waypointWaitRemaining > 0.0F) {
                     const float waited = std::min(remaining, enemy.waypointWaitRemaining);
@@ -1304,7 +1316,7 @@ void Game::MoveEnemies(float deltaSeconds) {
                 }
             }
         } else {
-            float remaining = enemy.forced ? AdvanceForcedMotion(enemy, moveDelta) : moveDelta;
+            float remaining = autonomousMoveDelta;
             while (remaining > 0.0F && enemy.health > 0 && (enemy.movementTarget || enemy.waypointWaitRemaining > 0.0F)) {
                 if (enemy.waypointWaitRemaining > 0.0F) {
                     const float waited = std::min(remaining, enemy.waypointWaitRemaining);
@@ -1376,12 +1388,12 @@ void Game::MoveEnemies(float deltaSeconds) {
 
         const auto curCell = m_grid.WorldToCell(enemy.position);
         // Batch 3: E10 unloading waypoint (death unloading happens in QueueDeathBurst).
-        if (enemy.carrierCapacity > 0 && !enemy.unloaded && enemy.health > 0 &&
+        if (enemy.carrierCapacity > 0 && !enemy.unloaded && enemy.CanActivateAbility() &&
             enemy.unloadCell != kInvalidCell && curCell && *curCell == enemy.unloadCell) {
             UnloadCarrierPassengers(enemy);
         }
         // Batch 3: carriers pick up transportable enemies they walk past.
-        if (enemy.carrierCapacity > 0 && !enemy.unloaded && enemy.health > 0 &&
+        if (enemy.carrierCapacity > 0 && !enemy.unloaded && enemy.CanActivateAbility() &&
             enemy.FreePassengerSlots() > 0) {
             UpdateCarrierBoarding(enemy);
         }
@@ -1389,7 +1401,9 @@ void Game::MoveEnemies(float deltaSeconds) {
                                  enemy.waypointWaitRemaining <= 0.0F &&
                                  curCell && IsGoalCell(*curCell);
         if (enemy.health == 0) {
+            if (enemy.lastDeathCause == DamageCause::VoidKill) continue;
             ++m_kills;
+            RecordDeath(enemy);
             AwardTowerBounty(enemy);
             QueueDeathBurst(enemy);
         } else if (reachedGoal) {
@@ -1413,6 +1427,15 @@ void Game::MoveEnemies(float deltaSeconds) {
                 enemy.passengers = {};
             }
         }
+    }
+
+    // A passenger can precede its carrier and have already skipped this tick.
+    // Settle the entire void casualty group once before stable compaction.
+    for (auto& enemy : m_enemies) {
+        if (enemy.health != 0 || enemy.lastDeathCause != DamageCause::VoidKill) continue;
+        ++m_kills;
+        RecordDeath(enemy);
+        AwardTowerBounty(enemy);
     }
 
     const auto removed = std::remove_if(m_enemies.begin(), m_enemies.end(),
@@ -1439,6 +1462,8 @@ bool Game::ApplyDamage(std::uint32_t id, int damage) {
     if (found == m_enemies.end()) {
         return false;
     }
+    if (found->inStasis) return false;
+    found->lastDamageOwnerId = 0;
     DamageEnemy(*found, damage);
     return true;
 }
@@ -1459,6 +1484,7 @@ bool Game::ApplyDamage(std::uint32_t id, const DamageEvent& event) {
     }
 
     if (event.cause == DamageCause::VoidKill) {
+        enemy.lastDamageOwnerId = enemy.killingOwnerId = event.damageOwnerId;
         enemy.health = 0;
         enemy.remainingHits = 0;
         enemy.lastDeathCause = DamageCause::VoidKill;
@@ -1470,6 +1496,7 @@ bool Game::ApplyDamage(std::uint32_t id, const DamageEvent& event) {
         if (!event.countsAsHit) {
             return true; // Pure push / pull never consumes a hit-count shield.
         }
+        enemy.lastDamageOwnerId = event.damageOwnerId;
         enemy.remainingHits = std::max(0, enemy.remainingHits - 1);
         enemy.health = enemy.remainingHits > 0
             ? std::max(1, (enemy.MaxHealth() * enemy.remainingHits + enemy.hitCountHp - 1) /
@@ -1477,6 +1504,7 @@ bool Game::ApplyDamage(std::uint32_t id, const DamageEvent& event) {
             : 0;
         enemy.hitFlashRemaining = kHitFlashSeconds;
         if (enemy.health == 0) {
+            enemy.killingOwnerId = event.damageOwnerId;
             enemy.lastDeathCause = event.cause;
         }
         return true;
@@ -1504,6 +1532,7 @@ bool Game::ApplyDamage(std::uint32_t id, const DamageEvent& event) {
         finalDamage *= 1.0F - std::clamp(enemy.auraDeflectReduction, 0.0F, 0.95F);
     }
     const int applied = std::max(1, static_cast<int>(std::lround(finalDamage)));
+    enemy.lastDamageOwnerId = event.damageOwnerId;
     enemy.health = std::max(0, enemy.health - applied);
     enemy.hitFlashRemaining = kHitFlashSeconds;
     // E8: the first real hit arms the overload warm-up; self bleed never does.
@@ -1514,6 +1543,7 @@ bool Game::ApplyDamage(std::uint32_t id, const DamageEvent& event) {
         enemy.overloadWarmupRemaining = enemy.overloadWarmupSeconds;
     }
     if (enemy.health == 0) {
+        enemy.killingOwnerId = event.damageOwnerId;
         enemy.lastDeathCause = event.cause;
     }
     return true;
@@ -1542,16 +1572,16 @@ bool Game::SetEnemyFrozen(std::uint32_t id, float seconds) {
     if (found == m_enemies.end()) {
         return false;
     }
-    if (seconds > 0.0F) {
-        found->frozenRemaining = std::max(found->frozenRemaining, seconds);
-        if (found->refractionResistBonus > 0) {
-            found->refractionBroken = true;
-        }
-        InterruptExecute(*found);
-    } else {
-        found->frozenRemaining = 0.0F;
-    }
+    if (!std::isfinite(seconds)) return false;
+    if (seconds > 0.0F) ApplyEnemyFreeze(*found, seconds);
+    else found->freezeRemaining = 0.0F;
     return true;
+}
+
+void Game::ApplyEnemyFreeze(Enemy& enemy, float seconds) {
+    enemy.freezeRemaining = std::max(enemy.freezeRemaining, seconds);
+    if (enemy.refractionResistBonus > 0) enemy.refractionBroken = true;
+    InterruptExecute(enemy);
 }
 
 bool Game::IsEnemyStealthed(std::uint32_t id) const {
@@ -1564,7 +1594,7 @@ void Game::InterruptExecute(Enemy& enemy) {
         return;
     }
     enemy.executeTargetCell.reset();
-    enemy.executeTargetOrder = 0;
+    enemy.executeTargetId = 0;
     enemy.executeChargeElapsed = 0.0F;
     enemy.executeCooldownRemaining = enemy.executeCooldown;
 }
@@ -1638,7 +1668,7 @@ void Game::UpdateEnemyAbilities(Enemy& enemy, float deltaSeconds) {
     if (enemy.executeChargeSeconds <= 0.0F || enemy.executeDamage <= 0) {
         return;
     }
-    if (enemy.silenced || enemy.IsFrozenEnemy()) {
+    if (enemy.silenced || !enemy.CanActivateAbility()) {
         InterruptExecute(enemy);
         return;
     }
@@ -1651,7 +1681,7 @@ void Game::UpdateEnemyAbilities(Enemy& enemy, float deltaSeconds) {
         const auto tower = std::find_if(m_towers.begin(), m_towers.end(),
             [&enemy](const Tower& candidate) {
                 return candidate.placement.cell == *enemy.executeTargetCell &&
-                       candidate.deployOrder == enemy.executeTargetOrder;
+                       candidate.combat.id == enemy.executeTargetId;
             });
         if (tower == m_towers.end()) {
             // Target died or was retreated: cancel and pay the normal cooldown.
@@ -1668,7 +1698,7 @@ void Game::UpdateEnemyAbilities(Enemy& enemy, float deltaSeconds) {
         tower->health = std::max(0, tower->health - enemy.executeDamage);
         const bool destroyed = tower->health == 0;
         enemy.executeTargetCell.reset();
-        enemy.executeTargetOrder = 0;
+        enemy.executeTargetId = 0;
         enemy.executeChargeElapsed = 0.0F;
         enemy.executeCooldownRemaining = enemy.executeCooldown;
         if (destroyed) {
@@ -1702,7 +1732,7 @@ void Game::UpdateEnemyAbilities(Enemy& enemy, float deltaSeconds) {
         return;
     }
     enemy.executeTargetCell = best->placement.cell;
-    enemy.executeTargetOrder = best->deployOrder;
+    enemy.executeTargetId = best->combat.id;
     enemy.executeChargeElapsed = 0.0F;
 }
 
@@ -1912,6 +1942,10 @@ void Game::UpdateCarrierBoarding(Enemy& carrier) {
         if (glm::dot(offset, offset) > radiusSquared) {
             continue;
         }
+        // Boarding invalidates a lock even if a carrier dies and unloads
+        // before the next projectile update.
+        m_projectiles.erase(std::remove_if(m_projectiles.begin(), m_projectiles.end(),
+            [&](const Projectile& shot) { return shot.targetId == other.id; }), m_projectiles.end());
         other.inStasis = true;
         other.everTransported = true;
         other.carriedById = carrier.id;
@@ -1967,9 +2001,30 @@ void Game::KillCarrierPassengers(Enemy& carrier, DamageCause cause) {
         found->inStasis = false;
         found->carriedById = 0;
         found->lastDeathCause = cause;
+        found->lastDamageOwnerId = found->killingOwnerId = carrier.killingOwnerId;
     }
     carrier.passengerCount = 0;
     carrier.passengers = {};
+}
+
+void Game::RecordDeath(const Enemy& enemy) {
+    CheckedPush(m_deaths, {enemy.id, m_levelGeneration, enemy.killingOwnerId,
+                           enemy.HasBounty() ? enemy.bountyOwnerId : 0, enemy.lastDeathCause});
+}
+
+void Game::Launch(const Tower& tower, Projectile shot, bool skillShot) {
+    shot.damageOwnerId = tower.combat.id;
+    shot.targetGeneration = m_levelGeneration;
+    shot.originPos = TowerBase(tower.placement.cell);
+    shot.ruleset = tower.m1Combat ? TowerRuleset::Classes8 : TowerRuleset::Legacy5;
+    shot.skillShot = skillShot || tower.combat.skillActive;
+    if (tower.m1Combat) {
+        shot.attackMode = td::EffectiveTowerMode(tower.cls,
+            shot.skillShot ? tower.combat.activeSkillMode : tower.combat.mode);
+    }
+    if (shot.source.preset == TowerPreset::Fan) shot.splashRadius = kSplashRadius;
+    if (shot.source.preset == TowerPreset::Slow) shot.slowSeconds = kSlowSeconds;
+    CheckedPush(m_projectiles, shot);
 }
 
 void Game::MoveProjectiles(float deltaSeconds) {
@@ -1977,6 +2032,10 @@ void Game::MoveProjectiles(float deltaSeconds) {
     for (auto shot = m_projectiles.begin(); shot != m_projectiles.end();) {
         auto enemy = m_enemies.end();
         std::optional<glm::vec3> aim;
+        if (shot->targetGeneration != m_levelGeneration) {
+            shot = m_projectiles.erase(shot);
+            continue;
+        }
         if (shot->pillar) {
             const auto* pillar = FindPillar(*shot->pillar);
             if (pillar && !pillar->fallStep) {
@@ -1987,10 +2046,10 @@ void Game::MoveProjectiles(float deltaSeconds) {
             enemy = std::find_if(m_enemies.begin(), m_enemies.end(),
                 [id](const Enemy& target) { return target.id == id; });
             // M1/M2/M3 的塔按各自射程自行选目标，不受旧 5 预设的固定图案约束
-            const Tower* source = FindTower(shot->source.cell);
-            const bool m1Shot = source != nullptr && source->m1Combat;
             if (enemy != m_enemies.end() && enemy->health > 0 && !enemy->inStasis &&
-                (m1Shot || enemy->blockedBy == shot->source.cell || CoversEnemy(shot->source, *enemy))) {
+                (shot->ruleset == TowerRuleset::Classes8 ||
+                 (enemy->blockedBy == shot->source.cell && enemy->blockedById == shot->damageOwnerId) ||
+                 CoversEnemy(shot->source, *enemy))) {
                 aim = EnemyDisplayPosition(*enemy) + glm::vec3{0.0F, kEnemyCenterHeight, 0.0F};
             }
         }
@@ -2009,7 +2068,7 @@ void Game::MoveProjectiles(float deltaSeconds) {
                 // true 3D muzzle distance. Splash still damages stealthed enemies.
                 const auto hitEnemy = [&](Enemy& target, int damage) {
                     ApplyDamage(target.id,
-                                DamageEvent{0, shot->originPos, static_cast<float>(damage),
+                                DamageEvent{shot->damageOwnerId, shot->originPos, static_cast<float>(damage),
                                             shot->damageType, DamageCause::DirectAttack, true,
                                             shot->armorIgnoreRatio});
                     // M3: 扇射超载对低重量敌人的命中顿挫
@@ -2018,16 +2077,16 @@ void Game::MoveProjectiles(float deltaSeconds) {
                     }
                 };
                 hitEnemy(*enemy, shot->damage);
-                if (shot->source.preset == TowerPreset::Fan) {
+                if (shot->splashRadius > 0.0F) {
                     for (auto& target : m_enemies) {
                         const glm::vec3 delta = target.position - enemy->position;
                         if (&target != &*enemy && target.health > 0 && !target.inStasis &&
-                            glm::dot(delta, delta) <= kSplashRadius * kSplashRadius) {
+                            glm::dot(delta, delta) <= shot->splashRadius * shot->splashRadius) {
                             hitEnemy(target, std::max(1, shot->damage / 2));
                         }
                     }
-                } else if (shot->source.preset == TowerPreset::Slow) {
-                    enemy->slowedRemaining = kSlowSeconds;
+                } else if (shot->slowSeconds > 0.0F) {
+                    enemy->slowedRemaining = shot->slowSeconds;
                 }
             }
             shot = m_projectiles.erase(shot);
@@ -2044,6 +2103,7 @@ void Game::MoveProjectiles(float deltaSeconds) {
 
     for (Enemy& enemy : m_enemies) {
         if (enemy.health == 0) {
+            RecordDeath(enemy);
             AwardTowerBounty(enemy);
             QueueDeathBurst(enemy);
         }
@@ -2079,7 +2139,7 @@ void Game::FireTowers(float deltaSeconds) {
                 return !candidate.collapsed && !candidate.fallStep && CoversCell(placement, candidate.cell);
             });
         if (pillar != m_pillars.end()) {
-            CheckedPush(m_projectiles, {muzzle, 0, placement, TowerAttack(tower), pillar->cell,
+            Launch(tower, {muzzle, 0, placement, TowerAttack(tower), pillar->cell,
                                      TowerBase(placement.cell)});
             tower.cooldown = interval;
             continue;
@@ -2106,7 +2166,7 @@ void Game::FireTowers(float deltaSeconds) {
             }
         }
         if (target) {
-            CheckedPush(m_projectiles, {muzzle, target->id, placement, TowerAttack(tower), std::nullopt,
+            Launch(tower, {muzzle, target->id, placement, TowerAttack(tower), std::nullopt,
                                      center});
             tower.cooldown = interval;
         }
@@ -2121,7 +2181,20 @@ bool Game::CoversEnemy(const TowerPlacement& tower, const Enemy& enemy) const {
     return cell && CoversCell(tower, *cell);
 }
 
+std::uint32_t Game::NextGeneration() {
+    if (m_generation == std::numeric_limits<std::uint32_t>::max())
+        throw std::overflow_error("combat generation exhausted");
+    return ++m_generation;
+}
+
+td::TowerInstanceId Game::NewTowerId(TileCoord cell) {
+    const auto slot = static_cast<std::uint32_t>(cell.z * m_grid.CellsX() + cell.x + 1);
+    return td::TowerHandle(NextGeneration(), slot);
+}
+
 void Game::Reset() {
+    m_levelGeneration = NextGeneration();
+    m_deaths.clear();
     m_towers.clear();
     m_boxes.clear();
     m_pads.clear();

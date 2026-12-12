@@ -60,6 +60,7 @@ void Game::AdvanceEnemyFloor(Enemy& enemy, TileEffect effect, float seconds) {
     enemy.originiumTickRemaining -= seconds;
     if (enemy.originiumTickRemaining <= 0.0F) {
         double elapsedAfterFirstTick = -enemy.originiumTickRemaining;
+        enemy.lastDamageOwnerId = 0;
         --enemy.health;
         enemy.health -= PeriodicTicks(elapsedAfterFirstTick, 0.0F, kOriginiumTickSeconds, enemy.health);
         enemy.originiumTickRemaining = kOriginiumTickSeconds - static_cast<float>(elapsedAfterFirstTick);
@@ -297,7 +298,10 @@ void Game::FinishCollapse(Pillar& pillar) {
         if (cell == near || cell == landing) CheckedPush(m_crushed, i);
     }
     const bool crushed = !m_crushed.empty();
-    for (const auto i : m_crushed) QueueDeathBurst(m_enemies[i]);
+    for (const auto i : m_crushed) {
+        RecordDeath(m_enemies[i]);
+        QueueDeathBurst(m_enemies[i]);
+    }
     m_kills += static_cast<int>(m_crushed.size());
     std::size_t removed = 0;
     for (std::size_t i = 0; i < m_enemies.size(); ++i) {

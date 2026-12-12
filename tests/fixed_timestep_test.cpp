@@ -62,6 +62,13 @@ void TestClock() {
 }
 
 bool SameState(const Game& a, const Game& b) {
+    if (a.LevelGeneration() != b.LevelGeneration() || a.Deaths().size() != b.Deaths().size()) return false;
+    for (std::size_t i = 0; i < a.Deaths().size(); ++i) {
+        const auto& x = a.Deaths()[i];
+        const auto& y = b.Deaths()[i];
+        if (x.enemyId != y.enemyId || x.generation != y.generation || x.cause != y.cause ||
+            x.killerId != y.killerId || x.bountyOwnerId != y.bountyOwnerId) return false;
+    }
     if (a.LogicTick() != b.LogicTick() || !SameBits(a.SimTime(), b.SimTime()) ||
         a.GetPhase() != b.GetPhase() || a.WaveNumber() != b.WaveNumber() ||
         a.WaveClock() != b.WaveClock() || a.Remaining() != b.Remaining() ||
@@ -77,14 +84,19 @@ bool SameState(const Game& a, const Game& b) {
     for (std::size_t i = 0; i < a.Enemies().size(); ++i) {
         const auto& x = a.Enemies()[i];
         const auto& y = b.Enemies()[i];
-        if (x.id != y.id || x.health != y.health || x.position != y.position || x.blockedBy != y.blockedBy ||
-            x.frozenRemaining != y.frozenRemaining || x.freezeRemaining != y.freezeRemaining ||
+        if (x.id != y.id || x.lastDamageOwnerId != y.lastDamageOwnerId || x.health != y.health ||
+            x.position != y.position || x.blockedBy != y.blockedBy || x.blockedById != y.blockedById ||
+            x.bountyOwnerId != y.bountyOwnerId || x.lastStampedeId != y.lastStampedeId ||
+            x.stampedeHits != y.stampedeHits || x.killingOwnerId != y.killingOwnerId ||
+            x.freezeRemaining != y.freezeRemaining || x.freezeLimiter.windowStart != y.freezeLimiter.windowStart ||
+            x.freezeLimiter.frozenAccum != y.freezeLimiter.frozenAccum || x.forced.has_value() != y.forced.has_value() ||
+            (x.forced && (x.forced->elapsed != y.forced->elapsed || x.forced->destination != y.forced->destination)) ||
             x.stunnedRemaining != y.stunnedRemaining || x.bountyRemaining != y.bountyRemaining) return false;
     }
     for (std::size_t i = 0; i < a.Towers().size(); ++i) {
         const auto& x = a.Towers()[i];
         const auto& y = b.Towers()[i];
-        if (x.deployOrder != y.deployOrder || x.health != y.health || x.cooldown != y.cooldown ||
+        if (x.combat.id != y.combat.id || x.deployOrder != y.deployOrder || x.health != y.health || x.cooldown != y.cooldown ||
             x.combat.sp != y.combat.sp || x.combat.mode != y.combat.mode || x.combat.state != y.combat.state ||
             x.combat.animTimeSec != y.combat.animTimeSec || x.combat.skillActive != y.combat.skillActive ||
             x.combat.attackCooldown != y.combat.attackCooldown) return false;
@@ -93,6 +105,10 @@ bool SameState(const Game& a, const Game& b) {
         const auto& x = a.Projectiles()[i];
         const auto& y = b.Projectiles()[i];
         if (x.targetId != y.targetId || x.position != y.position || x.damage != y.damage ||
+            x.targetGeneration != y.targetGeneration || x.damageOwnerId != y.damageOwnerId ||
+            x.originPos != y.originPos || x.attackMode != y.attackMode || x.ruleset != y.ruleset ||
+            x.lifetimeTicks != y.lifetimeTicks || x.skillShot != y.skillShot ||
+            x.armorIgnoreRatio != y.armorIgnoreRatio || x.onHitStunSec != y.onHitStunSec ||
             x.arrowKind != y.arrowKind || x.damageType != y.damageType) return false;
     }
     for (std::size_t i = 0; i < Game::kCombatVisualEventCapacity; ++i) {

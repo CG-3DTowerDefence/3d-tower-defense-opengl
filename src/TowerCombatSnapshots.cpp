@@ -20,7 +20,7 @@ void Game::PushCombatVisualEvent(td::CombatVisualEvent event, float delay) {
 
 void Game::RecordMedicBeam(const Tower& medic, const Tower& patient, std::uint8_t slot, std::uint8_t flags) {
     PushCombatVisualEvent({td::CombatVfxKind::MedicHealBeam, medic.combat.id,
-        static_cast<td::EntityId>(patient.deployOrder), TowerBase(medic.placement.cell) + glm::vec3{0, 0.92F, 0},
+        patient.combat.id, TowerBase(medic.placement.cell) + glm::vec3{0, 0.92F, 0},
         TowerBase(patient.placement.cell) + glm::vec3{0, 0.53F, 0}, {0, 1, 0}, 0.0F, 0.35F, slot, flags});
 }
 
@@ -65,7 +65,7 @@ void Game::CollectPhantomSteedSnapshots(std::vector<td::PhantomSteedSnapshot>& o
     for (const StampedeHorse& horse : m_stampedes) {
         if (!horse.alive || horse.step == 0 || !m_grid.Contains(horse.cell)) continue;
         td::PhantomSteedSnapshot snap;
-        snap.ownerId = horse.sid;
+        snap.ownerId = horse.ownerId;
         const TileCoord previous{horse.cell.x - horse.axis.x, horse.cell.z - horse.axis.z};
         const glm::vec3 current = m_grid.CellCenter(horse.cell);
         const float fraction = 1.0F - std::clamp(horse.delay / StampedeHorse::kCellTravelSeconds, 0.0F, 1.0F);

@@ -67,7 +67,7 @@ public:
     enum class DamageCause { DirectAttack, DotTick, FallDamage, VoidKill, SelfBleed };
 
     struct DamageEvent {
-        std::uint32_t damageOwnerId = 0;
+        td::TowerInstanceId damageOwnerId = 0;
         glm::vec3 damageOriginPos{0.0F};
         float rawAmount = 0.0F;
         DamageType type = DamageType::Physical;
@@ -136,6 +136,7 @@ public:
         float entryTime;
         float elapsed = 0.0F;
         bool intoPit = false;
+        td::TowerInstanceId ownerId = 0;
     };
 
     struct Enemy {
@@ -206,6 +207,9 @@ public:
         float abilityActivationTime = -1.0F;
         bool silenced = false;
         bool deathrattleFired = false;
+        td::TowerInstanceId blockedById = 0;
+        td::TowerInstanceId lastDamageOwnerId = 0;
+        td::TowerInstanceId killingOwnerId = 0;
         DamageCause lastDeathCause = DamageCause::DirectAttack;
         bool HasHitCountHp() const { return hitCountHp > 0; }
 
@@ -225,7 +229,7 @@ public:
         float executeCooldownRemaining = 0.0F;
         float executeChargeElapsed = 0.0F;
         std::optional<TileCoord> executeTargetCell;
-        std::uint64_t executeTargetOrder = 0;
+        td::TowerInstanceId executeTargetId = 0;
 
         int refractionResistBonus = 0;
         bool refractionBroken = false;
@@ -252,10 +256,6 @@ public:
         float auraDeflectDistance = 3.0F;
         float auraDeflectReduction = 0.75F;
 
-        // Hard crowd control used by E5 interrupts and E6 shield breaks.
-        float frozenRemaining = 0.0F;
-        bool IsFrozenEnemy() const { return frozenRemaining > 0.0F; }
-
         // Batch 3: spatial linkage. Everything below is fixed-size POD so the
         // Transported / Stasis lifecycle never allocates on the combat path.
         static constexpr int kMaxCarrierPassengers = 4;
@@ -277,7 +277,7 @@ public:
         // Per-enemy age in seconds; ability ticks get one frame of spawn grace.
         float ageSeconds = 0.0F;
         // M1 #05 Vanguard phantom-horse bounty mark.
-        std::uint32_t bountyOwnerId = 0;
+        td::TowerInstanceId bountyOwnerId = 0;
         float bountyRemaining = 0.0F;
         bool HasBounty() const { return bountyOwnerId != 0 && bountyRemaining > 0.0F; }
         // M2: supporter prayers, sniper resonance mark, specialist wall-slam stun.
@@ -288,7 +288,7 @@ public:
         bool IsStunnedBySlam() const { return stunnedRemaining > 0.0F; }
         // M3: defender recall anchor, anti-perma-freeze, stampede dedupe, boss immunity.
         struct GoldenAnchor {
-            std::uint32_t ownerId = 0;
+            td::TowerInstanceId ownerId = 0;
             TileCoord entryTile{};
             bool valid = false;
             void Clear() { ownerId = 0; entryTile = TileCoord{}; valid = false; }
@@ -301,9 +301,12 @@ public:
         std::uint32_t lastStampedeId = 0;
         int stampedeHits = 0; // M3: 观测用，去重后应恒为 1/次技能
         bool isBossOrUnstoppable = false;
-        bool IsMovementLocked() const {
-            return frozenRemaining > 0.0F || freezeRemaining > 0.0F || stunnedRemaining > 0.0F;
+        bool IsFrozen() const { return freezeRemaining > 0.0F; }
+        bool CanMoveAutonomously() const {
+            return health > 0 && !inStasis && !IsFrozen() && !IsStunnedBySlam() && !forced;
         }
+        bool CanPerformAttack() const { return health > 0 && !inStasis && !IsFrozen(); }
+        bool CanActivateAbility() const { return health > 0 && !inStasis && !IsFrozen(); }
         int FreePassengerSlots() const {
             return carrierCapacity > passengerCount ? carrierCapacity - passengerCount : 0;
         }
@@ -315,6 +318,12 @@ public:
         float elapsed = 0.0F;
     };
 
+    struct DeathRecord {
+        std::uint32_t enemyId, generation;
+        td::TowerInstanceId killerId, bountyOwnerId;
+        DamageCause cause;
+    };
+    enum class TowerRuleset : std::uint8_t { Legacy5 = 0, Classes8 = 1 };
     struct Projectile {
         glm::vec3 position;
         std::uint32_t targetId;
@@ -330,6 +339,13 @@ public:
         float onHitStunSec = 0.0F;
         td::SniperArrowKind arrowKind = td::SniperArrowKind::Single;
         unsigned lifetimeTicks = 0;
+        std::uint32_t targetGeneration = 0;
+        td::TowerInstanceId damageOwnerId = 0;
+        TowerRuleset ruleset = TowerRuleset::Legacy5;
+        td::TowerMode attackMode = td::TowerMode::Default;
+        bool skillShot = false;
+        float splashRadius = 0.0F;
+        float slowSeconds = 0.0F;
         std::uint64_t arrowVisualId = 0; // Zero keeps the existing projectile renderer.
     };
 
@@ -379,6 +395,8 @@ public:
     const std::vector<Tower>& Towers() const { return m_towers; }
     const std::vector<Enemy>& Enemies() const { return m_enemies; }
     const std::vector<FallingEnemy>& FallingEnemies() const { return m_fallingEnemies; }
+    std::uint32_t LevelGeneration() const { return m_levelGeneration; }
+    const std::vector<DeathRecord>& Deaths() const { return m_deaths; }
     const std::vector<Projectile>& Projectiles() const { return m_projectiles; }
     const std::vector<TileCoord>& Boxes() const { return m_boxes; }
     const std::vector<TileCoord>& Pads() const { return m_pads; }
@@ -463,8 +481,8 @@ public:
     // M3: winter aggregation is render-read-only; the snow weight is smoothed here.
     bool HasActiveWinterSource() const;
     float GetSnowSkillWeight() const { return m_snowSkillWeight; }
-    std::uint32_t FindGoldenTileOwner(TileCoord cell) const;
-    bool IsGoldenTileActive(TileCoord cell, std::uint32_t ownerId) const;
+    td::TowerInstanceId FindGoldenTileOwner(TileCoord cell) const;
+    bool IsGoldenTileActive(TileCoord cell, td::TowerInstanceId ownerId) const;
     void SetEnemyBossTag(std::uint32_t id, bool boss);
     // 阶段一：渲染层只读快照（内部 out.clear() 后复用调用方缓冲区，零每帧分配）
     void CollectCasterDroneSnapshots(std::vector<td::CasterDroneSnapshot>& out) const;
@@ -472,12 +490,11 @@ public:
     void CollectGoldenTileSnapshots(std::vector<td::GoldenTileSnapshot>& out) const;
     td::ClassRedeploySnapshot GetRedeploySnapshotM1(td::TowerClass cls) const;
     // 阶段一：规则集开关（新局可切 8 职业，旧回归保持 Legacy5）
-    enum class TowerRuleset : std::uint8_t { Legacy5 = 0, Classes8 = 1 };
     void SetTowerRuleset(TowerRuleset ruleset) { m_ruleset = ruleset; }
     TowerRuleset GetTowerRuleset() const { return m_ruleset; }
     bool TrySwitchTowerModeM1(TileCoord cell, td::TowerMode mode) { return SwitchTowerModeM1(cell, mode); }
     bool TryActivateSkillM1(TileCoord cell) { return ActivateTowerSkillM1(cell); }
-    Displacement TryDisplaceEnemy(std::uint32_t id, TileCoord direction);
+    Displacement TryDisplaceEnemy(std::uint32_t id, TileCoord direction, td::TowerInstanceId owner = 0);
     TileEffect EnemyFloor(const Enemy& enemy) const;
     int EnemyAttack(const Enemy& enemy) const;
     TileEffect TowerFloor(const Tower& tower) const;
@@ -519,6 +536,8 @@ public:
 
 private:
     friend struct CombatStorageTest;
+    friend struct FreezeControlTest;
+    friend struct DamageOwnershipTest;
     struct StructureOccupancy {
         bool blocksTower;
         bool pad;
@@ -533,14 +552,14 @@ private:
     // M1 8-class combat layer (single source of truth: td::StepTower).
     void UpdateTowersM1(float deltaSeconds);
     bool HasValidTargetM1(const Tower& tower) const;
-    void ResolveTowerAttackM1(Tower& tower);
+    void ResolveTowerAttackM1(Tower& tower, bool specialistSkill = false);
     void ResolveTowerSkillM1(Tower& tower);
     void AwardTowerBounty(Enemy& enemy);
     // M2 mechanics.
     void UpdateGoldenTiles(float deltaSeconds);
     void SpreadGoldenTile(const Tower& owner);
     void HealTowerFromGoldenTiles(float deltaSeconds);
-    void ApplyPrayer(Enemy& enemy, td::PrayerMode mode, float seconds, std::uint32_t sourceId);
+    void ApplyPrayer(Enemy& enemy, td::PrayerMode mode, float seconds, td::TowerInstanceId sourceId);
     void ReduceM1RedeployOnBounty();
     void TickGoldenSpread(float deltaSeconds);
     void TickM1Redeploy(float deltaSeconds);
@@ -549,14 +568,15 @@ private:
     void UpdateDefenderRecalls(float nowSec);
     void PushCombatVisualEvent(td::CombatVisualEvent event, float delay = 0.0F);
     void RecordMedicBeam(const Tower& medic, const Tower& patient, std::uint8_t slot, std::uint8_t flags);
-    std::optional<TileCoord> ResolveValidRecallTile(TileCoord entryTile, std::uint32_t ownerId) const;
-    float DistanceToGoldenFieldBoundary(const glm::vec3& position, std::uint32_t ownerId) const;
-    void EnsureGoldenTile(TileCoord cell, std::uint32_t ownerId);
+    std::optional<TileCoord> ResolveValidRecallTile(TileCoord entryTile, td::TowerInstanceId ownerId) const;
+    float DistanceToGoldenFieldBoundary(const glm::vec3& position, td::TowerInstanceId ownerId) const;
+    void EnsureGoldenTile(TileCoord cell, td::TowerInstanceId ownerId);
     void TickStampedes(float deltaSeconds);
     void ApplySupporterPulse(Tower& tower, bool second);
     // Batch 2: aura aggregation, charged execution / overload ticking, interrupts.
     void RefreshEnemyAuras();
     void UpdateEnemyAbilities(Enemy& enemy, float deltaSeconds);
+    void ApplyEnemyFreeze(Enemy& enemy, float seconds);
     void InterruptExecute(Enemy& enemy);
     // Batch 3: breach routing, obstacle smashing and the carrier lifecycle.
     void RebuildBreachRoutes();
@@ -572,6 +592,10 @@ private:
     bool AdvanceBlocking(Enemy& enemy, TileCoord cell, float seconds);
     void ReleaseBlocks(TileCoord tower);
     void RefreshBlocks();
+    std::uint32_t NextGeneration();
+    td::TowerInstanceId NewTowerId(TileCoord cell);
+    void RecordDeath(const Enemy& enemy);
+    void Launch(const Tower& tower, Projectile shot, bool skillShot = false);
     void MoveProjectiles(float deltaSeconds);
     void FireTowers(float deltaSeconds);
     void TryTowerDisplacement(Tower& tower, float deltaSeconds);
@@ -680,6 +704,9 @@ private:
     std::vector<PendingSplit> m_pendingSplits;
     std::vector<FallingEnemy> m_fallingEnemies;
     std::vector<Projectile> m_projectiles;
+    std::vector<DeathRecord> m_deaths;
+    std::uint32_t m_generation = 0;
+    std::uint32_t m_levelGeneration = 0;
     std::uint64_t m_nextArrowVisualId = 0;
     Phase m_phase = Phase::Build;
     bool m_usesLegacyWavePlan = true;
@@ -695,7 +722,7 @@ private:
     // M2: 8-class redeploy slots (independent from the legacy 5-preset array).
     struct GoldenTile {
         TileCoord cell{};
-        std::uint32_t ownerId = 0;
+        td::TowerInstanceId ownerId = 0;
         float lingerRemaining = 0.0F;
         bool decaying = false;
     };
@@ -711,6 +738,7 @@ private:
         int step = 0;
         std::uint32_t sid = 0;
         bool alive = false;
+        td::TowerInstanceId ownerId = 0;
     };
     std::vector<StampedeHorse> m_stampedes;
     std::array<td::CombatVisualEvent, kCombatVisualEventCapacity> m_combatVisualEvents{};

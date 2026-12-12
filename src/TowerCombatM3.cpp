@@ -30,7 +30,7 @@ bool Game::HasActiveWinterSource() const {
     return false;
 }
 
-std::uint32_t Game::FindGoldenTileOwner(TileCoord cell) const {
+td::TowerInstanceId Game::FindGoldenTileOwner(TileCoord cell) const {
     for (const GoldenTile& tile : m_goldenTiles) {
         if (tile.cell == cell) {
             return tile.ownerId;
@@ -39,7 +39,7 @@ std::uint32_t Game::FindGoldenTileOwner(TileCoord cell) const {
     return td::kInvalidEntity;
 }
 
-bool Game::IsGoldenTileActive(TileCoord cell, std::uint32_t ownerId) const {
+bool Game::IsGoldenTileActive(TileCoord cell, td::TowerInstanceId ownerId) const {
     return FindGoldenTileOwner(cell) == ownerId && ownerId != td::kInvalidEntity;
 }
 
@@ -51,7 +51,7 @@ void Game::SetEnemyBossTag(std::uint32_t id, bool boss) {
     }
 }
 
-float Game::DistanceToGoldenFieldBoundary(const glm::vec3& position, std::uint32_t ownerId) const {
+float Game::DistanceToGoldenFieldBoundary(const glm::vec3& position, td::TowerInstanceId ownerId) const {
     float best = std::numeric_limits<float>::infinity();
     for (const GoldenTile& tile : m_goldenTiles) {
         if (tile.ownerId != ownerId) {
@@ -65,7 +65,7 @@ float Game::DistanceToGoldenFieldBoundary(const glm::vec3& position, std::uint32
     return best;
 }
 
-std::optional<TileCoord> Game::ResolveValidRecallTile(TileCoord entryTile, std::uint32_t ownerId) const {
+std::optional<TileCoord> Game::ResolveValidRecallTile(TileCoord entryTile, td::TowerInstanceId ownerId) const {
     const auto legal = [this](TileCoord cell) {
         if (!m_grid.Contains(cell)) return false;
         if (!IsGroundWalkable(m_grid.At(cell).kind)) return false;
@@ -108,7 +108,7 @@ void Game::UpdateGoldenAnchors() {
         }
         const auto cell = m_grid.WorldToCell(enemy.position);
         if (!cell) continue;
-        const std::uint32_t owner = FindGoldenTileOwner(*cell);
+        const auto owner = FindGoldenTileOwner(*cell);
         if (owner == td::kInvalidEntity) continue;
         enemy.goldenAnchor.ownerId = owner;
         enemy.goldenAnchor.entryTile = *cell;
@@ -164,15 +164,15 @@ void Game::TickStampedes(float deltaSeconds) {
                 if (enemy.health <= 0 || enemy.inStasis || enemy.isFlying) continue;
                 const auto cell = m_grid.WorldToCell(enemy.position);
                 if (!cell || *cell != horse.cell) continue;
-                enemy.bountyOwnerId = horse.sid; // 悬赏印记整体刷新（owner 记录本波 id）
+                enemy.bountyOwnerId = horse.ownerId;
                 enemy.bountyRemaining = kBountyRefresh;
                 if (enemy.lastStampedeId != horse.sid) {
                     const auto impact = m_grid.CellCenter(horse.cell);
-                    PushCombatVisualEvent({td::CombatVfxKind::SteedImpact, horse.sid, enemy.id,
+                    PushCombatVisualEvent({td::CombatVfxKind::SteedImpact, horse.ownerId, enemy.id,
                         impact, impact, {0, 1, 0}, 0.0F, 0.30F, 0, td::CombatVisualEvent::kSkill});
                     enemy.lastStampedeId = horse.sid;
                     ++enemy.stampedeHits;
-                    ApplyDamage(enemy.id, DamageEvent{horse.sid, m_grid.CellCenter(horse.cell),
+                    ApplyDamage(enemy.id, DamageEvent{horse.ownerId, m_grid.CellCenter(horse.cell),
                                                       static_cast<float>(kStampedeDamage),
                                                       DamageType::Physical,
                                                       DamageCause::DirectAttack, true});
@@ -182,7 +182,7 @@ void Game::TickStampedes(float deltaSeconds) {
         if (horse.step >= kStampedeMaxCells) {
             if (m_grid.Contains(horse.cell)) {
                 const auto impact = m_grid.CellCenter(horse.cell);
-                PushCombatVisualEvent({td::CombatVfxKind::SteedImpact, horse.sid, td::kInvalidEntity,
+                PushCombatVisualEvent({td::CombatVfxKind::SteedImpact, horse.ownerId, td::kInvalidEntity,
                     impact, impact, {0, 1, 0}, 0.0F, 0.30F, 0, td::CombatVisualEvent::kSkill});
             }
             horse.alive = false;
@@ -191,7 +191,7 @@ void Game::TickStampedes(float deltaSeconds) {
         const TileCoord next{horse.cell.x + horse.axis.x, horse.cell.z + horse.axis.z};
         if (m_grid.Contains(horse.cell) && !m_grid.Contains(next)) {
             const auto impact = m_grid.CellCenter(horse.cell);
-            PushCombatVisualEvent({td::CombatVfxKind::SteedImpact, horse.sid, td::kInvalidEntity,
+            PushCombatVisualEvent({td::CombatVfxKind::SteedImpact, horse.ownerId, td::kInvalidEntity,
                 impact, impact, {0, 1, 0}, 0.0F, 0.30F, 0, td::CombatVisualEvent::kSkill});
         }
         horse.cell = next;
@@ -205,7 +205,7 @@ void Game::TickStampedes(float deltaSeconds) {
 void Game::ApplySupporterPulse(Tower& tower, bool /*second*/) {
     const TileCoord origin = tower.placement.cell;
     const glm::vec3 base = TowerBase(origin);
-    const float nowSec = static_cast<float>(m_waveClock);
+    const double nowSec = static_cast<double>(LogicTick()) * kLogicStepSeconds;
     const bool silence = tower.combat.activeSkillMode == td::TowerMode::Supporter_Silence ||
                          (tower.combat.activeSkillMode == td::TowerMode::Default &&
                           tower.combat.mode == td::TowerMode::Supporter_Silence);
@@ -219,9 +219,9 @@ void Game::ApplySupporterPulse(Tower& tower, bool /*second*/) {
         if (!silence) continue; // 浮律铃域只提供免代价层，不做冻结脉冲
         if (enemy.isBossOrUnstoppable) continue;
         const float granted = enemy.freezeLimiter.RequestFreezeDuration(
-            nowSec, 0.6F, enemy.freezeRemaining > 0.0F);
+            nowSec, 0.6F, enemy.IsFrozen());
         if (granted > 0.0F) {
-            enemy.freezeRemaining = granted;
+            ApplyEnemyFreeze(enemy, granted);
         }
     }
 }

@@ -5,7 +5,12 @@
 
 namespace td {
 
-using EntityId = uint32_t;
+using EntityId = std::uint64_t;
+using TowerInstanceId = EntityId;
+// Enemy IDs are local 32-bit ordinals. Towers always have a nonzero high word.
+constexpr TowerInstanceId TowerHandle(std::uint32_t generation, std::uint32_t slot) {
+    return (static_cast<TowerInstanceId>(generation) << 32) | slot;
+}
 using TileId   = int32_t;
 
 constexpr EntityId kInvalidEntity = 0;
@@ -207,13 +212,13 @@ struct RecallLimiter {
 };
 
 struct FreezeLimiter {
-    float windowStart = -100.0f;
+    double windowStart = -100.0;
     float frozenAccum = 0.0f;
 
     // 6.0s 固定窗口累计冻结上限 1.2s；已冻结时不刷新延长
-    float RequestFreezeDuration(float nowSec, float requestedSec, bool alreadyFrozen) {
+    float RequestFreezeDuration(double nowSec, float requestedSec, bool alreadyFrozen) {
         if (alreadyFrozen || requestedSec <= 0.0f) return 0.0f;
-        if (nowSec - windowStart >= 6.0f) {
+        if (nowSec - windowStart >= 6.0 - 1.0e-9) {
             windowStart = nowSec;
             frozenAccum = 0.0f;
         }
