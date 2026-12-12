@@ -2,6 +2,8 @@
 
 #include "Environment.h"
 #include "LevelMap.h"
+#include "CombatCapacity.h"
+#include <string_view>
 #include "RouteField.h"
 #include "ResonanceField.h"
 #include "TowerCombatTypes.h"
@@ -149,7 +151,7 @@ public:
         float visualScale = 1.0F;
         glm::vec3 colorTint{1.0F, 1.0F, 1.0F};
         std::optional<EnemyVisualVariant> customVisual;
-        std::string customName;
+        int templateIndex = -1;
         bool isFlying = false;
         float airdropRemaining = 0.0F;
         float airdropGroundY = 0.0F;
@@ -157,7 +159,7 @@ public:
         bool IsAirdropping() const { return airdropRemaining > 0.0F; }
         SpawnPathMode pathMode = SpawnPathMode::FlowField;
         int targetGoalIndex = -1;
-        std::vector<PathWaypoint> waypoints;
+        int groupIndex = -1;
         std::size_t nextWaypointIndex = 0;
         float waypointWaitRemaining = 0.0F;
         std::optional<TileCoord> activeGoalCell;
@@ -327,6 +329,7 @@ public:
         float armorIgnoreRatio = 0.0F;
         float onHitStunSec = 0.0F;
         td::SniperArrowKind arrowKind = td::SniperArrowKind::Single;
+        unsigned lifetimeTicks = 0;
         std::uint64_t arrowVisualId = 0; // Zero keeps the existing projectile renderer.
     };
 
@@ -342,13 +345,19 @@ public:
 
     explicit Game(int initialCost = kInitialCost, LevelId level = LevelId::Classic);
 
+    // Copying vectors drops spare capacity and invalidates the load-time proof.
+    Game(const Game&) = delete;
+    Game& operator=(const Game&) = delete;
+    Game(Game&&) = default;
+    Game& operator=(Game&&) = default;
+
     LevelId CurrentLevel() const { return m_levelConfig.id; }
     const LevelConfig& Level() const { return m_levelConfig; }
     TileCoord EntryCell() const { return m_levelConfig.entryCell; }
     TileCoord GoalCell() const { return m_levelConfig.goalCell; }
-    std::vector<TileCoord> GroundSpawns() const { return m_levelConfig.EffectiveGroundSpawns(); }
+    const std::vector<TileCoord>& GroundSpawns() const { return m_levelConfig.groundSpawns; }
     const std::vector<TileCoord>& AirSpawns() const { return m_levelConfig.airSpawns; }
-    std::vector<TileCoord> Goals() const { return m_levelConfig.EffectiveGoals(); }
+    const std::vector<TileCoord>& Goals() const { return m_levelConfig.goals; }
     bool IsGoalCell(TileCoord cell) const;
     float FlyingCruiseHeight(float worldX, float worldZ, float lift = 0.95F) const;
     // Batch 1: per-enemy cruise height (B5 flightHeight overrides the default lift).
@@ -358,6 +367,13 @@ public:
     const PortalPair* FindPortalEntry(TileCoord cell) const;
     void SetLevel(LevelId id);
     void SetLevel(LevelData level);
+    bool TrySetLevel(const LevelData& level, std::string* errorOut = nullptr);
+    const CombatCapacityPlan& CombatCapacity() const { return m_capacity; }
+    // Borrowed until the next successful level change.
+    std::string_view EnemyName(const Enemy& enemy) const;
+    std::uint64_t ProjectileTimeouts() const { return m_projectileTimeouts; }
+    std::uint64_t VisualEventOverwrites() const { return m_visualEventOverwrites; }
+    static constexpr unsigned kMaxProjectileLifetimeTicks = 600;
 
     const MapGrid& Grid() const { return m_grid; }
     const std::vector<Tower>& Towers() const { return m_towers; }
@@ -502,6 +518,7 @@ public:
     void Reset();
 
 private:
+    friend struct CombatStorageTest;
     struct StructureOccupancy {
         bool blocksTower;
         bool pad;
@@ -534,6 +551,7 @@ private:
     void RecordMedicBeam(const Tower& medic, const Tower& patient, std::uint8_t slot, std::uint8_t flags);
     std::optional<TileCoord> ResolveValidRecallTile(TileCoord entryTile, std::uint32_t ownerId) const;
     float DistanceToGoldenFieldBoundary(const glm::vec3& position, std::uint32_t ownerId) const;
+    void EnsureGoldenTile(TileCoord cell, std::uint32_t ownerId);
     void TickStampedes(float deltaSeconds);
     void ApplySupporterPulse(Tower& tower, bool second);
     // Batch 2: aura aggregation, charged execution / overload ticking, interrupts.
@@ -541,7 +559,7 @@ private:
     void UpdateEnemyAbilities(Enemy& enemy, float deltaSeconds);
     void InterruptExecute(Enemy& enemy);
     // Batch 3: breach routing, obstacle smashing and the carrier lifecycle.
-    RouteField BuildBreachRoutes() const;
+    void RebuildBreachRoutes();
     void RefreshRouteFields();
     bool TryBreachObstacle(Enemy& enemy, float deltaSeconds);
     void BreachPillar(Enemy& enemy, Pillar& pillar);
@@ -579,7 +597,7 @@ private:
         int templateIndex = 0;
         SpawnPathMode pathMode = SpawnPathMode::FlowField;
         int targetGoalIndex = -1;
-        std::vector<PathWaypoint> waypoints;
+        int groupIndex = -1;
         bool isKeyTarget = false;
         float moveActivationTime = -1.0F;
         float attackActivationTime = -1.0F;
@@ -599,7 +617,13 @@ private:
         double clearedAt = -1.0;    // First frame where spawns finished and live == 0.
         double conditionAt = -1.0;  // First frame where the next-wave trigger condition held.
     };
+    Game(LevelData level, bool legacy, int cost, bool overrideCost);
     void LoadLevel(LevelData level, bool useLegacyWavePlan);
+    void PrepareCombatStorage();
+    const std::vector<EnemyTemplate>& Templates() const {
+        return m_levelConfig.enemyTemplates.empty() ? m_defaults : m_levelConfig.enemyTemplates;
+    }
+    const std::vector<PathWaypoint>& EnemyWaypoints(const Enemy& enemy) const;
     bool UsesLegacyWavePlan() const { return m_usesLegacyWavePlan && m_waveRuntimes.empty(); }
     void RebuildCustomSchedule();
     void SpawnDueStructuredWaves();
@@ -608,14 +632,8 @@ private:
     void UpdateStructuredWaves(float deltaSeconds);
     void SpawnScheduledEnemy(const ScheduledSpawn& item, int waveIndex);
     bool PreviousWaveSatisfiesTrigger(std::size_t waveIndex, WaveTriggerType type) const;
-    RouteField BuildRoutesTo(const std::vector<TileCoord>& targets,
-                             const std::vector<TileCoord>& boxes,
-                             const std::vector<TileCoord>& rocks,
-                             std::optional<TileCoord> candidate = std::nullopt) const;
     std::optional<TileCoord> ResolveFlyingGoalCell(const Enemy& enemy, TileCoord fromCell) const;
     std::optional<TileCoord> NextEnemyStep(Enemy& enemy, TileCoord fromCell, bool allowWaitStart);
-    RouteField BuildRoutes(const std::vector<TileCoord>& boxes, const std::vector<TileCoord>& rocks,
-                           std::optional<TileCoord> candidate = std::nullopt) const;
     bool RoutesAreSafe(const RouteField& routes, std::optional<TileCoord> blocked = std::nullopt) const;
     bool WalkableForRecovery(TileCoord cell, std::optional<TileCoord> blocked) const;
     std::optional<TileCoord> NextEnemyCell(TileCoord cell, const RouteField& routes,
@@ -625,10 +643,14 @@ private:
     bool EnemyOverlaps(TileCoord cell, float halfWidth) const;
     void Advance(float deltaSeconds);
     void UpdateEconomy(float deltaSeconds);
-    Placement EvaluateBoxPlacement(TileCoord cell, std::optional<RouteField>& candidate) const;
-    void ApplyRoutes(RouteField routes);
+
     bool CoversEnemy(const TowerPlacement& tower, const Enemy& enemy) const;
 
+    CombatCapacityPlan m_capacity;
+    std::vector<EnemyTemplate> m_defaults;
+    std::vector<PathWaypoint> m_emptyPath;
+    std::uint64_t m_projectileTimeouts = 0;
+    std::uint64_t m_visualEventOverwrites = 0;
     LevelConfig m_levelConfig;
     MapGrid m_grid;
     Environment m_environment;
@@ -636,13 +658,18 @@ private:
     std::vector<TileCoord> m_pads;
     std::vector<TileCoord> m_rocks;
     std::vector<Pillar> m_pillars;
+    MapGrid m_breachGrid;
+    mutable RouteField m_candidateRoutes;
+    RouteField m_targetRoutes;
     RouteField m_routes;
     RouteField m_breachRoutes; // Batch 3: E7-only field, breakable obstacles are passable.
     ResonanceField m_resonance;
     std::vector<Tower> m_towers;
     std::vector<Enemy> m_enemies;
-    std::vector<glm::vec3> m_pendingBursts;
-    std::vector<int> m_pendingBurstWaves;
+    struct PendingBurst { glm::vec3 origin; int waveIndex; };
+    std::vector<PendingBurst> m_pendingBursts;
+    std::vector<std::size_t> m_crushed;
+    std::vector<TileCoord> m_burntOut, m_destroyed, m_splashDestroyed;
     // E1-A split rattle: origin, owning wave and the child template to spawn.
     struct PendingSplit {
         glm::vec3 origin{0.0F};

@@ -34,6 +34,7 @@ set(TD_CORE_SOURCES
     src/Displacement.cpp
     src/Environment.cpp
     src/Game.cpp
+    src/CombatCapacity.cpp
     src/HudLayout.cpp
     src/LevelMap.cpp
     src/LevelJson.cpp
@@ -190,6 +191,13 @@ target_include_directories(fixed_timestep_test PRIVATE src)
 target_link_libraries(fixed_timestep_test PRIVATE glm::glm)
 td_set_warnings(fixed_timestep_test)
 add_test(NAME fixed_timestep_test COMMAND fixed_timestep_test)
+
+add_executable(combat_no_alloc_test tests/combat_no_alloc_test.cpp ${TD_CORE_SOURCES})
+target_include_directories(combat_no_alloc_test PRIVATE src)
+target_link_libraries(combat_no_alloc_test PRIVATE glm::glm)
+target_compile_definitions(combat_no_alloc_test PRIVATE TD_BUILTIN_LEVEL_DIR="${TD_ASSETS}/levels")
+td_set_warnings(combat_no_alloc_test)
+add_test(NAME combat_no_alloc_test COMMAND combat_no_alloc_test)
 
 add_executable(deployment_test tests/deployment_test.cpp ${TD_CORE_SOURCES})
 target_include_directories(deployment_test PRIVATE src)

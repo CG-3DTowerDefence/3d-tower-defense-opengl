@@ -20,6 +20,10 @@ public:
                std::optional<TileCoord> candidate = std::nullopt,
                const std::vector<PortalPair>& portals = {});
 
+    // The grid dimensions and portals are immutable for the lifetime of a level.
+    void Rebuild(const MapGrid& grid, const TileCoord* goals, std::size_t count,
+                 const std::vector<TileCoord>& boxes, const std::vector<TileCoord>* rocks,
+                 std::optional<TileCoord> candidate = std::nullopt);
     bool ReachesGoal(TileCoord cell) const;
     int DistanceToGoal(TileCoord cell) const;
     std::optional<TileCoord> Next(TileCoord cell) const;
@@ -30,6 +34,7 @@ private:
 
     int m_width;
     int m_height;
+    std::vector<TileCoord> m_queue;
     std::vector<int> m_distance;
     std::vector<float> m_heights;
     std::vector<PortalPair> m_portals;

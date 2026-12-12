@@ -63,6 +63,16 @@ bool Game::HasGoldenTile(TileCoord cell) const {
     return false;
 }
 
+void Game::EnsureGoldenTile(TileCoord cell, std::uint32_t ownerId) {
+    for (auto& tile : m_goldenTiles) {
+        if (tile.cell == cell) {
+            tile = {cell, ownerId, 0.0F, false};
+            return;
+        }
+    }
+    CheckedPush(m_goldenTiles, {cell, ownerId, 0.0F, false});
+}
+
 void Game::SpreadGoldenTile(const Tower& owner) {
     const TileCoord origin = owner.placement.cell;
     if (!m_grid.Contains(origin)) {
@@ -80,7 +90,7 @@ void Game::SpreadGoldenTile(const Tower& owner) {
         if (!SupportsGoldenTiles(tile)) continue;
         if (std::abs(tile.height - baseHeight) > 1.0F) continue;
         if (HasGoldenTile(cell)) continue;
-        m_goldenTiles.push_back(GoldenTile{cell, ownerId, 0.0F, false});
+        EnsureGoldenTile(cell, ownerId);
         return; // 一次只铺一格
     }
 }

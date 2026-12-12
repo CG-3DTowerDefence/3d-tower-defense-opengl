@@ -13,6 +13,7 @@ std::size_t ClassIndex(td::TowerClass cls) {
 
 void Game::PushCombatVisualEvent(td::CombatVisualEvent event, float delay) {
     event.spawnSimTime = SimTime() + delay;
+    if (m_combatVisualEvents[m_nextCombatVisualEvent].durationSec > 0.0F) ++m_visualEventOverwrites;
     m_combatVisualEvents[m_nextCombatVisualEvent] = event;
     m_nextCombatVisualEvent = (m_nextCombatVisualEvent + 1) % m_combatVisualEvents.size();
 }

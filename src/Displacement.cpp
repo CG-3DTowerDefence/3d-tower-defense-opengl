@@ -62,11 +62,13 @@ std::optional<TileCoord> Game::NextEnemyCell(TileCoord cell, const RouteField& r
     };
     const int width = m_grid.CellsX();
     const auto index = [width](TileCoord c) { return static_cast<std::size_t>(c.z) * width + c.x; };
-    std::vector<bool> visited(static_cast<std::size_t>(width) * m_grid.CellsZ());
-    std::vector<Step> queue{{cell, cell}};
+    std::array<bool, CombatCapacityPlan::gridLimit> visited{};
+    std::array<Step, CombatCapacityPlan::gridLimit> queue;
+    std::size_t count = 0;
+    queue.at(count++) = {cell, cell};
     visited[index(cell)] = true;
     const float height = m_grid.At(cell).height;
-    for (std::size_t i = 0; i < queue.size(); ++i) {
+    for (std::size_t i = 0; i < count; ++i) {
         const auto node = queue[i];
         for (const auto direction : kSteps) {
             const auto next = Offset(node.cell, direction);
@@ -80,7 +82,7 @@ std::optional<TileCoord> Game::NextEnemyCell(TileCoord cell, const RouteField& r
             }
             if (!IsGroundWalkable(m_grid.At(next).kind) && WalkableForRecovery(next, blocked)) {
                 visited[index(next)] = true;
-                queue.push_back({next, first});
+                queue.at(count++) = {next, first};
             }
         }
     }
@@ -173,7 +175,7 @@ float Game::AdvanceForcedMotion(Enemy& enemy, float remaining) {
     enemy.position = glm::mix(motion.start, motion.end, motion.elapsed / kDisplacementSeconds);
     if (finished) {
         if (motion.intoPit && enemy.health > 0) {
-            m_fallingEnemies.push_back({enemy.position, m_grid.CellCenter(motion.destination)});
+            CheckedPush(m_fallingEnemies, {enemy.position, m_grid.CellCenter(motion.destination)});
             enemy.health = 0;
             enemy.remainingHits = 0;
             // Batch 1: falling into a pit / void never fires a death rattle.

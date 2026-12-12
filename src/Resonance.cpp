@@ -31,7 +31,7 @@ void Game::UpdateResonance(float deltaSeconds) {
     };
     const double previousTime = m_resonance.Time();
     const bool advanceResonance = IsPlaying() && m_phase != Phase::Build;
-    m_resonance.Update(m_grid, deltaSeconds, advanceResonance, rules);
+    m_resonance.Update(m_grid, deltaSeconds, advanceResonance, std::cref(rules));
     for (auto& tower : m_towers) {
         const auto& tile = ResonanceAt(tower.placement.cell);
         if (!tile.nextSpread || tower.onPad) {

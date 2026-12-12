@@ -177,7 +177,7 @@ Game::Placement Game::CheckPadPlacement(TileCoord cell) const {
 Game::Placement Game::PlacePad(TileCoord cell) {
     const auto result = CheckPadPlacement(cell);
     if (result == Placement::Allowed) {
-        m_pads.push_back(cell);
+        CheckedPush(m_pads, cell);
     }
     return result;
 }
@@ -218,22 +218,8 @@ void Game::ResolvePads() {
     }), m_pads.end());
 }
 
-RouteField Game::BuildRoutesTo(const std::vector<TileCoord>& targets,
-                               const std::vector<TileCoord>& boxes,
-                               const std::vector<TileCoord>& rocks,
-                               std::optional<TileCoord> candidate) const {
-    auto blockers = boxes;
-    blockers.insert(blockers.end(), rocks.begin(), rocks.end());
-    return RouteField(m_grid, targets, blockers, candidate, m_levelConfig.portals);
-}
-
-RouteField Game::BuildRoutes(const std::vector<TileCoord>& boxes, const std::vector<TileCoord>& rocks,
-                             std::optional<TileCoord> candidate) const {
-    return BuildRoutesTo(m_levelConfig.EffectiveGoals(), boxes, rocks, candidate);
-}
-
 bool Game::RoutesAreSafe(const RouteField& routes, std::optional<TileCoord> blocked) const {
-    const auto spawns = m_levelConfig.EffectiveGroundSpawns();
+    const auto& spawns = GroundSpawns();
     for (const auto spawn : spawns) {
         if (!routes.ReachesGoal(spawn)) {
             return false;
@@ -254,11 +240,8 @@ bool Game::RemoveRock(TileCoord cell) {
     if (m_phase == Phase::Victory || m_phase == Phase::Defeat || !HasRock(cell)) {
         return false;
     }
-    auto rocks = m_rocks;
-    rocks.erase(std::find(rocks.begin(), rocks.end(), cell));
-    auto routes = BuildRoutes(m_boxes, rocks);
-    m_rocks = std::move(rocks);
-    ApplyRoutes(std::move(routes));
+    m_rocks.erase(std::find(m_rocks.begin(), m_rocks.end(), cell));
+    RefreshRouteFields();
     m_terrainNoticeTime = 0.0F;
     return true;
 }
@@ -305,29 +288,33 @@ void Game::FinishCollapse(Pillar& pillar) {
     pillar.collapsed = true;
     const TileCoord near = PillarSweepCell(pillar, 1);
     const TileCoord landing = PillarSweepCell(pillar, 2);
-    const auto dead = std::remove_if(m_enemies.begin(), m_enemies.end(), [&](const Enemy& enemy) {
-        if (enemy.isFlying || enemy.IsAirdropping()) {
-            return false;
-        }
+    // Freeze membership before carrier unloading can move a passenger.
+    m_crushed.clear();
+    for (std::size_t i = 0; i < m_enemies.size(); ++i) {
+        const Enemy& enemy = m_enemies[i];
+        if (enemy.isFlying || enemy.IsAirdropping()) continue;
         const auto cell = m_grid.WorldToCell(enemy.position);
-        return cell == near || cell == landing;
-    });
-    const bool crushed = dead != m_enemies.end();
-    for (auto it = dead; it != m_enemies.end(); ++it) {
-        QueueDeathBurst(*it);
+        if (cell == near || cell == landing) CheckedPush(m_crushed, i);
     }
-    m_kills += static_cast<int>(m_enemies.end() - dead);
-    m_enemies.erase(dead, m_enemies.end());
+    const bool crushed = !m_crushed.empty();
+    for (const auto i : m_crushed) QueueDeathBurst(m_enemies[i]);
+    m_kills += static_cast<int>(m_crushed.size());
+    std::size_t removed = 0;
+    for (std::size_t i = 0; i < m_enemies.size(); ++i) {
+        if (removed < m_crushed.size() && m_crushed[removed] == i) ++removed;
+        else if (removed) m_enemies[i - removed] = std::move(m_enemies[i]);
+    }
+    m_enemies.erase(m_enemies.end() - static_cast<std::ptrdiff_t>(removed), m_enemies.end());
 
     if (m_grid.Contains(landing)) {
         const auto kind = m_grid.At(landing).kind;
         const bool supportsRock = kind == TileKind::Path || kind == TileKind::Build ||
                                   kind == TileKind::Ground;
         if (supportsRock && !StructuresAt(landing).Any()) {
-            auto routes = BuildRoutes(m_boxes, m_rocks, landing);
-            if (RoutesAreSafe(routes, landing)) {
-                m_rocks.push_back(landing);
-                ApplyRoutes(std::move(routes));
+            m_candidateRoutes.Rebuild(m_grid, Goals().data(), Goals().size(), m_boxes, &m_rocks, landing);
+            if (RoutesAreSafe(m_candidateRoutes, landing)) {
+                CheckedPush(m_rocks, landing);
+                RefreshRouteFields();
                 SetTerrainNotice(crushed ? "Pillar crushed enemies | Rock blocks the route"
                                          : "Pillar collapsed | Rock blocks the route");
                 return;

@@ -96,7 +96,7 @@ Game::Placement Game::PlaceTowerM1(TileCoord cell, td::TowerClass cls, Facing fa
     const bool onPad = HasPad(cell);
     const td::TileKind tdTile = onPad ? td::TileKind::HighGround : ToTdTile(m_grid.At(cell));
     const TowerPlacement placement{cell, TowerPreset::Line, facing};
-    m_towers.push_back({placement});
+    CheckedPush(m_towers, {placement});
     Tower& tower = m_towers.back();
     tower.onPad = onPad;
     tower.deployOrder = ++m_nextDeployOrder;
@@ -115,8 +115,7 @@ Game::Placement Game::PlaceTowerM1(TileCoord cell, td::TowerClass cls, Facing fa
     // M2/M3: 重装部署脚下立刻生田（只种自己那一格，之后按 3×3 逐格蔓延）
     if (cls == td::TowerClass::Defender) {
         m_towers.back().goldenSpreadTimer = 0.0F;
-        m_goldenTiles.push_back(GoldenTile{cell, static_cast<std::uint32_t>(m_towers.back().deployOrder),
-                                          0.0F, false});
+        EnsureGoldenTile(cell, static_cast<std::uint32_t>(m_towers.back().deployOrder));
     }
     if (m_phase == Phase::Wave) {
         for (auto& enemy : m_enemies) {
@@ -276,6 +275,7 @@ bool Game::HasValidTargetM1(const Tower& tower) const {
 void Game::UpdateTowersM1(float deltaSeconds) {
     if (m_towers.empty()) {
         UpdateGoldenTiles(deltaSeconds);
+        TickStampedes(deltaSeconds);
         return;
     }
     // 悬赏印记自然衰减
@@ -376,7 +376,7 @@ void Game::ResolveTowerAttackM1(Tower& tower) {
                                          DamageCause::DirectAttack, true});
     };
     const auto fire = [&](Enemy& target, int amount, DamageType type) {
-        m_projectiles.push_back({BarrelTip(placement, m_grid), target.id, placement, amount,
+        CheckedPush(m_projectiles, {BarrelTip(placement, m_grid), target.id, placement, amount,
                                  std::nullopt, base, type});
     };
     const auto cleave = [&](float radius, float maxDy, int maxTargets, int amount, DamageType type) {
@@ -529,7 +529,7 @@ void Game::ResolveTowerAttackM1(Tower& tower) {
                 shot.onHitStunSec = stunSec;
                 shot.arrowKind = kind;
                 shot.arrowVisualId = ++m_nextArrowVisualId;
-                m_projectiles.push_back(shot);
+                CheckedPush(m_projectiles, shot);
             };
             if (mode == td::TowerMode::Sniper_Pierce) {
                 const TileCoord axis = ForwardStep(placement.facing);
@@ -779,7 +779,7 @@ void Game::ResolveTowerSkillM1(Tower& tower) {
                 } else if (tower.combat.activeSkillMode == td::TowerMode::Sniper_Pierce) {
                     shot.arrowKind = td::SniperArrowKind::Charged;
                 }
-                m_projectiles.push_back(shot);
+                CheckedPush(m_projectiles, shot);
             }
             break;
         }
@@ -824,7 +824,7 @@ void Game::ResolveTowerSkillM1(Tower& tower) {
                 horse.step = 0;
                 horse.sid = sid;
                 horse.alive = true;
-                m_stampedes.push_back(horse);
+                CheckedPush(m_stampedes, horse);
             }
             tower.bountyCooldown = 0.0F;
             break;

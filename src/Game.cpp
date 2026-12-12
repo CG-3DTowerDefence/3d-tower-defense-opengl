@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <type_traits>
 #include <utility>
 
 namespace {
@@ -27,27 +28,43 @@ constexpr float kLambBurstRadius = 0.20F;
 } // namespace
 
 Game::Game(int initialCost, LevelId level)
-    : m_levelConfig(GetLevelConfig(level)),
-      m_grid(CreateLevelMap(level)),
+    : Game({GetLevelConfig(level), CreateLevelMap(level)}, true, initialCost, initialCost != kInitialCost) {}
+
+Game::Game(LevelData level, bool legacy, int cost, bool overrideCost)
+    : m_levelConfig(std::move(level.config)),
+      m_grid(std::move(level.grid)),
       m_environment(m_grid, m_levelConfig.entryCell),
-      m_routes(m_grid, m_levelConfig.EffectiveGoals(), m_boxes, std::nullopt, m_levelConfig.portals),
-      m_breachRoutes(m_grid, m_levelConfig.EffectiveGoals(), m_boxes, std::nullopt, m_levelConfig.portals),
+      m_breachGrid(m_grid),
+      m_candidateRoutes(m_grid, Goals(), m_boxes, std::nullopt, m_levelConfig.portals),
+      m_targetRoutes(m_grid, Goals(), m_boxes, std::nullopt, m_levelConfig.portals),
+      m_routes(m_grid, Goals(), m_boxes, std::nullopt, m_levelConfig.portals),
+      m_breachRoutes(m_grid, Goals(), m_boxes, std::nullopt, m_levelConfig.portals),
+      m_usesLegacyWavePlan(legacy),
       m_baseHealth(std::clamp(m_levelConfig.initialBaseHp, 1, 999)),
       m_maxBaseHealth(std::clamp(m_levelConfig.initialBaseHp, 1, 999)),
-      m_initialCost(std::clamp(initialCost, 0, kMaxCost)),
-      m_ctorCostOverride(initialCost != kInitialCost),
+      m_initialCost(std::clamp(cost, 0, kMaxCost)),
+      m_ctorCostOverride(overrideCost),
       m_cost(m_initialCost) {
-    for (std::size_t i = 0; i < m_levelConfig.pillarCells.size(); ++i) {
-        Pillar pillar{m_levelConfig.pillarCells[i]};
-        pillar.yawDegrees = m_levelConfig.PillarYawAt(i);
-        m_pillars.push_back(pillar);
-    }
+    m_levelConfig.SyncPillarYaws();
+    if (m_levelConfig.enemyTemplates.empty()) m_defaults = DefaultEnemyTemplates();
+    PrepareCombatStorage();
     RebuildCustomSchedule();
-    ResetResonance();
+    Reset();
+}
+
+std::string_view Game::EnemyName(const Enemy& enemy) const {
+    if (enemy.templateIndex < 0) return {};
+    return Templates().at(static_cast<std::size_t>(enemy.templateIndex)).name;
+}
+
+const std::vector<PathWaypoint>& Game::EnemyWaypoints(const Enemy& enemy) const {
+    if (enemy.groupIndex < 0) return m_emptyPath;
+    return m_effectiveWaves.at(static_cast<std::size_t>(enemy.waveIndex))
+        .groups.at(static_cast<std::size_t>(enemy.groupIndex)).waypoints;
 }
 
 bool Game::IsGoalCell(TileCoord cell) const {
-    const auto goals = Goals();
+    const auto& goals = Goals();
     return std::find(goals.begin(), goals.end(), cell) != goals.end();
 }
 
@@ -78,7 +95,6 @@ float Game::EnemyCruiseHeight(const Enemy& enemy, float worldX, float worldZ) co
 }
 
 void Game::RebuildCustomSchedule() {
-    m_effectiveWaves = BuildEffectiveWaves(m_levelConfig);
     m_waveRuntimes.clear();
     m_waveClock = 0.0;
     m_startedWaves = 0;
@@ -88,12 +104,14 @@ void Game::RebuildCustomSchedule() {
     for (std::size_t wi = 0; wi < m_effectiveWaves.size(); ++wi) {
         auto& runtime = m_waveRuntimes[wi];
         runtime.schedule.reserve(static_cast<std::size_t>(m_effectiveWaves[wi].EnemyCount()));
-        for (const auto& group : m_effectiveWaves[wi].groups) {
+        const auto& groups = m_effectiveWaves[wi].groups;
+        for (std::size_t gi = 0; gi < groups.size(); ++gi) {
+            const auto& group = groups[gi];
             const int count = std::max(1, group.count);
             const float interval = std::max(0.05F, group.intervalSeconds);
             const float startTime = std::max(0.0F, group.offsetSeconds);
             for (int i = 0; i < count; ++i) {
-                runtime.schedule.push_back(ScheduledSpawn{
+                CheckedPush(runtime.schedule, ScheduledSpawn{
                     startTime + interval * static_cast<float>(i),
                     group.spawnType,
                     group.spawnIndex,
@@ -101,7 +119,7 @@ void Game::RebuildCustomSchedule() {
                     group.enemyTemplateId,
                     group.pathMode,
                     group.targetGoalIndex,
-                    group.waypoints,
+                    static_cast<int>(gi),
                     group.isKeyTarget,
                     group.moveActivationTime,
                     group.attackActivationTime,
@@ -127,7 +145,7 @@ void Game::SpawnDueStructuredWaves() {
         const double elapsed = m_waveClock - runtime.startedAt;
         while (runtime.cursor < runtime.schedule.size() &&
                static_cast<double>(runtime.schedule[runtime.cursor].time) <= elapsed) {
-            const ScheduledSpawn item = runtime.schedule[runtime.cursor++];
+            const ScheduledSpawn& item = runtime.schedule[runtime.cursor++];
             if (item.isKeyTarget) ++runtime.keySpawned;
             SpawnScheduledEnemy(item, static_cast<int>(wi));
         }
@@ -288,7 +306,7 @@ int Game::WaveKeyAlive(int index) const {
 }
 
 std::optional<TileCoord> Game::ResolveFlyingGoalCell(const Enemy& enemy, TileCoord fromCell) const {
-    const auto goals = Goals();
+    const auto& goals = Goals();
     if (goals.empty()) {
         return std::nullopt;
     }
@@ -317,8 +335,8 @@ std::optional<TileCoord> Game::ResolveFlyingGoalCell(const Enemy& enemy, TileCoo
 
 std::optional<TileCoord> Game::NextEnemyStep(Enemy& enemy, TileCoord fromCell, bool allowWaitStart) {
     if (enemy.pathMode == SpawnPathMode::Waypoints) {
-        while (enemy.nextWaypointIndex < enemy.waypoints.size()) {
-            const auto& wp = enemy.waypoints[enemy.nextWaypointIndex];
+        while (enemy.nextWaypointIndex < EnemyWaypoints(enemy).size()) {
+            const auto& wp = EnemyWaypoints(enemy)[enemy.nextWaypointIndex];
             if (fromCell == wp.cell) {
                 if (allowWaitStart && wp.waitSeconds > 0.0F) {
                     enemy.waypointWaitRemaining = wp.waitSeconds;
@@ -326,8 +344,8 @@ std::optional<TileCoord> Game::NextEnemyStep(Enemy& enemy, TileCoord fromCell, b
                 ++enemy.nextWaypointIndex;
                 continue;
             }
-            const RouteField wpRoutes = BuildRoutesTo({wp.cell}, m_boxes, m_rocks);
-            if (const auto next = NextEnemyCell(fromCell, wpRoutes)) {
+            m_targetRoutes.Rebuild(m_grid, &wp.cell, 1, m_boxes, &m_rocks);
+            if (const auto next = NextEnemyCell(fromCell, m_targetRoutes)) {
                 return next;
             }
             // Waypoint unreachable (e.g., blocked by a box or placed off-route) -> skip and fall back.
@@ -335,14 +353,14 @@ std::optional<TileCoord> Game::NextEnemyStep(Enemy& enemy, TileCoord fromCell, b
         }
     }
 
-    const auto goals = Goals();
+    const auto& goals = Goals();
     if (enemy.targetGoalIndex >= 0 && enemy.targetGoalIndex < static_cast<int>(goals.size())) {
         const TileCoord targetGoal = goals[static_cast<std::size_t>(enemy.targetGoalIndex)];
         if (fromCell == targetGoal) {
             return std::nullopt;
         }
-        const RouteField goalRoutes = BuildRoutesTo({targetGoal}, m_boxes, m_rocks);
-        if (const auto next = NextEnemyCell(fromCell, goalRoutes)) {
+        m_targetRoutes.Rebuild(m_grid, &targetGoal, 1, m_boxes, &m_rocks);
+        if (const auto next = NextEnemyCell(fromCell, m_targetRoutes)) {
             return next;
         }
     }
@@ -378,21 +396,30 @@ void Game::SetLevel(LevelData level) {
 }
 
 void Game::LoadLevel(LevelData level, bool useLegacyWavePlan) {
-    m_usesLegacyWavePlan = useLegacyWavePlan;
-    m_levelConfig = std::move(level.config);
-    m_grid = std::move(level.grid);
-    m_maxBaseHealth = std::clamp(m_levelConfig.initialBaseHp, 1, 999);
-    if (!m_ctorCostOverride) {
-        m_initialCost = std::clamp(m_levelConfig.initialCost, 0, kMaxCost);
-    }
-    const auto spawns = m_levelConfig.EffectiveGroundSpawns();
+    const int cost = m_ctorCostOverride ? m_initialCost : level.config.initialCost;
+    Game next(std::move(level), useLegacyWavePlan, cost, m_ctorCostOverride);
+    next.m_ruleset = m_ruleset;
+    const auto& spawns = next.GroundSpawns();
     TileCoord lightSeed = kInvalidCell;
-    if (!spawns.empty() && m_grid.Contains(spawns.front())) lightSeed = spawns.front();
-    else if (!m_levelConfig.airSpawns.empty() && m_grid.Contains(m_levelConfig.airSpawns.front())) {
-        lightSeed = m_levelConfig.airSpawns.front();
+    if (!spawns.empty() && next.m_grid.Contains(spawns.front())) lightSeed = spawns.front();
+    else if (!next.m_levelConfig.airSpawns.empty() && next.m_grid.Contains(next.m_levelConfig.airSpawns.front())) {
+        lightSeed = next.m_levelConfig.airSpawns.front();
     }
-    m_environment.Reconfigure(m_grid, lightSeed);
-    Reset();
+    next.m_environment.Reconfigure(next.m_grid, lightSeed);
+    next.Reset();
+    static_assert(std::is_nothrow_move_assignable_v<Game>, "level commit must be atomic");
+    *this = std::move(next);
+}
+
+bool Game::TrySetLevel(const LevelData& level, std::string* errorOut) {
+    try {
+        SetLevel(level);
+        if (errorOut) errorOut->clear();
+        return true;
+    } catch (const std::exception& e) {
+        if (errorOut) *errorOut = e.what();
+        return false;
+    }
 }
 
 const Game::Tower* Game::FindTower(TileCoord cell) const {
@@ -445,7 +472,7 @@ Game::Placement Game::CheckPlacement(TileCoord cell, TowerPreset preset) const {
 Game::Placement Game::PlaceTower(const TowerPlacement& placement) {
     const Placement result = CheckPlacement(placement.cell, placement.preset);
     if (result == Placement::Allowed) {
-        m_towers.push_back({placement});
+        CheckedPush(m_towers, {placement});
         auto& tower = m_towers.back();
         tower.onPad = HasPad(placement.cell);
         tower.deployOrder = ++m_nextDeployOrder;
@@ -525,7 +552,7 @@ Game::Placement Game::BoxAvailability() const {
     return AvailableBoxes() > 0 ? Placement::Allowed : Placement::NoBoxes;
 }
 
-Game::Placement Game::EvaluateBoxPlacement(TileCoord cell, std::optional<RouteField>& candidate) const {
+Game::Placement Game::CheckBoxPlacement(TileCoord cell) const {
     const auto availability = BoxAvailability();
     if (availability != Placement::Allowed) {
         return availability;
@@ -544,21 +571,15 @@ Game::Placement Game::EvaluateBoxPlacement(TileCoord cell, std::optional<RouteFi
         return Placement::EnemyOccupied;
     }
 
-    candidate.emplace(BuildRoutes(m_boxes, m_rocks, cell));
-    return RoutesAreSafe(*candidate, cell) ? Placement::Allowed : Placement::RouteBlocked;
-}
-
-Game::Placement Game::CheckBoxPlacement(TileCoord cell) const {
-    std::optional<RouteField> candidate;
-    return EvaluateBoxPlacement(cell, candidate);
+    m_candidateRoutes.Rebuild(m_grid, Goals().data(), Goals().size(), m_boxes, &m_rocks, cell);
+    return RoutesAreSafe(m_candidateRoutes, cell) ? Placement::Allowed : Placement::RouteBlocked;
 }
 
 Game::Placement Game::PlaceBox(TileCoord cell) {
-    std::optional<RouteField> candidate;
-    const auto result = EvaluateBoxPlacement(cell, candidate);
+    const auto result = CheckBoxPlacement(cell);
     if (result == Placement::Allowed) {
-        m_boxes.push_back(cell);
-        ApplyRoutes(std::move(*candidate));
+        CheckedPush(m_boxes, cell);
+        RefreshRouteFields();
     }
     return result;
 }
@@ -567,17 +588,14 @@ bool Game::RetreatBox(TileCoord cell) {
     if (m_phase == Phase::Victory || m_phase == Phase::Defeat || !HasBox(cell)) {
         return false;
     }
-    auto remaining = m_boxes;
-    remaining.erase(std::find(remaining.begin(), remaining.end(), cell));
-    auto routes = BuildRoutes(remaining, m_rocks);
-    m_boxes = std::move(remaining);
-    ApplyRoutes(std::move(routes));
+    m_boxes.erase(std::find(m_boxes.begin(), m_boxes.end(), cell));
+    RefreshRouteFields();
     return true;
 }
 
-void Game::ApplyRoutes(RouteField routes) {
-    m_routes = std::move(routes);
-    m_breachRoutes = BuildBreachRoutes();
+void Game::RefreshRouteFields() {
+    m_routes.Rebuild(m_grid, Goals().data(), Goals().size(), m_boxes, &m_rocks);
+    RebuildBreachRoutes();
     for (auto& enemy : m_enemies) {
         if (enemy.isFlying || enemy.IsAirdropping()) {
             continue;
@@ -729,7 +747,8 @@ void Game::UpdateEconomy(float deltaSeconds) {
 
 void Game::UpdateTowerEffects(float deltaSeconds) {
     const bool storm = m_environment.State() == EnvironmentState::OriginiumStorm && IsPlaying();
-    std::vector<TileCoord> burntOut;
+    m_burntOut.clear();
+    auto& burntOut = m_burntOut;
     for (Tower& tower : m_towers) {
         auto& effects = tower.effects;
         effects.frozenRemaining = std::max(0.0F, effects.frozenRemaining - deltaSeconds);
@@ -750,7 +769,7 @@ void Game::UpdateTowerEffects(float deltaSeconds) {
                 tower.CleanseBurn();
             }
             if (tower.health == 0) {
-                burntOut.push_back(tower.placement.cell);
+                CheckedPush(burntOut, tower.placement.cell);
             }
         }
         if (storm && TowerFloor(tower) == TileEffect::Heal) {
@@ -781,7 +800,7 @@ void Game::UpdateTowerEffects(float deltaSeconds) {
 void Game::SpawnEnemies(float deltaSeconds) {
     if (UsesLegacyWavePlan()) {
         m_wave.TickSpawns(deltaSeconds);
-        const auto groundSpawns = GroundSpawns();
+        const auto& groundSpawns = GroundSpawns();
         const auto& airSpawns = AirSpawns();
         while (const auto* spawn = m_wave.TakeSpawn()) {
             const bool airOnly = groundSpawns.empty() && !airSpawns.empty();
@@ -803,7 +822,7 @@ void Game::SpawnEnemies(float deltaSeconds) {
             } else {
                 enemy.movementTarget = m_routes.Next(spawnCell);
             }
-            m_enemies.push_back(std::move(enemy));
+            CheckedPush(m_enemies, std::move(enemy));
         }
         return;
     }
@@ -812,11 +831,9 @@ void Game::SpawnEnemies(float deltaSeconds) {
 }
 
 void Game::SpawnScheduledEnemy(const ScheduledSpawn& item, int waveIndex) {
-    const auto groundSpawns = GroundSpawns();
+    const auto& groundSpawns = GroundSpawns();
     const auto& airSpawns = AirSpawns();
-    const auto defaultTemplates = DefaultEnemyTemplates();
-    const auto& templates = m_levelConfig.enemyTemplates.empty()
-        ? defaultTemplates : m_levelConfig.enemyTemplates;
+    const auto& templates = Templates();
 
     {
         const std::size_t tplIdx = static_cast<std::size_t>(
@@ -859,11 +876,11 @@ void Game::SpawnScheduledEnemy(const ScheduledSpawn& item, int waveIndex) {
         enemy.visualScale = std::clamp(tpl.scale, 0.5F, 2.0F);
         enemy.colorTint = tpl.colorTint;
         enemy.customVisual = tpl.visualVariant;
-        enemy.customName = tpl.name;
+        enemy.templateIndex = static_cast<int>(tplIdx);
         enemy.isFlying = flying;
         enemy.pathMode = item.pathMode;
         enemy.targetGoalIndex = item.targetGoalIndex;
-        enemy.waypoints = item.waypoints;
+        enemy.groupIndex = item.groupIndex;
         enemy.nextWaypointIndex = 0;
         enemy.waypointWaitRemaining = 0.0F;
         enemy.waveIndex = waveIndex;
@@ -937,7 +954,7 @@ void Game::SpawnScheduledEnemy(const ScheduledSpawn& item, int waveIndex) {
         enemy.passengers = {};
         enemy.passengerCount = 0;
 
-        const auto goals = Goals();
+        const auto& goals = Goals();
         if (enemy.targetGoalIndex >= 0 && enemy.targetGoalIndex < static_cast<int>(goals.size())) {
             enemy.activeGoalCell = goals[static_cast<std::size_t>(enemy.targetGoalIndex)];
         }
@@ -952,20 +969,20 @@ void Game::SpawnScheduledEnemy(const ScheduledSpawn& item, int waveIndex) {
             enemy.movementTarget.reset();
         } else if (enemy.isFlying) {
             enemy.position.y = EnemyCruiseHeight(enemy, enemy.position.x, enemy.position.z);
-            if (enemy.pathMode == SpawnPathMode::Waypoints && !enemy.waypoints.empty()) {
-                enemy.movementTarget = enemy.waypoints.front().cell;
+            if (enemy.pathMode == SpawnPathMode::Waypoints && !EnemyWaypoints(enemy).empty()) {
+                enemy.movementTarget = EnemyWaypoints(enemy).front().cell;
             } else {
                 enemy.movementTarget = ResolveFlyingGoalCell(enemy, spawnCell);
             }
         } else {
-            if (enemy.pathMode == SpawnPathMode::Waypoints && !enemy.waypoints.empty() &&
-                enemy.waypoints.front().cell == spawnCell) {
+            if (enemy.pathMode == SpawnPathMode::Waypoints && !EnemyWaypoints(enemy).empty() &&
+                EnemyWaypoints(enemy).front().cell == spawnCell) {
                 enemy.movementTarget = spawnCell;
             } else {
                 enemy.movementTarget = NextEnemyStep(enemy, spawnCell, false);
             }
         }
-        m_enemies.push_back(std::move(enemy));
+        CheckedPush(m_enemies, std::move(enemy));
     }
 }
 
@@ -986,8 +1003,7 @@ void Game::QueueDeathBurst(Enemy& enemy) {
     enemy.deathrattleFired = true;
 
     if (legacySheep) {
-        m_pendingBursts.push_back(enemy.position);
-        m_pendingBurstWaves.push_back(enemy.waveIndex);
+        CheckedPush(m_pendingBursts, {enemy.position, enemy.waveIndex});
         return;
     }
 
@@ -997,7 +1013,7 @@ void Game::QueueDeathBurst(Enemy& enemy) {
         split.waveIndex = enemy.waveIndex;
         split.count = enemy.splitCount > 0 ? enemy.splitCount : kLambBurstCount;
         split.templateIndex = enemy.splitTemplateIndex;
-        m_pendingSplits.push_back(split);
+        CheckedPush(m_pendingSplits, split);
         return;
     }
 
@@ -1005,7 +1021,8 @@ void Game::QueueDeathBurst(Enemy& enemy) {
         if (enemy.explodeDamage <= 0 && enemy.burnDps <= 0.0F) {
             return;
         }
-        std::vector<TileCoord> destroyed;
+        m_destroyed.clear();
+        auto& destroyed = m_destroyed;
         const float radiusSquared = enemy.explodeRadius * enemy.explodeRadius;
         for (Tower& tower : m_towers) {
             const glm::vec3 center = m_grid.CellCenter(tower.placement.cell);
@@ -1022,7 +1039,7 @@ void Game::QueueDeathBurst(Enemy& enemy) {
                 tower.burnDps = std::max(tower.burnDps, enemy.burnDps);
             }
             if (tower.health == 0) {
-                destroyed.push_back(tower.placement.cell);
+                CheckedPush(destroyed, tower.placement.cell);
             }
         }
         for (const auto cell : destroyed) {
@@ -1034,9 +1051,9 @@ void Game::QueueDeathBurst(Enemy& enemy) {
 }
 
 void Game::SpawnDeathBursts() {
-    for (std::size_t bi = 0; bi < m_pendingBursts.size(); ++bi) {
-        const glm::vec3& origin = m_pendingBursts[bi];
-        const int waveIndex = bi < m_pendingBurstWaves.size() ? m_pendingBurstWaves[bi] : -1;
+    for (const auto& burst : m_pendingBursts) {
+        const glm::vec3& origin = burst.origin;
+        const int waveIndex = burst.waveIndex;
         const auto originCell = m_grid.WorldToCell(origin);
         const auto target = originCell ? NextEnemyCell(*originCell, m_routes) : std::nullopt;
         for (int i = 0; i < kLambBurstCount; ++i) {
@@ -1052,16 +1069,13 @@ void Game::SpawnDeathBursts() {
             // Small stagger so the three lambs pop out one after another.
             lamb.spawnBurstElapsed = -0.06F * static_cast<float>(i);
             lamb.spawnOrigin = origin;
-            m_enemies.push_back(lamb);
+            CheckedPush(m_enemies, lamb);
         }
     }
     m_pendingBursts.clear();
-    m_pendingBurstWaves.clear();
 
     if (!m_pendingSplits.empty()) {
-        const auto defaultTemplates = DefaultEnemyTemplates();
-        const auto& templates = m_levelConfig.enemyTemplates.empty()
-            ? defaultTemplates : m_levelConfig.enemyTemplates;
+        const auto& templates = Templates();
         for (const PendingSplit& split : m_pendingSplits) {
             const auto originCell = m_grid.WorldToCell(split.origin);
             const auto target = originCell ? NextEnemyCell(*originCell, m_routes) : std::nullopt;
@@ -1085,7 +1099,7 @@ void Game::SpawnDeathBursts() {
                     child.visualScale = std::clamp(tpl.scale, 0.5F, 2.0F);
                     child.colorTint = tpl.colorTint;
                     child.customVisual = tpl.visualVariant;
-                    child.customName = tpl.name;
+                    child.templateIndex = split.templateIndex;
                     child.defense = std::max(0, tpl.defense);
                     child.artsResist = std::clamp(tpl.artsResist, 0, 95);
                     child.pitImmune = tpl.pitImmune;
@@ -1098,7 +1112,7 @@ void Game::SpawnDeathBursts() {
                 child.waveIndex = split.waveIndex;
                 child.spawnBurstElapsed = -0.06F * static_cast<float>(i);
                 child.spawnOrigin = split.origin;
-                m_enemies.push_back(std::move(child));
+                CheckedPush(m_enemies, std::move(child));
             }
         }
         m_pendingSplits.clear();
@@ -1163,14 +1177,14 @@ void Game::MoveEnemies(float deltaSeconds) {
             const glm::vec3 landedCenter = m_grid.CellCenter(enemy.airdropCell);
             enemy.position = {landedCenter.x, enemy.airdropGroundY, landedCenter.z};
             if (enemy.isFlying) {
-                if (enemy.pathMode == SpawnPathMode::Waypoints && !enemy.waypoints.empty()) {
-                    enemy.movementTarget = enemy.waypoints.front().cell;
+                if (enemy.pathMode == SpawnPathMode::Waypoints && !EnemyWaypoints(enemy).empty()) {
+                    enemy.movementTarget = EnemyWaypoints(enemy).front().cell;
                 } else {
                     enemy.movementTarget = ResolveFlyingGoalCell(enemy, enemy.airdropCell);
                 }
             } else {
-                if (enemy.pathMode == SpawnPathMode::Waypoints && !enemy.waypoints.empty() &&
-                    enemy.waypoints.front().cell == enemy.airdropCell) {
+                if (enemy.pathMode == SpawnPathMode::Waypoints && !EnemyWaypoints(enemy).empty() &&
+                    EnemyWaypoints(enemy).front().cell == enemy.airdropCell) {
                     enemy.movementTarget = enemy.airdropCell;
                 } else {
                     enemy.movementTarget = NextEnemyStep(enemy, enemy.airdropCell, false);
@@ -1256,12 +1270,12 @@ void Game::MoveEnemies(float deltaSeconds) {
                     enemy.position.x = center.x;
                     enemy.position.z = center.z;
                     if (enemy.pathMode == SpawnPathMode::Waypoints &&
-                        enemy.nextWaypointIndex < enemy.waypoints.size() &&
-                        enemy.waypoints[enemy.nextWaypointIndex].cell == target) {
-                        enemy.waypointWaitRemaining = std::max(0.0F, enemy.waypoints[enemy.nextWaypointIndex].waitSeconds);
+                        enemy.nextWaypointIndex < EnemyWaypoints(enemy).size() &&
+                        EnemyWaypoints(enemy)[enemy.nextWaypointIndex].cell == target) {
+                        enemy.waypointWaitRemaining = std::max(0.0F, EnemyWaypoints(enemy)[enemy.nextWaypointIndex].waitSeconds);
                         ++enemy.nextWaypointIndex;
-                        if (enemy.nextWaypointIndex < enemy.waypoints.size()) {
-                            enemy.movementTarget = enemy.waypoints[enemy.nextWaypointIndex].cell;
+                        if (enemy.nextWaypointIndex < EnemyWaypoints(enemy).size()) {
+                            enemy.movementTarget = EnemyWaypoints(enemy)[enemy.nextWaypointIndex].cell;
                         } else {
                             enemy.movementTarget = ResolveFlyingGoalCell(enemy, target);
                         }
@@ -1715,19 +1729,13 @@ bool Game::SetTowerTaunt(TileCoord cell, bool taunting) {
 // ---------------------------------------------------------------------------
 // Batch 3: spatial linkage (E7 breach hammer / E10 armoured carrier).
 // ---------------------------------------------------------------------------
-void Game::RefreshRouteFields() {
-    ApplyRoutes(BuildRoutes(m_boxes, m_rocks));
-}
-
-RouteField Game::BuildBreachRoutes() const {
-    if (m_pillars.empty()) {
-        return BuildRoutes(m_boxes, m_rocks);
-    }
+void Game::RebuildBreachRoutes() {
     // Share one field between all E7 hammers: breakable pillar footprints are
     // walkable there, so the hammer is routed into the pillar it should smash.
     // NoDeployGround is the walkable-but-not-deployable floor kind (plain "Ground"
     // is displacement-only and would keep the pillar wall intact for routing).
-    MapGrid breachGrid = m_grid;
+    auto& breachGrid = m_breachGrid;
+    breachGrid = m_grid;
     for (const Pillar& pillar : m_pillars) {
         if (pillar.collapsed || !breachGrid.Contains(pillar.cell)) {
             continue;
@@ -1738,10 +1746,7 @@ RouteField Game::BuildBreachRoutes() const {
             breachGrid.SetTile(pillar.cell, tile);
         }
     }
-    auto blockers = m_boxes;
-    blockers.insert(blockers.end(), m_rocks.begin(), m_rocks.end());
-    return RouteField(breachGrid, m_levelConfig.EffectiveGoals(), blockers, std::nullopt,
-                      m_levelConfig.portals);
+    m_breachRoutes.Rebuild(breachGrid, Goals().data(), Goals().size(), m_boxes, &m_rocks);
 }
 
 bool Game::TryBreachObstacle(Enemy& enemy, float deltaSeconds) {
@@ -1819,7 +1824,8 @@ void Game::MeleeSplashTowers(const Enemy& enemy, TileCoord centerCell, int damag
         {centerCell.x, centerCell.z + 1},
         {centerCell.x, centerCell.z - 1},
     }};
-    std::vector<TileCoord> destroyed;
+    m_splashDestroyed.clear();
+    auto& destroyed = m_splashDestroyed;
     for (const TileCoord cell : neighbours) {
         auto tower = std::find_if(m_towers.begin(), m_towers.end(),
             [cell](const Tower& candidate) { return candidate.placement.cell == cell; });
@@ -1832,7 +1838,7 @@ void Game::MeleeSplashTowers(const Enemy& enemy, TileCoord centerCell, int damag
         tower->hitFlashRemaining = kHitFlashSeconds;
         tower->health = std::max(0, tower->health - damage);
         if (tower->health == 0) {
-            destroyed.push_back(cell);
+            CheckedPush(destroyed, cell);
         }
     }
     for (const auto cell : destroyed) {
@@ -1853,10 +1859,12 @@ std::optional<TileCoord> Game::FindCarrierDropCell(const Enemy& carrier) const {
         return origin;
     }
     const int width = m_grid.CellsX();
-    std::vector<bool> visited(static_cast<std::size_t>(width) * m_grid.CellsZ(), false);
-    std::vector<TileCoord> queue{*origin};
+    std::array<bool, CombatCapacityPlan::gridLimit> visited{};
+    std::array<TileCoord, CombatCapacityPlan::gridLimit> queue;
+    std::size_t count = 0;
+    queue.at(count++) = *origin;
     visited[static_cast<std::size_t>(origin->z) * width + origin->x] = true;
-    for (std::size_t i = 0; i < queue.size(); ++i) {
+    for (std::size_t i = 0; i < count; ++i) {
         const TileCoord node = queue[i];
         for (const TileCoord step : {TileCoord{1, 0}, TileCoord{-1, 0}, TileCoord{0, 1}, TileCoord{0, -1}}) {
             const TileCoord next{node.x + step.x, node.z + step.z};
@@ -1867,7 +1875,7 @@ std::optional<TileCoord> Game::FindCarrierDropCell(const Enemy& carrier) const {
                 return next;
             }
             visited[static_cast<std::size_t>(next.z) * width + next.x] = true;
-            queue.push_back(next);
+            queue.at(count++) = next;
         }
     }
     return std::nullopt;
@@ -2024,6 +2032,11 @@ void Game::MoveProjectiles(float deltaSeconds) {
             }
             shot = m_projectiles.erase(shot);
         } else {
+            if (++shot->lifetimeTicks >= kMaxProjectileLifetimeTicks) {
+                ++m_projectileTimeouts;
+                shot = m_projectiles.erase(shot);
+                continue;
+            }
             shot->position += offset * (step / distance);
             ++shot;
         }
@@ -2066,7 +2079,7 @@ void Game::FireTowers(float deltaSeconds) {
                 return !candidate.collapsed && !candidate.fallStep && CoversCell(placement, candidate.cell);
             });
         if (pillar != m_pillars.end()) {
-            m_projectiles.push_back({muzzle, 0, placement, TowerAttack(tower), pillar->cell,
+            CheckedPush(m_projectiles, {muzzle, 0, placement, TowerAttack(tower), pillar->cell,
                                      TowerBase(placement.cell)});
             tower.cooldown = interval;
             continue;
@@ -2093,7 +2106,7 @@ void Game::FireTowers(float deltaSeconds) {
             }
         }
         if (target) {
-            m_projectiles.push_back({muzzle, target->id, placement, TowerAttack(tower), std::nullopt,
+            CheckedPush(m_projectiles, {muzzle, target->id, placement, TowerAttack(tower), std::nullopt,
                                      center});
             tower.cooldown = interval;
         }
@@ -2117,18 +2130,30 @@ void Game::Reset() {
     for (std::size_t i = 0; i < m_levelConfig.pillarCells.size(); ++i) {
         Pillar pillar{m_levelConfig.pillarCells[i]};
         pillar.yawDegrees = m_levelConfig.PillarYawAt(i);
-        m_pillars.push_back(pillar);
+        CheckedPush(m_pillars, pillar);
     }
     m_enemies.clear();
     m_pendingBursts.clear();
-    m_pendingBurstWaves.clear();
+    m_crushed.clear();
+    m_destroyed.clear();
+    m_burntOut.clear();
+    m_splashDestroyed.clear();
     m_pendingSplits.clear();
     m_fallingEnemies.clear();
     m_projectiles.clear();
     m_nextArrowVisualId = 0;
     m_phase = Phase::Build;
     m_wave = {};
-    RebuildCustomSchedule();
+    m_waveClock = 0.0;
+    m_startedWaves = m_nextWave = m_defaultSpawnRoundRobin = 0;
+    m_projectileTimeouts = m_visualEventOverwrites = 0;
+    for (auto& wave : m_waveRuntimes) {
+        wave.started = false;
+        wave.startedAt = 0.0;
+        wave.cursor = 0;
+        wave.live = wave.keySpawned = wave.keyAlive = 0;
+        wave.clearedAt = wave.conditionAt = -1.0;
+    }
     m_nextEnemyId = 1;
     m_nextDeployOrder = 0;
     m_baseHealth = m_maxBaseHealth;
