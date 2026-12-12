@@ -304,6 +304,11 @@ struct SurfaceDecalSpec {
 bool SupportsDecoration(TileKind kind);
 bool RemoveDecorations(LevelConfig& config, TileCoord cell);
 
+struct BreachableRockSpec {
+    TileCoord cell;
+    int maxHp = 6;
+};
+
 struct LevelConfig {
     LevelId id = LevelId::Classic;
     std::string name = "Classic";
@@ -328,6 +333,8 @@ struct LevelConfig {
     std::vector<SurfaceDecalSpec> surfaceDecals;
     std::vector<PortalPair> portals;
     LevelAtmosphere defaultAtmosphere;
+    std::vector<BreachableRockSpec> breachableRocks;
+    void ValidateObstacles(const MapGrid& grid) const;
 
     const std::string& EffectiveDisplayName() const { return displayName.empty() ? name : displayName; }
     bool UsesCustomTimeline() const { return !waves.empty() || !spawnEvents.empty(); }

@@ -31,7 +31,8 @@ RouteField::RouteField(const MapGrid& grid, const std::vector<TileCoord>& goals,
 
 void RouteField::Rebuild(const MapGrid& grid, const TileCoord* goals, std::size_t count,
                          const std::vector<TileCoord>& boxes, const std::vector<TileCoord>* rocks,
-                         std::optional<TileCoord> candidate) {
+                         std::optional<TileCoord> candidate, const std::int16_t* stoneIndex,
+                         RoutePolicy policy) {
     if (grid.CellsX() != m_width || grid.CellsZ() != m_height)
         throw std::logic_error("route workspace size mismatch");
     std::fill(m_distance.begin(), m_distance.end(), kBlocked);
@@ -40,7 +41,8 @@ void RouteField::Rebuild(const MapGrid& grid, const TileCoord* goals, std::size_
             const Tile& tile = grid.At({x, z});
             const std::size_t idx = Index({x, z});
             m_heights[idx] = tile.height;
-            if (IsGroundWalkable(tile.kind)) {
+            if (IsGroundWalkable(tile.kind) &&
+                (policy == RoutePolicy::Breacher || !stoneIndex || stoneIndex[idx] < 0)) {
                 m_distance[idx] = kUnreachable;
             }
         }
@@ -48,10 +50,8 @@ void RouteField::Rebuild(const MapGrid& grid, const TileCoord* goals, std::size_
     auto inBounds = [&](TileCoord cell) {
         return cell.x >= 0 && cell.x < m_width && cell.z >= 0 && cell.z < m_height;
     };
-    for (const auto box : boxes) {
-        if (inBounds(box)) {
-            m_distance[Index(box)] = kBlocked;
-        }
+    if (policy == RoutePolicy::Normal) {
+        for (const auto box : boxes) if (inBounds(box)) m_distance[Index(box)] = kBlocked;
     }
     if (rocks) {
         for (const auto rock : *rocks) {

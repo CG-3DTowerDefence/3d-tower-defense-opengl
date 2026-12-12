@@ -12,11 +12,16 @@ void Game::PrepareCombatStorage() {
             throw std::length_error("combat storage exceeds 128 MiB");
         p.budgetBytes += count * stride;
     };
+    m_levelConfig.ValidateObstacles(m_grid);
     charge(1, sizeof(Game));
     // Charge the authored combat tables and their normalized schedule before
     // copying any waypoint arrays. The renderer and editor own separate budgets.
     charge(Templates().size(), sizeof(EnemyTemplate));
     for (const auto& tpl : Templates()) {
+        if (tpl.splitTemplateIndex < -1 || tpl.splitTemplateIndex >= static_cast<int>(Templates().size()))
+            throw std::invalid_argument("invalid split template index");
+        if (tpl.carrierCapacity < 0 || tpl.carrierCapacity > Enemy::kMaxCarrierPassengers)
+            throw std::length_error("invalid carrier capacity");
         charge(tpl.name.size(), 1);
         charge(tpl.tags.size(), sizeof(std::string));
         for (const auto& tag : tpl.tags) charge(tag.size(), 1);
@@ -51,13 +56,16 @@ void Game::PrepareCombatStorage() {
         for (const auto& group : wave.groups) {
             const auto idx = std::clamp(group.enemyTemplateId, 0, static_cast<int>(Templates().size()) - 1);
             const auto& tpl = Templates()[static_cast<std::size_t>(idx)];
-            if (tpl.splitCount < 0 || tpl.splitCount > 16 ||
-                tpl.carrierCapacity < 0 || tpl.carrierCapacity > Enemy::kMaxCarrierPassengers)
-                throw std::length_error("invalid split count or carrier capacity");
+            if (tpl.splitCount < 0 || tpl.splitCount > 16)
+                throw std::length_error("invalid split count");
             const auto n = static_cast<std::size_t>(std::max(1, group.count));
             const bool split = tpl.deathrattle == DeathrattleKind::Split;
             // SpawnDeathBursts creates children without inherited death rattles.
-            add(n, split ? (tpl.splitCount ? tpl.splitCount : kLambBurstCount) : 0);
+            const std::size_t children = split ? (tpl.splitCount ? tpl.splitCount : kLambBurstCount) : 0;
+            add(n, children);
+            if (children && tpl.splitTemplateIndex >= 0 &&
+                Templates()[static_cast<std::size_t>(tpl.splitTemplateIndex)].carrierCapacity > 0)
+                p.carrierSlots += n * children * Enemy::kMaxCarrierPassengers;
             if (split) p.maxSplits += n;
             // Passengers stay in m_enemies. Their IDs are inline in Enemy.
             if (tpl.carrierCapacity) p.carrierSlots += n * Enemy::kMaxCarrierPassengers;
@@ -136,6 +144,12 @@ void Game::PrepareCombatStorage() {
     pool(m_splashDestroyed, p.gridCells);
     pool(m_towers, p.gridCells);
     pool(m_pillars, m_levelConfig.pillarCells.size());
+    charge(m_levelConfig.breachableRocks.size(), sizeof(BreachableRockSpec));
+    pool(m_breachableRocks, m_levelConfig.breachableRocks.size());
+    pool(m_stoneIndex, p.gridCells);
+    pool(m_obstacleDestroyed, p.gridCells);
+    m_stoneIndex.resize(p.gridCells, -1);
+    m_obstacleDestroyed.resize(p.gridCells);
     pool(m_boxes, p.gridCells);
     pool(m_pads, p.gridCells);
     pool(m_rocks, p.gridCells);

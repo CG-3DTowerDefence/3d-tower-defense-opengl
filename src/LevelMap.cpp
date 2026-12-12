@@ -1,5 +1,7 @@
 #include "LevelMap.h"
 
+#include <stdexcept>
+
 #include <array>
 #include <utility>
 #include <algorithm>
@@ -793,4 +795,41 @@ MapGrid CreateLevelMap() {
 
 MapGrid CreateLevelMap(LevelId id) {
     return id == LevelId::FungiOldDam ? CreateFungiOldDamMap() : CreateClassicMap();
+}
+
+void LevelConfig::ValidateObstacles(const MapGrid& grid) const {
+    const auto contains = [](const auto& cells, TileCoord c) {
+        return std::find(cells.begin(), cells.end(), c) != cells.end();
+    };
+    const auto reserved = [&](TileCoord c) {
+        return contains(groundSpawns, c) || contains(airSpawns, c) || contains(goals, c) ||
+            std::any_of(portals.begin(), portals.end(), [c](const PortalPair& p) {
+                return p.entryCell == c || p.exitCell == c;
+            });
+    };
+    const auto stone = [](TileCoord c) {
+        return [c](const BreachableRockSpec& r) { return r.cell == c; };
+    };
+    if (breachableRocks.size() > static_cast<std::size_t>(grid.CellsX()) * grid.CellsZ())
+        throw std::invalid_argument("too many breachableRocks");
+    for (const auto& rock : breachableRocks) {
+        const auto c = rock.cell;
+        if (!grid.Contains(c) || reserved(c) || contains(pillarCells, c) ||
+            (grid.At(c).kind != TileKind::Path && grid.At(c).kind != TileKind::NoDeployGround) ||
+            rock.maxHp < 1 || rock.maxHp > 9999 ||
+            std::count_if(breachableRocks.begin(), breachableRocks.end(), stone(c)) != 1)
+            throw std::invalid_argument("invalid or duplicate breachableRock");
+    }
+    for (std::size_t i = 0; i < waves.size(); ++i) {
+        const auto& trigger = waves[i].trigger;
+        if (trigger.type != WaveTriggerType::ObstacleDestroyed) continue;
+        const auto c = trigger.obstacleCell;
+        if (!i || !grid.Contains(c))
+            throw std::invalid_argument("invalid ObstacleDestroyed wave or cell");
+        if (contains(pillarCells, c) ||
+            std::any_of(breachableRocks.begin(), breachableRocks.end(), stone(c))) continue;
+        if (reserved(c) || grid.At(c).kind != TileKind::Path || !grid.At(c).boxAllowed ||
+            !(trigger.maxWaitSeconds > 0.0F))
+            throw std::invalid_argument("dynamic obstacle requires a box site and maxWaitSeconds");
+    }
 }

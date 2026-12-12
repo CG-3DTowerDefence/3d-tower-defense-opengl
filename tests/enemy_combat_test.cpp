@@ -591,10 +591,7 @@ void TestHammerBreach3DSplashAndCarrierStasis() {
     // --- Part A: E7 破障改道 + ObstacleDestroyed + 三维溅射 ---
     {
         auto level = MakeCorridorLevel(10);
-        // 在 (4, 2) 放可破坏石柱封堵中路，在 (4, 1) 放同高围栏旁路，在 (4, 3) 放高台
-        level.grid.SetTile({4, 2}, {TileKind::Obstacle, 0.0F, false, TileEffect::None});
-        level.config.pillarCells = {{4, 2}};
-        level.config.pillarYawDegrees = {0.0F};
+        level.config.breachableRocks = {{{4, 2}, 6}};
         // 开放一条绕行路：(3,1) -> (4,1) -> (5,1)
         level.grid.SetTile({3, 1}, {TileKind::Path, 0.0F, false, TileEffect::None});
         level.grid.SetTile({4, 1}, {TileKind::Path, 0.0F, false, TileEffect::None});
@@ -613,7 +610,7 @@ void TestHammerBreach3DSplashAndCarrierStasis() {
         grunt.moveSpeed = 1.5F;
 
         level.config.enemyTemplates = {hammer, grunt};
-        // Wave 0 派出大锤；Wave 1 监听 (4,2) 石柱被摧毁后激活
+        // Wave 0 派出大锤；Wave 1 监听 (4,2) 破障石被摧毁后激活
         level.config.waves = {
             MakeSingleWave({MakeGroup(0, 1, 0.0F)}),
             MakeSingleWave({MakeGroup(1, 1, 0.0F)}, WaveTriggerType::ObstacleDestroyed, 0.0F, {4, 2})
@@ -623,17 +620,18 @@ void TestHammerBreach3DSplashAndCarrierStasis() {
         game.SetLevel(std::move(level));
         // 在 (3,2) 放地面主目标塔，在 (3,3) 放高台塔（高度差 >= 1.0，应免疫十字溅射）
         Expect(game.PlaceTower({{3, 2}, TowerPreset::Line, Facing::West}) == Game::Placement::Allowed,
-               "[Batch3] deploy ground blocker in front of pillar");
+               "[Batch3] deploy ground blocker in front of stone");
         Expect(game.PlaceTower({{3, 3}, TowerPreset::Fan, Facing::North}) == Game::Placement::Allowed,
                "[Batch3] deploy high-ground tower at deltaY >= 1.0");
 
+        Expect(game.HasBreachableRock({4, 2}), "breach stone exists before attack");
         game.StartWave();
-        // 推进到大锤砸毁石柱并触发 Wave 1
+        // 推进到大锤砸毁破障石并触发 Wave 1
         for (int i = 0; i < 600 && !game.WaveStarted(1); ++i) {
             game.Update(1.0F / 60.0F);
         }
-        Expect(game.FindPillar({4, 2}) == nullptr && game.WaveStarted(1),
-               "[Batch3] E7 destroys pillar and triggers WaveTrigger::ObstacleDestroyed");
+        Expect(game.FindBreachableRock({4, 2}) == nullptr && game.WaveStarted(1),
+               "[Batch3] E7 destroys stone and triggers WaveTrigger::ObstacleDestroyed");
         // 高台塔 (3,3) 因高度差 > 0.75 必须毫发无损
         Expect(game.FindTower({3, 3})->health == Game::kTowerHealth,
                "[Batch3] E7 orthogonal melee splash respects 3D height threshold");

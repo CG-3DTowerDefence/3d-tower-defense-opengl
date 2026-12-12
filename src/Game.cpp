@@ -34,7 +34,6 @@ Game::Game(LevelData level, bool legacy, int cost, bool overrideCost)
     : m_levelConfig(std::move(level.config)),
       m_grid(std::move(level.grid)),
       m_environment(m_grid, m_levelConfig.entryCell),
-      m_breachGrid(m_grid),
       m_candidateRoutes(m_grid, Goals(), m_boxes, std::nullopt, m_levelConfig.portals),
       m_targetRoutes(m_grid, Goals(), m_boxes, std::nullopt, m_levelConfig.portals),
       m_routes(m_grid, Goals(), m_boxes, std::nullopt, m_levelConfig.portals),
@@ -50,6 +49,8 @@ Game::Game(LevelData level, bool legacy, int cost, bool overrideCost)
     PrepareCombatStorage();
     RebuildCustomSchedule();
     Reset();
+    if (!CarrierRoutesSafe(std::nullopt))
+        throw std::invalid_argument("invalid or unreachable carrier unloadCell");
 }
 
 std::string_view Game::EnemyName(const Enemy& enemy) const {
@@ -215,12 +216,8 @@ bool Game::PreviousWaveSatisfiesTrigger(std::size_t waveIndex, WaveTriggerType t
             return living <= m_effectiveWaves[waveIndex].trigger.remainingThreshold;
         }
         case WaveTriggerType::ObstacleDestroyed: {
-            // Batch 3: fires once the authored breakable obstacle is gone.
-            const TileCoord cell = m_effectiveWaves[waveIndex].trigger.obstacleCell;
-            if (!m_grid.Contains(cell)) {
-                return true; // Mis-authored trigger must never soft-lock the level.
-            }
-            return FindPillar(cell) == nullptr && !HasBox(cell);
+            const auto cell = m_effectiveWaves[waveIndex].trigger.obstacleCell;
+            return m_grid.Contains(cell) && m_obstacleDestroyed[CellIndex(cell)] != 0;
         }
         case WaveTriggerType::AfterTime:
         case WaveTriggerType::Count:
@@ -306,6 +303,8 @@ int Game::WaveKeyAlive(int index) const {
 }
 
 std::optional<TileCoord> Game::ResolveFlyingGoalCell(const Enemy& enemy, TileCoord fromCell) const {
+    if (enemy.carrierCapacity && !enemy.unloaded && enemy.unloadCell != kInvalidCell &&
+        fromCell != enemy.unloadCell) return enemy.unloadCell;
     const auto& goals = Goals();
     if (goals.empty()) {
         return std::nullopt;
@@ -344,7 +343,8 @@ std::optional<TileCoord> Game::NextEnemyStep(Enemy& enemy, TileCoord fromCell, b
                 ++enemy.nextWaypointIndex;
                 continue;
             }
-            m_targetRoutes.Rebuild(m_grid, &wp.cell, 1, m_boxes, &m_rocks);
+            m_targetRoutes.Rebuild(m_grid, &wp.cell, 1, m_boxes, &m_rocks, std::nullopt,
+                m_stoneIndex.data(), enemy.canBreachObstacles ? RoutePolicy::Breacher : RoutePolicy::Normal);
             if (const auto next = NextEnemyCell(fromCell, m_targetRoutes)) {
                 return next;
             }
@@ -353,13 +353,21 @@ std::optional<TileCoord> Game::NextEnemyStep(Enemy& enemy, TileCoord fromCell, b
         }
     }
 
+    // Explicit unloading is the final waypoint before the selected goal.
+    if (enemy.carrierCapacity && !enemy.unloaded && enemy.unloadCell != kInvalidCell &&
+        fromCell != enemy.unloadCell) {
+        m_targetRoutes.Rebuild(m_grid, &enemy.unloadCell, 1, m_boxes, &m_rocks, std::nullopt,
+            m_stoneIndex.data(), enemy.canBreachObstacles ? RoutePolicy::Breacher : RoutePolicy::Normal);
+        return NextEnemyCell(fromCell, m_targetRoutes);
+    }
     const auto& goals = Goals();
     if (enemy.targetGoalIndex >= 0 && enemy.targetGoalIndex < static_cast<int>(goals.size())) {
         const TileCoord targetGoal = goals[static_cast<std::size_t>(enemy.targetGoalIndex)];
         if (fromCell == targetGoal) {
             return std::nullopt;
         }
-        m_targetRoutes.Rebuild(m_grid, &targetGoal, 1, m_boxes, &m_rocks);
+        m_targetRoutes.Rebuild(m_grid, &targetGoal, 1, m_boxes, &m_rocks, std::nullopt,
+            m_stoneIndex.data(), enemy.canBreachObstacles ? RoutePolicy::Breacher : RoutePolicy::Normal);
         if (const auto next = NextEnemyCell(fromCell, m_targetRoutes)) {
             return next;
         }
@@ -367,9 +375,57 @@ std::optional<TileCoord> Game::NextEnemyStep(Enemy& enemy, TileCoord fromCell, b
     if (IsGoalCell(fromCell)) {
         return std::nullopt;
     }
-    // Batch 3: E7 hammers walk the shared breach field, where breakable pillar
-    // footprints are passable so the hammer is actually routed into them.
+    // Hammers can plan through boxes and breachable stones, never pillars or debris.
     return NextEnemyCell(fromCell, enemy.canBreachObstacles ? m_breachRoutes : m_routes);
+}
+
+bool Game::CarrierRoutesSafe(std::optional<TileCoord> blocked) const {
+    for (const auto& wave : m_effectiveWaves) {
+        for (const auto& group : wave.groups) {
+            const TileCoord unload = group.unloadCell;
+            if (unload == kInvalidCell) continue;
+            const auto index = std::clamp(group.enemyTemplateId, 0, static_cast<int>(Templates().size()) - 1);
+            const auto& tpl = Templates()[static_cast<std::size_t>(index)];
+            if (!tpl.carrierCapacity) continue;
+            if (!m_grid.Contains(unload) || blocked == unload || !IsGroundWalkable(m_grid.At(unload).kind) ||
+                HasBreachableRock(unload) || HasBox(unload) || HasRock(unload) || FindPillar(unload)) return false;
+            const bool air = tpl.isFlying || group.spawnType == SpawnSourceType::Air ||
+                (GroundSpawns().empty() && group.spawnType != SpawnSourceType::Airdrop);
+            const auto policy = tpl.canBreachObstacles ? RoutePolicy::Breacher : RoutePolicy::Normal;
+            const auto buildTo = [&](const TileCoord* cells, std::size_t count, RoutePolicy mode) {
+                m_targetRoutes.Rebuild(m_grid, cells, count, m_boxes, &m_rocks, blocked,
+                                       m_stoneIndex.data(), mode);
+            };
+            // Passengers must be able to leave the drop site on ordinary ground.
+            buildTo(Goals().data(), Goals().size(), RoutePolicy::Normal);
+            if (!m_targetRoutes.ReachesGoal(unload)) return false;
+            if (air) continue;
+            TileCoord start = group.dropCell;
+            if (group.spawnType != SpawnSourceType::Airdrop) {
+                if (GroundSpawns().empty()) return false;
+                const auto i = std::clamp(group.spawnIndex, 0, static_cast<int>(GroundSpawns().size()) - 1);
+                start = GroundSpawns()[static_cast<std::size_t>(i)];
+            }
+            buildTo(&unload, 1, policy);
+            if (!m_targetRoutes.ReachesGoal(start)) return false;
+            if (group.pathMode == SpawnPathMode::Waypoints) {
+                for (const auto& wp : group.waypoints)
+                    if (!m_targetRoutes.ReachesGoal(wp.cell)) return false;
+            }
+            for (const auto& carrier : m_enemies) {
+                if (carrier.unloadCell != unload || carrier.unloaded || !carrier.carrierCapacity ||
+                    carrier.isFlying || carrier.canBreachObstacles != tpl.canBreachObstacles) continue;
+                const auto cell = m_grid.WorldToCell(carrier.position);
+                if (cell && !CanRejoinRoute(*cell, m_targetRoutes, blocked)) return false;
+            }
+            if (group.targetGoalIndex >= 0 && group.targetGoalIndex < static_cast<int>(Goals().size())) {
+                buildTo(&Goals()[static_cast<std::size_t>(group.targetGoalIndex)], 1, policy);
+                const auto* portal = FindPortalEntry(unload);
+                if (!m_targetRoutes.ReachesGoal(portal ? portal->exitCell : unload)) return false;
+            }
+        }
+    }
+    return true;
 }
 
 bool Game::IsPortalCell(TileCoord cell) const {
@@ -572,7 +628,7 @@ Game::Placement Game::CheckBoxPlacement(TileCoord cell) const {
         return Placement::EnemyOccupied;
     }
 
-    m_candidateRoutes.Rebuild(m_grid, Goals().data(), Goals().size(), m_boxes, &m_rocks, cell);
+    m_candidateRoutes.Rebuild(m_grid, Goals().data(), Goals().size(), m_boxes, &m_rocks, cell, m_stoneIndex.data());
     return RoutesAreSafe(m_candidateRoutes, cell) ? Placement::Allowed : Placement::RouteBlocked;
 }
 
@@ -595,15 +651,16 @@ bool Game::RetreatBox(TileCoord cell) {
 }
 
 void Game::RefreshRouteFields() {
-    m_routes.Rebuild(m_grid, Goals().data(), Goals().size(), m_boxes, &m_rocks);
+    m_routes.Rebuild(m_grid, Goals().data(), Goals().size(), m_boxes, &m_rocks, std::nullopt, m_stoneIndex.data());
     RebuildBreachRoutes();
     for (auto& enemy : m_enemies) {
-        if (enemy.isFlying || enemy.IsAirdropping()) {
+        if (enemy.inStasis || enemy.isFlying || enemy.IsAirdropping()) {
             continue;
         }
         const auto cell = m_grid.WorldToCell(enemy.position);
         if (!enemy.forced && cell && enemy.movementTarget != cell &&
             enemy.movementTarget != NextEnemyStep(enemy, *cell, false)) {
+            enemy.breachProgress = 0.0F;
             // Turn at the center of the occupied cell to avoid cutting a blocked corner.
             enemy.movementTarget = cell;
         }
@@ -662,7 +719,10 @@ void Game::Advance(float deltaSeconds) {
             entity.hitFlashRemaining = std::max(0.0F, entity.hitFlashRemaining - deltaSeconds);
         }
     };
-    decayFlash(m_enemies);
+    for (auto& e : m_enemies) {
+        if (!e.SkipTimers(LogicTick()))
+            e.hitFlashRemaining = std::max(0.0F, e.hitFlashRemaining - deltaSeconds);
+    }
     decayFlash(m_towers);
     decayFlash(m_pillars);
     m_environment.Update(deltaSeconds);
@@ -831,6 +891,86 @@ void Game::SpawnEnemies(float deltaSeconds) {
     UpdateStructuredWaves(deltaSeconds);
 }
 
+void Game::ApplyEnemyTemplate(Enemy& enemy, const EnemyTemplate& tpl) {
+    enemy.isFlying = tpl.isFlying;
+    enemy.archetype = EnemyArchetype::Regular;
+    enemy.customMaxHp = std::max(1, tpl.maxHp);
+    enemy.health = enemy.customMaxHp;
+    enemy.customSpeed = std::clamp(tpl.moveSpeed, 0.25F, 8.0F);
+    enemy.customAttack = std::max(1, tpl.attackDamage);
+    enemy.customGoalDamage = std::max(1, tpl.goalDamage);
+    enemy.baseWeight = std::clamp(tpl.baseWeight, 0, 5);
+    enemy.pitImmune = tpl.pitImmune || tpl.isFlying;
+    enemy.visualScale = std::clamp(tpl.scale, 0.5F, 2.0F);
+    enemy.colorTint = tpl.colorTint;
+    enemy.customVisual = tpl.visualVariant;
+    enemy.nextWaypointIndex = 0;
+    enemy.waypointWaitRemaining = 0.0F;
+    // Batch 1 combat skeleton: template stats.
+    enemy.defense = std::max(0, tpl.defense);
+    enemy.artsResist = std::clamp(tpl.artsResist, 0, 95);
+    enemy.hitCountHp = std::max(0, tpl.hitCountHp);
+    enemy.remainingHits = enemy.hitCountHp;
+    enemy.attackRange = std::max(0.0F, tpl.attackRange);
+    enemy.attackInterval = std::max(0.1F, tpl.attackInterval);
+    enemy.rangedCooldown = 0.0F;
+    enemy.flightHeight = std::max(0.0F, tpl.flightHeight);
+    enemy.deathrattle = tpl.deathrattle;
+    enemy.splitCount = std::max(0, tpl.splitCount);
+    enemy.splitTemplateIndex = tpl.splitTemplateIndex;
+    enemy.explodeRadius = std::max(0.1F, tpl.explodeRadius);
+    enemy.explodeDamage = std::max(0, tpl.explodeDamage);
+    enemy.burnDps = std::max(0.0F, tpl.burnDps);
+    enemy.burnDuration = std::max(0.0F, tpl.burnDuration);
+    enemy.selfBleedPctPerSec = std::clamp(tpl.selfBleedPctPerSec, 0.0F, 1.0F);
+    enemy.selfBleedAccum = 0.0F;
+    enemy.silenced = false;
+    enemy.deathrattleFired = false;
+    // Batch 2: stealth / execution / refraction / overload / totem auras.
+    enemy.intrinsicStealth = tpl.intrinsicStealth;
+    enemy.auraStealth = false;
+    enemy.openingStrikeMultiplier = std::max(1.0F, tpl.openingStrikeMultiplier);
+    enemy.openingStrikeAvailable = enemy.openingStrikeMultiplier > 1.0F;
+    enemy.executeChargeSeconds = std::max(0.0F, tpl.executeChargeSeconds);
+    enemy.executeDamage = std::max(0, tpl.executeDamage);
+    enemy.executeCooldown = std::max(0.5F, tpl.executeCooldown);
+    enemy.executeCooldownRemaining = 0.0F;
+    enemy.executeChargeElapsed = 0.0F;
+    enemy.executeTargetCell.reset();
+    enemy.executeTargetId = 0;
+    enemy.refractionResistBonus = std::clamp(tpl.refractionResistBonus, 0, 95);
+    enemy.refractionBroken = false;
+    enemy.overloadWarmupSeconds = std::max(0.0F, tpl.overloadWarmupSeconds);
+    enemy.overloadSpeedMult = std::max(1.0F, tpl.overloadSpeedMult);
+    enemy.overloadAttackSpeedMult = std::max(1.0F, tpl.overloadAttackSpeedMult);
+    enemy.overloadState = Enemy::OverloadState::Dormant;
+    enemy.overloadWarmupRemaining = 0.0F;
+    enemy.totemAura = tpl.totemAura;
+    enemy.auraRadius = std::max(0.0F, tpl.auraRadius);
+    enemy.auraHasteBonus = std::max(0.0F, tpl.auraHasteBonus);
+    enemy.deflectDistance = std::max(0.5F, tpl.deflectDistance);
+    enemy.deflectReduction = std::clamp(tpl.deflectReduction, 0.0F, 0.95F);
+    enemy.auraHasteApplied = 0.0F;
+    enemy.auraDeflectActive = false;
+    enemy.auraDeflectDistance = enemy.deflectDistance;
+    enemy.auraDeflectReduction = enemy.deflectReduction;
+    // Batch 3: spatial linkage.
+    enemy.canBreachObstacles = tpl.canBreachObstacles;
+    enemy.meleeSplashOrthogonal = tpl.meleeSplashOrthogonal;
+    enemy.meleeSplashMaxDeltaY = std::max(0.1F, tpl.meleeSplashMaxDeltaY);
+    enemy.breachProgress = 0.0F;
+    enemy.unblockable = tpl.unblockable;
+    enemy.transportable = tpl.transportable;
+    enemy.everTransported = false;
+    enemy.inStasis = false;
+    enemy.carriedById = 0;
+    enemy.carrierCapacity = std::clamp(tpl.carrierCapacity, 0, Enemy::kMaxCarrierPassengers);
+    enemy.carrierPickupRadius = std::max(0.2F, tpl.carrierPickupRadius);
+    enemy.unloaded = false;
+    enemy.passengers = {};
+    enemy.passengerCount = 0;
+}
+
 void Game::SpawnScheduledEnemy(const ScheduledSpawn& item, int waveIndex) {
     const auto& groundSpawns = GroundSpawns();
     const auto& airSpawns = AirSpawns();
@@ -866,93 +1006,19 @@ void Game::SpawnScheduledEnemy(const ScheduledSpawn& item, int waveIndex) {
         }
 
         Enemy enemy{m_nextEnemyId++, m_grid.CellCenter(spawnCell), std::nullopt};
-        enemy.archetype = EnemyArchetype::Regular;
-        enemy.customMaxHp = std::max(1, tpl.maxHp);
-        enemy.health = enemy.customMaxHp;
-        enemy.customSpeed = std::clamp(tpl.moveSpeed, 0.25F, 8.0F);
-        enemy.customAttack = std::max(1, tpl.attackDamage);
-        enemy.customGoalDamage = std::max(1, tpl.goalDamage);
-        enemy.baseWeight = std::clamp(tpl.baseWeight, 0, 5);
-        enemy.pitImmune = tpl.pitImmune || flying;
-        enemy.visualScale = std::clamp(tpl.scale, 0.5F, 2.0F);
-        enemy.colorTint = tpl.colorTint;
-        enemy.customVisual = tpl.visualVariant;
+        ApplyEnemyTemplate(enemy, tpl);
+        enemy.pitImmune = enemy.pitImmune || flying;
         enemy.templateIndex = static_cast<int>(tplIdx);
         enemy.isFlying = flying;
         enemy.pathMode = item.pathMode;
         enemy.targetGoalIndex = item.targetGoalIndex;
         enemy.groupIndex = item.groupIndex;
-        enemy.nextWaypointIndex = 0;
-        enemy.waypointWaitRemaining = 0.0F;
         enemy.waveIndex = waveIndex;
         enemy.isKeyTarget = item.isKeyTarget;
-        // Batch 1 combat skeleton: template stats + per-group activation gates.
-        enemy.defense = std::max(0, tpl.defense);
-        enemy.artsResist = std::clamp(tpl.artsResist, 0, 95);
-        enemy.hitCountHp = std::max(0, tpl.hitCountHp);
-        enemy.remainingHits = enemy.hitCountHp;
-        enemy.attackRange = std::max(0.0F, tpl.attackRange);
-        enemy.attackInterval = std::max(0.1F, tpl.attackInterval);
-        enemy.rangedCooldown = 0.0F;
-        enemy.flightHeight = std::max(0.0F, tpl.flightHeight);
-        enemy.deathrattle = tpl.deathrattle;
-        enemy.splitCount = std::max(0, tpl.splitCount);
-        enemy.splitTemplateIndex = tpl.splitTemplateIndex;
-        enemy.explodeRadius = std::max(0.1F, tpl.explodeRadius);
-        enemy.explodeDamage = std::max(0, tpl.explodeDamage);
-        enemy.burnDps = std::max(0.0F, tpl.burnDps);
-        enemy.burnDuration = std::max(0.0F, tpl.burnDuration);
-        enemy.selfBleedPctPerSec = std::clamp(tpl.selfBleedPctPerSec, 0.0F, 1.0F);
-        enemy.selfBleedAccum = 0.0F;
         enemy.moveActivationTime = item.moveActivationTime;
         enemy.attackActivationTime = item.attackActivationTime;
         enemy.abilityActivationTime = item.abilityActivationTime;
-        enemy.silenced = false;
-        enemy.deathrattleFired = false;
-        // Batch 2: stealth / execution / refraction / overload / totem auras.
-        enemy.intrinsicStealth = tpl.intrinsicStealth;
-        enemy.auraStealth = false;
-        enemy.openingStrikeMultiplier = std::max(1.0F, tpl.openingStrikeMultiplier);
-        enemy.openingStrikeAvailable = enemy.openingStrikeMultiplier > 1.0F;
-        enemy.executeChargeSeconds = std::max(0.0F, tpl.executeChargeSeconds);
-        enemy.executeDamage = std::max(0, tpl.executeDamage);
-        enemy.executeCooldown = std::max(0.5F, tpl.executeCooldown);
-        enemy.executeCooldownRemaining = 0.0F;
-        enemy.executeChargeElapsed = 0.0F;
-        enemy.executeTargetCell.reset();
-        enemy.executeTargetId = 0;
-        enemy.refractionResistBonus = std::clamp(tpl.refractionResistBonus, 0, 95);
-        enemy.refractionBroken = false;
-        enemy.overloadWarmupSeconds = std::max(0.0F, tpl.overloadWarmupSeconds);
-        enemy.overloadSpeedMult = std::max(1.0F, tpl.overloadSpeedMult);
-        enemy.overloadAttackSpeedMult = std::max(1.0F, tpl.overloadAttackSpeedMult);
-        enemy.overloadState = Enemy::OverloadState::Dormant;
-        enemy.overloadWarmupRemaining = 0.0F;
-        enemy.totemAura = tpl.totemAura;
-        enemy.auraRadius = std::max(0.0F, tpl.auraRadius);
-        enemy.auraHasteBonus = std::max(0.0F, tpl.auraHasteBonus);
-        enemy.deflectDistance = std::max(0.5F, tpl.deflectDistance);
-        enemy.deflectReduction = std::clamp(tpl.deflectReduction, 0.0F, 0.95F);
-        enemy.auraHasteApplied = 0.0F;
-        enemy.auraDeflectActive = false;
-        enemy.auraDeflectDistance = enemy.deflectDistance;
-        enemy.auraDeflectReduction = enemy.deflectReduction;
-        // Batch 3: spatial linkage.
-        enemy.canBreachObstacles = tpl.canBreachObstacles;
-        enemy.meleeSplashOrthogonal = tpl.meleeSplashOrthogonal;
-        enemy.meleeSplashMaxDeltaY = std::max(0.1F, tpl.meleeSplashMaxDeltaY);
-        enemy.breachProgress = 0.0F;
-        enemy.unblockable = tpl.unblockable;
-        enemy.transportable = tpl.transportable;
-        enemy.everTransported = false;
-        enemy.inStasis = false;
-        enemy.carriedById = 0;
-        enemy.carrierCapacity = std::clamp(tpl.carrierCapacity, 0, Enemy::kMaxCarrierPassengers);
-        enemy.carrierPickupRadius = std::max(0.2F, tpl.carrierPickupRadius);
         enemy.unloadCell = item.unloadCell;
-        enemy.unloaded = false;
-        enemy.passengers = {};
-        enemy.passengerCount = 0;
 
         const auto& goals = Goals();
         if (enemy.targetGoalIndex >= 0 && enemy.targetGoalIndex < static_cast<int>(goals.size())) {
@@ -1078,7 +1144,6 @@ void Game::SpawnDeathBursts() {
         const auto& templates = Templates();
         for (const PendingSplit& split : m_pendingSplits) {
             const auto originCell = m_grid.WorldToCell(split.origin);
-            const auto target = originCell ? NextEnemyCell(*originCell, m_routes) : std::nullopt;
             const int count = std::clamp(split.count, 1, 16);
             const bool useTemplate = split.templateIndex >= 0 &&
                 split.templateIndex < static_cast<int>(templates.size());
@@ -1086,30 +1151,29 @@ void Game::SpawnDeathBursts() {
                 const float angle = 2.0F * kPi * static_cast<float>(i) / static_cast<float>(count) + 0.45F;
                 const glm::vec3 offset{std::cos(angle) * kLambBurstRadius, 0.0F,
                                        std::sin(angle) * kLambBurstRadius};
-                Enemy child{m_nextEnemyId++, split.origin + offset, target};
+                Enemy child{m_nextEnemyId++, split.origin + offset, std::nullopt};
                 if (useTemplate) {
                     const EnemyTemplate& tpl = templates[static_cast<std::size_t>(split.templateIndex)];
-                    child.archetype = EnemyArchetype::Regular;
-                    child.customMaxHp = std::max(1, tpl.maxHp);
-                    child.health = child.customMaxHp;
-                    child.customSpeed = std::clamp(tpl.moveSpeed, 0.25F, 8.0F);
-                    child.customAttack = std::max(1, tpl.attackDamage);
-                    child.customGoalDamage = std::max(1, tpl.goalDamage);
-                    child.baseWeight = std::clamp(tpl.baseWeight, 0, 5);
-                    child.visualScale = std::clamp(tpl.scale, 0.5F, 2.0F);
-                    child.colorTint = tpl.colorTint;
-                    child.customVisual = tpl.visualVariant;
+                    ApplyEnemyTemplate(child, tpl);
                     child.templateIndex = split.templateIndex;
-                    child.defense = std::max(0, tpl.defense);
-                    child.artsResist = std::clamp(tpl.artsResist, 0, 95);
-                    child.pitImmune = tpl.pitImmune;
-                    // Children never inherit the rattle: that would recurse forever.
+                    // Capacity is proven for one generation of children only.
+                    child.deathrattle = DeathrattleKind::None;
+                    child.splitCount = 0;
+                    child.splitTemplateIndex = -1;
                 } else {
                     child.archetype = EnemyArchetype::Lamb;
                     child.health = child.MaxHealth();
                     child.baseWeight = 1;
                 }
                 child.waveIndex = split.waveIndex;
+                if (originCell) {
+                    if (child.isFlying) {
+                        child.position.y = EnemyCruiseHeight(child, child.position.x, child.position.z);
+                        child.movementTarget = ResolveFlyingGoalCell(child, *originCell);
+                    } else {
+                        child.movementTarget = NextEnemyStep(child, *originCell, false);
+                    }
+                }
                 child.spawnBurstElapsed = -0.06F * static_cast<float>(i);
                 child.spawnOrigin = split.origin;
                 CheckedPush(m_enemies, std::move(child));
@@ -1123,7 +1187,7 @@ void Game::MoveEnemies(float deltaSeconds) {
     int breachDamage = 0;
     for (Enemy& enemy : m_enemies) {
         // Batch 3: cargo held in Stasis is fully frozen — no timers, no DoT, no AI.
-        if (enemy.inStasis || enemy.health <= 0) {
+        if (enemy.SkipTimers(LogicTick()) || enemy.health <= 0) {
             continue;
         }
         enemy.blockedFeedback = std::max(0.0F, enemy.blockedFeedback - deltaSeconds);
@@ -1159,7 +1223,7 @@ void Game::MoveEnemies(float deltaSeconds) {
         const bool spawnGrace = !(enemy.ageSeconds > 0.0F);
         enemy.ageSeconds += deltaSeconds;
         if (!spawnGrace && enemy.selfBleedPctPerSec > 0.0F && enemy.health > 0 &&
-            m_waveClock >= static_cast<double>(enemy.abilityActivationTime)) {
+            enemy.ActiveWaveTime(m_waveClock) >= static_cast<double>(enemy.abilityActivationTime)) {
             enemy.selfBleedAccum += static_cast<float>(enemy.MaxHealth()) *
                                     enemy.selfBleedPctPerSec * deltaSeconds;
             while (enemy.selfBleedAccum >= 1.0F && enemy.health > 0) {
@@ -1205,7 +1269,7 @@ void Game::MoveEnemies(float deltaSeconds) {
         // B4/E3 ranged attack: taunting towers first, otherwise the most recently
         // deployed tower inside the horizontal range.
         if (enemy.attackRange > 0.0F && enemy.CanPerformAttack() && !enemy.blockedBy &&
-            m_waveClock >= static_cast<double>(enemy.attackActivationTime)) {
+            enemy.ActiveWaveTime(m_waveClock) >= static_cast<double>(enemy.attackActivationTime)) {
             const float attackRate = enemy.IsOverloaded() ? enemy.overloadAttackSpeedMult : 1.0F;
             enemy.rangedCooldown = std::max(0.0F, enemy.rangedCooldown - deltaSeconds * attackRate);
             if (enemy.rangedCooldown <= 0.0F) {
@@ -1238,14 +1302,11 @@ void Game::MoveEnemies(float deltaSeconds) {
                 }
             }
         }
-        // Batch 3: a hammer stops to smash the breakable obstacle on its next cell.
         const float forcedMotionDelta = moveDelta;
         const float unused = enemy.forced && enemy.health > 0
             ? AdvanceForcedMotion(enemy, forcedMotionDelta) : forcedMotionDelta;
-        const bool breaching = enemy.CanPerformAttack() && unused > 0.0F &&
-            TryBreachObstacle(enemy, unused);
-        const float autonomousMoveDelta = enemy.CanMoveAutonomously() && !breaching &&
-            m_waveClock >= static_cast<double>(enemy.moveActivationTime) ? unused : 0.0F;
+        const float autonomousMoveDelta = enemy.CanMoveAutonomously() &&
+            enemy.ActiveWaveTime(m_waveClock) >= static_cast<double>(enemy.moveActivationTime) ? unused : 0.0F;
         if (enemy.IsFrozen() && unused > 0.0F && !enemy.isFlying && enemy.health > 0) {
             if (const auto cell = m_grid.WorldToCell(enemy.position))
                 AdvanceEnemyFloor(enemy, m_grid.At(*cell).effect, unused);
@@ -1292,7 +1353,8 @@ void Game::MoveEnemies(float deltaSeconds) {
                             enemy.movementTarget = ResolveFlyingGoalCell(enemy, target);
                         }
                     } else {
-                        enemy.movementTarget.reset();
+                        enemy.movementTarget = target == enemy.unloadCell
+                            ? ResolveFlyingGoalCell(enemy, target) : std::nullopt;
                     }
                 };
                 if (distance <= epsilon) {
@@ -1331,6 +1393,8 @@ void Game::MoveEnemies(float deltaSeconds) {
                         break;
                     }
                 }
+                // A new target can appear midway through this tick.
+                if (enemy.canBreachObstacles && TryBreachObstacle(enemy, remaining)) break;
                 const TileCoord target = *enemy.movementTarget;
                 const glm::vec3 center = m_grid.CellCenter(target);
                 const glm::vec3 offset = center - enemy.position;
@@ -1339,6 +1403,10 @@ void Game::MoveEnemies(float deltaSeconds) {
                 auto arriveAtTarget = [&]() {
                     if (const auto* portal = FindPortalEntry(target)) {
                         enemy.blockedBy.reset();
+                        if (enemy.carrierCapacity && !enemy.unloaded && enemy.unloadCell == target) {
+                            enemy.position = center;
+                            UnloadCarrierPassengers(enemy);
+                        }
                         enemy.position = m_grid.CellCenter(portal->exitCell);
                         ++enemy.teleportGeneration;
                         // Teleporting breaks an in-flight execution charge.
@@ -1442,7 +1510,7 @@ void Game::MoveEnemies(float deltaSeconds) {
         [this](const Enemy& enemy) {
             const auto curCell = m_grid.WorldToCell(enemy.position);
             return enemy.health == 0 ||
-                   (!enemy.IsAirdropping() && !enemy.movementTarget &&
+                   (!enemy.SkipTimers(LogicTick()) && !enemy.IsAirdropping() && !enemy.movementTarget &&
                     enemy.waypointWaitRemaining <= 0.0F &&
                     curCell && IsGoalCell(*curCell));
         });
@@ -1672,7 +1740,7 @@ void Game::UpdateEnemyAbilities(Enemy& enemy, float deltaSeconds) {
         InterruptExecute(enemy);
         return;
     }
-    if (m_waveClock < static_cast<double>(enemy.abilityActivationTime)) {
+    if (enemy.ActiveWaveTime(m_waveClock) < static_cast<double>(enemy.abilityActivationTime)) {
         return;
     }
     enemy.executeCooldownRemaining = std::max(0.0F, enemy.executeCooldownRemaining - deltaSeconds);
@@ -1759,88 +1827,45 @@ bool Game::SetTowerTaunt(TileCoord cell, bool taunting) {
 // ---------------------------------------------------------------------------
 // Batch 3: spatial linkage (E7 breach hammer / E10 armoured carrier).
 // ---------------------------------------------------------------------------
+const Game::BreachableRock* Game::FindBreachableRock(TileCoord cell) const {
+    if (!m_grid.Contains(cell)) return nullptr;
+    const auto index = m_stoneIndex[CellIndex(cell)];
+    return index < 0 ? nullptr : &m_breachableRocks[static_cast<std::size_t>(index)];
+}
+
 void Game::RebuildBreachRoutes() {
-    // Share one field between all E7 hammers: breakable pillar footprints are
-    // walkable there, so the hammer is routed into the pillar it should smash.
-    // NoDeployGround is the walkable-but-not-deployable floor kind (plain "Ground"
-    // is displacement-only and would keep the pillar wall intact for routing).
-    auto& breachGrid = m_breachGrid;
-    breachGrid = m_grid;
-    for (const Pillar& pillar : m_pillars) {
-        if (pillar.collapsed || !breachGrid.Contains(pillar.cell)) {
-            continue;
-        }
-        Tile tile = breachGrid.At(pillar.cell);
-        if (tile.kind == TileKind::Obstacle) {
-            tile.kind = TileKind::NoDeployGround;
-            breachGrid.SetTile(pillar.cell, tile);
-        }
-    }
-    m_breachRoutes.Rebuild(breachGrid, Goals().data(), Goals().size(), m_boxes, &m_rocks);
+    m_breachRoutes.Rebuild(m_grid, Goals().data(), Goals().size(), m_boxes, &m_rocks,
+                           std::nullopt, m_stoneIndex.data(), RoutePolicy::Breacher);
 }
 
 bool Game::TryBreachObstacle(Enemy& enemy, float deltaSeconds) {
-    if (!enemy.canBreachObstacles || !enemy.movementTarget || enemy.health <= 0) {
-        enemy.breachProgress = 0.0F;
-        return false;
-    }
+    if (!enemy.canBreachObstacles || !enemy.movementTarget || !enemy.CanPerformAttack() ||
+        enemy.isFlying || enemy.IsAirdropping()) return false;
     const TileCoord target = *enemy.movementTarget;
-    const auto pillar = std::find_if(m_pillars.begin(), m_pillars.end(),
-        [target](const Pillar& candidate) {
-            return candidate.cell == target && !candidate.collapsed && !candidate.fallStep;
-        });
-    const bool box = HasBox(target);
-    if (pillar == m_pillars.end() && !box) {
+    const auto box = std::find(m_boxes.begin(), m_boxes.end(), target);
+    const bool stone = HasBreachableRock(target);
+    if (!stone && box == m_boxes.end()) {
         enemy.breachProgress = 0.0F;
         return false;
     }
     enemy.breachProgress += deltaSeconds;
-    if (enemy.breachProgress < kEnemyMeleeInterval) {
-        return true; // Still winding up: hold position next to the obstacle.
-    }
-    enemy.breachProgress -= kEnemyMeleeInterval;
-    if (pillar != m_pillars.end()) {
-        BreachPillar(enemy, *pillar);
+    if (enemy.breachProgress + 1e-6F < kEnemyMeleeInterval) return true;
+    enemy.breachProgress = std::max(0.0F, enemy.breachProgress - kEnemyMeleeInterval);
+    const auto index = CellIndex(target);
+    if (stone) {
+        auto& rock = m_breachableRocks[static_cast<std::size_t>(m_stoneIndex[index])];
+        rock.health = std::max(0, rock.health - std::max(1, EnemyAttack(enemy)));
+        if (rock.health > 0) return true;
+        m_stoneIndex[index] = -1;
     } else {
-        const auto boxIt = std::find(m_boxes.begin(), m_boxes.end(), target);
-        if (boxIt != m_boxes.end()) {
-            m_boxes.erase(boxIt);
-            RefreshRouteFields();
-            SetTerrainNotice("Enemy hammer smashed a barricade");
-            enemy.movementTarget.reset();
-        }
+        m_boxes.erase(box);
     }
-    return true;
-}
-
-void Game::BreachPillar(Enemy& enemy, Pillar& pillar) {
-    if (pillar.fallStep || pillar.collapsed) {
-        return;
-    }
-    pillar.hitFlashRemaining = kHitFlashSeconds;
-    if (pillar.health > 0) {
-        // A hammer swing lands its normal melee damage on the obstacle.
-        pillar.health = std::max(0, pillar.health - std::max(1, EnemyAttack(enemy)));
-        return;
-    }
-    const TileCoord cell = pillar.cell;
-    pillar.collapsed = true;
-    // The prop is gone, so its obstacle footprint opens into a walkable (but not
-    // deployable) floor at the same elevation: that is what re-routes the field.
-    if (m_grid.Contains(cell)) {
-        Tile tile = m_grid.At(cell);
-        if (tile.kind == TileKind::Obstacle) {
-            tile.kind = TileKind::NoDeployGround;
-            m_grid.SetTile(cell, tile);
-        }
-    }
-    m_levelConfig.RemovePillar(cell);
-    m_pillars.erase(std::remove_if(m_pillars.begin(), m_pillars.end(),
-        [cell](const Pillar& candidate) { return candidate.cell == cell; }), m_pillars.end());
+    m_obstacleDestroyed[index] = 1;
     enemy.breachProgress = 0.0F;
     enemy.movementTarget.reset();
     RefreshRouteFields();
-    SetTerrainNotice("Enemy hammer smashed a pillar");
+    SetTerrainNotice(stone ? "Enemy hammer smashed a stone" : "Enemy hammer smashed a barricade");
+    return true;
 }
 
 void Game::MeleeSplashTowers(const Enemy& enemy, TileCoord centerCell, int damage) {
@@ -1883,7 +1908,7 @@ std::optional<TileCoord> Game::FindCarrierDropCell(const Enemy& carrier) const {
     }
     const auto legal = [this](TileCoord cell) {
         return m_grid.Contains(cell) && IsGroundWalkable(m_grid.At(cell).kind) &&
-               !HasBox(cell) && FindPillar(cell) == nullptr;
+               !HasBox(cell) && !HasRock(cell) && !HasBreachableRock(cell) && FindPillar(cell) == nullptr;
     };
     if (legal(*origin)) {
         return origin;
@@ -1928,7 +1953,7 @@ void Game::UpdateCarrierBoarding(Enemy& carrier) {
         if (other.id == carrier.id || other.health <= 0 || !other.transportable) {
             continue;
         }
-        if (other.everTransported || other.inStasis || other.isFlying || other.IsAirdropping()) {
+        if (other.forced || other.everTransported || other.inStasis || other.isFlying || other.IsAirdropping()) {
             continue;
         }
         if (other.blockedBy.has_value() || other.carrierCapacity != 0) {
@@ -1946,6 +1971,7 @@ void Game::UpdateCarrierBoarding(Enemy& carrier) {
         // before the next projectile update.
         m_projectiles.erase(std::remove_if(m_projectiles.begin(), m_projectiles.end(),
             [&](const Projectile& shot) { return shot.targetId == other.id; }), m_projectiles.end());
+        other.stasisTransitionTick = LogicTick();
         other.inStasis = true;
         other.everTransported = true;
         other.carriedById = carrier.id;
@@ -1971,6 +1997,8 @@ void Game::UnloadCarrierPassengers(Enemy& carrier) {
         if (found == m_enemies.end() || found->health <= 0) {
             continue;
         }
+        found->accumulatedStasisTicks += LogicTick() - found->stasisTransitionTick;
+        found->stasisTransitionTick = LogicTick();
         found->inStasis = false;
         found->carriedById = 0;
         if (dropCell) {
@@ -2199,6 +2227,13 @@ void Game::Reset() {
     m_boxes.clear();
     m_pads.clear();
     m_rocks.clear();
+    std::fill(m_obstacleDestroyed.begin(), m_obstacleDestroyed.end(), 0);
+    std::fill(m_stoneIndex.begin(), m_stoneIndex.end(), -1);
+    m_breachableRocks.clear();
+    for (const auto& rock : m_levelConfig.breachableRocks) {
+        m_stoneIndex[CellIndex(rock.cell)] = static_cast<std::int16_t>(m_breachableRocks.size());
+        CheckedPush(m_breachableRocks, {rock.cell, rock.maxHp, rock.maxHp});
+    }
     m_pillars.clear();
     for (std::size_t i = 0; i < m_levelConfig.pillarCells.size(); ++i) {
         Pillar pillar{m_levelConfig.pillarCells[i]};

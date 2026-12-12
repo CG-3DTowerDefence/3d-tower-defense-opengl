@@ -134,7 +134,8 @@ void Game::UpdateDefenderRecalls(float nowSec) {
             kRecallBeyondCells) {
             continue;
         }
-        if (!enemy.recallLimiter.CanRecall(nowSec)) continue;
+        const auto activeTime = static_cast<float>(enemy.ActiveWaveTime(nowSec));
+        if (!enemy.recallLimiter.CanRecall(activeTime)) continue;
         const auto dest = ResolveValidRecallTile(enemy.goldenAnchor.entryTile,
                                                  enemy.goldenAnchor.ownerId);
         if (!dest) continue; // 无合法落点：取消且不扣次数
@@ -147,7 +148,7 @@ void Game::UpdateDefenderRecalls(float nowSec) {
         ++enemy.teleportGeneration;
         enemy.anchorTeleportGen = enemy.teleportGeneration; // 回弹本身不算新入田
         enemy.movementTarget = NextEnemyStep(enemy, *dest, false);
-        enemy.recallLimiter.RecordRecall(nowSec);
+        enemy.recallLimiter.RecordRecall(activeTime);
     }
 }
 
@@ -205,7 +206,6 @@ void Game::TickStampedes(float deltaSeconds) {
 void Game::ApplySupporterPulse(Tower& tower, bool /*second*/) {
     const TileCoord origin = tower.placement.cell;
     const glm::vec3 base = TowerBase(origin);
-    const double nowSec = static_cast<double>(LogicTick()) * kLogicStepSeconds;
     const bool silence = tower.combat.activeSkillMode == td::TowerMode::Supporter_Silence ||
                          (tower.combat.activeSkillMode == td::TowerMode::Default &&
                           tower.combat.mode == td::TowerMode::Supporter_Silence);
@@ -219,7 +219,7 @@ void Game::ApplySupporterPulse(Tower& tower, bool /*second*/) {
         if (!silence) continue; // 浮律铃域只提供免代价层，不做冻结脉冲
         if (enemy.isBossOrUnstoppable) continue;
         const float granted = enemy.freezeLimiter.RequestFreezeDuration(
-            nowSec, 0.6F, enemy.IsFrozen());
+            static_cast<double>(enemy.ActiveTick(LogicTick())) * kLogicStepSeconds, 0.6F, enemy.IsFrozen());
         if (granted > 0.0F) {
             ApplyEnemyFreeze(enemy, granted);
         }

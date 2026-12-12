@@ -116,8 +116,8 @@ LevelData MixedLevel() {
         level.grid.SetTile({x, 2}, {TileKind::Path, 0.0F, true});
         level.grid.SetTile({x, 3}, {TileKind::Build, 0.9F});
     }
-    cfg.pillarCells = {{10, 1}, {11, 1}, {12, 1}};
-    for (const auto cell : cfg.pillarCells) level.grid.SetTile(cell, {TileKind::Obstacle, 0.0F});
+    for (int x = 9; x <= 13; ++x) level.grid.SetTile({x, 1}, {TileKind::Path, 0.0F});
+    for (int x = 10; x <= 12; ++x) cfg.breachableRocks.push_back({{x, 2}, 6});
     cfg.enemyTemplates.resize(7);
     auto& types = cfg.enemyTemplates;
     for (auto& type : types) {
@@ -228,18 +228,23 @@ struct CombatStorageTest {
             if (e.carrierCapacity) {
                 CHECK(e.passengerCount == 4);
                 ++full;
-                e.position = g.m_grid.CellCenter({9, 1}); // Force the drop-cell BFS.
+                e.position = g.m_grid.CellCenter({8, 1}); // Force the drop-cell BFS.
                 g.UnloadCarrierPassengers(e);
             }
             if (e.canBreachObstacles) {
-                while (!g.m_pillars.empty()) {
-                    g.m_pillars.front().health = 0;
-                    g.BreachPillar(e, g.m_pillars.front());
+                for (int x = 10; x <= 12; ++x) {
+                    const TileCoord cell{x, 2};
+                    CHECK(g.HasBreachableRock(cell));
+                    e.position = g.Grid().CellCenter({x - 1, 2});
+                    e.movementTarget = cell;
+                    for (int swing = 0; swing < 6 && g.HasBreachableRock(cell); ++swing)
+                        CHECK(g.TryBreachObstacle(e, Game::kEnemyMeleeInterval));
+                    CHECK(!g.HasBreachableRock(cell));
                 }
             }
             if (e.deathrattle != DeathrattleKind::None) e.health = 0;
         }
-        CHECK(full == 8 && g.m_pillars.empty());
+        CHECK(full == 8 && !g.HasBreachableRock({10, 2}) && !g.HasBreachableRock({11, 2}) && !g.HasBreachableRock({12, 2}));
         CHECK(std::count_if(g.Enemies().begin(), g.Enemies().end(),
             [](const Game::Enemy& e) { return !e.inStasis && e.teleportGeneration == 1; }) == 32);
         g.Update(1.0F / 60);
@@ -259,6 +264,31 @@ struct CombatStorageTest {
         CHECK(g.Enemies().size() == 93);
         End("mixed");
         std::printf("mixed peak=%zu bytes=%zu\n", peak, p.budgetBytes);
+    }
+
+    static void SplitCarriers() {
+        auto level = MixedLevel();
+        level.config.enemyTemplates[2].splitTemplateIndex = 1;
+        for (int x = 4; x <= 6; ++x) level.grid.SetTile({x, 1}, {TileKind::Path, 0.0F});
+        Game g;
+        g.SetLevel(level);
+        CHECK(g.CombatCapacity().carrierSlots == 32 + 12 * 16 * 4);
+        Begin();
+        for (int iteration = 0; iteration < 2; ++iteration) {
+            g.Reset();
+            CHECK(g.FindBreachableRock({10, 2})->health == 6);
+            const TileCoord box{5, 2};
+            CHECK(g.PlaceBox(box) == Game::Placement::Allowed);
+            Game::Enemy hammer{300, g.Grid().CellCenter({4, 2}), box};
+            hammer.canBreachObstacles = true;
+            CHECK(g.TryBreachObstacle(hammer, Game::kEnemyMeleeInterval) && !g.HasBox(box));
+            for (int i = 0; i < 12; ++i)
+                CheckedPush(g.m_pendingSplits, {g.Grid().CellCenter({2, 2}), 0, 16, 1});
+            g.SpawnDeathBursts();
+            CHECK(g.Enemies().size() == 192);
+            for (const auto& e : g.Enemies()) CHECK(e.carrierCapacity == 4);
+        }
+        End("split carriers / box / reset");
     }
 
     static void Volley() {
@@ -357,6 +387,7 @@ int main() {
     TestCapacity();
     TestBuiltins();
     CombatStorageTest::Mixed();
+    CombatStorageTest::SplitCarriers();
     CombatStorageTest::Volley();
 #if defined(_MSC_VER) && defined(_DEBUG)
     _CrtSetAllocHook(previous);

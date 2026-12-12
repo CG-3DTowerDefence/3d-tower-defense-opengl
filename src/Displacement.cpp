@@ -16,6 +16,7 @@ TileCoord Offset(TileCoord cell, TileCoord step) {
 } // namespace
 
 int Game::EffectiveWeight(const Enemy& enemy) const {
+    if (enemy.baseWeight <= 0) return 0;
     if (enemy.baseWeight >= 3) {
         return enemy.baseWeight;
     }
@@ -35,7 +36,7 @@ bool Game::SetEnemyWeightReduction(std::uint32_t id, int reduction) {
 }
 
 bool Game::WalkableForRecovery(TileCoord cell, std::optional<TileCoord> blocked) const {
-    if (!m_grid.Contains(cell) || blocked == cell || HasBox(cell) || HasRock(cell) ||
+    if (!m_grid.Contains(cell) || blocked == cell || HasBox(cell) || HasBreachableRock(cell) || HasRock(cell) ||
         HasPad(cell) || FindPillar(cell)) {
         return false;
     }
@@ -97,7 +98,7 @@ bool Game::EnemyOverlaps(TileCoord cell, float halfWidth) const {
     const glm::vec3 center = m_grid.CellCenter(cell);
     const float clearance = halfWidth + kEnemyHalfWidth;
     return std::any_of(m_enemies.begin(), m_enemies.end(), [&](const Enemy& enemy) {
-        if (enemy.isFlying || enemy.IsAirdropping()) {
+        if (enemy.inStasis || enemy.isFlying || enemy.IsAirdropping()) {
             return false;
         }
         const glm::vec3 offset = glm::abs(enemy.position - center);
@@ -122,7 +123,7 @@ Game::Displacement Game::TryDisplaceEnemy(std::uint32_t id, TileCoord direction,
         enemy.blockedFeedback = 0.32F;
         return reason;
     };
-    if (EffectiveWeight(enemy) != 1) {
+    if (EffectiveWeight(enemy) > 1) {
         return deny(Displacement::TooHeavy);
     }
     const auto source = m_grid.WorldToCell(enemy.position);
@@ -222,7 +223,7 @@ void Game::TryTowerDisplacement(Tower& tower, float deltaSeconds) {
     const Enemy* target = nullptr;
     float best = std::numeric_limits<float>::infinity();
     for (const auto& enemy : m_enemies) {
-        if (!enemy.forced && CoversEnemy(tower.placement, enemy)) {
+        if (enemy.CanAffectEnemy() && !enemy.forced && CoversEnemy(tower.placement, enemy)) {
             const glm::vec3 delta = enemy.position - base;
             const float distance = glm::dot(delta, delta);
             if (distance < best) {

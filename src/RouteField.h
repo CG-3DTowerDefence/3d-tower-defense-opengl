@@ -4,7 +4,10 @@
 #include "MapGrid.h"
 
 #include <optional>
+#include <cstdint>
 #include <vector>
+
+enum class RoutePolicy { Normal, Breacher };
 
 // Four-connected shortest-path distances from the goal over designated route tiles,
 // enforcing walkable elevation step limits and supporting directed cross-height portal edges.
@@ -23,7 +26,9 @@ public:
     // The grid dimensions and portals are immutable for the lifetime of a level.
     void Rebuild(const MapGrid& grid, const TileCoord* goals, std::size_t count,
                  const std::vector<TileCoord>& boxes, const std::vector<TileCoord>* rocks,
-                 std::optional<TileCoord> candidate = std::nullopt);
+                 std::optional<TileCoord> candidate = std::nullopt,
+                 const std::int16_t* stoneIndex = nullptr,
+                 RoutePolicy policy = RoutePolicy::Normal);
     bool ReachesGoal(TileCoord cell) const;
     int DistanceToGoal(TileCoord cell) const;
     std::optional<TileCoord> Next(TileCoord cell) const;

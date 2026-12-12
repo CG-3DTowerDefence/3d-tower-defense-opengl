@@ -23,7 +23,7 @@ int PeriodicTicks(double& progress, float seconds, float period, int limit) {
 } // namespace
 
 TileEffect Game::EnemyFloor(const Enemy& enemy) const {
-    if (enemy.isFlying || enemy.IsAirdropping()) {
+    if (enemy.inStasis || enemy.isFlying || enemy.IsAirdropping()) {
         return TileEffect::None;
     }
     const auto cell = m_grid.WorldToCell(enemy.position);
@@ -112,7 +112,7 @@ bool Game::HasPad(TileCoord cell) const { return Contains(m_pads, cell); }
 bool Game::HasRock(TileCoord cell) const { return Contains(m_rocks, cell); }
 
 Game::StructureOccupancy Game::StructuresAt(TileCoord cell) const {
-    return {FindTower(cell) || HasBox(cell) || HasRock(cell) || FindPillar(cell), HasPad(cell)};
+    return {FindTower(cell) || HasBox(cell) || HasBreachableRock(cell) || HasRock(cell) || FindPillar(cell), HasPad(cell)};
 }
 
 const Game::Pillar* Game::FindPillar(TileCoord cell) const {
@@ -220,6 +220,7 @@ void Game::ResolvePads() {
 }
 
 bool Game::RoutesAreSafe(const RouteField& routes, std::optional<TileCoord> blocked) const {
+    if (!CarrierRoutesSafe(blocked)) return false;
     const auto& spawns = GroundSpawns();
     for (const auto spawn : spawns) {
         if (!routes.ReachesGoal(spawn)) {
@@ -227,7 +228,7 @@ bool Game::RoutesAreSafe(const RouteField& routes, std::optional<TileCoord> bloc
         }
     }
     return std::all_of(m_enemies.begin(), m_enemies.end(), [&](const Enemy& enemy) {
-        if (enemy.isFlying || enemy.IsAirdropping()) {
+        if (enemy.inStasis || enemy.isFlying || enemy.IsAirdropping()) {
             return true;
         }
         const auto cell = m_grid.WorldToCell(enemy.position);
@@ -280,6 +281,7 @@ void Game::UpdatePillars(float deltaSeconds) {
             pillar.fallElapsed += deltaSeconds;
             if (pillar.fallElapsed >= kPillarFallSeconds) {
                 FinishCollapse(pillar);
+                if (m_grid.Contains(pillar.cell)) m_obstacleDestroyed[CellIndex(pillar.cell)] = 1;
             }
         }
     }
@@ -293,7 +295,7 @@ void Game::FinishCollapse(Pillar& pillar) {
     m_crushed.clear();
     for (std::size_t i = 0; i < m_enemies.size(); ++i) {
         const Enemy& enemy = m_enemies[i];
-        if (enemy.isFlying || enemy.IsAirdropping()) continue;
+        if (enemy.inStasis || enemy.isFlying || enemy.IsAirdropping()) continue;
         const auto cell = m_grid.WorldToCell(enemy.position);
         if (cell == near || cell == landing) CheckedPush(m_crushed, i);
     }
@@ -315,7 +317,7 @@ void Game::FinishCollapse(Pillar& pillar) {
         const bool supportsRock = kind == TileKind::Path || kind == TileKind::Build ||
                                   kind == TileKind::Ground;
         if (supportsRock && !StructuresAt(landing).Any()) {
-            m_candidateRoutes.Rebuild(m_grid, Goals().data(), Goals().size(), m_boxes, &m_rocks, landing);
+            m_candidateRoutes.Rebuild(m_grid, Goals().data(), Goals().size(), m_boxes, &m_rocks, landing, m_stoneIndex.data());
             if (RoutesAreSafe(m_candidateRoutes, landing)) {
                 CheckedPush(m_rocks, landing);
                 RefreshRouteFields();

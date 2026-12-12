@@ -175,7 +175,7 @@ bool Game::SetTowerBurn(TileCoord cell, float dps, float seconds) {
 bool Game::HasValidTargetM1(const Tower& tower) const {
     const TileCoord origin = tower.placement.cell;
     const glm::vec3 base = TowerBase(origin);
-    const auto usable = [](const Enemy& e) { return e.health > 0 && !e.inStasis; };
+    const auto usable = [](const Enemy& e) { return e.CanAcquireEnemy(); };
     const auto within = [&base, &usable](const Enemy& e, float radius, float maxDy) {
         if (!usable(e)) return false;
         const glm::vec3 delta = e.position - base;
@@ -274,18 +274,18 @@ bool Game::HasValidTargetM1(const Tower& tower) const {
 }
 
 void Game::UpdateTowersM1(float deltaSeconds) {
-    if (m_towers.empty()) {
-        UpdateGoldenTiles(deltaSeconds);
-        TickStampedes(deltaSeconds);
-        return;
-    }
     // 悬赏印记自然衰减
     for (Enemy& enemy : m_enemies) {
-        if (enemy.bountyRemaining <= 0.0F) continue;
+        if (enemy.SkipTimers(LogicTick()) || enemy.bountyRemaining <= 0.0F) continue;
         enemy.bountyRemaining = std::max(0.0F, enemy.bountyRemaining - deltaSeconds);
         if (enemy.bountyRemaining <= 0.0F) {
             enemy.bountyOwnerId = 0;
         }
+    }
+    if (m_towers.empty()) {
+        UpdateGoldenTiles(deltaSeconds);
+        TickStampedes(deltaSeconds);
+        return;
     }
     // M2: 禾田蔓延 / 残留 / HoT
     TickGoldenSpread(deltaSeconds);
@@ -358,7 +358,7 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
         Enemy* best = nullptr;
         float bestScore = std::numeric_limits<float>::infinity();
         for (Enemy& enemy : m_enemies) {
-            if (enemy.health <= 0 || enemy.inStasis) continue;
+            if (!enemy.CanAcquireEnemy()) continue;
             if (groundOnly && enemy.isFlying) continue;
             const glm::vec3 delta = enemy.position - base;
             if (std::abs(delta.y) > maxDy) continue;
@@ -384,7 +384,7 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
         int hits = 0;
         for (Enemy& enemy : m_enemies) {
             if (hits >= maxTargets) break;
-            if (enemy.health <= 0 || enemy.inStasis) continue;
+            if (!enemy.CanAffectEnemy()) continue;
             const glm::vec3 delta = enemy.position - base;
             if (std::abs(delta.y) > maxDy) continue;
             if (delta.x * delta.x + delta.z * delta.z > radius * radius) continue;
@@ -397,7 +397,7 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
         const TileCoord axis = ForwardStep(placement.facing);
         const glm::vec3 unit{static_cast<float>(axis.x), 0.0F, static_cast<float>(axis.z)};
         for (Enemy& enemy : m_enemies) {
-            if (enemy.health <= 0 || enemy.inStasis || enemy.isFlying) continue;
+            if (!enemy.CanAffectEnemy() || enemy.isFlying) continue;
             const auto cell = m_grid.WorldToCell(enemy.position);
             if (!cell) continue;
             const int dx = cell->x - origin.x;
@@ -424,7 +424,8 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
                 }
                 if (FindTower(candidate) != nullptr || !WalkableForRecovery(candidate, std::nullopt)) {
                     blockedByWall = kind == TileKind::Obstacle || kind == TileKind::NoDeployHighGround ||
-                                    kind == TileKind::Fence || FindPillar(candidate) != nullptr;
+                                    kind == TileKind::Fence || FindPillar(candidate) != nullptr ||
+                                    HasBreachableRock(candidate) || HasBox(candidate);
                     break;
                 }
                 dest = candidate;
@@ -441,7 +442,8 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
                         blockedByWall = probeKind == TileKind::Obstacle ||
                                         probeKind == TileKind::NoDeployHighGround ||
                                         probeKind == TileKind::Fence ||
-                                        FindPillar(probe) != nullptr;
+                                        FindPillar(probe) != nullptr ||
+                                        HasBreachableRock(probe) || HasBox(probe);
                     }
                 }
             }
@@ -462,7 +464,7 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
             }
             // 撞墙顿挫：必须有有效位移（travelCells >= 1），紧贴墙面原地推不触发。
             if (slamAllowed && blockedByWall && travelCells >= 1 &&
-                enemy.wallSlam.TryTriggerSlamStun(static_cast<float>(m_waveClock))) {
+                enemy.wallSlam.TryTriggerSlamStun(static_cast<float>(enemy.ActiveWaveTime(m_waveClock)))) {
                 const glm::vec3 impact = m_grid.CellCenter(dest) + unit * (m_grid.TileHalfWidth() - 0.035F) +
                                          glm::vec3{0, 0.23F, 0};
                 PushCombatVisualEvent({td::CombatVfxKind::SpecialistWallSlam, owner, enemy.id,
@@ -478,7 +480,7 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
         const TileCoord axis = ForwardStep(placement.facing);
         const TileCoord anchor{origin.x + axis.x, origin.z + axis.z};
         for (Enemy& enemy : m_enemies) {
-            if (enemy.health <= 0 || enemy.inStasis || enemy.isFlying) continue;
+            if (!enemy.CanAffectEnemy() || enemy.isFlying) continue;
             const auto cell = m_grid.WorldToCell(enemy.position);
             if (!cell || *cell == anchor) continue;
             const int dx = anchor.x - cell->x;
@@ -554,7 +556,7 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
                 glm::vec3 endpoint{0.0F};
                 for (Enemy& enemy : m_enemies) {
                     if (hits >= 4) break;
-                    if (enemy.health <= 0 || enemy.inStasis) continue;
+                    if (!enemy.CanAffectEnemy()) continue;
                     const auto cell = m_grid.WorldToCell(enemy.position);
                     if (!cell) continue;
                     const int dx = cell->x - origin.x;
@@ -581,7 +583,7 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
                 int shots = 0;
                 for (Enemy& enemy : m_enemies) {
                     if (shots >= maxTargets) break;
-                    if (enemy.health <= 0 || enemy.inStasis) continue;
+                    if (!enemy.CanAcquireEnemy()) continue;
                     const glm::vec3 delta = enemy.position - base;
                     if (std::abs(delta.y) > 1.6F) continue;
                     if (delta.x * delta.x + delta.z * delta.z > 4.5F * 4.5F) continue;
@@ -593,7 +595,7 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
             } else {
                 Enemy* target = nullptr;
                 for (Enemy& enemy : m_enemies) {
-                    if (enemy.health <= 0 || enemy.inStasis) continue;
+                    if (!enemy.CanAcquireEnemy()) continue;
                     const glm::vec3 delta = enemy.position - base;
                     if (std::abs(delta.y) > 1.6F) continue;
                     if (delta.x * delta.x + delta.z * delta.z > 4.5F * 4.5F) continue;
@@ -623,7 +625,7 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
                 int hits = 0;
                 for (Enemy& enemy : m_enemies) {
                     if (hits >= 2) break;
-                    if (enemy.health <= 0 || enemy.inStasis) continue;
+                    if (!enemy.CanAcquireEnemy()) continue;
                     const glm::vec3 delta = enemy.position - base;
                     if (std::abs(delta.y) > 1.6F) continue;
                     if (delta.x * delta.x + delta.z * delta.z > 3.5F * 3.5F) continue;
@@ -734,7 +736,7 @@ void Game::ResolveTowerSkillM1(Tower& tower) {
             const float scale = 1.0F + 1.5F * std::clamp(tower.combat.activeChargeRatio, 0.4F, 1.0F);
             const int burst = std::max(1, static_cast<int>(std::lround(3.0F * scale)));
             for (Enemy& enemy : m_enemies) {
-                if (enemy.health <= 0 || enemy.inStasis) continue;
+                if (!enemy.CanAffectEnemy()) continue;
                 const glm::vec3 delta = enemy.position - base;
                 if (std::abs(delta.y) > 1.2F) continue;
                 if (delta.x * delta.x + delta.z * delta.z > 4.5F * 4.5F) continue;
@@ -774,7 +776,7 @@ void Game::ResolveTowerSkillM1(Tower& tower) {
             Enemy* best = nullptr;
             float bestDistance = -1.0F;
             for (Enemy& enemy : m_enemies) {
-                if (enemy.health <= 0 || enemy.inStasis) continue;
+                if (!enemy.CanAcquireEnemy()) continue;
                 const glm::vec3 delta = enemy.position - base;
                 if (std::abs(delta.y) > 1.6F) continue;
                 const float d2 = delta.x * delta.x + delta.z * delta.z;
@@ -801,7 +803,7 @@ void Game::ResolveTowerSkillM1(Tower& tower) {
             int hits = 0;
             for (Enemy& enemy : m_enemies) {
                 if (hits >= 3) break;
-                if (enemy.health <= 0 || enemy.inStasis) continue;
+                if (!enemy.CanAcquireEnemy()) continue;
                 const glm::vec3 delta = enemy.position - base;
                 if (std::abs(delta.y) > 1.6F) continue;
                 if (delta.x * delta.x + delta.z * delta.z > 3.5F * 3.5F) continue;
@@ -816,7 +818,7 @@ void Game::ResolveTowerSkillM1(Tower& tower) {
         }
         case td::TowerClass::Defender:
             for (Enemy& enemy : m_enemies) {
-                if (enemy.health <= 0 || enemy.inStasis) continue;
+                if (!enemy.CanAffectEnemy()) continue;
                 const glm::vec3 delta = enemy.position - base;
                 if (std::abs(delta.y) > 1.2F) continue;
                 if (delta.x * delta.x + delta.z * delta.z > 1.8F * 1.8F) continue;
@@ -846,7 +848,7 @@ void Game::ResolveTowerSkillM1(Tower& tower) {
         }
         case td::TowerClass::Supporter:
             for (Enemy& enemy : m_enemies) {
-                if (enemy.health <= 0 || enemy.inStasis) continue;
+                if (!enemy.CanAffectEnemy()) continue;
                 const glm::vec3 delta = enemy.position - base;
                 if (std::abs(delta.y) > 1.6F) continue;
                 if (delta.x * delta.x + delta.z * delta.z > 3.5F * 3.5F) continue;
@@ -865,7 +867,7 @@ void Game::ResolveTowerSkillM1(Tower& tower) {
                 const TileCoord axis = ForwardStep(tower.placement.facing);
                 const TileCoord anchor{origin.x + axis.x, origin.z + axis.z};
                 for (Enemy& enemy : m_enemies) {
-                    if (enemy.health <= 0 || enemy.inStasis || enemy.isBossOrUnstoppable) continue;
+                    if (!enemy.CanAffectEnemy() || enemy.isBossOrUnstoppable) continue;
                     if (enemy.forced && enemy.forced->destination == anchor) {
                         enemy.stunnedRemaining = std::max(enemy.stunnedRemaining, 0.8F);
                     }

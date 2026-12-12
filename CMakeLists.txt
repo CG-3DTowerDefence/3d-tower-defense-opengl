@@ -198,6 +198,12 @@ target_link_libraries(damage_ownership_test PRIVATE glm::glm)
 td_set_warnings(damage_ownership_test)
 add_test(NAME damage_ownership_test COMMAND damage_ownership_test)
 
+add_executable(enemy_mechanics_test tests/enemy_mechanics_test.cpp ${TD_CORE_SOURCES})
+target_include_directories(enemy_mechanics_test PRIVATE src)
+target_link_libraries(enemy_mechanics_test PRIVATE glm::glm)
+td_set_warnings(enemy_mechanics_test)
+add_test(NAME enemy_mechanics_test COMMAND enemy_mechanics_test)
+
 add_executable(freeze_control_test tests/freeze_control_test.cpp ${TD_CORE_SOURCES})
 target_include_directories(freeze_control_test PRIVATE src)
 target_link_libraries(freeze_control_test PRIVATE glm::glm)

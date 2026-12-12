@@ -219,6 +219,8 @@ public:
         bool auraStealth = false;
         float openingStrikeMultiplier = 1.0F;
         bool openingStrikeAvailable = false;
+        bool CanAffectEnemy() const { return health > 0 && !inStasis; }
+        bool CanAcquireEnemy() const { return CanAffectEnemy() && !IsStealthed(); }
         bool IsStealthed() const {
             return !blockedBy.has_value() && (intrinsicStealth || auraStealth);
         }
@@ -267,6 +269,18 @@ public:
         bool transportable = false;
         bool everTransported = false;
         bool inStasis = false;
+        std::uint64_t accumulatedStasisTicks = 0;
+        // Entry while aboard, release after exit. Boarding is single-use.
+        std::uint64_t stasisTransitionTick = 0;
+        bool SkipTimers(std::uint64_t tick) const {
+            return inStasis || (everTransported && stasisTransitionTick == tick);
+        }
+        std::uint64_t ActiveTick(std::uint64_t tick) const {
+            return (inStasis ? stasisTransitionTick : tick) - accumulatedStasisTicks;
+        }
+        double ActiveWaveTime(double time) const {
+            return time - static_cast<double>(accumulatedStasisTicks) * static_cast<float>(kLogicStepSeconds);
+        }
         std::uint32_t carriedById = 0;
         int carrierCapacity = 0;
         float carrierPickupRadius = 0.85F;
@@ -347,6 +361,12 @@ public:
         float splashRadius = 0.0F;
         float slowSeconds = 0.0F;
         std::uint64_t arrowVisualId = 0; // Zero keeps the existing projectile renderer.
+    };
+
+    struct BreachableRock {
+        TileCoord cell;
+        int health;
+        int maxHealth;
     };
 
     struct Pillar {
@@ -521,6 +541,8 @@ public:
     bool RetreatBox(TileCoord cell);
     bool HasPad(TileCoord cell) const;
     bool HasRock(TileCoord cell) const;
+    const BreachableRock* FindBreachableRock(TileCoord cell) const;
+    bool HasBreachableRock(TileCoord cell) const { return FindBreachableRock(cell) != nullptr; }
     const Pillar* FindPillar(TileCoord cell) const;
     Placement PadAvailability() const;
     Placement CheckPadPlacement(TileCoord cell) const;
@@ -537,6 +559,7 @@ public:
 private:
     friend struct CombatStorageTest;
     friend struct FreezeControlTest;
+    friend struct EnemyMechanicsTest;
     friend struct DamageOwnershipTest;
     struct StructureOccupancy {
         bool blocksTower;
@@ -582,7 +605,9 @@ private:
     void RebuildBreachRoutes();
     void RefreshRouteFields();
     bool TryBreachObstacle(Enemy& enemy, float deltaSeconds);
-    void BreachPillar(Enemy& enemy, Pillar& pillar);
+    std::size_t CellIndex(TileCoord c) const {
+        return static_cast<std::size_t>(c.z) * m_grid.CellsX() + c.x;
+    }
     void MeleeSplashTowers(const Enemy& enemy, TileCoord centerCell, int damage);
     void UpdateCarrierBoarding(Enemy& carrier);
     void UnloadCarrierPassengers(Enemy& carrier);
@@ -654,10 +679,12 @@ private:
     void RefreshWaveLiveCounts();
     void StartStructuredWave(std::size_t index);
     void UpdateStructuredWaves(float deltaSeconds);
+    static void ApplyEnemyTemplate(Enemy& enemy, const EnemyTemplate& tpl);
     void SpawnScheduledEnemy(const ScheduledSpawn& item, int waveIndex);
     bool PreviousWaveSatisfiesTrigger(std::size_t waveIndex, WaveTriggerType type) const;
     std::optional<TileCoord> ResolveFlyingGoalCell(const Enemy& enemy, TileCoord fromCell) const;
     std::optional<TileCoord> NextEnemyStep(Enemy& enemy, TileCoord fromCell, bool allowWaitStart);
+    bool CarrierRoutesSafe(std::optional<TileCoord> blocked) const;
     bool RoutesAreSafe(const RouteField& routes, std::optional<TileCoord> blocked = std::nullopt) const;
     bool WalkableForRecovery(TileCoord cell, std::optional<TileCoord> blocked) const;
     std::optional<TileCoord> NextEnemyCell(TileCoord cell, const RouteField& routes,
@@ -682,9 +709,11 @@ private:
     std::vector<TileCoord> m_pads;
     std::vector<TileCoord> m_rocks;
     std::vector<Pillar> m_pillars;
-    MapGrid m_breachGrid;
+    std::vector<BreachableRock> m_breachableRocks;
+    std::vector<std::int16_t> m_stoneIndex;
+    std::vector<std::uint8_t> m_obstacleDestroyed;
     mutable RouteField m_candidateRoutes;
-    RouteField m_targetRoutes;
+    mutable RouteField m_targetRoutes;
     RouteField m_routes;
     RouteField m_breachRoutes; // Batch 3: E7-only field, breakable obstacles are passable.
     ResonanceField m_resonance;

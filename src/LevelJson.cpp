@@ -446,6 +446,15 @@ LevelData ParseLevelJson(std::string_view text, LevelId expected, bool requireCo
         }
     }
     cfg.SyncPillarYaws();
+    if (const auto* rocks = OptionalField(root, "breachableRocks")) {
+        for (const auto& value : As<Json::Array>(*rocks, "breachableRocks")) {
+            BreachableRockSpec rock;
+            rock.cell = Cell(Field(value, "cell"), "breachableRocks.cell", grid);
+            if (const auto* hp = OptionalField(value, "maxHp"))
+                rock.maxHp = Integer(*hp, "breachableRocks.maxHp", 1, 9999);
+            cfg.breachableRocks.push_back(rock);
+        }
+    }
     loadCells("resonanceSeeds", cfg.resonanceSeeds);
     const auto& springs = As<Json::Array>(Field(root, "springs"), "springs");
     if (springs.size() > cfg.springCells.size()) Invalid("springs", "at most two spring cells are supported");
@@ -833,6 +842,7 @@ LevelData ParseLevelJson(std::string_view text, LevelId expected, bool requireCo
             }
         }
     }
+    cfg.ValidateObstacles(grid);
     return level;
 }
 
@@ -970,6 +980,18 @@ std::string SerializeLevelJson(const LevelData& level) {
     cells(springs);
     os << ",\n  \"pillars\": ";
     cells(cfg.pillarCells);
+    if (!cfg.breachableRocks.empty()) {
+        os << ",\n  \"breachableRocks\": [";
+        bool first = true;
+        for (const auto& rock : cfg.breachableRocks) {
+            if (!first) os << ", ";
+            first = false;
+            os << "{\"cell\": ";
+            WriteCell(os, rock.cell);
+            os << ", \"maxHp\": " << rock.maxHp << '}';
+        }
+        os << ']';
+    }
     bool anyPillarYaw = false;
     for (std::size_t i = 0; i < cfg.pillarCells.size(); ++i) {
         if (std::abs(cfg.PillarYawAt(i)) > 1e-3F) {
