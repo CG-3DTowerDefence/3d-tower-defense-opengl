@@ -41,7 +41,7 @@ bool WaitFor(Game& game, std::uint32_t id, TileCoord cell) {
 void Start(Game& game) {
     game.ForceEnvironment(EnvironmentState::Normal);
     game.StartWave();
-    game.Update(kStep);
+    game.Update(static_cast<float>(Game::kLogicStepSeconds));
 }
 
 void TestWeightAndPit() {

@@ -26,6 +26,7 @@ public:
     static constexpr int kInitialBaseHealth = 50;
     static constexpr int kInitialCost = 10;
     static constexpr int kMaxCost = 99;
+    static constexpr double kLogicStepSeconds = 1.0 / 60.0;
     static constexpr float kRedeploySeconds = 10.0F;
     static constexpr int kMaxBoxes = 3;
     static constexpr float kBoxHalfWidth = 0.36F;
@@ -81,7 +82,7 @@ public:
         EnvironmentEffects effects{};
         bool onPad = false;
         bool landedFromPad = false;
-        float tileTick = 0.0F;
+        double tileTick = 0.0;
         float skillCooldown = 0.0F;
         float hitFlashRemaining = 0.0F;
         double resonanceCycle = 0.0;
@@ -407,6 +408,7 @@ public:
     int WaveKeyAlive(int index) const;
     double WaveClock() const { return m_waveClock; }
     float SimTime() const { return m_environment.AnimationTime(); }
+    std::uint64_t LogicTick() const { return m_logicTick; }
     static constexpr std::size_t kCombatVisualEventCapacity = 128;
     const auto& GetCombatVisualEvents() const { return m_combatVisualEvents; }
 
@@ -700,6 +702,8 @@ private:
     bool m_paused = false;
     bool m_demoLightening = false;
     int m_speed = 1;
+    double m_timeAccumulator = 0.0;
+    std::uint64_t m_logicTick = 0;
     const char* m_terrainNotice = nullptr;
     float m_terrainNoticeTime = 0.0F;
 };

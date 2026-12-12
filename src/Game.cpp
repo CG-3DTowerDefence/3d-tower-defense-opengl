@@ -623,8 +623,16 @@ void Game::Update(float deltaSeconds) {
     if (m_paused || !(deltaSeconds > 0.0F) || !std::isfinite(deltaSeconds)) {
         return;
     }
-    for (int step = 0; step < m_speed; ++step) {
-        Advance(deltaSeconds);
+    // Float inputs such as 100 x 0.01s can land just short of a whole tick.
+    constexpr double kAccumulatorEps = 1.0e-7;
+    const double accumulated = m_timeAccumulator + static_cast<double>(deltaSeconds) * m_speed;
+    // Reject inputs so large that subtracting one tick would never make progress.
+    if (accumulated - kLogicStepSeconds == accumulated) return;
+    m_timeAccumulator = accumulated;
+    while (m_timeAccumulator + kAccumulatorEps >= kLogicStepSeconds) {
+        m_timeAccumulator = std::max(0.0, m_timeAccumulator - kLogicStepSeconds);
+        Advance(static_cast<float>(kLogicStepSeconds));
+        ++m_logicTick;
     }
 }
 
@@ -2139,6 +2147,8 @@ void Game::Reset() {
     m_paused = false;
     m_demoLightening = false;
     m_speed = 1;
+    m_timeAccumulator = 0.0;
+    m_logicTick = 0;
     m_terrainNotice = nullptr;
     m_terrainNoticeTime = 0.0F;
     m_environment.Reset();

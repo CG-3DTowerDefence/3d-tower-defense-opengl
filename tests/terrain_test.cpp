@@ -120,7 +120,10 @@ void TestDarkFloors() {
     cadence.ForceEnvironment(Mode::Darkness);
     cadence.PlaceTower({kHasteTowerCell, kLine, Facing::South});
     cadence.StartWave();
-    cadence.Update(0.35F);
+    // Sample the assigned cooldown on the firing tick, before subsequent ticks drain it.
+    for (int tick = 0; tick < 21 && cadence.Projectiles().empty(); ++tick) {
+        cadence.Update(static_cast<float>(Game::kLogicStepSeconds));
+    }
     const auto* haste = cadence.FindTower(kHasteTowerCell);
     Expect(haste && haste->cooldown > 0.4F && haste->cooldown < 0.5F,
            "haste shortens the firing interval in darkness");

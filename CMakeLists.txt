@@ -185,6 +185,12 @@ target_link_libraries(game_test PRIVATE glm::glm)
 td_set_warnings(game_test)
 add_test(NAME game_test COMMAND game_test)
 
+add_executable(fixed_timestep_test tests/fixed_timestep_test.cpp ${TD_CORE_SOURCES})
+target_include_directories(fixed_timestep_test PRIVATE src)
+target_link_libraries(fixed_timestep_test PRIVATE glm::glm)
+td_set_warnings(fixed_timestep_test)
+add_test(NAME fixed_timestep_test COMMAND fixed_timestep_test)
+
 add_executable(deployment_test tests/deployment_test.cpp ${TD_CORE_SOURCES})
 target_include_directories(deployment_test PRIVATE src)
 target_link_libraries(deployment_test PRIVATE glm::glm)

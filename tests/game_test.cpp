@@ -271,7 +271,7 @@ int main() {
         game.Update(0.01F);
     }
     game.PlaceTower({{2, 4}, fan, Facing::South});
-    game.Update(0.01F);
+    game.Update(static_cast<float>(Game::kLogicStepSeconds));
     Expect(game.Projectiles().size() == 1, "tower fires just before an enemy leaves its tile");
     for (int frame = 0; frame < 10; ++frame) {
         game.Update(0.01F);

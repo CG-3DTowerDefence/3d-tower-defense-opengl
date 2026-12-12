@@ -13,11 +13,11 @@ bool Contains(const std::vector<TileCoord>& cells, TileCoord cell) {
     return std::find(cells.begin(), cells.end(), cell) != cells.end();
 }
 
-int PeriodicTicks(float& progress, float seconds, float period, int limit) {
+int PeriodicTicks(double& progress, float seconds, float period, int limit) {
     progress += seconds;
-    const float ticks = std::floor(progress / period);
+    const double ticks = std::floor(progress / period);
     progress = std::fmod(progress, period);
-    return static_cast<int>(std::min(ticks, static_cast<float>(limit)));
+    return static_cast<int>(std::min(ticks, static_cast<double>(limit)));
 }
 
 } // namespace
@@ -59,10 +59,10 @@ void Game::AdvanceEnemyFloor(Enemy& enemy, TileEffect effect, float seconds) {
     }
     enemy.originiumTickRemaining -= seconds;
     if (enemy.originiumTickRemaining <= 0.0F) {
-        float elapsedAfterFirstTick = -enemy.originiumTickRemaining;
+        double elapsedAfterFirstTick = -enemy.originiumTickRemaining;
         --enemy.health;
         enemy.health -= PeriodicTicks(elapsedAfterFirstTick, 0.0F, kOriginiumTickSeconds, enemy.health);
-        enemy.originiumTickRemaining = kOriginiumTickSeconds - elapsedAfterFirstTick;
+        enemy.originiumTickRemaining = kOriginiumTickSeconds - static_cast<float>(elapsedAfterFirstTick);
     }
 }
 
@@ -82,11 +82,11 @@ void Game::AdvanceTowerFloor(Tower& tower, float seconds) {
 
 void Game::AdvanceHealingInStorm(Tower& tower, float seconds) {
     const bool healFirst = tower.tileTick >= tower.effects.stormTickProgress;
-    const double healTime = static_cast<double>(tower.tileTick) + seconds;
+    const double healTime = tower.tileTick + seconds;
     const double stormTime = tower.effects.stormTickProgress + seconds;
     const double heals = std::floor(healTime);
     const double hits = std::floor(stormTime);
-    tower.tileTick = static_cast<float>(healTime - heals);
+    tower.tileTick = healTime - heals;
     tower.effects.stormTickProgress = stormTime - hits;
     const auto heal = [&] { tower.health = std::min(kTowerHealth, tower.health + 1); };
     const auto hit = [&] { tower.health = std::max(1, tower.health - 1); };

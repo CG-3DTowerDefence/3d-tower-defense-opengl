@@ -24,6 +24,7 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <exception>
 #include <filesystem>
 #include <iostream>
@@ -561,7 +562,9 @@ void Run(GLFWwindow* window) {
         glfwPollEvents();
         const double now = glfwGetTime();
         const double realDeltaSeconds = now - previousTime;
-        const float deltaSeconds = std::min(static_cast<float>(realDeltaSeconds), 0.05F);
+        constexpr double kMaxFrameSeconds = 0.05;
+        const float deltaSeconds = std::isfinite(realDeltaSeconds)
+            ? static_cast<float>(std::clamp(realDeltaSeconds, 0.0, kMaxFrameSeconds)) : 0.0F;
         previousTime = now;
         int framebufferWidth = 0, framebufferHeight = 0;
         int windowWidth = 0, windowHeight = 0;

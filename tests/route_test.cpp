@@ -227,8 +227,9 @@ void TestLiveDetour() {
     bool restored = false;
     bool checkedStranding = false;
     bool continuous = true;
-    for (int frame = 0; frame < 1500; ++frame) {
-        game.Update(kStep);
+    constexpr float logicStep = static_cast<float>(Game::kLogicStepSeconds);
+    for (int frame = 0; frame < 900; ++frame) { // Two ticks per iteration, 30 seconds total.
+        game.Update(logicStep);
         if (game.Enemies().empty() || game.Enemies().front().id != 1) {
             break;
         }
@@ -258,9 +259,9 @@ void TestLiveDetour() {
                    game.Routes().ReachesGoal(*cell), "reject trapping a live enemy even if the entry still reaches the goal");
             break;
         }
-        game.Update(kStep);
+        game.Update(logicStep);
         if (!game.Enemies().empty() && game.Enemies().front().id == 1) {
-            continuous &= glm::length(game.Enemies().front().position - before) <= 2.0F * kStep + 0.001F;
+            continuous &= glm::length(game.Enemies().front().position - before) <= 2.0F * logicStep + 0.001F;
         }
     }
     Expect(placed && detectedEnemy && turnedNorth && restored && continuous,
@@ -1136,7 +1137,7 @@ void TestNoDeployTerrain() {
     Expect(game.Routes().DistanceToGoal(spawn) == 11 && game.Routes().Next({3, 3}) == TileCoord{3, 2} &&
            !game.Routes().ReachesGoal(wall), "flow field uses no-deploy ground and detours around the high tile");
     game.StartWave();
-    game.Update(0.01F);
+    game.Update(static_cast<float>(Game::kLogicStepSeconds));
     Expect(!game.Enemies().empty(), "no-deploy ground spawn produces a ground enemy");
     if (!game.Enemies().empty()) {
         const auto id = game.Enemies().front().id;
@@ -1163,7 +1164,7 @@ void TestNoDeployTerrain() {
     event.dropCell = road;
     game.SetLevel(ParseLevelJson(SerializeLevelJson(air), LevelId::Custom));
     game.StartWave();
-    game.Update(0.01F);
+    game.Update(static_cast<float>(Game::kLogicStepSeconds));
     Expect(!game.Enemies().empty() && game.Enemies().front().IsAirdropping(), "no-deploy ground accepts live airdrop");
     bool landed = false;
     for (int i = 0; i < 80; ++i) {
