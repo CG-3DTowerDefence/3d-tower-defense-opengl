@@ -46,7 +46,7 @@
 1. **统一生命周期总线**：任何带跨帧状态或地图尺寸相关的缓冲（历史帧、流体、湿润度、体素、云影、VFX、蓄水池、传送门、天气粒子）必须接入同一套 `IRenderModule` 生命周期总线（`F2` 切关、`F3` 重建、`R` 重开、窗口缩放/最小化 `0×0` 保护、`Space` 暂停归一化像素误差 `< 1e-4`）。
 2. **显式核对 Binding 与 Barrier**：新增 Shader/Compute 必须核对现有 UBO（`binding = 0` 为 `CloudShadowBounds`）、SSBO 与纹理单元占用，调度后按实际消费者发全 `glMemoryBarrier`，杜绝读写竞争与深度反馈环。
 3. **GL 状态机出入口自清理**：显式设置并恢复自身触碰的 `glBlendFunci`、`glCullFace`、`glDepthMask`、`glDepthTest`、`glScissor`、`glViewport`、VAO 与 Shader Program，不依赖前序 Pass 的遗留状态。
-4. **玩法与测试隔离红线**：渲染与 VFX 特性仅只读观测 `Game` 状态，严禁破坏 10 个无窗口 CTest 的零 GL/GLFW/ImGui 依赖特性；任何改动交付前必须验证 Debug/Release `/W4` 零警告、10/10 CTest 全绿与实窗零 OpenGL 错误。
+4. **玩法与测试隔离红线**：渲染与 VFX 特性仅只读观测 `Game` 状态，严禁破坏 23 个无窗口 CTest 的零 GL/GLFW/ImGui 依赖特性；任何改动交付前必须验证 Debug/Release `/W4` 零警告、23/23 CTest 全绿与实窗零 OpenGL 错误。
 
 ## F3 重建与 VXGI 回归约定
 
@@ -91,12 +91,19 @@
 
 - `TOTAL_GL_ERRORS` 只在 Debug 构建退出时打印；必须用 `WM_CLOSE` 正常关窗后再读 `game.out.log`。
 - 暂停像素误差：抓两帧 PNG，用 Pillow / numpy 计算 `abs(a-b)/255`。
-- 交付前一律核验：Debug/Release `/W4` 零警告 + 10/10 CTest 全绿 + 实窗 `TOTAL_GL_ERRORS=0` + 暂停像素误差 0 + `2.5K` 与 `1280×720` 两种布局截图。
+- 交付前一律核验：Debug/Release `/W4` 零警告 + 23/23 CTest 全绿 + 实窗 `TOTAL_GL_ERRORS=0` + 暂停像素误差 0 + `2.5K` 与 `1280×720` 两种布局截图。
 
 ### 已取得的验收基线
 
 - Debug / Release `/W4`：0 警告。
-- CTest：10/10 全绿。
+- CTest：23/23 全绿。
 - 实窗：`TOTAL_GL_ERRORS = 0`。
 - 暂停像素误差：`max = 0.0`、`mean = 0.0`。
 - 布局截图：`2560×1494` 与 `1280×720` 两套均已归档于 `build/`。
+
+## R2-D 冻结契约
+
+- x64 开发环境先运行 vcvars64.bat，配置和构建前均执行 `chcp 65001`。双配置命令见 README。按配置运行 `ninja -C build/windows-ninja-debug` 和 `ctest --test-dir build/windows-ninja-debug --output-on-failure`，Release 替换目录后缀。用 Ninja 的 `-t deps` 核实公共头依赖。若 MSVC 包含前缀乱码，按 UTF-8 重新生成干净配置，避免漏编。
+- 保留 60 Hz 确定性、战斗及 Reset 零分配、冻结与外力解耦、跨代弹道归属、隐匿波及和 Stasis 计时。检查 fixed_timestep_test 与 combat_no_alloc_test。Enemy 仍为 MSVC x64 736 B，拆分仅见 docs/R2-12-enemy-memory-analysis.md。
+- 17 原型与 20 基础模板使用 EnemyRegistry.cpp 的映射，禁止改变 Legacy 四模板顺序。身份可缺省，显式身份须校验能力与变体，存储完整快照。关卡内引用使用本地索引。结构化波次保留非默认负激活时间，ObstacleDestroyed 按格监听真实破坏，首波禁用。同步维护注册与 JSON 两项测试。
+- 封版需重新链接两套战斗实窗，在 1280×720 MDI 和 2560×1494 常规路径分别验证冰壳、治疗束、刀光、XPBD 暂停，八组最大差和均值差均为零。另验正式程序开波暂停与正常退出，读 Debug GL 计数。

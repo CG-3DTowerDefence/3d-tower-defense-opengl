@@ -7,7 +7,10 @@
 #include <glm/glm.hpp>
 
 #include <array>
+#include <cstdint>
+#include <string_view>
 #include <optional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -119,6 +122,26 @@ enum class TotemAuraKind : int {
     Deflect = 3, // Deflect: shots beyond deflectDistance lose 75% damage.
 };
 
+// Catalog identities never replace a wave's level-local enemyTemplateId.
+enum class EnemyArchetypeId : std::uint8_t {
+    B1, B2, B3, B4, B5, B6, E1, E2, E3, E4, E5, E6, E7, E8, E9, E10, E11, Count
+};
+enum class EnemyTemplateId : std::uint8_t {
+    B1, B2, B3, B4, B5, B6, E1_Split, E1_Explode, E2, E3, E4, E5, E6, E7, E8, E9, E10,
+    E11_Haste, E11_Stealth, E11_Deflect, Count
+};
+
+struct EnemyTemplateDescriptor {
+    EnemyTemplateId id;
+    EnemyArchetypeId archetype;
+    std::string_view jsonKey;
+    std::string_view displayName;
+};
+
+const EnemyTemplateDescriptor& DescribeEnemyTemplate(EnemyTemplateId id);
+EnemyArchetypeId ArchetypeOf(EnemyTemplateId id);
+std::string_view ArchetypeKey(EnemyArchetypeId id);
+
 struct EnemyTemplate {
     std::string name = "普通红怪";
     EnemyVisualVariant visualVariant = EnemyVisualVariant::RedMonster;
@@ -173,6 +196,8 @@ struct EnemyTemplate {
     float meleeSplashMaxDeltaY = 0.75F;   // E7: pure 3D height gate for the splash.
     int carrierCapacity = 0;              // E10: > 0 turns this enemy into a carrier.
     float carrierPickupRadius = 0.85F;    // E10: along-the-way pickup radius.
+    std::optional<EnemyArchetypeId> archetypeId;
+    std::optional<EnemyTemplateId> baseTemplateId;
 };
 
 EnemyIconKind ResolveEnemyIcon(const EnemyTemplate& tpl);
@@ -323,6 +348,8 @@ struct LevelConfig {
     std::vector<TileCoord> goals;
     std::vector<EnemyTemplate> enemyTemplates;
     std::vector<SpawnEvent> spawnEvents; // Legacy flat timeline (still fully supported).
+    // Immutable parse baseline for disambiguating edits to two legacy timeline views.
+    std::shared_ptr<const std::vector<SpawnEvent>> originalSpawnEvents;
     std::vector<Wave> waves;             // Modern structured timeline; takes precedence.
     std::vector<TileCoord> pillarCells;
     std::vector<float> pillarYawDegrees;
@@ -334,6 +361,8 @@ struct LevelConfig {
     std::vector<PortalPair> portals;
     LevelAtmosphere defaultAtmosphere;
     std::vector<BreachableRockSpec> breachableRocks;
+    bool UseFlatTimeline() const;
+    void ValidateEnemyTemplates() const;
     void ValidateObstacles(const MapGrid& grid) const;
 
     const std::string& EffectiveDisplayName() const { return displayName.empty() ? name : displayName; }
@@ -368,6 +397,7 @@ bool RemoveEditorPillar(LevelData& level, TileCoord cell);
 SmartDeleteResult SmartDeleteCells(LevelData& level, const std::vector<TileCoord>& cells);
 
 std::vector<EnemyTemplate> DefaultEnemyTemplates();
+EnemyTemplate MakeEnemyTemplate(EnemyTemplateId id);
 LevelConfig GetLevelConfig(LevelId id);
 MapGrid CreateLevelMap();
 MapGrid CreateLevelMap(LevelId id);

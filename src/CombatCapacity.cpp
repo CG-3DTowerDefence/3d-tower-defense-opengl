@@ -12,6 +12,7 @@ void Game::PrepareCombatStorage() {
             throw std::length_error("combat storage exceeds 128 MiB");
         p.budgetBytes += count * stride;
     };
+    m_levelConfig.ValidateEnemyTemplates();
     m_levelConfig.ValidateObstacles(m_grid);
     charge(1, sizeof(Game));
     // Charge the authored combat tables and their normalized schedule before

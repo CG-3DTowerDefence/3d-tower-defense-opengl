@@ -244,6 +244,16 @@ TileCoord Cell(const Json& value, std::string_view field, const MapGrid& grid) {
     return {Integer(xy[0], field, 0, grid.CellsX() - 1), Integer(xy[1], field, 0, grid.CellsZ() - 1)};
 }
 
+template<class Id, class Key>
+Id CatalogId(const Json& value, std::string_view field, Key key) {
+    const auto& text = As<std::string>(value, field);
+    for (int i = 0; i < static_cast<int>(Id::Count); ++i) {
+        const auto id = static_cast<Id>(i);
+        if (key(id) == text) return id;
+    }
+    Invalid(field, "unknown catalog identity");
+}
+
 glm::vec3 Color(const Json& value) {
     const auto& v = Array(value, "color", 3);
     return {Scalar(v[0], "color", 0, 1), Scalar(v[1], "color", 0, 1), Scalar(v[2], "color", 0, 1)};
@@ -678,6 +688,12 @@ LevelData ParseLevelJson(std::string_view text, LevelId expected, bool requireCo
                 tpl.carrierPickupRadius =
                     Scalar(*f, "enemyTemplates.carrierPickupRadius", 0.2, 3.0);
             }
+            // Identity constrains the stored snapshot. Never reload panel values from the catalog.
+            if (const auto* f = OptionalField(tplJson, "archetypeId"))
+                tpl.archetypeId = CatalogId<EnemyArchetypeId>(*f, "enemyTemplates.archetypeId", ArchetypeKey);
+            if (const auto* f = OptionalField(tplJson, "baseTemplateId"))
+                tpl.baseTemplateId = CatalogId<EnemyTemplateId>(*f, "enemyTemplates.baseTemplateId",
+                    [](EnemyTemplateId id) { return DescribeEnemyTemplate(id).jsonKey; });
             cfg.enemyTemplates.push_back(std::move(tpl));
         }
     }
@@ -819,6 +835,7 @@ LevelData ParseLevelJson(std::string_view text, LevelId expected, bool requireCo
         // spawnEvents stays populated so the original JSON keeps round-tripping
         // byte-for-byte until the editor explicitly edits the wave track.
         cfg.waves = BuildEffectiveWaves(cfg);
+        cfg.originalSpawnEvents = std::make_shared<const std::vector<SpawnEvent>>(cfg.spawnEvents);
     }
     const auto& atmosphere = Field(root, "defaultAtmosphere");
     cfg.defaultAtmosphere = {
@@ -842,6 +859,11 @@ LevelData ParseLevelJson(std::string_view text, LevelId expected, bool requireCo
             }
         }
     }
+    if (OptionalField(root, "enemyTemplates") && cfg.enemyTemplates.empty() &&
+        (!cfg.spawnEvents.empty() || std::any_of(cfg.waves.begin(), cfg.waves.end(),
+            [](const Wave& wave) { return !wave.groups.empty(); })))
+        Invalid("enemyTemplates", "empty table cannot satisfy spawn references");
+    cfg.ValidateEnemyTemplates();
     cfg.ValidateObstacles(grid);
     return level;
 }
@@ -1041,6 +1063,14 @@ std::string SerializeLevelJson(const LevelData& level) {
         WriteList(os, cfg.enemyTemplates, [&](const EnemyTemplate& t) {
             os << "{\"name\": ";
             WriteString(os, t.name);
+            if (t.archetypeId) {
+                os << ", \"archetypeId\": ";
+                WriteString(os, ArchetypeKey(*t.archetypeId));
+            }
+            if (t.baseTemplateId) {
+                os << ", \"baseTemplateId\": ";
+                WriteString(os, DescribeEnemyTemplate(*t.baseTemplateId).jsonKey);
+            }
             os << ", \"visualVariant\": \"" << visuals[static_cast<int>(t.visualVariant)]
                << "\", \"colorTint\": ";
             WriteColor(os, t.colorTint);
@@ -1158,7 +1188,8 @@ std::string SerializeLevelJson(const LevelData& level) {
             os << '}';
         });
     }
-    if (!cfg.waves.empty() && cfg.spawnEvents.empty()) {
+    const bool flatTimeline = cfg.UseFlatTimeline();
+    if (!cfg.waves.empty() && !flatTimeline) {
         os << ",\n  \"waves\": ";
         WriteList(os, cfg.waves, [&](const Wave& wave) {
             os << "{\"name\": ";
@@ -1192,13 +1223,13 @@ std::string SerializeLevelJson(const LevelData& level) {
                    << "\", \"targetGoalIndex\": " << g.targetGoalIndex
                    << ", \"isKeyTarget\": " << g.isKeyTarget;
                 // Batch 1: only write activation times that were actually authored.
-                if (g.moveActivationTime >= 0.0F) {
+                if (g.moveActivationTime != -1.0F) {
                     os << ", \"moveActivationTime\": " << g.moveActivationTime;
                 }
-                if (g.attackActivationTime >= 0.0F) {
+                if (g.attackActivationTime != -1.0F) {
                     os << ", \"attackActivationTime\": " << g.attackActivationTime;
                 }
-                if (g.abilityActivationTime >= 0.0F) {
+                if (g.abilityActivationTime != -1.0F) {
                     os << ", \"abilityActivationTime\": " << g.abilityActivationTime;
                 }
                 if (grid.Contains(g.unloadCell)) {
@@ -1216,7 +1247,7 @@ std::string SerializeLevelJson(const LevelData& level) {
             }
             os << "]}";
         });
-    } else if (!cfg.spawnEvents.empty()) {
+    } else if (flatTimeline) {
         os << ",\n  \"spawnEvents\": ";
         WriteList(os, cfg.spawnEvents, [&](const SpawnEvent& e) {
             os << "{\"spawnTime\": " << e.spawnTime

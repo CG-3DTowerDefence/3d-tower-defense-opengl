@@ -37,6 +37,7 @@ set(TD_CORE_SOURCES
     src/CombatCapacity.cpp
     src/HudLayout.cpp
     src/LevelMap.cpp
+    src/EnemyRegistry.cpp
     src/LevelJson.cpp
     src/MapGrid.cpp
     src/Picking.cpp
@@ -197,6 +198,22 @@ target_include_directories(damage_ownership_test PRIVATE src)
 target_link_libraries(damage_ownership_test PRIVATE glm::glm)
 td_set_warnings(damage_ownership_test)
 add_test(NAME damage_ownership_test COMMAND damage_ownership_test)
+
+add_executable(enemy_registry_test tests/enemy_registry_test.cpp ${TD_CORE_SOURCES})
+target_include_directories(enemy_registry_test PRIVATE src)
+target_link_libraries(enemy_registry_test PRIVATE glm::glm)
+td_set_warnings(enemy_registry_test)
+add_test(NAME enemy_registry_test COMMAND enemy_registry_test)
+
+add_executable(enemy_json_roundtrip_test tests/enemy_json_roundtrip_test.cpp ${TD_CORE_SOURCES})
+target_include_directories(enemy_json_roundtrip_test PRIVATE src)
+target_link_libraries(enemy_json_roundtrip_test PRIVATE glm::glm)
+target_compile_definitions(enemy_json_roundtrip_test PRIVATE
+    TD_TEST_LEVEL_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+    TD_BUILTIN_LEVEL_DIR="${TD_ASSETS}/levels"
+)
+td_set_warnings(enemy_json_roundtrip_test)
+add_test(NAME enemy_json_roundtrip_test COMMAND enemy_json_roundtrip_test)
 
 add_executable(enemy_mechanics_test tests/enemy_mechanics_test.cpp ${TD_CORE_SOURCES})
 target_include_directories(enemy_mechanics_test PRIVATE src)

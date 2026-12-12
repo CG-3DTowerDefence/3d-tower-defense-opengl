@@ -419,8 +419,49 @@ int Wave::EnemyCount() const {
     return total;
 }
 
+namespace {
+// Preserve the old spelling only while it would recreate the actual scheduled wave.
+bool MatchesFlatTimeline(const std::vector<Wave>& waves, const std::vector<SpawnEvent>& events) {
+    if (events.empty() || waves.size() != 1) return false;
+    const auto& wave = waves.front();
+    const auto& t = wave.trigger;
+    if (wave.name != "第 1 波" || t.type != WaveTriggerType::AfterTime || t.delaySeconds != 0 ||
+        t.maxWaitSeconds != 0 || t.remainingThreshold != 0 || t.obstacleCell != kInvalidCell ||
+        wave.groups.size() != events.size()) return false;
+    for (std::size_t i = 0; i < wave.groups.size(); ++i) {
+        const auto& g = wave.groups[i];
+        const auto& e = events[i];
+        if (g.offsetSeconds != e.spawnTime || g.count != e.count || g.intervalSeconds != e.interval ||
+            g.enemyTemplateId != e.templateIndex || g.spawnType != e.spawnType || g.spawnIndex != e.spawnIndex ||
+            g.dropCell != e.dropCell || g.pathMode != e.pathMode || g.targetGoalIndex != e.targetGoalIndex ||
+            g.isKeyTarget || g.moveActivationTime != -1 || g.attackActivationTime != -1 ||
+            g.abilityActivationTime != -1 || g.unloadCell != kInvalidCell ||
+            g.waypoints.size() != e.waypoints.size()) return false;
+        for (std::size_t j = 0; j < g.waypoints.size(); ++j) {
+            if (g.waypoints[j].cell != e.waypoints[j].cell ||
+                g.waypoints[j].waitSeconds != e.waypoints[j].waitSeconds) return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+bool LevelConfig::UseFlatTimeline() const {
+    if (spawnEvents.empty()) return false;
+    if ((waves.empty() && !originalSpawnEvents) || MatchesFlatTimeline(waves, spawnEvents)) return true;
+    if (!originalSpawnEvents) return false; // Authored waves have precedence.
+    if (MatchesFlatTimeline(waves, *originalSpawnEvents)) return true;
+    // Only the structured view changed unless the flat view also diverged.
+    LevelConfig flat;
+    flat.spawnEvents = spawnEvents;
+    if (!MatchesFlatTimeline(BuildEffectiveWaves(flat), *originalSpawnEvents))
+        throw std::invalid_argument("conflicting changes to spawnEvents and waves");
+    return false;
+}
+
 std::vector<Wave> BuildEffectiveWaves(const LevelConfig& config) {
-    if (!config.waves.empty()) {
+    if (!config.UseFlatTimeline()) {
         return config.waves;
     }
     if (config.spawnEvents.empty()) {

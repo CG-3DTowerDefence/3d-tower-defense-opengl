@@ -44,6 +44,11 @@ Game::Game(LevelData level, bool legacy, int cost, bool overrideCost)
       m_initialCost(std::clamp(cost, 0, kMaxCost)),
       m_ctorCostOverride(overrideCost),
       m_cost(m_initialCost) {
+    if (m_levelConfig.originalSpawnEvents) {
+        if (m_levelConfig.UseFlatTimeline()) m_levelConfig.waves = BuildEffectiveWaves(m_levelConfig);
+        else m_levelConfig.spawnEvents.clear();
+        m_levelConfig.originalSpawnEvents.reset();
+    }
     m_levelConfig.SyncPillarYaws();
     if (m_levelConfig.enemyTemplates.empty()) m_defaults = DefaultEnemyTemplates();
     PrepareCombatStorage();
