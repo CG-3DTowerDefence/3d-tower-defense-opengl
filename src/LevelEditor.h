@@ -133,6 +133,13 @@ public:
     bool DeleteSelectedObjects();
     bool DeleteSelectedTerrainToVoid();
     void FinishStroke();
+    enum class Pick { None, Waypoint, Airdrop, Obstacle, Unload };
+    void StartPick(Pick mode, int wave, int group = -1);
+    void ResizeMap(int newCols, int newRows, bool blank);
+    void SelectRockBrush(int maxHp = 6);
+    void AppendTemplate(EnemyTemplate value, bool copy = false);
+    std::size_t UndoDepth() const { return m_undo.size(); }
+    std::size_t RedoDepth() const { return m_redo.size(); }
     void Undo();
     void Redo();
     void RotatePortal();
@@ -185,7 +192,6 @@ private:
     };
 
     bool NewBlank(int cols, int rows, std::string_view displayName, std::string_view key, bool markDirty);
-    void ResizeMap(int newCols, int newRows, bool blank);
     void Record(LevelData level);
     void AddSnapshot(std::deque<LevelData>& history, LevelData level);
     void Mark(Refresh refresh);
@@ -312,11 +318,9 @@ private:
     float m_decalScale = 1.0F;
     int m_selectedTemplate = 0;
     int m_selectedEvent = 0;
-    enum class Pick { None, Waypoint, Airdrop, Obstacle, Unload };
     Pick m_pick = Pick::None;
     int m_pickWave = -1, m_pickGroup = -1;
     int m_rockHp = 6;
-    void StartPick(Pick mode, int wave, int group = -1);
     std::string PickError(TileCoord cell) const;
     void UpdatePickView();
     bool CheckMapEdit(LevelData& before);

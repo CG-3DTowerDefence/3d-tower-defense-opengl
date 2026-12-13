@@ -7,6 +7,49 @@
 #include <utility>
 
 namespace LevelEditorData {
+inline constexpr TileCoord kNoCell{-1, -1};
+inline constexpr TileKind kTerrainKinds[]{
+    TileKind::Path, TileKind::NoDeployGround, TileKind::Build, TileKind::NoDeployHighGround,
+    TileKind::Fence, TileKind::Pit, TileKind::Void};
+inline constexpr const char* kTerrainLabels[]{
+    "可部署地面", "不可部署地面", "可部署高台", "不可部署高台", "围栏 (敌不可达)", "深坑", "虚空"};
+
+inline float TerrainBrushHeight(TileKind kind, float height) {
+    if (kind == TileKind::Build || kind == TileKind::NoDeployHighGround) {
+        return height > 0.0F ? height : kDefaultHighGroundHeight;
+    }
+    if (kind == TileKind::Pit) return height < 0.0F ? height : MapGrid::kPitDepth;
+    return std::max(0.0F, height);
+}
+
+inline bool HasMarker(const std::vector<TileCoord>& markers, TileCoord cell) {
+    return std::find(markers.begin(), markers.end(), cell) != markers.end();
+}
+
+inline void RemoveMarker(std::vector<TileCoord>& markers, TileCoord cell) {
+    markers.erase(std::remove(markers.begin(), markers.end(), cell), markers.end());
+}
+inline constexpr glm::vec3 kFungiColors[]{
+    {0.24F, 0.92F, 1.0F}, {1.0F, 0.22F, 0.72F}, {0.64F, 0.36F, 1.0F},
+    {1.0F, 0.78F, 0.22F}, {0.24F, 1.0F, 0.56F}, {1.0F, 0.42F, 0.36F},
+    {0.29F, 0.66F, 1.0F}};
+inline constexpr const char* kFacingAxisLabels[]{"-Z (北)", "+X (东)", "+Z (南)", "-X (西)"};
+
+inline constexpr int kRockBrush = 6;
+inline constexpr int kFirstScenePropBrush = 7;
+template <std::size_t N>
+void SetText(std::array<char, N>& target, std::string_view value) {
+    const auto length = std::min(N - 1, value.size());
+    std::copy_n(value.begin(), length, target.begin());
+    target[length] = '\0';
+}
+
+inline Facing RotateFacingCw(Facing f) {
+    return static_cast<Facing>((static_cast<int>(f) + 1) % 4);
+}
+
+
+
 inline const std::vector<EnemyTemplate>& Templates(const LevelConfig& config) {
     static const auto defaults = DefaultEnemyTemplates();
     return config.enemyTemplates.empty() ? defaults : config.enemyTemplates;
@@ -40,6 +83,10 @@ inline void Append(LevelConfig& config, EnemyTemplate value, bool copyExisting) 
         Materialize(config);
     config.enemyTemplates.push_back(std::move(value));
 }
+inline void MoveWaypoint(WaveSpawnGroup& group, std::size_t from, std::size_t to) {
+    std::swap(group.waypoints.at(from), group.waypoints.at(to));
+}
+
 inline int RockHp(const LevelConfig& cfg, TileCoord cell) {
     for (const auto& rock : cfg.breachableRocks)
         if (rock.cell == cell) return rock.maxHp;
