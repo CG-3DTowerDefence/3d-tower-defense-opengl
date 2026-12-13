@@ -35,7 +35,7 @@ public:
 
     void Reset();
     void RebuildForLevel(const MapGrid& grid, const std::array<TileCoord, 2>& springCells);
-    void Update(const Game& game, const WaterSettings& settings, const TerrainPbrSettings& terrain);
+    bool Update(const Game& game, const WaterSettings& settings, const TerrainPbrSettings& terrain);
     void DrawPatches() const;
 
     bool Ready() const { return m_terrainHeight && m_terrainHeight->Id() != 0 && StateTexture() != 0; }
@@ -44,7 +44,7 @@ public:
     GLuint WetnessTexture() const { return m_wetness[m_wetCurr] ? m_wetness[m_wetCurr]->Id() : 0; }
     glm::vec2 GridMin() const { return m_gridMin; }
     glm::vec2 GridSize() const { return m_gridSize; }
-    bool ShouldRender(const Environment& env, const WaterSettings& settings) const;
+    bool ShouldRender() const { return m_hasFluid; }
 
 private:
     struct FluidImpulse {
@@ -52,6 +52,7 @@ private:
         glm::vec4 velFoam;
     };
 
+    void ClearFlow();
     void AllocateSimTextures(int simWidth, int simHeight);
     void RebuildPatchMesh(const MapGrid& grid);
     void RefreshTerrainIfNeeded(const Game& game);
@@ -66,15 +67,15 @@ private:
     RingSsbo m_impulseBuffer;
     GLuint m_patchVao = 0;
     GLuint m_patchVbo = 0;
-    GLuint m_patchEbo = 0;
-    GLsizei m_patchIndexCount = 0;
+    GLsizei m_patchVertexCount = 0;
 
     int m_simWidth = 0;
     int m_simHeight = 0;
     glm::vec2 m_gridMin{0.0F};
     glm::vec2 m_gridSize{16.0F, 8.0F};
-    glm::vec2 m_springPosA{-4.5F, -2.5F};
-    glm::vec2 m_springPosB{4.5F, -2.5F};
+    bool m_hasSpring = false;
+    glm::vec2 m_springPosA{10000.0F};
+    glm::vec2 m_springPosB{10000.0F};
     std::vector<glm::vec4> m_terrainCpu;
     std::vector<FluidImpulse> m_impulses;
     std::optional<std::uint64_t> m_obstacleHash;
@@ -82,4 +83,9 @@ private:
     int m_wetCurr = 0;
     float m_previousTime = 0.0F;
     bool m_hasFluid = false;
+    bool m_hasWetness = false;
+    float m_lowestBed = 0.0F;
+    GLuint m_activityBuffer = 0;
+    const GLuint* m_activity = nullptr;
+    GLsync m_activityFence = nullptr;
 };

@@ -35,7 +35,7 @@
 
 ## 资产与数据口径约定
 
-- **关卡氛围数据**。`defaultAtmosphere.preset` 和 `defaultAtmosphere.tideLevel` 是可选 JSON 字段。缺省读取 JSON 的环境状态和旧版默认参数。局内环境没有快捷键或波次时轴覆盖，F1 保留手动渲染调试。五套预设分别为 `clear_daylight`、`neon_rain_night`、`tidal_dam`、`frozen_tundra`、`dusk_ruins`。`MakeAtmospherePreset` 写入初始参数，存档保存微调后的数值。`VisualEnvironment` 与 `VisualWeather` 负责渲染表现，战斗读取原 `Environment::State()`。潮汐预设显式开启涨潮并设置初始水位，流体缺省涌泉取最高的正高度实体格，优先使用关卡中已有的涌泉。
+- **关卡氛围数据**。`defaultAtmosphere.preset` 和 `defaultAtmosphere.tideLevel` 是可选 JSON 字段。缺省读取 JSON 的环境状态和旧版默认参数。局内环境没有快捷键或波次时轴覆盖，F1 保留手动渲染调试。五套预设分别为 `clear_daylight`、`neon_rain_night`、`tidal_dam`、`frozen_tundra`、`dusk_ruins`。`MakeAtmospherePreset` 写入初始参数，存档保存微调后的数值。`VisualEnvironment` 与 `VisualWeather` 负责渲染表现，战斗读取原 `Environment::State()`。潮汐预设显式开启涨潮并设置初始水位，仅启用且显式配置的 `springs` 注水。空数组不生成备用泉眼。
 - **程序化场景层**。`sceneProps` 支持 `Searchlight`、`Container`、`Barricade`、`OriginiumCrystal`、`IceCrystal`、`BoulderCluster`、`BeaconTower`。`surfaceDecals` 支持 `HazardStripe`、`Crack`、`ScorchCrater`、`OriginiumMark`、`TacticalArrow`。每格每层最多一个，实体格允许摆放，虚空和深坑拒绝。两层均持久化类型、坐标、角度、缩放和可选镜像状态，摆件另存颜色。装饰层对寻路、部署与碰撞透明。
 - **美术基线**。场景网格在 `Primitives.cpp` 生成，贴花形状在 `decal.frag` 定义。保持自然哑光、低频材质与清晰体块，使用克制的自发光和地表印记。
 - **零无许可外部素材**：所有静态模型、蘑菇生态、地形 PBR 阵列、3D LUT 与云噪声均由可复现脚本或启动时程序化生成；`assets/models/*.glb` 严格遵循 `|minY| < 1e-3`、单位法线、合法 `TANGENT (w = ±1)` 与统一 `256×256` PBR PNG（`BaseColor` Alpha = 255，`MR` G=Roughness / B=Metallic）。
@@ -121,3 +121,11 @@
 - `editor_template_test` 检查注册表掩码、四套旧模板延迟物化、索引重排与撤销。`editor_wave_test` 检查时间轴、激活边界、路点、触发器与容量。`editor_obstacle_test` 检查障碍联动、保存与备份字节上限、导入与试玩回滚、三波战斗和返回编辑。使用 Release 仍执行的计数式 CHECK，连同原 26 项在两种配置各跑 29/29。
 - 模板字段权限遵循 EnemyRegistry，连续编辑只记一次快照，撤销上限 25 步。地图拾取互斥，删首波、删障碍与缩图不得破坏监听或卸载引用。保留有效预览与草稿的独立状态。
 - 复测 1280×720 MDI 与 2560×1494 常规路径。检查模板目录、变体、滚动、波组高级参数、破障石属性、错误栏和中文字体。比较同场景进入编辑器前及关闭编辑叠加层后的完整帧，继续执行 R2 的八组暂停对照和正式程序开波暂停验证。
+
+## Phase 2A 水体封版约定
+
+- `TerrainHeight.a` 按普通床、显式泉眼、固壁、排水口分类。共享判定见 `water_domain.glsl`。逐格局部 Patch 贴格边收口，固壁零通量，深坑和虚空限流单向排水。湿润度禁止跨墙。Legacy 网格和片元均裁掉虚空。
+- 不透明阶段保留延迟贴花和地形凹槽。SSR / SSGI 共用合成前快照。水面需要 HDR 时取合成后的场景色，只有水面 SSR 需要其 Mip。四点折射逐个校验线性视深，失败回退原像素。维持真实光程吸收、F0 0.02、无 RGB 色散和低置信度 SSR 回退。LTC 使用 SWE 法线与 0.18 粗糙度。波纹相位来自 `Environment::AnimationTime()`。
+- 主视图按水面（深度测试开启，禁止写深度）→ `DrawGroundHints`（共鸣、治疗及后续格阵提示）→ 传送门表面 → WBOIT 与战斗特效 → 天气粒子绘制。门内前向视图独立保留共鸣。传送门写深度后使旧快照失效，透明和后处理按需共享新深度。
+- `WaterFluidSim` 的湿润度计算在冲量结束后复用 SSBO 3。停供后用持久一致映射和单个栅栏异步报告水深与湿润度，零超时轮询。暂停不消费报告，重建、重开和恢复供水丢弃旧报告。干涸清空双缓冲状态和通量，停绘并撤销 TAA 水体标记，湿润度独立蒸发至零。生产路径禁止同步读回。
+- `GpuTimer` 分开记录 FluidSim 和 Water（含专用快照），跳过的阶段记零。按帧相加再统计百分位。RTX 5060 Laptop GPU 验收用「畸症」原生 1.00，60 帧预热、180 帧采样，1280×720 MDI 与 2560×1494 常规水体合计 P50 分别不超过 1.50 和 2.50 ms。复测干场景、退潮再涨潮、浮板、塔底、冰壳、粒子、五种氛围、隔离风暴、切关重建、缩放恢复与 Legacy 虚空。暂停全客户区差值最大值和均值均须为零。夹具、图像与 CSV 留在 `build/water23-window/`。

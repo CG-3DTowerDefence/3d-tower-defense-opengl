@@ -1,4 +1,5 @@
 #version 450 core
+#include "water_domain.glsl"
 
 layout(local_size_x = 16, local_size_y = 16) in;
 
@@ -15,6 +16,17 @@ uniform float uDamping;
 uniform float uWindForce;
 uniform float uTime;
 uniform int uStorm;
+uniform float uFloodLevel;
+uniform int uSpringEnabled;
+
+// Reject inherited flux and wind as well as pressure across a closed face.
+// A spring can feed its own elevated bed and spill downhill, never flood its plateau.
+bool AcceptsFlow(vec4 from, vec4 to, float head) {
+    if (!WaterBed(to)) return false;
+    if (to.r > from.r && (to.r >= uFloodLevel || head <= to.r)) return false;
+    if (to.r <= 0.0 || to.r < uFloodLevel) return true;
+    return uSpringEnabled != 0 && from.a == WaterSpring && to.a == WaterSpring && from.r == to.r;
+}
 
 // Exact port of Environment::WindAt(worldXZ) from src/Environment.cpp.
 vec2 WindAt(vec2 worldXZ, float t) {
@@ -35,7 +47,7 @@ void main() {
     }
 
     vec4 tC = imageLoad(uTerrainHeight, coord);
-    if (tC.g > 0.5) {
+    if (!WaterBed(tC)) {
         imageStore(uFluxOut, coord, vec4(0.0));
         return;
     }
@@ -66,10 +78,10 @@ void main() {
     float HB = tB.r + max(0.0, imageLoad(uStateIn, cB).r);
 
     // Virtual pipe outflow driven by total surface height difference.
-    float fL = tL.g > 0.5 ? 0.0 : max(0.0, flux.x * damp + pipeFactor * (HC - HL));
-    float fR = tR.g > 0.5 ? 0.0 : max(0.0, flux.y * damp + pipeFactor * (HC - HR));
-    float fT = tT.g > 0.5 ? 0.0 : max(0.0, flux.z * damp + pipeFactor * (HC - HT));
-    float fB = tB.g > 0.5 ? 0.0 : max(0.0, flux.w * damp + pipeFactor * (HC - HB));
+    float fL = max(0.0, flux.x * damp + pipeFactor * (HC - HL));
+    float fR = max(0.0, flux.y * damp + pipeFactor * (HC - HR));
+    float fT = max(0.0, flux.z * damp + pipeFactor * (HC - HT));
+    float fB = max(0.0, flux.w * damp + pipeFactor * (HC - HB));
 
     // Wind shear coupling along Environment::WindAt(worldXZ, time).
     if (hC > 0.004 && uWindForce > 0.001) {
@@ -77,11 +89,20 @@ void main() {
         vec2 worldXZ = uGridMin + uv * uGridSize;
         vec2 wind = WindAt(worldXZ, uTime) * uWindForce * (uStorm != 0 ? 0.0022 : 0.00055);
         float windScale = min(hC * 3.0, 1.0) * uSubDt;
-        if (tR.g <= 0.5) fR += max(0.0, wind.x) * windScale;
-        if (tL.g <= 0.5) fL += max(0.0, -wind.x) * windScale;
-        if (tB.g <= 0.5) fB += max(0.0, wind.y) * windScale;
-        if (tT.g <= 0.5) fT += max(0.0, -wind.y) * windScale;
+        fR += max(0.0, wind.x) * windScale;
+        fL += max(0.0, -wind.x) * windScale;
+        fB += max(0.0, wind.y) * windScale;
+        fT += max(0.0, -wind.y) * windScale;
     }
+
+    // A hole is a one-way outlet, not a low reservoir with unlimited pressure head.
+    // Apply the original 2.6/s drain once per donor, shared by its open faces.
+    float outlets = tL.b + tR.b + tT.b + tB.b;
+    float drainFlux = hC * cellArea * (1.0 - exp(-2.6 * uSubDt)) / (uSubDt * max(outlets, 1.0));
+    fL = tL.b > 0.5 ? drainFlux : (AcceptsFlow(tC, tL, HC) ? fL : 0.0);
+    fR = tR.b > 0.5 ? drainFlux : (AcceptsFlow(tC, tR, HC) ? fR : 0.0);
+    fT = tT.b > 0.5 ? drainFlux : (AcceptsFlow(tC, tT, HC) ? fT : 0.0);
+    fB = tB.b > 0.5 ? drainFlux : (AcceptsFlow(tC, tB, HC) ? fB : 0.0);
 
     // Reflective zero-outflow boundary conditions at map perimeter.
     if (coord.x == 0) fL = 0.0;
@@ -91,7 +112,8 @@ void main() {
 
     // Unconditional non-negative scaling (Mei et al. 2007): guarantees h >= 0.
     float totalOut = fL + fR + fT + fB;
-    float K = totalOut > 1e-7 ? min(1.0, (hC * cellArea) / (totalOut * uSubDt + 1e-7)) : 0.0;
+    float available = uSpringEnabled != 0 && tC.a == WaterSpring ? max(hC - SpringSill, 0.0) : hC;
+    float K = totalOut > 1e-7 ? min(1.0, (available * cellArea) / (totalOut * uSubDt + 1e-7)) : 0.0;
     vec4 outFlux = vec4(Sanitize(fL * K), Sanitize(fR * K), Sanitize(fT * K), Sanitize(fB * K));
     imageStore(uFluxOut, coord, max(outFlux, vec4(0.0)));
 }

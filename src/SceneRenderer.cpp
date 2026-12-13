@@ -1216,14 +1216,17 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     timer.Mark(GpuTimer::VxgiInjectEnd);
     // Terrain wetness and water sample the same SWE frame.
     const auto& env = game.GetEnvironment();
+    bool fluidWork = false;
     if (settings.water.resetFluidEpoch != m_lastFluidResetEpoch) {
         m_fluidSim.Reset();
+        fluidWork = true;
         m_lastFluidResetEpoch = settings.water.resetFluidEpoch;
     }
     const bool useSweWater = settings.water.mode == WaterMode::ShallowWaterTess && m_fluidSim.Ready();
     if ((!editor || !editor->painting) && useSweWater && (!deferred || settings.gbufferView == 0) && !inspectSsao && !inspectGi && !inspectSsss) {
-        m_fluidSim.Update(game, settings.water, settings.terrain);
+        fluidWork |= m_fluidSim.Update(game, settings.water, settings.terrain);
     }
+    timer.Mark(GpuTimer::FluidEnd, fluidWork);
     if (!game.Portals().empty() && settings.portal.mode == PortalRenderMode::TruePerspective &&
         settings.pbr.debugView == 0 && !inspectSsao && !inspectGi && !inspectWetness && !inspectLtc && !inspectSsss) {
         RenderPortals(game, view, unjitteredProjection, camPos, beat, settings);
@@ -1343,39 +1346,32 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     }
     timer.Mark(GpuTimer::VxgiTraceEnd);
 
-    const bool waterVisible = useSweWater
-        ? m_fluidSim.ShouldRender(env, settings.water)
-        : (env.State() == EnvironmentState::Tide &&
-           env.WaterHeight() + Environment::kMaxWaveHeight > 0.0F);
+    const bool transparentView = (!deferred || settings.gbufferView == 0) &&
+                                 !inspectSsao && !inspectGi && !inspectWetness && !inspectSsss;
+    const bool waterVisible = (inspectLtc || transparentView) &&
+        (useSweWater ? m_fluidSim.ShouldRender() :
+         env.State() == EnvironmentState::Tide && env.WaterHeight() > 0.0F);
     const bool runOpaqueSsr = deferred && settings.UsesHdr() && settings.pbr.debugView == 0 &&
                               !inspectSsao && !inspectGi && !inspectWetness && !inspectSsss &&
                               (settings.ssr.opaqueEnabled || settings.ssr.Inspect());
-    const bool runWaterSsr = waterVisible && settings.UsesHdr() && settings.water.mode != WaterMode::Legacy &&
-                             settings.pbr.debugView == 0 && !inspectSsao && !inspectGi && !inspectWetness && !inspectSsss &&
-                             (settings.ssr.waterEnabled || settings.ssr.Inspect());
-    const bool runWaterRefract = waterVisible && settings.UsesHdr() && settings.water.mode != WaterMode::Legacy &&
-                                 settings.pbr.debugView == 0 && !inspectSsao && !inspectGi && !inspectWetness && !inspectSsss;
-    GLuint sceneColorCopy = 0;
+    // SSR and SSGI consume the same pre-reflection image.
+    GLuint opaqueColor = 0;
     GLuint sceneDepthCopy = 0;
-    if (runOpaqueSsr || runWaterSsr || runWaterRefract || runSsgi) {
-        sceneColorCopy = m_pipeline.CopySceneColor();
+    if (runOpaqueSsr || runSsgi) {
+        opaqueColor = m_pipeline.CopySceneColor();
         sceneDepthCopy = m_pipeline.CopySceneDepth(true);
         if (runOpaqueSsr) {
             m_pbr.Ibl().BindLighting(m_pbr.UsesDynamicIbl());
             m_pipeline.DrawOpaqueSsr(view, projection, camera.Position(), settings.pbr,
                                      m_pbr.EnvironmentRadiance(settings.pbr), settings.ssr,
-                                     sceneColorCopy, sceneDepthCopy,
+                                     opaqueColor, sceneDepthCopy,
                                      m_hizPyramid.IsValid() ? m_hizPyramid.Texture() : 0,
                                      m_hizPyramid.IsValid() ? m_hizPyramid.MipCount() : 0);
         }
     }
     timer.Mark(GpuTimer::SsrEnd);
     if (runSsgi && !inspectSsss) {
-        m_pipeline.DrawSsgi(view, projection, sceneColorCopy, sceneDepthCopy, settings.ssgi, ao);
-        if (runWaterSsr || runWaterRefract) {
-            // Water sees the updated HDR image. The bounce pass sampled the original opaque copy.
-            sceneColorCopy = m_pipeline.CopySceneColor();
-        }
+        m_pipeline.DrawSsgi(view, projection, opaqueColor, sceneDepthCopy, settings.ssgi, ao);
     }
     timer.Mark(GpuTimer::SsgiEnd);
 
@@ -1383,19 +1379,23 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     m_pipeline.BeginTransparency();
     m_shader.Use();
     m_shader.SetInt("uWriteGBuffer", 0);
-    if (inspectLtc) {
-        if (waterVisible) {
-            DrawWater(env, camera, view, projection, viewProjection, settings, 0, sceneDepthCopy);
-        }
-        timer.Mark(GpuTimer::VfxComputeEnd);
-        timer.Mark(GpuTimer::WboitStart);
-        timer.Mark(GpuTimer::WboitEnd);
-        timer.Mark(GpuTimer::TransparentEnd);
-        timer.Mark(GpuTimer::ParticleComputeEnd);
-        timer.Mark(GpuTimer::ParticleDrawEnd);
-    } else if ((!deferred || settings.gbufferView == 0) && !inspectSsao && !inspectGi && !inspectWetness && !inspectSsss) {
+    timer.Mark(GpuTimer::WaterStart);
+    if (waterVisible) {
+        // Snapshot after both opaque composites, even when only opaque SSR ran.
+        const bool waterHdr = useSweWater && settings.UsesHdr() && settings.pbr.debugView == 0 && !inspectLtc;
+        const bool waterSsr = m_hizPyramid.IsValid() && (settings.ssr.waterEnabled || inspectSsr);
+        const GLuint waterColor = waterHdr ? m_pipeline.CopySceneColor(waterSsr) : 0;
+        if (useSweWater && !sceneDepthCopy) sceneDepthCopy = m_pipeline.CopySceneDepth(settings.UsesHdr());
+        glDepthMask(GL_FALSE);
+        m_pipeline.SetReactiveOutput(true);
+        DrawWater(env, camera, view, projection, viewProjection, settings, waterColor, sceneDepthCopy);
+        m_pipeline.SetReactiveOutput(false);
+        m_shader.Use();
+    }
+    timer.Mark(GpuTimer::WaterEnd, waterVisible);
+    if (!inspectLtc && transparentView) {
         DrawTransparent(game, camera, view, projection, viewProjection, unjitteredViewProj, beat,
-                        m_pipeline.Size().y, settings, sceneColorCopy, sceneDepthCopy, timer);
+                        m_pipeline.Size().y, settings, sceneDepthCopy, timer);
     } else {
         timer.Mark(GpuTimer::VfxComputeEnd);
         timer.Mark(GpuTimer::WboitStart);
@@ -2475,7 +2475,7 @@ void SceneRenderer::DrawOpaque(const Game& game, const Camera& camera, const glm
     m_terrainShader.SetFloat("uPomDepth", settings.pom.depth);
     m_terrainShader.SetInt("uPomMinLayers", std::min(settings.pom.minLayers, settings.pom.maxLayers));
     m_terrainShader.SetInt("uPomMaxLayers", settings.pom.maxLayers);
-    m_terrainShader.SetFloat("uAnimationTime", environment.AnimationTime());
+    m_terrainShader.SetInt("uPortalResonance", false);
     m_terrainShader.SetInt("uTerrainPbrEnabled", settings.terrain.enabled ? 1 : 0);
     m_terrainShader.SetFloat("uHeightBlendDepth", settings.terrain.heightBlendDepth);
     m_terrainShader.SetFloat("uMarkerPreserve", settings.terrain.markerPreserve);
@@ -2829,46 +2829,33 @@ void SceneRenderer::DrawGalleryModels(const Shader* depth, bool pbr) const {
     m_gallery.Draw(m_shader, m_pbr.Materials(), pbr);
 }
 
+// Gameplay overlays share one layer above refraction and below portals and OIT.
+void SceneRenderer::DrawGroundHints(const Game& game) const {
+    DrawResonance(game);
+    const float alpha = 0.20F + 0.07F * std::sin(game.GetEnvironment().AnimationTime() * 3.0F);
+    for (const auto& tower : game.Towers()) {
+        if (game.TowerFloor(tower) == TileEffect::Heal) {
+            const auto top = game.TowerBase(tower.placement.cell) + glm::vec3{0.0F, 0.012F, 0.0F};
+            DrawTileOverlay(top, game.Grid().TileHalfWidth() * 2.0F, {0.49F, 1.0F, 0.64F, alpha});
+        }
+    }
+}
+
 void SceneRenderer::DrawTransparent(const Game& game, const Camera& camera, const glm::mat4& view,
                                     const glm::mat4& projection, const glm::mat4& viewProjection,
                                     const glm::mat4& unjitteredViewProj,
                                     const BeatFrame& beat, int framebufferHeight, const RenderSettings& settings,
-                                    GLuint sceneColorCopy, GLuint sceneDepthCopy, GpuTimer& timer) {
+                                    GLuint& sceneDepthCopy, GpuTimer& timer) {
     const auto& environment = game.GetEnvironment();
     const auto& pbr = settings.pbr;
-    if (!settings.ssr.Inspect()) {
-        if (!pbr.enabled) {
-            DrawResonance(game);
-        }
-        for (const auto& tower : game.Towers()) {
-            if (game.TowerFloor(tower) == TileEffect::Heal) {
-                const float alpha = 0.20F + 0.07F * std::sin(environment.AnimationTime() * 3.0F);
-                const auto top = game.TowerBase(tower.placement.cell) + glm::vec3{0.0F, 0.012F, 0.0F};
-                DrawTileOverlay(top, game.Grid().TileHalfWidth() * 2.0F, {0.49F, 1.0F, 0.64F, alpha});
-            }
-        }
-    }
-    const bool sweWater = settings.water.mode == WaterMode::ShallowWaterTess && m_fluidSim.Ready();
-    const bool drawWaterNow = sweWater
-        ? m_fluidSim.ShouldRender(environment, settings.water)
-        : (environment.State() == EnvironmentState::Tide &&
-           environment.WaterHeight() + Environment::kMaxWaveHeight > 0.0F);
-    if (drawWaterNow) {
-        GLuint depthCopy = sceneDepthCopy;
-        if (depthCopy == 0 && settings.water.mode != WaterMode::Legacy) {
-            depthCopy = m_pipeline.CopySceneDepth(settings.UsesHdr());
-        }
-        m_pipeline.SetReactiveOutput(true);
-        DrawWater(environment, camera, view, projection, viewProjection, settings, sceneColorCopy, depthCopy);
-        m_pipeline.SetReactiveOutput(false);
-        m_shader.Use();
-    }
-
+    if (!settings.ssr.Inspect()) DrawGroundHints(game);
     if (!game.Portals().empty() && !settings.ssr.Inspect() && pbr.debugView == 0) {
         glDisable(GL_BLEND);
         glDepthMask(GL_TRUE);
         m_pipeline.SetReactiveOutput(true);
         DrawPortalSurfaces(game, viewProjection, unjitteredViewProj, settings);
+        // Portals write depth. Lazily refresh once for later transparent and post passes.
+        sceneDepthCopy = 0;
         m_pipeline.SetReactiveOutput(false);
         glEnable(GL_BLEND);
         glDepthMask(GL_FALSE);
@@ -2909,8 +2896,7 @@ void SceneRenderer::DrawTransparent(const Game& game, const Camera& camera, cons
     const bool oit = vfx.wboit && settings.UsesHdr() &&
         (frost || effects || hasFungi || iceProps || towerGlass || frozenEnemy || snapshotGlass || socketDraws);
     const bool newIce = frozenEnemy || ((frost || iceProps) && (oit || vfx.refraction || iceProps));
-    GLuint depthCopy = sceneDepthCopy;
-    if ((effects || newIce || hasFungi) && depthCopy == 0) depthCopy = m_pipeline.CopySceneDepth(settings.UsesHdr());
+    if ((effects || newIce || hasFungi) && sceneDepthCopy == 0) sceneDepthCopy = m_pipeline.CopySceneDepth(settings.UsesHdr());
     const GLuint colorCopy = ((newIce && vfx.refraction) || hasFungi) && settings.UsesHdr()
         ? m_pipeline.CopySceneColor(false) : 0;
 
@@ -2925,7 +2911,7 @@ void SceneRenderer::DrawTransparent(const Game& game, const Camera& camera, cons
         const bool cull = glIsEnabled(GL_CULL_FACE) != GL_FALSE;
         glEnable(GL_CULL_FACE);
         const auto& ice = m_vfx.Ice(viewProjection, camera.Position(), m_shadowMap.LightDirection(),
-                                   colorCopy, depthCopy, oit, vfx);
+                                   colorCopy, sceneDepthCopy, oit, vfx);
         ice.SetVec3("uIceTint", glm::vec3{1.0F});
         for (const auto& tower : game.Towers()) {
             if (!tower.IsFrozen()) continue;
@@ -2965,12 +2951,12 @@ void SceneRenderer::DrawTransparent(const Game& game, const Camera& camera, cons
         }
         ice.SetFloat("uIceOpacity", 1.0F);
         if (!cull) glDisable(GL_CULL_FACE);
-        if (vfx.refraction && colorCopy != 0 && depthCopy != 0) glBindTextures(4, 2, nullptr);
+        if (vfx.refraction && colorCopy != 0 && sceneDepthCopy != 0) glBindTextures(4, 2, nullptr);
     }
     if (hasFungi) {
-        DrawFungiTranslucent(game, camera, viewProjection, beat, settings, colorCopy, depthCopy, oit);
+        DrawFungiTranslucent(game, camera, viewProjection, beat, settings, colorCopy, sceneDepthCopy, oit);
     }
-    if (effects) m_vfx.Draw(view, projection, camera.Position(), depthCopy, oit, vfx.glow);
+    if (effects) m_vfx.Draw(view, projection, camera.Position(), sceneDepthCopy, oit, vfx.glow);
     if (towerGlass || snapshotGlass) DrawTranslucentTowers(game, beat, settings, view, oit);
     if (socketDraws) {
         const float simDt = m_hasPrevFrame && !game.IsPaused() ? game.SimTime() - m_prevAnimTime : 0.0F;
@@ -3037,16 +3023,15 @@ void SceneRenderer::DrawTransparent(const Game& game, const Camera& camera, cons
     timer.Mark(GpuTimer::ParticleComputeEnd);
 
     if (!settings.ssr.Inspect()) {
-        GLuint particleDepthCopy = sceneDepthCopy;
-        if (particleDepthCopy == 0 && particles.softParticles &&
+        if (sceneDepthCopy == 0 && particles.softParticles &&
             (particles.mode == ParticleMode::GpuCompute || snowWeather == WeatherKind::Snow)) {
-            particleDepthCopy = m_pipeline.CopySceneDepth(settings.UsesHdr());
+            sceneDepthCopy = m_pipeline.CopySceneDepth(settings.UsesHdr());
         }
         m_pipeline.SetReactiveOutput(true);
         m_particles.Draw(environment, game.Grid(), camera, projection, viewProjection,
-                         framebufferHeight, particleDepthCopy, particles, weather);
+                         framebufferHeight, sceneDepthCopy, particles, weather);
         m_prayerSnow.Draw(environment, game.Grid(), camera, projection, viewProjection,
-                           framebufferHeight, particleDepthCopy, snowParticles, snowWeather, 0.8F * snowWeight);
+                           framebufferHeight, sceneDepthCopy, snowParticles, snowWeather, 0.8F * snowWeight);
         m_pipeline.SetReactiveOutput(false);
     }
     timer.Mark(GpuTimer::ParticleDrawEnd);
@@ -4186,6 +4171,7 @@ void SceneRenderer::RenderPortals(const Game& game, const glm::mat4& mainView,
             m_terrainShader.SetVec3("uEye", vc.eye);
             m_terrainShader.SetInt("uLit", 1);
             m_terrainShader.SetInt("uPomEnabled", 0);
+            m_terrainShader.SetInt("uPortalResonance", true);
             m_terrainShader.SetFloat("uAnimationTime", environment.AnimationTime());
             m_terrainShader.SetInt("uTerrainPbrEnabled", settings.terrain.enabled ? 1 : 0);
             m_terrainShader.SetFloat("uHeightBlendDepth", settings.terrain.heightBlendDepth);

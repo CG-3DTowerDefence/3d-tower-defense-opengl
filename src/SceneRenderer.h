@@ -114,7 +114,7 @@ private:
                          const glm::mat4& projection, const glm::mat4& viewProjection,
                          const glm::mat4& unjitteredViewProj,
                          const BeatFrame& beat, int framebufferHeight, const RenderSettings& settings,
-                         GLuint sceneColorCopy, GLuint sceneDepthCopy, GpuTimer& timer);
+                         GLuint& sceneDepthCopy, GpuTimer& timer);
     void DrawEditorOverlay(const Game& game, const glm::mat4& viewProjection, const LevelEditorView& editor) const;
     void DrawWorldOverlay(const Game& game, const Deployment& deployment,
                           std::optional<TileCoord> hoveredCell, const glm::mat4& view,
@@ -151,6 +151,7 @@ private:
     void DrawGateMarkers(const Game& game, const Shader* depth = nullptr, float alpha = 1.0F) const;
     void DrawGateHoverPreview(const MapGrid& grid, TileCoord cell, int markerKind) const;
     void DrawGalleryModels(const Shader* depth, bool pbr) const;
+    void DrawGroundHints(const Game& game) const;
     void DrawResonance(const Game& game) const;
     void DrawPad(glm::vec3 top, float alpha, const Shader* depth = nullptr) const;
     void DrawWater(const Environment& environment, const Camera& camera, const glm::mat4& view,
