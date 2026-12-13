@@ -166,7 +166,7 @@ public:
         std::optional<TileCoord> activeGoalCell;
         int MaxHealth() const { return customMaxHp > 0 ? customMaxHp : EnemyStatsOf(archetype).health; }
         EnvironmentEffects effects{};
-        float originiumTickRemaining = kEnemyOriginiumFirstTick;
+        float originiumTickRemaining = -1.0F;
         int baseWeight = 1;
         int weightReduction = 0;
         bool pitImmune = false;
@@ -318,6 +318,12 @@ public:
         bool IsFrozen() const { return freezeRemaining > 0.0F; }
         bool CanMoveAutonomously() const {
             return health > 0 && !inStasis && !IsFrozen() && !IsStunnedBySlam() && !forced;
+        }
+        bool AttackReady(double clock) const {
+            return CanPerformAttack() && ActiveWaveTime(clock) >= attackActivationTime;
+        }
+        bool AbilityReady(double clock) const {
+            return CanActivateAbility() && ActiveWaveTime(clock) >= abilityActivationTime;
         }
         bool CanPerformAttack() const { return health > 0 && !inStasis && !IsFrozen(); }
         bool CanActivateAbility() const { return health > 0 && !inStasis && !IsFrozen(); }
@@ -569,11 +575,12 @@ private:
     StructureOccupancy StructuresAt(TileCoord cell) const;
     void SpawnEnemies(float deltaSeconds);
     void MoveEnemies(float deltaSeconds);
-    static void DamageEnemy(Enemy& enemy, int damage);
+    bool ApplyDamage(Enemy& enemy, const DamageEvent& event);
     void QueueDeathBurst(Enemy& enemy);
     void SpawnDeathBursts();
     // M1 8-class combat layer (single source of truth: td::StepTower).
     void UpdateTowersM1(float deltaSeconds);
+    const Pillar* PrecisionPillar(const Tower& tower) const;
     bool HasValidTargetM1(const Tower& tower) const;
     void ResolveTowerAttackM1(Tower& tower, bool specialistSkill = false);
     void ResolveTowerSkillM1(Tower& tower);
@@ -685,6 +692,11 @@ private:
     std::optional<TileCoord> ResolveFlyingGoalCell(const Enemy& enemy, TileCoord fromCell) const;
     std::optional<TileCoord> NextEnemyStep(Enemy& enemy, TileCoord fromCell, bool allowWaitStart);
     bool CarrierRoutesSafe(std::optional<TileCoord> blocked) const;
+    std::optional<TileCoord> QueryStep(const Enemy& enemy, TileCoord cell, std::size_t& cursor,
+                                       float* wait) const;
+    std::optional<TileCoord> LandingCell(TileCoord origin, const RouteField& routes,
+                                         std::optional<TileCoord> blocked) const;
+    bool SweepsCell(const Enemy& enemy, TileCoord cell) const;
     bool RoutesAreSafe(const RouteField& routes, std::optional<TileCoord> blocked = std::nullopt) const;
     bool WalkableForRecovery(TileCoord cell, std::optional<TileCoord> blocked) const;
     std::optional<TileCoord> NextEnemyCell(TileCoord cell, const RouteField& routes,
@@ -767,8 +779,15 @@ private:
         int step = 0;
         std::uint32_t sid = 0;
         bool alive = false;
+        std::uint16_t group = 0;
         td::TowerInstanceId ownerId = 0;
     };
+    struct StampedeGroup {
+        std::uint32_t sid = 0;
+        std::uint32_t remaining = 0;
+    };
+    std::vector<StampedeGroup> m_steedGroups;
+    std::vector<std::uint64_t> m_steedHits;
     std::vector<StampedeHorse> m_stampedes;
     std::array<td::CombatVisualEvent, kCombatVisualEventCapacity> m_combatVisualEvents{};
     std::size_t m_nextCombatVisualEvent = 0;

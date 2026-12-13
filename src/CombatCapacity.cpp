@@ -156,5 +156,13 @@ void Game::PrepareCombatStorage() {
     pool(m_rocks, p.gridCells);
     pool(m_goldenTiles, p.gridCells);
     pool(m_stampedes, p.maxStampedes);
+    const auto groups = p.maxStampedes / 4;
+    const auto words = (p.maxEnemies + 63) / 64;
+    static_assert(CombatCapacityPlan::gridLimit * 3 < UINT16_MAX);
+    pool(m_steedGroups, groups);
+    m_steedGroups.resize(groups);
+    // Both factors are bounded by gridLimit*3 and ceil(enemyLimit/64).
+    pool(m_steedHits, groups * words);
+    m_steedHits.resize(groups * words);
     pool(m_projectiles, p.maxProjectiles);
 }

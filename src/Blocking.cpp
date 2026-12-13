@@ -96,7 +96,7 @@ bool Game::AdvanceBlocking(Enemy& enemy, TileCoord cell, float seconds) {
         enemy.blockedBy.reset();
         return true;
     }
-    if (!enemy.CanPerformAttack()) return true;
+    if (!enemy.AttackReady(m_waveClock)) return true;
     // E8: overloaded enemies swing faster. E4: the opening strike is a one-time nuke.
     const float swingSeconds = seconds * (enemy.IsOverloaded() ? enemy.overloadAttackSpeedMult : 1.0F);
     enemy.meleeProgress += static_cast<double>(swingSeconds);

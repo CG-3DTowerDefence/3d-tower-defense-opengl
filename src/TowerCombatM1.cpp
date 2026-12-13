@@ -36,10 +36,10 @@ td::TileKind ToTdTile(const Tile& tile) {
         case TileKind::Build:
             return tile.height > 0.0F ? td::TileKind::HighGround : td::TileKind::Ground;
         case TileKind::Path:
+            return td::TileKind::Ground;
         case TileKind::Start:
         case TileKind::Goal:
         case TileKind::NoDeployGround:
-            return td::TileKind::Ground;
         case TileKind::Ground:
         case TileKind::Obstacle:
         case TileKind::NoDeployHighGround:
@@ -172,6 +172,22 @@ bool Game::SetTowerBurn(TileCoord cell, float dps, float seconds) {
     return true;
 }
 
+const Game::Pillar* Game::PrecisionPillar(const Tower& tower) const {
+    const auto base = TowerBase(tower.placement.cell);
+    const Pillar* target = nullptr;
+    float best = 4.5F * 4.5F;
+    for (const auto& pillar : m_pillars) {
+        if (pillar.collapsed || pillar.fallStep) continue;
+        const auto delta = m_grid.CellCenter(pillar.cell) - base;
+        const float d2 = delta.x * delta.x + delta.z * delta.z;
+        if (std::abs(delta.y) <= 1.6F && d2 <= best) {
+            target = &pillar;
+            best = d2;
+        }
+    }
+    return target;
+}
+
 bool Game::HasValidTargetM1(const Tower& tower) const {
     const TileCoord origin = tower.placement.cell;
     const glm::vec3 base = TowerBase(origin);
@@ -187,7 +203,8 @@ bool Game::HasValidTargetM1(const Tower& tower) const {
         case td::TowerClass::Sniper: {
             // M3：贯穿模式按轴向射程取目标（常态 5.5 格 / 超载 8.0 格）
             const bool overload = tower.combat.skillActive;
-            const td::TowerMode mode = overload ? tower.combat.activeSkillMode : tower.combat.mode;
+            const auto mode = td::EffectiveTowerMode(tower.cls,
+                overload ? tower.combat.activeSkillMode : tower.combat.mode);
             if (mode == td::TowerMode::Sniper_Pierce) {
                 const TileCoord axis = ForwardStep(tower.placement.facing);
                 const float reach = overload ? 8.0F : 5.5F;
@@ -206,7 +223,7 @@ bool Game::HasValidTargetM1(const Tower& tower) const {
             for (const Enemy& e : m_enemies) {
                 if (within(e, 4.5F, 1.6F)) return true;
             }
-            return false;
+            return mode == td::TowerMode::Sniper_Precision && PrecisionPillar(tower);
         }
         case td::TowerClass::Caster:
             for (const Enemy& e : m_enemies) {
@@ -536,7 +553,8 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
         case td::TowerClass::Sniper: {
             // M3 三模式 + 超载：精准（护甲穿透/攻速翻倍）、扇射（5 目标 + 顿挫）、贯穿（8 格破甲）
             const bool overload = tower.combat.skillActive;
-            const td::TowerMode mode = overload ? tower.combat.activeSkillMode : tower.combat.mode;
+            const auto mode = td::EffectiveTowerMode(tower.cls,
+                overload ? tower.combat.activeSkillMode : tower.combat.mode);
             const auto pushArrow = [&](Enemy& target, int dmg, td::SniperArrowKind kind,
                                        float ignore, float stunSec) {
                 Projectile shot{BarrelTip(placement, m_grid), target.id, placement, dmg,
@@ -609,6 +627,12 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
                 if (target != nullptr) {
                     pushArrow(*target, damage, td::SniperArrowKind::Single,
                               overload ? 0.35F : 0.0F, 0.0F);
+                } else if (const auto* pillar = PrecisionPillar(tower)) {
+                    Projectile shot{BarrelTip(placement, m_grid), 0, placement, damage,
+                                    pillar->cell, base, DamageType::Physical};
+                    shot.arrowKind = td::SniperArrowKind::Single;
+                    shot.arrowVisualId = ++m_nextArrowVisualId;
+                    Launch(tower, shot);
                 }
             }
             break;
@@ -830,7 +854,15 @@ void Game::ResolveTowerSkillM1(Tower& tower) {
             // M3 千骑：立刻 +3 费，并按 0.35s 间隔放出 4 匹穿透战马（单次技能同敌只踩 1 次）
             m_cost = std::min(kMaxCost, m_cost + 3);
             m_costProgress = m_cost == kMaxCost ? 0.0 : m_costProgress;
+            const auto slot = std::find_if(m_steedGroups.begin(), m_steedGroups.end(),
+                [](const StampedeGroup& g) { return g.remaining == 0; });
+            if (slot == m_steedGroups.end() || !m_nextStampedeId)
+                throw std::logic_error("stampede group capacity exhausted");
+            const auto group = static_cast<std::uint16_t>(slot - m_steedGroups.begin());
             const std::uint32_t sid = m_nextStampedeId++;
+            *slot = {sid, 4};
+            const auto words = (m_capacity.maxEnemies + 63) / 64;
+            std::fill_n(m_steedHits.begin() + group * words, words, std::uint64_t{0});
             const TileCoord axis = ForwardStep(tower.placement.facing);
             for (int i = 0; i < 4; ++i) {
                 StampedeHorse horse;
@@ -839,6 +871,7 @@ void Game::ResolveTowerSkillM1(Tower& tower) {
                 horse.delay = 0.35F * static_cast<float>(i);
                 horse.step = 0;
                 horse.sid = sid;
+                horse.group = group;
                 horse.ownerId = owner;
                 horse.alive = true;
                 CheckedPush(m_stampedes, horse);

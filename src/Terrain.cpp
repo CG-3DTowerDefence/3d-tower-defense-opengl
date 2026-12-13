@@ -53,17 +53,16 @@ bool Game::IsTowerSubmerged(const Tower& tower) const {
 }
 
 void Game::AdvanceEnemyFloor(Enemy& enemy, TileEffect effect, float seconds) {
-    if (enemy.isFlying || enemy.IsAirdropping() || effect != TileEffect::Originium) {
-        enemy.originiumTickRemaining = kEnemyOriginiumFirstTick;
-        return;
+    if (enemy.inStasis || enemy.isFlying || enemy.IsAirdropping() || enemy.health <= 0) return;
+    auto& remaining = enemy.originiumTickRemaining;
+    if (remaining < 0) {
+        if (effect != TileEffect::Originium) return;
+        remaining = kEnemyOriginiumFirstTick;
     }
-    enemy.originiumTickRemaining -= seconds;
-    if (enemy.originiumTickRemaining <= 0.0F) {
-        double elapsedAfterFirstTick = -enemy.originiumTickRemaining;
-        enemy.lastDamageOwnerId = 0;
-        --enemy.health;
-        enemy.health -= PeriodicTicks(elapsedAfterFirstTick, 0.0F, kOriginiumTickSeconds, enemy.health);
-        enemy.originiumTickRemaining = kOriginiumTickSeconds - static_cast<float>(elapsedAfterFirstTick);
+    remaining -= seconds;
+    while (remaining <= 1e-6F && enemy.health > 0) {
+        remaining = std::min(kOriginiumTickSeconds, remaining + kOriginiumTickSeconds);
+        ApplyDamage(enemy, {0, enemy.position, 1.0F, DamageType::True, DamageCause::DotTick, true});
     }
 }
 
@@ -219,8 +218,36 @@ void Game::ResolvePads() {
     }), m_pads.end());
 }
 
+std::optional<TileCoord> Game::LandingCell(TileCoord origin, const RouteField& routes,
+                                           std::optional<TileCoord> blocked) const {
+    // Breadth first by Manhattan radius, stable row/column tie break.
+    const auto valid = [&](TileCoord c) {
+        return m_grid.Contains(c) && c != blocked && CanAirdrop(m_grid.At(c).kind) &&
+               std::abs(m_grid.At(c).height - m_grid.At(origin).height) <= 0.35F &&
+               !HasBreachableRock(c) && !HasBox(c) && !HasRock(c) && !FindPillar(c) &&
+               routes.ReachesGoal(c);
+    };
+    if (valid(origin)) return origin;
+    std::optional<TileCoord> best;
+    int distance = m_grid.CellsX() + m_grid.CellsZ();
+    for (int z = 0; z < m_grid.CellsZ(); ++z) {
+        for (int x = 0; x < m_grid.CellsX(); ++x) {
+            const int d = std::abs(x - origin.x) + std::abs(z - origin.z);
+            if (d < distance && valid({x,z})) {
+                distance = d;
+                best = TileCoord{x,z};
+            }
+        }
+    }
+    return best;
+}
+
 bool Game::RoutesAreSafe(const RouteField& routes, std::optional<TileCoord> blocked) const {
     if (!CarrierRoutesSafe(blocked)) return false;
+    for (const auto& wave : m_effectiveWaves)
+        for (const auto& g : wave.groups)
+            if (g.spawnType == SpawnSourceType::Airdrop && !LandingCell(g.dropCell, routes, blocked))
+                return false;
     const auto& spawns = GroundSpawns();
     for (const auto spawn : spawns) {
         if (!routes.ReachesGoal(spawn)) {
@@ -232,7 +259,7 @@ bool Game::RoutesAreSafe(const RouteField& routes, std::optional<TileCoord> bloc
             return true;
         }
         const auto cell = m_grid.WorldToCell(enemy.position);
-        return cell && CanRejoinRoute(*cell, routes, blocked) &&
+        return cell && (!blocked || !SweepsCell(enemy, *blocked)) && CanRejoinRoute(*cell, routes, blocked) &&
                (!enemy.forced || enemy.forced->intoPit ||
                 CanRejoinRoute(enemy.forced->destination, routes, blocked));
     });

@@ -386,14 +386,15 @@ void FungiPropSpec::SetYawDegrees(float degrees) {
 }
 
 int LevelConfig::TotalEnemyCount() const {
-    if (!waves.empty()) {
+    const auto source = SelectTimeline();
+    if (source == TimelineSource::Structured) {
         int total = 0;
         for (const auto& wave : waves) {
             total += wave.EnemyCount();
         }
         return total;
     }
-    if (!spawnEvents.empty()) {
+    if (source == TimelineSource::Flat) {
         int total = 0;
         for (const auto& ev : spawnEvents) {
             total += std::max(1, ev.count);
@@ -404,6 +405,9 @@ int LevelConfig::TotalEnemyCount() const {
 }
 
 int LevelConfig::WaveEnemyCount() const {
+    const auto source = SelectTimeline();
+    if (source == TimelineSource::Empty) return 0;
+    if (source == TimelineSource::Flat) return TotalEnemyCount();
     int total = 0;
     for (const auto& wave : waves) {
         total += wave.EnemyCount();
@@ -447,21 +451,70 @@ bool MatchesFlatTimeline(const std::vector<Wave>& waves, const std::vector<Spawn
 
 } // namespace
 
-bool LevelConfig::UseFlatTimeline() const {
-    if (spawnEvents.empty()) return false;
-    if ((waves.empty() && !originalSpawnEvents) || MatchesFlatTimeline(waves, spawnEvents)) return true;
-    if (!originalSpawnEvents) return false; // Authored waves have precedence.
-    if (MatchesFlatTimeline(waves, *originalSpawnEvents)) return true;
-    // Only the structured view changed unless the flat view also diverged.
-    LevelConfig flat;
-    flat.spawnEvents = spawnEvents;
-    if (!MatchesFlatTimeline(BuildEffectiveWaves(flat), *originalSpawnEvents))
+TimelineSource LevelConfig::SelectTimeline() const {
+    const auto flat = spawnEvents.empty() ? TimelineSource::Empty : TimelineSource::Flat;
+    const auto structured = waves.empty() ? TimelineSource::Empty : TimelineSource::Structured;
+    if (MatchesFlatTimeline(waves, spawnEvents)) return flat;
+    if (!originalSpawnEvents) return waves.empty() ? flat : structured;
+    if (MatchesFlatTimeline(waves, *originalSpawnEvents)) return flat;
+    if (waves.empty() && spawnEvents.empty()) return TimelineSource::Empty;
+    LevelConfig original;
+    original.spawnEvents = *originalSpawnEvents;
+    if (!MatchesFlatTimeline(BuildEffectiveWaves(original), spawnEvents))
         throw std::invalid_argument("conflicting changes to spawnEvents and waves");
-    return false;
+    return structured;
+}
+
+void LevelConfig::NormalizeTimeline() {
+    const auto source = SelectTimeline();
+    if (source == TimelineSource::Flat) waves = BuildEffectiveWaves(*this);
+    if (source == TimelineSource::Empty) waves.clear();
+    spawnEvents.clear();
+    originalSpawnEvents.reset();
+}
+
+bool TryRemoveEnemyTemplate(LevelConfig& cfg, int index, std::string* errorOut) {
+    const auto reject = [&](const char* reason) {
+        if (errorOut) *errorOut = reason;
+        return false;
+    };
+    if (index < 0 || index >= static_cast<int>(cfg.enemyTemplates.size()))
+        return reject("模板索引无效");
+    try { (void)cfg.SelectTimeline(); }
+    catch (const std::invalid_argument& e) { return reject(e.what()); }
+    for (const auto& wave : cfg.waves)
+        for (const auto& group : wave.groups)
+            if (group.enemyTemplateId == index) return reject("波组仍在使用该模板");
+    for (const auto& event : cfg.spawnEvents)
+        if (event.templateIndex == index) return reject("刷怪事件仍在使用该模板");
+    for (int i = 0; i < static_cast<int>(cfg.enemyTemplates.size()); ++i)
+        if (i != index && cfg.enemyTemplates[i].splitTemplateIndex == index)
+            return reject("分裂子体仍在使用该模板");
+
+    // Rebase both views and their immutable reference together.
+    auto rebase = [index](auto& events) {
+        for (auto& event : events) if (event.templateIndex > index) --event.templateIndex;
+    };
+    if (cfg.originalSpawnEvents) {
+        auto base = std::make_shared<std::vector<SpawnEvent>>(*cfg.originalSpawnEvents);
+        rebase(*base);
+        cfg.originalSpawnEvents = std::move(base);
+    }
+    rebase(cfg.spawnEvents);
+    for (auto& wave : cfg.waves)
+        for (auto& group : wave.groups)
+            if (group.enemyTemplateId > index) --group.enemyTemplateId;
+    cfg.enemyTemplates.erase(cfg.enemyTemplates.begin() + index);
+    for (auto& tpl : cfg.enemyTemplates)
+        if (tpl.splitTemplateIndex > index) --tpl.splitTemplateIndex;
+    if (errorOut) errorOut->clear();
+    return true;
 }
 
 std::vector<Wave> BuildEffectiveWaves(const LevelConfig& config) {
-    if (!config.UseFlatTimeline()) {
+    const auto source = config.SelectTimeline();
+    if (source == TimelineSource::Empty) return {};
+    if (source == TimelineSource::Structured) {
         return config.waves;
     }
     if (config.spawnEvents.empty()) {
@@ -839,6 +892,54 @@ MapGrid CreateLevelMap(LevelId id) {
 }
 
 void LevelConfig::ValidateObstacles(const MapGrid& grid) const {
+    const auto scalar = [](float v, float low, float high, const char* name) {
+        if (!std::isfinite(v) || v < low || v > high) throw std::invalid_argument(name);
+    };
+    const auto color = [&](glm::vec3 rgb) {
+        for (int i = 0; i < 3; ++i) scalar(rgb[i], 0, 1, "color");
+    };
+    for (int z = 0; z < grid.CellsZ(); ++z) {
+        for (int x = 0; x < grid.CellsX(); ++x) {
+            const auto& tile = grid.At({x,z});
+            scalar(tile.height, -16, 16, "tile height");
+            if (tile.kind < TileKind::Ground || tile.kind > TileKind::NoDeployHighGround ||
+                tile.effect < TileEffect::None || tile.effect > TileEffect::Haste)
+                throw std::invalid_argument("invalid tile");
+        }
+    }
+    for (const auto yaw : pillarYawDegrees) scalar(yaw, -3600, 3600, "pillar yaw");
+    for (const auto& prop : fungiProps) {
+        scalar(prop.offsetXZ.x, -1, 1, "offsetX");
+        scalar(prop.offsetXZ.y, -1, 1, "offsetZ");
+        scalar(prop.scale, 0.001F, 16, "fungi scale");
+        scalar(prop.yawRad, -100, 100, "fungi yaw");
+        color(prop.color);
+    }
+    const auto decoration = [&](const auto& item) {
+        scalar(item.scale, 0.25F, 2.5F, "decoration scale");
+        scalar(item.yawDegrees, -3600, 3600, "decoration yaw");
+    };
+    for (const auto& item : sceneProps) {
+        decoration(item);
+        color(item.color);
+    }
+    for (const auto& item : surfaceDecals) decoration(item);
+    for (std::size_t i = 0; i < portals.size(); ++i) {
+        const auto& p = portals[i];
+        color(p.color);
+        if (p.id < 0 || p.id >= kMaxPortalPairs || p.entryCell == p.exitCell ||
+            !grid.Contains(p.entryCell) || !grid.Contains(p.exitCell) ||
+            !IsGroundWalkable(grid.At(p.entryCell).kind) || !IsGroundWalkable(grid.At(p.exitCell).kind) ||
+            p.entryFacing < Facing::North || p.entryFacing > Facing::West ||
+            p.exitFacing < Facing::North || p.exitFacing > Facing::West)
+            throw std::invalid_argument("invalid portal");
+        for (std::size_t j = 0; j < i; ++j) {
+            const auto& q = portals[j];
+            if (p.id == q.id || p.entryCell == q.entryCell || p.exitCell == q.exitCell ||
+                p.entryCell == q.exitCell || p.exitCell == q.entryCell)
+                throw std::invalid_argument("duplicate portal endpoint or id");
+        }
+    }
     const auto contains = [](const auto& cells, TileCoord c) {
         return std::find(cells.begin(), cells.end(), c) != cells.end();
     };
@@ -860,6 +961,20 @@ void LevelConfig::ValidateObstacles(const MapGrid& grid) const {
             rock.maxHp < 1 || rock.maxHp > 9999 ||
             std::count_if(breachableRocks.begin(), breachableRocks.end(), stone(c)) != 1)
             throw std::invalid_argument("invalid or duplicate breachableRock");
+    }
+    for (const auto& wave : waves) {
+        for (const auto& group : wave.groups) {
+            if (group.unloadCell != kInvalidCell && !grid.Contains(group.unloadCell))
+                throw std::invalid_argument("invalid unloadCell");
+            for (const auto& wp : group.waypoints)
+                if (!grid.Contains(wp.cell) || grid.At(wp.cell).kind == TileKind::NoDeployHighGround)
+                    throw std::invalid_argument("invalid waypoint");
+            if (group.spawnType != SpawnSourceType::Airdrop) continue;
+            const auto c = group.dropCell;
+            if (!grid.Contains(c) || !CanAirdrop(grid.At(c).kind) || contains(pillarCells, c) ||
+                std::any_of(breachableRocks.begin(), breachableRocks.end(), stone(c)))
+                throw std::invalid_argument("invalid or occupied airdrop cell");
+        }
     }
     for (std::size_t i = 0; i < waves.size(); ++i) {
         const auto& trigger = waves[i].trigger;

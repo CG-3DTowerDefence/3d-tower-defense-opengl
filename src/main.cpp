@@ -424,7 +424,8 @@ void Run(GLFWwindow* window) {
         std::cerr << "Reload error: " << details << '\n';
     };
     const auto applyLevel = [&](LevelData level, std::optional<std::string> source) {
-        game.SetLevel(std::move(level));
+        std::string loadError;
+        if (!game.TrySetLevel(level, &loadError)) throw std::runtime_error(loadError);
         currentLevelSource = std::move(source);
         deployment.Cancel();
         cameraSelection.reset();

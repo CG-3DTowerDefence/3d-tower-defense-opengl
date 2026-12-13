@@ -170,16 +170,18 @@ void TestCapacity() {
     auto& tpl = level.config.enemyTemplates.front();
     tpl.deathrattle = DeathrattleKind::Split;
     level.config.waves.resize(1);
-    level.config.waves.front().groups.resize(1);
-    auto& group = level.config.waves.front().groups.front();
-    group.count = 4097;
+    // Keep 4097 / 4096 mothers while respecting the persisted 200 per group.
+    auto& groups = level.config.waves.front().groups;
+    groups.resize(21);
+    for (auto& item : groups) item.count = 200;
+    groups.front().count = 97;
     tpl.splitCount = 0;
     std::string error;
     CHECK(!game.TrySetLevel(level, &error) && !error.empty());
     CHECK(game.LogicTick() == tick && game.Enemies().data() == data);
     game.Update(0.25F);
     CHECK(game.LogicTick() > tick);
-    group.count = 4096;
+    groups.front().count = 96;
     CHECK(game.TrySetLevel(level, &error) && error.empty());
     CHECK(game.CombatCapacity().maxEnemies == 16384);
     tpl.carrierCapacity = 5;
@@ -189,6 +191,8 @@ void TestCapacity() {
     CHECK(!game.TrySetLevel(level));
     tpl.splitCount = 16;
     CHECK(!game.TrySetLevel(level));
+    groups.resize(1);
+    auto& group = groups.front();
     group.count = 2;
     CHECK(game.TrySetLevel(level) && game.CombatCapacity().maxEnemies == 34);
     // The source and normalized schedule each own one path. Move the input
@@ -329,6 +333,7 @@ struct CombatStorageTest {
         CHECK(g.m_goldenTiles.front().decaying);
         g.EnsureGoldenTile({1, 1}, 3);
         CHECK(!g.m_goldenTiles.front().decaying && g.m_goldenTiles.front().lingerRemaining == 0);
+        g.m_steedGroups.at(0) = {1, 1}; // Synthetic single horse owns one live slot.
         CheckedPush(g.m_stampedes, {{1, 1}, {1, 0}, 1.05F, 0, 1, true});
         for (int i = 0; i < 120; ++i) g.UpdateTowersM1(1.0F / 60);
         CHECK(g.m_stampedes.empty());

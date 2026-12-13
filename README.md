@@ -26,7 +26,7 @@ foreach ($preset in 'windows-ninja-debug','windows-ninja-release') {
 .\build\windows-ninja-release\tower_defense.exe
 ```
 
-全部 23 个无窗口 CTest 均严格独立于 GLFW / OpenGL / ImGui。
+全部 26 个无窗口 CTest 均严格独立于 GLFW / OpenGL / ImGui。
 
 ## R2 战斗与关卡契约
 
@@ -34,6 +34,14 @@ foreach ($preset in 'windows-ninja-debug','windows-ninja-release') {
 - 石柱仅由塔归零后补击倾倒。E7 可破障石与阻路箱，永久岩石不可破。Stasis 冻结乘员计时。主动索敌排除隐匿，范围波及保留。
 - `MakeEnemyTemplate` 按 20 套初始配置生成 17 种原型，基础面板留待 Phase 4 调优。E1 拆分裂、自爆，E11 拆疾行、匿踪、偏折。原四套 `DefaultEnemyTemplates()` 和旧索引不变。波组 `enemyTemplateId` 是关卡内下标。可选字符串 `archetypeId` 与 `baseTemplateId` 约束完整快照，缺省两者沿用旧机制组合。B6 空降由波组指定，E3 定点等待由激活时间和路点指定。
 - `enemy_registry_test` 验证映射、非法组合和加载回滚。`enemy_json_roundtrip_test` 比对 51 字段、波次和破障石。旧时间轴单侧编辑按修改侧保存，两侧冲突报错。详见 [Enemy 内存分析](docs/R2-12-enemy-memory-analysis.md)。
+
+### R2-E 关卡与战斗回归
+
+- 关卡和自动备份统一限制为 1 MiB，超限保留旧文件。扫描按文件隔离异常。编辑器导入使用有效时间轴，删除模板经 `TryRemoveEnemyTemplate` 检查引用，预览失败保留旧游戏状态和草稿。
+- 地面流场强制从传送门入口到出口。空降避开实体障碍，动态恢复按曼哈顿距离、行、列排序。强制位移保留剩余扫掠路径。精准狙击没有合法敌人时可射击石柱，归零后补击才倾倒。
+- 同波未结算的分裂与遗留死亡生成会阻止提前清场。近战和 E7 使用攻击激活时间，E8 首击预警和 E10 主动行为使用能力激活时间。运兵车在入口卸载后传送。
+- 地面敌人接触源石后持续至死亡，0.30 秒首跳，以后每秒 1 点真实伤害。重复接触不重置，冻结照常掉血，Stasis 暂停，E9 每跳计一次命中。千骑按每次释放独立去重，阵亡或撤退不清除在途战马。
+- 新增 `level_persistence_safety_test`、`dynamic_topology_test`、`combat_lifecycle_test`。两档实窗夹具的路点等待上限为 60 秒。
 
 ### R2-D 实窗基线与 Phase 2 交接
 
@@ -129,4 +137,4 @@ python tools/blender/make_fungi_assets.py -- assets/models
 
 ## 提交与分支规则
 
-所有改动均走 **英文短分支 → Pull Request → `main`**，不直接向 `main` 提交或对共享分支强推；提交前确认 `/W4` 零警告、`23/23` CTest 全通过，不提交 `build/`、`.tools/`、`CMakeUserPresets.json`、`imgui.ini`、`*.blend1`、个人路径与无许可素材。
+所有改动均走 **英文短分支 → Pull Request → `main`**，不直接向 `main` 提交或对共享分支强推；提交前确认 `/W4` 零警告、`26/26` CTest 全通过，不提交 `build/`、`.tools/`、`CMakeUserPresets.json`、`imgui.ini`、`*.blend1`、个人路径与无许可素材。

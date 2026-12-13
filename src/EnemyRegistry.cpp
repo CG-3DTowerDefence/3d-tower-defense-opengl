@@ -1,6 +1,7 @@
 #include "LevelMap.h"
 
 #include <stdexcept>
+#include <cmath>
 
 namespace {
 using A = EnemyArchetypeId;
@@ -101,12 +102,90 @@ std::string_view ArchetypeKey(EnemyArchetypeId id) {
 }
 
 void LevelConfig::ValidateEnemyTemplates() const {
+    const auto range = [](auto value, double low, double high, const char* field) {
+        if (!std::isfinite(static_cast<double>(value)) || value < static_cast<decltype(value)>(low) ||
+            value > static_cast<decltype(value)>(high)) throw std::invalid_argument(field);
+    };
+    range(static_cast<int>(defaultAtmosphere.environment), 0, 4, "environment");
+    range(static_cast<int>(defaultAtmosphere.preset), 0, 5, "atmosphere preset");
+    range(defaultAtmosphere.sunElevation, -5, 90, "sunElevation");
+    range(defaultAtmosphere.sunAzimuth, 0, 360, "sunAzimuth");
+    range(defaultAtmosphere.fogDensity, 0, 5, "fogDensity");
+    if (defaultAtmosphere.tideLevel) range(*defaultAtmosphere.tideLevel, -0.18, 0.80, "tideLevel");
+    range(initialCost, 0, 99, "initialCost");
+    range(initialBaseHp, 1, 999, "initialBaseHp");
+    if (waves.size() > 64) throw std::invalid_argument("too many waves");
+    for (const auto& wave : waves) {
+        const auto& t = wave.trigger;
+        if (wave.groups.size() > 128 || t.type < WaveTriggerType::AfterTime || t.type >= WaveTriggerType::Count)
+            throw std::invalid_argument("invalid waves.trigger or groups");
+        range(t.delaySeconds, 0, 3600, "delaySeconds");
+        range(t.maxWaitSeconds, 0, 3600, "maxWaitSeconds");
+        range(t.remainingThreshold, 0, 999, "remainingThreshold");
+        for (const auto& g : wave.groups) {
+            range(g.offsetSeconds, 0, 3600, "offsetSeconds");
+            range(g.count, 1, 200, "waves.groups.count");
+            range(g.intervalSeconds, 0.05, 120, "intervalSeconds");
+            range(g.enemyTemplateId, 0, 127, "enemyTemplateId");
+            range(g.spawnIndex, 0, 127, "spawnIndex");
+            range(g.targetGoalIndex, -1, 127, "targetGoalIndex");
+            range(static_cast<int>(g.spawnType), 0, 2, "spawnType");
+            range(static_cast<int>(g.pathMode), 0, 1, "pathMode");
+            range(g.moveActivationTime, -1, 3600, "moveActivationTime");
+            range(g.attackActivationTime, -1, 3600, "attackActivationTime");
+            range(g.abilityActivationTime, -1, 3600, "abilityActivationTime");
+            for (const auto& wp : g.waypoints) range(wp.waitSeconds, 0, 60, "waitSeconds");
+        }
+    }
     if (enemyTemplates.empty()) return; // Preserve implicit four-template fallback.
     const auto valid = [&](int i) { return i >= 0 && static_cast<std::size_t>(i) < enemyTemplates.size(); };
     for (std::size_t i = 0; i < enemyTemplates.size(); ++i) {
         const auto& e = enemyTemplates[i];
         if (e.splitTemplateIndex != -1 && !valid(e.splitTemplateIndex))
             throw std::invalid_argument("invalid splitTemplateIndex");
+        range(e.scale, 0.5, 2.0, "enemyTemplates.scale");
+        range(e.maxHp, 1, 10000, "enemyTemplates.maxHp");
+        range(e.moveSpeed, 0.25, 8.0, "enemyTemplates.moveSpeed");
+        range(e.attackDamage, 1, 999, "enemyTemplates.attackDamage");
+        range(e.baseWeight, 0, 5, "enemyTemplates.baseWeight");
+        range(e.goalDamage, 1, 99, "enemyTemplates.goalDamage");
+        range(e.defense, 0, 9999, "enemyTemplates.defense");
+        range(e.artsResist, 0, 95, "enemyTemplates.artsResist");
+        range(e.hitCountHp, 0, 999, "enemyTemplates.hitCountHp");
+        range(e.attackRange, 0.0, 20.0, "enemyTemplates.attackRange");
+        range(e.attackInterval, 0.1, 30.0, "enemyTemplates.attackInterval");
+        range(e.flightHeight, 0.0, 20.0, "enemyTemplates.flightHeight");
+        range(e.splitCount, 0, 16, "enemyTemplates.splitCount");
+        range(e.splitTemplateIndex, -1, 127, "enemyTemplates.splitTemplateIndex");
+        range(e.explodeRadius, 0.1, 10.0, "enemyTemplates.explodeRadius");
+        range(e.explodeDamage, 0, 9999, "enemyTemplates.explodeDamage");
+        range(e.burnDps, 0.0, 999.0, "enemyTemplates.burnDps");
+        range(e.burnDuration, 0.0, 60.0, "enemyTemplates.burnDuration");
+        range(e.selfBleedPctPerSec, 0.0, 1.0, "enemyTemplates.selfBleedPctPerSec");
+        range(e.openingStrikeMultiplier, 1.0, 10.0, "enemyTemplates.openingStrikeMultiplier");
+        range(e.executeChargeSeconds, 0.0, 30.0, "enemyTemplates.executeChargeSeconds");
+        range(e.executeDamage, 0, 9999, "enemyTemplates.executeDamage");
+        range(e.executeCooldown, 0.5, 60.0, "enemyTemplates.executeCooldown");
+        range(e.refractionResistBonus, 0, 95, "enemyTemplates.refractionResistBonus");
+        range(e.overloadWarmupSeconds, 0.0, 10.0, "enemyTemplates.overloadWarmupSeconds");
+        range(e.overloadSpeedMult, 1.0, 5.0, "enemyTemplates.overloadSpeedMult");
+        range(e.overloadAttackSpeedMult, 1.0, 5.0, "enemyTemplates.overloadAttackSpeedMult");
+        range(e.auraRadius, 0.0, 32.0, "enemyTemplates.auraRadius");
+        range(e.auraHasteBonus, 0.0, 3.0, "enemyTemplates.auraHasteBonus");
+        range(e.deflectDistance, 0.5, 20.0, "enemyTemplates.deflectDistance");
+        range(e.deflectReduction, 0.0, 0.95, "enemyTemplates.deflectReduction");
+        range(e.meleeSplashMaxDeltaY, 0.1, 10.0, "enemyTemplates.meleeSplashMaxDeltaY");
+        range(e.carrierCapacity, 0, 4, "enemyTemplates.carrierCapacity");
+        range(e.carrierPickupRadius, 0.2, 3.0, "enemyTemplates.carrierPickupRadius");
+        if (e.name.empty() || e.tags.size() > 8) throw std::invalid_argument("invalid enemy name or tags");
+        for (const auto& tag : e.tags)
+            if (tag.empty() || tag.size() > 32) throw std::invalid_argument("invalid enemy tag");
+        for (int c = 0; c < 3; ++c) range(e.colorTint[c], 0, 1, "colorTint");
+        range(static_cast<int>(e.visualVariant), 0, 3, "visualVariant");
+        range(static_cast<int>(e.iconKind), 0, 5, "iconKind");
+        range(static_cast<int>(e.tier), 0, 2, "tier");
+        range(static_cast<int>(e.deathrattle), 0, 2, "deathrattle");
+        range(static_cast<int>(e.totemAura), 0, 3, "totemAura");
         ValidateIdentity(e, i);
     }
     for (const auto& wave : waves) {

@@ -37,7 +37,19 @@ struct EnemyMechanicsTest {
         e.intrinsicStealth = e.resonantMarked = true;
         e.health = 100;
         for (int i = 0; i < 8; ++i) {
-            tower.cls = static_cast<td::TowerClass>(i);
+            tower.cls = tower.combat.cls = static_cast<td::TowerClass>(i);
+            tower.combat.skillActive = tower.cls == td::TowerClass::Guard;
+            tower.combat.mode = td::EffectiveTowerMode(tower.cls, {});
+            CHECK(!g.HasValidTargetM1(tower));
+            if (tower.cls == td::TowerClass::Medic) {
+                --tower.health;
+                CHECK(g.HasValidTargetM1(tower));
+                ++tower.health;
+            } else {
+                e.intrinsicStealth = false;
+                CHECK(g.HasValidTargetM1(tower));
+                e.intrinsicStealth = true;
+            }
             CHECK(!g.HasValidTargetM1(tower));
         }
         e.blockedBy = TileCoord{2,2};

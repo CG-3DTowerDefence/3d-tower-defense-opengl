@@ -167,7 +167,14 @@ void Game::TickStampedes(float deltaSeconds) {
                 if (!cell || *cell != horse.cell) continue;
                 enemy.bountyOwnerId = horse.ownerId;
                 enemy.bountyRemaining = kBountyRefresh;
-                if (enemy.lastStampedeId != horse.sid) {
+                if (!enemy.id || enemy.id > m_capacity.maxEnemies)
+                    throw std::logic_error("stampede enemy outside capacity");
+                const auto bit = enemy.id - 1;
+                const auto mask = std::uint64_t{1} << (bit % 64);
+                const auto words = (m_capacity.maxEnemies + 63) / 64;
+                auto& hits = m_steedHits.at(horse.group * words + bit / 64);
+                if (!(hits & mask)) {
+                    hits |= mask;
                     const auto impact = m_grid.CellCenter(horse.cell);
                     PushCombatVisualEvent({td::CombatVfxKind::SteedImpact, horse.ownerId, enemy.id,
                         impact, impact, {0, 1, 0}, 0.0F, 0.30F, 0, td::CombatVisualEvent::kSkill});
@@ -186,6 +193,10 @@ void Game::TickStampedes(float deltaSeconds) {
                 PushCombatVisualEvent({td::CombatVfxKind::SteedImpact, horse.ownerId, td::kInvalidEntity,
                     impact, impact, {0, 1, 0}, 0.0F, 0.30F, 0, td::CombatVisualEvent::kSkill});
             }
+            auto& group = m_steedGroups.at(horse.group);
+            if (group.sid != horse.sid || !group.remaining)
+                throw std::logic_error("stampede group ownership mismatch");
+            --group.remaining;
             horse.alive = false;
             continue;
         }

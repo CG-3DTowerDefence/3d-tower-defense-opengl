@@ -79,7 +79,10 @@ void RouteField::Rebuild(const MapGrid& grid, const TileCoord* goals, std::size_
         // 1) Standard 4-neighbor walking edges restricted to walkable height difference <= 0.35.
         for (const auto step : kSteps) {
             const TileCoord neighbor{cell.x + step.x, cell.z + step.z};
+            // A portal entrance has no walking successors, only its directed exit.
             if (Distance(neighbor) == kUnreachable &&
+                std::none_of(m_portals.begin(), m_portals.end(),
+                             [neighbor](const PortalPair& p) { return p.entryCell == neighbor; }) &&
                 std::abs(m_heights[Index(neighbor)] - cellH) <= kMaxWalkableStep) {
                 m_distance[Index(neighbor)] = cellDist + 1;
                 CheckedPush(queue, neighbor);
@@ -121,8 +124,9 @@ std::optional<TileCoord> RouteField::Next(TileCoord cell) const {
         return std::nullopt;
     }
     for (const auto& portal : m_portals) {
-        if (portal.entryCell == cell && Distance(portal.exitCell) == distance - 1) {
-            return portal.exitCell;
+        if (portal.entryCell == cell) {
+            if (Distance(portal.exitCell) == distance - 1) return portal.exitCell;
+            return std::nullopt;
         }
     }
     const float cellH = m_heights[Index(cell)];

@@ -606,7 +606,7 @@ void TestSniperThreeModeSkills() {
         group.count = 1;
         group.enemyTemplateId = 0;
         group.pathMode = SpawnPathMode::Waypoints;
-        group.waypoints = {{{2, 7}, 999.0F}};
+        group.waypoints = {{{2, 7}, 60.0F}};
         Wave wave;
         wave.name = "Pierce";
         wave.trigger.type = WaveTriggerType::AfterTime;
@@ -644,7 +644,7 @@ void TestSniperThreeModeSkills() {
 void TestTimestampedCasterVisualRing() {
     auto level = MakeCorridorLevel();
     level.config.enemyTemplates = {MakeDummy(10000.0F, 0.25F)};
-    level.config.waves = {MakeWave(0, 1, 0.2F, 10000.0F)};
+    level.config.waves = {MakeWave(0, 1, 0.2F, 3600.0F)};
     Game game(99);
     game.SetLevel(std::move(level));
     constexpr TileCoord cell{2, 3};

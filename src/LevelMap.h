@@ -334,6 +334,8 @@ struct BreachableRockSpec {
     int maxHp = 6;
 };
 
+enum class TimelineSource { Empty, Flat, Structured };
+
 struct LevelConfig {
     LevelId id = LevelId::Classic;
     std::string name = "Classic";
@@ -361,7 +363,9 @@ struct LevelConfig {
     std::vector<PortalPair> portals;
     LevelAtmosphere defaultAtmosphere;
     std::vector<BreachableRockSpec> breachableRocks;
-    bool UseFlatTimeline() const;
+    TimelineSource SelectTimeline() const;
+    bool UseFlatTimeline() const { return SelectTimeline() == TimelineSource::Flat; }
+    void NormalizeTimeline();
     void ValidateEnemyTemplates() const;
     void ValidateObstacles(const MapGrid& grid) const;
 
@@ -380,6 +384,8 @@ struct LevelConfig {
     std::vector<TileCoord> EffectiveGroundSpawns() const;
     std::vector<TileCoord> EffectiveGoals() const;
 };
+
+bool TryRemoveEnemyTemplate(LevelConfig& config, int index, std::string* errorOut = nullptr);
 
 struct LevelData {
     LevelConfig config;

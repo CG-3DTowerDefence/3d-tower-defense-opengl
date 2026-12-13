@@ -94,6 +94,27 @@ bool Game::CanRejoinRoute(TileCoord cell, const RouteField& routes, std::optiona
     return blocked != cell && (routes.ReachesGoal(cell) || NextEnemyCell(cell, routes, blocked).has_value());
 }
 
+// Closed segment vs. cell slabs. A corner contact reserves both side cells.
+bool Game::SweepsCell(const Enemy& enemy, TileCoord cell) const {
+    if (!enemy.forced) return false;
+    const auto center = m_grid.CellCenter(cell);
+    const auto start = enemy.position - center;
+    const auto delta = enemy.forced->end - enemy.position;
+    const float half = 0.5F * m_grid.TileSize() + 1e-5F;
+    float first = 0, last = 1;
+    for (const int axis : {0, 2}) {
+        if (std::abs(delta[axis]) < 1e-6F) {
+            if (std::abs(start[axis]) > half) return false;
+            continue;
+        }
+        const float a = (-half - start[axis]) / delta[axis];
+        const float b = (half - start[axis]) / delta[axis];
+        first = std::max(first, std::min(a, b));
+        last = std::min(last, std::max(a, b));
+    }
+    return first <= last;
+}
+
 bool Game::EnemyOverlaps(TileCoord cell, float halfWidth) const {
     const glm::vec3 center = m_grid.CellCenter(cell);
     const float clearance = halfWidth + kEnemyHalfWidth;
@@ -104,7 +125,7 @@ bool Game::EnemyOverlaps(TileCoord cell, float halfWidth) const {
         const glm::vec3 offset = glm::abs(enemy.position - center);
         return m_grid.WorldToCell(enemy.position) == cell ||
                (offset.x < clearance && offset.z < clearance) ||
-               (enemy.forced && (enemy.forced->source == cell || enemy.forced->destination == cell));
+               SweepsCell(enemy, cell);
     });
 }
 

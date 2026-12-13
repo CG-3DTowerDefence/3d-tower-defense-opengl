@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <fstream>
+#include <iostream>
 #include <iomanip>
 #include <iterator>
 #include <limits>
@@ -273,12 +274,13 @@ std::filesystem::path AutosavePath(const std::filesystem::path& directory) {
     return CustomLevelsDirectory(directory) / ".autosave.json";
 }
 
+constexpr std::uintmax_t kMaxLevelJsonBytes = 1024 * 1024;
+
 std::optional<std::string> ReadLevelJson(const std::filesystem::path& file) {
-    constexpr std::uintmax_t kMaxBytes = 1024 * 1024;
     std::error_code error;
     const auto size = std::filesystem::file_size(file, error);
     if (error == std::errc::no_such_file_or_directory) return std::nullopt;
-    if (error || size > kMaxBytes) throw std::runtime_error("Cannot read level file: " + file.u8string());
+    if (error || size > kMaxLevelJsonBytes) throw std::runtime_error("Cannot read level file: " + file.u8string());
     std::ifstream input(file, std::ios::binary);
     std::string text(static_cast<std::size_t>(size), '\0');
     if (!input.read(text.data(), static_cast<std::streamsize>(text.size())) ||
@@ -1319,8 +1321,10 @@ std::vector<LevelFile> DiscoverLevelFiles(const std::filesystem::path& directory
                                             : title + " (" + stem + ")";
                 entries.push_back({key, label, title, id, path, parsed.grid.CellsX(), parsed.grid.CellsZ(),
                                    parsed.config.TotalEnemyCount(), readOnly, readOnly ? number : 0});
-            } catch (const std::runtime_error&) {
-                // Invalid JSON or legacy fixture IDs cannot enter the library.
+            } catch (const std::bad_alloc&) {
+                throw;
+            } catch (const std::exception& error) {
+                std::cerr << "Skipping level " << path.u8string() << ": " << error.what() << '\n';
             }
         }
     };
@@ -1340,7 +1344,25 @@ std::optional<std::size_t> NextBuiltinLevel(const std::vector<LevelFile>& levels
 
 namespace {
 
+// Validate before any clamping or enum indexing in the writer. Keep the
+// original flat spelling for persistence, validating only its effective view.
+void ValidateSave(const LevelData& level) {
+    const auto validate = [&](const LevelConfig& cfg) {
+        cfg.ValidateEnemyTemplates();
+        cfg.ValidateObstacles(level.grid);
+    };
+    if (level.config.originalSpawnEvents || !level.config.spawnEvents.empty()) {
+        auto effective = level.config;
+        effective.NormalizeTimeline();
+        validate(effective);
+    } else {
+        validate(level.config);
+    }
+}
+
 void WriteFileAtomic(const std::filesystem::path& destination, std::string_view text) {
+    if (text.size() > kMaxLevelJsonBytes)
+        throw std::runtime_error("Level exceeds 1048576 bytes: " + std::to_string(text.size()));
     std::filesystem::create_directories(destination.parent_path());
     auto pending = destination;
     pending += ".editor-tmp";
@@ -1367,6 +1389,7 @@ std::string SaveCustomLevel(const std::filesystem::path& directory, const LevelD
     saved.config.customId = key;
     if (saved.config.displayName.empty()) saved.config.displayName = saved.config.name;
     if (saved.config.name.empty()) saved.config.name = saved.config.displayName;
+    ValidateSave(saved);
     const auto text = SerializeLevelJson(saved);
     ParseLevelJson(text, LevelId::Custom, false);
 
@@ -1414,14 +1437,16 @@ void SaveAutosaveDraft(const std::filesystem::path& directory, const LevelData& 
     }
     if (draft.config.displayName.empty()) draft.config.displayName = draft.config.name;
     if (draft.config.name.empty()) draft.config.name = "未命名草稿";
+    ValidateSave(draft);
     const auto text = SerializeLevelJson(draft);
+    ParseLevelJson(text, LevelId::Custom, false);
     WriteFileAtomic(AutosavePath(directory), text);
 }
 
 std::optional<LevelData> LoadAutosaveDraft(const std::filesystem::path& directory) {
-    const auto source = ReadLevelJson(AutosavePath(directory));
-    if (!source) return std::nullopt;
     try {
+        const auto source = ReadLevelJson(AutosavePath(directory));
+        if (!source) return std::nullopt;
         return ParseLevelJson(*source, LevelId::Custom, false);
     } catch (const std::exception&) {
         return std::nullopt;

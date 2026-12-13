@@ -251,6 +251,7 @@ private:
     std::optional<TileCoord> m_lastCell;
     std::optional<PortalAnchor> m_anchor;
     std::optional<int> m_routeSteps;
+    bool m_previewInvalid = false;
     RouteStatus m_routeStatus = RouteStatus::Ready;
     std::vector<TileCoord> m_disconnectedSpawns;
     std::vector<TileCoord> m_selection;
