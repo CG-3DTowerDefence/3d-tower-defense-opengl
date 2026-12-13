@@ -228,6 +228,8 @@ private:
     void SelectionControls();
     void AtmosphereControls();
     void TemplateControls();
+    void FinishTemplateEdit();
+    void ResetTemplateSelection();
     void SpawnTimelineControls();
 
     Category m_category = Category::Select;
@@ -315,9 +317,12 @@ private:
     std::minstd_rand m_random{437};
     std::array<char, 64> m_filename{};
     std::array<char, 128> m_name{};
-    std::array<char, 96> m_templateNameBuf{};
-    std::array<char, 96> m_templateTagsBuf{};
-    int m_templateNameIndex = -1;
+    std::optional<LevelData> m_templateBefore;
+    EnemyField m_templateField = EnemyField::Count;
+    unsigned m_templateItem = 0;
+    int m_templateRevision = 0;
+    bool m_templateActive = false;
+    std::string m_templateError;
     std::string m_selectedKey;
     std::string m_message;
     bool m_messageError = false;

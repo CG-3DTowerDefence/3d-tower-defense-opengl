@@ -1,8 +1,10 @@
 #include "LevelEditor.h"
+#include "LevelEditorData.h"
 
 #include "UiTheme.h"
 
 #include <imgui.h>
+#include <imgui_stdlib.h>
 
 #include <algorithm>
 #include <cmath>
@@ -282,6 +284,7 @@ void LevelEditor::Close() {
     m_draft.reset();
     m_strokeBefore.reset();
     m_uiBefore.reset();
+    m_templateBefore.reset();
     m_undo.clear();
     m_redo.clear();
     m_anchor.reset();
@@ -299,7 +302,6 @@ void LevelEditor::Close() {
     m_marqueeBase.clear();
     m_marqueeDragged = false;
     m_showPastePreview = false;
-    m_templateNameIndex = -1;
     m_lastCell.reset();
     m_disconnectedSpawns.clear();
     m_view = {};
@@ -336,6 +338,7 @@ void LevelEditor::Load(LevelData level, std::string_view key, bool readOnly, boo
     m_selectedKey = std::string(key);
     SetFilename(m_draft->config.customId);
     SetText(m_name, m_draft->config.EffectiveDisplayName());
+    m_templateBefore.reset();
     m_undo.clear();
     m_redo.clear();
     m_strokeBefore.reset();
@@ -374,7 +377,7 @@ void LevelEditor::Load(LevelData level, std::string_view key, bool readOnly, boo
     SyncSelectionView();
     m_selectedTemplate = 0;
     m_selectedEvent = 0;
-    m_templateNameIndex = -1;
+    ResetTemplateSelection();
     m_pointerDown = false;
     m_strokeAllowed = false;
     m_message.clear();
@@ -518,7 +521,7 @@ void LevelEditor::ResizeMap(int newCols, int newRows, bool blank) {
     m_selection.clear();
     SyncSpawnAndGoalLists();
     SyncSelectionView();
-    m_templateNameIndex = -1;
+    ResetTemplateSelection();
     Record(std::move(previous));
     Mark(Refresh::Full);
 }
@@ -591,6 +594,7 @@ void LevelEditor::MarkSaved(std::string_view key, std::string_view displayName) 
 
 bool LevelEditor::StashForPlaytest() {
     if (!m_draft) return false;
+    FinishTemplateEdit();
     FinishStroke();
     RefreshPreview();
     if (!Connected()) {
@@ -658,6 +662,7 @@ void LevelEditor::RequestExit() {
 
 void LevelEditor::RequestQuickSave() {
     if (!m_draft) return;
+    FinishTemplateEdit();
     FinishStroke();
     RefreshPreview();
     if (m_isReadOnly || m_selectedKey.empty() || m_selectedKey == "classic" || m_selectedKey == "fungi_dam") {
@@ -706,6 +711,7 @@ void LevelEditor::Record(LevelData level) {
 
 void LevelEditor::Undo() {
     if (!Active()) return;
+    FinishTemplateEdit();
     FinishStroke();
     if (m_anchor) {
         m_anchor.reset();
@@ -722,12 +728,15 @@ void LevelEditor::Undo() {
     m_selection.clear();
     SyncSelectionView();
     SetText(m_name, m_draft->config.EffectiveDisplayName());
+    ResetTemplateSelection();
+    EnsureWaveSelection();
     MarkDirty();
     Mark(Refresh::Full);
 }
 
 void LevelEditor::Redo() {
     if (!Active()) return;
+    FinishTemplateEdit();
     FinishStroke();
     if (m_redo.empty()) return;
     m_anchor.reset();
@@ -741,6 +750,8 @@ void LevelEditor::Redo() {
     m_selection.clear();
     SyncSelectionView();
     SetText(m_name, m_draft->config.EffectiveDisplayName());
+    ResetTemplateSelection();
+    EnsureWaveSelection();
     MarkDirty();
     Mark(Refresh::Full);
 }
@@ -2559,153 +2570,304 @@ void LevelEditor::AtmosphereControls() {
     }
 }
 
+void LevelEditor::FinishTemplateEdit() {
+    if (!m_templateBefore) return;
+    auto before = std::move(*m_templateBefore);
+    m_templateBefore.reset();
+    Record(std::move(before));
+}
+
+void LevelEditor::ResetTemplateSelection() {
+    ++m_templateRevision;
+    m_templateError.clear();
+    const auto count = LevelEditorData::Templates(m_draft->config).size();
+    m_selectedTemplate = std::clamp(m_selectedTemplate, 0, static_cast<int>(count) - 1);
+}
+
 void LevelEditor::TemplateControls() {
-    auto& templates = m_draft->config.enemyTemplates;
-    if (ImGui::Button("载入默认4套")) {
+    using namespace LevelEditorData;
+    using F = EnemyField;
+    auto& cfg = m_draft->config;
+    const bool implicit = cfg.enemyTemplates.empty();
+    const auto& list = Templates(cfg);
+    const auto index = static_cast<std::size_t>(m_selectedTemplate);
+    const bool validRefs = CanMaterialize(cfg);
+    if (!validRefs) ImGui::TextColored(UiTheme::kDangerRed, "默认模板索引越界，请先修复波组引用");
+    ImGui::BeginDisabled(!validRefs);
+    const auto append = [&](EnemyTemplate value, bool copy) {
+        FinishTemplateEdit();
         auto before = *m_draft;
-        templates = DefaultEnemyTemplates();
-        m_selectedTemplate = 0;
-        m_templateNameIndex = -1;
+        Append(cfg, std::move(value), copy);
+        m_selectedTemplate = static_cast<int>(cfg.enemyTemplates.size()) - 1;
+        ResetTemplateSelection();
         Record(std::move(before));
         Mark(Refresh::Preview);
+    };
+    ImGui::BeginDisabled(list.size() >= 128);
+    if (ImGui::Button("从原型新建")) ImGui::OpenPopup("##catalog");
+    if (ImGui::BeginPopup("##catalog")) {
+        for (int i = 0; i < static_cast<int>(EnemyArchetypeId::Count); ++i) {
+            const auto id = static_cast<EnemyArchetypeId>(i);
+            if (i == 0 || id == EnemyArchetypeId::E1)
+                ImGui::SeparatorText(i == 0 ? "普通" : "精英");
+            for (const auto& spec : EnemyTemplateCatalog()) {
+                if (spec.archetype != id) continue;
+                const auto label = std::string(ArchetypeKey(id)) + "  " + std::string(spec.displayName);
+                if (ImGui::Selectable(label.c_str())) append(MakeEnemyTemplate(spec.id), false);
+            }
+        }
+        ImGui::EndPopup();
     }
     ImGui::SameLine();
-    if (ImGui::Button("+ 新增模板")) {
-        auto before = *m_draft;
-        EnemyTemplate tpl;
-        char buf[48]{};
-        std::snprintf(buf, sizeof(buf), "自定义怪 %d", static_cast<int>(templates.size()) + 1);
-        tpl.name = buf;
-        templates.push_back(std::move(tpl));
-        m_selectedTemplate = static_cast<int>(templates.size()) - 1;
-        m_templateNameIndex = -1;
-        Record(std::move(before));
-        Mark(Refresh::Preview);
+    if (ImGui::Button("新增自由模板")) {
+        EnemyTemplate value;
+        value.name = "自定义怪";
+        append(std::move(value), false);
     }
-    if (!templates.empty()) {
-        m_selectedTemplate = std::clamp(m_selectedTemplate, 0, static_cast<int>(templates.size()) - 1);
-        ImGui::SameLine();
-        if (ImGui::Button("复制")) {
+    ImGui::SameLine();
+    if (ImGui::Button("复制")) {
+        auto copy = list[index];
+        copy.name += " 副本";
+        append(std::move(copy), true);
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button("删除")) {
+        FinishTemplateEdit();
+        auto candidate = cfg;
+        Materialize(candidate);
+        if (TryRemoveEnemyTemplate(candidate, m_selectedTemplate, &m_templateError)) {
             auto before = *m_draft;
-            auto copy = templates[static_cast<std::size_t>(m_selectedTemplate)];
-            copy.name += " 副本";
-            templates.push_back(std::move(copy));
-            m_selectedTemplate = static_cast<int>(templates.size()) - 1;
-            m_templateNameIndex = -1;
+            cfg = std::move(candidate);
+            ResetTemplateSelection();
+            Record(std::move(before));
+            Mark(Refresh::Preview);
+        } else {
+            ShowToast(m_templateError, true);
+        }
+    }
+    if (implicit) {
+        if (ImGui::GetContentRegionAvail().x > 640.0F) ImGui::SameLine();
+        if (ImGui::Button("载入默认4套")) {
+            FinishTemplateEdit();
+            auto before = *m_draft;
+            Materialize(cfg);
             Record(std::move(before));
             Mark(Refresh::Preview);
         }
-        ImGui::SameLine();
-        if (ImGui::Button("删除")) {
-            auto before = *m_draft;
-            std::string error;
-            if (!TryRemoveEnemyTemplate(m_draft->config, m_selectedTemplate, &error)) {
-                ShowToast(error, true);
-                return;
-            }
-            m_selectedTemplate = std::max(0, m_selectedTemplate - 1);
-            m_templateNameIndex = -1;
-            Record(std::move(before));
-            Mark(Refresh::Preview);
-        }
     }
+    ImGui::EndDisabled();
+    if (!m_templateError.empty()) ImGui::TextColored(UiTheme::kDangerRed, "%s", m_templateError.c_str());
 
-    if (templates.empty()) {
-        ImGui::TextWrapped("当前未定义怪物模板。点击「载入默认4套」或「+ 新增模板」即可自定义血量、移速、缩放、染色与飞行属性。");
-        return;
-    }
-
-    if (ImGui::BeginChild("TemplateList", {0, 108}, true)) {
-        for (int i = 0; i < static_cast<int>(templates.size()); ++i) {
-            const auto& t = templates[static_cast<std::size_t>(i)];
-            char row[160]{};
-            std::snprintf(row, sizeof(row), "#%d %s  HP:%d 速:%.2f%s",
-                          i, t.name.c_str(), t.maxHp, static_cast<double>(t.moveSpeed),
-                          t.isFlying ? " [飞行]" : "");
-            if (ImGui::Selectable(row, i == m_selectedTemplate)) {
+    const auto& current = Templates(cfg);
+    const auto labelFor = [&](int i) {
+        return "#" + std::to_string(i) + "  " + current[static_cast<std::size_t>(i)].name;
+    };
+    ImGui::SetNextItemWidth(-1.0F);
+    if (ImGui::BeginCombo("##localTemplate", labelFor(m_selectedTemplate).c_str())) {
+        for (int i = 0; i < static_cast<int>(current.size()); ++i) {
+            ImGui::PushID(i);
+            if (ImGui::Selectable(labelFor(i).c_str(), i == m_selectedTemplate)) {
+                FinishTemplateEdit();
                 m_selectedTemplate = i;
-                m_templateNameIndex = -1;
+                ResetTemplateSelection();
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndCombo();
+    }
+    if (!validRefs) return;
+    const auto selected = static_cast<std::size_t>(m_selectedTemplate);
+    auto t = current[selected];
+    auto policy = DescribeEnemyFields(t);
+    const bool identified = t.archetypeId || t.baseTemplateId;
+    if (identified) {
+        const auto a = t.baseTemplateId ? ArchetypeOf(*t.baseTemplateId) : *t.archetypeId;
+        ImGui::TextDisabled("原型 %s   基础模板 %s   身份只读", ArchetypeKey(a).data(),
+                            t.baseTemplateId ? DescribeEnemyTemplate(*t.baseTemplateId).jsonKey.data() : "未指定");
+    } else {
+        ImGui::TextDisabled(cfg.enemyTemplates.empty() ? "默认四套 · 首次修改时写入关卡" : "自由模板 · 无原型限制");
+    }
+    ImGui::PushID(m_templateRevision);
+    if (ImGui::BeginChild("##templateFields", {0, 0})) {
+        // Edit one local value. Snapshot the whole level only on the first real write.
+        const auto edit = [&](F field, bool changed) {
+            const bool active = ImGui::IsItemActive();
+            const auto item = ImGui::GetItemID();
+            const bool same = m_templateField == field && (field != F::tags || item == m_templateItem);
+            if (changed) {
+                if (m_templateBefore && !same) FinishTemplateEdit();
+                if (!m_templateBefore) {
+                    m_templateBefore = *m_draft;
+                    m_templateField = field;
+                    m_templateItem = item;
+                }
+                Materialize(cfg);
+                cfg.enemyTemplates[selected] = t;
+                m_templateError.clear();
+                MarkDirty();
+                Mark(Refresh::Preview);
+            }
+            if (m_templateBefore && (same || changed) && active) m_templateActive = true;
+        };
+        const auto number = [&](F field, const char* label, auto& value, auto low, auto high) {
+            if (!policy.Allows(field)) return;
+            constexpr auto flags = ImGuiSliderFlags_AlwaysClamp;
+            if constexpr (std::is_same_v<std::decay_t<decltype(value)>, int>)
+                edit(field, ImGui::SliderInt(label, &value, low, high, "%d", flags));
+            else
+                edit(field, ImGui::DragFloat(label, &value, 0.01F, low, high, "%.3f", flags));
+        };
+        const auto toggle = [&](F field, const char* label, bool& value) {
+            if (!policy.Allows(field)) return;
+            ImGui::BeginDisabled(policy.Locks(field));
+            edit(field, ImGui::Checkbox(label, &value));
+            ImGui::EndDisabled();
+        };
+        const auto choice = [&](F field, const char* label, auto& value, const char* items) {
+            int i = static_cast<int>(value);
+            if (ImGui::Combo(label, &i, items)) {
+                value = static_cast<std::decay_t<decltype(value)>>(i);
+                edit(field, true);
+            }
+        };
+        ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.60F);
+        edit(F::name, ImGui::InputText("模板名称", &t.name));
+        if (t.name.empty()) ImGui::TextColored(UiTheme::kDangerRed, "模板名称不能为空");
+        if (ImGui::CollapsingHeader("基础战斗", ImGuiTreeNodeFlags_DefaultOpen)) {
+            number(F::maxHp, "最大生命", t.maxHp, 1, 10000);
+            number(F::moveSpeed, "移动速度", t.moveSpeed, 0.25F, 8.0F);
+            number(F::attackDamage, "攻击力", t.attackDamage, 1, 999);
+            number(F::baseWeight, "重量", t.baseWeight, 0, 5);
+            number(F::goalDamage, "进基地扣血", t.goalDamage, 1, 99);
+            number(F::defense, "防御", t.defense, 0, 9999);
+            number(F::artsResist, "法抗", t.artsResist, 0, 95);
+            toggle(F::pitImmune, "免疫深坑", t.pitImmune);
+        }
+        if (ImGui::CollapsingHeader("外观与标签")) {
+            choice(F::visualVariant, "外观模型", t.visualVariant, "红角怪\0黄毛重装\0粉羊装甲\0小白羊\0");
+            edit(F::colorTint, ImGui::ColorEdit3("染色", &t.colorTint.x));
+            number(F::scale, "模型缩放", t.scale, 0.5F, 2.0F);
+            choice(F::iconKind, "徽章图标", t.iconKind, "自动\0步兵\0重装\0飞行\0法术\0精英\0");
+            choice(F::tier, "分级边框", t.tier, "普通\0精英\0Boss\0");
+            ImGui::TextDisabled("最多 8 个标签，每个 1 至 32 字节");
+            for (std::size_t i = 0; i < t.tags.size(); ++i) {
+                ImGui::PushID(static_cast<int>(i));
+                edit(F::tags, ImGui::InputText("##tag", &t.tags[i]));
+                ImGui::SameLine();
+                if (ImGui::SmallButton("移除")) {
+                    t.tags.erase(t.tags.begin() + static_cast<std::ptrdiff_t>(i));
+                    edit(F::tags, true);
+                    ImGui::PopID();
+                    break;
+                }
+                if (t.tags[i].empty() || t.tags[i].size() > 32)
+                    ImGui::TextColored(UiTheme::kDangerRed, "标签长度无效");
+                ImGui::PopID();
+            }
+            if (t.tags.size() < 8 && ImGui::SmallButton("新增标签")) {
+                t.tags.emplace_back("新标签");
+                edit(F::tags, true);
             }
         }
+        if ((policy.Allows(F::attackRange) || policy.Allows(F::isFlying)) && ImGui::CollapsingHeader("飞行与远程")) {
+            toggle(F::isFlying, "飞行单位", t.isFlying);
+            number(F::flightHeight, "巡航高度", t.flightHeight, 0.0F, 20.0F);
+            number(F::attackRange, "攻击范围", t.attackRange, identified ? 0.001F : 0.0F, 20.0F);
+            number(F::attackInterval, "攻击间隔", t.attackInterval, 0.1F, 30.0F);
+        }
+        if ((policy.Allows(F::hitCountHp) || policy.Allows(F::selfBleedPctPerSec)) && ImGui::CollapsingHeader("特殊生命")) {
+            number(F::hitCountHp, "次数生命", t.hitCountHp, identified ? 1 : 0, 999);
+            number(F::selfBleedPctPerSec, "每秒自损比例", t.selfBleedPctPerSec, identified ? 0.001F : 0.0F, 1.0F);
+        }
+        if (policy.Allows(F::deathrattle) && ImGui::CollapsingHeader("死亡效果")) {
+            ImGui::BeginDisabled(policy.Locks(F::deathrattle));
+            int kind = static_cast<int>(t.deathrattle) - (identified ? 1 : 0);
+            if (ImGui::Combo("死亡类型", &kind, identified ? "分裂\0爆炸\0" : "无\0分裂\0爆炸\0")) {
+                t.deathrattle = static_cast<DeathrattleKind>(kind + (identified ? 1 : 0));
+                if (identified) {
+                    t.splitTemplateIndex = -1;
+                    t.splitCount = t.deathrattle == DeathrattleKind::Split ? 3 : 0;
+                    t.explodeRadius = EnemyTemplate{}.explodeRadius;
+                    t.explodeDamage = t.splitCount ? 0 : 4;
+                    t.burnDps = t.burnDuration = 0;
+                }
+                policy = DescribeEnemyFields(t);
+                edit(F::deathrattle, true);
+            }
+            ImGui::EndDisabled();
+            number(F::splitCount, "分裂数量", t.splitCount, 0, 16);
+            if (policy.Allows(F::splitTemplateIndex)) {
+                const auto child = t.splitTemplateIndex;
+                const std::string fallback = "-1（默认小羊）";
+                const auto preview = child < 0 ? fallback : labelFor(child);
+                if (ImGui::BeginCombo("分裂子体", preview.c_str())) {
+                    const int count = std::min(128, static_cast<int>(current.size()));
+                    for (int i = -1; i < count; ++i) {
+                        ImGui::PushID(i);
+                        if (ImGui::Selectable(i < 0 ? fallback.c_str() : labelFor(i).c_str(), i == child) && i != child) {
+                            t.splitTemplateIndex = i;
+                            edit(F::splitTemplateIndex, true);
+                        }
+                        ImGui::PopID();
+                    }
+                    ImGui::EndCombo();
+                }
+            }
+            number(F::explodeRadius, "爆炸半径", t.explodeRadius, 0.1F, 10.0F);
+            number(F::explodeDamage, "爆炸伤害", t.explodeDamage, 0, 9999);
+            number(F::burnDps, "每秒燃烧伤害", t.burnDps, 0.0F, 999.0F);
+            number(F::burnDuration, "燃烧时长", t.burnDuration, 0.0F, 60.0F);
+        }
+        if ((policy.Allows(F::intrinsicStealth) || policy.Allows(F::executeDamage)) && ImGui::CollapsingHeader("隐匿与处决")) {
+            toggle(F::intrinsicStealth, "自身隐匿", t.intrinsicStealth);
+            number(F::openingStrikeMultiplier, "首击倍率", t.openingStrikeMultiplier, identified ? 1.001F : 1.0F, 10.0F);
+            number(F::executeChargeSeconds, "处决蓄力", t.executeChargeSeconds, identified ? 0.001F : 0.0F, 30.0F);
+            number(F::executeDamage, "处决伤害", t.executeDamage, identified ? 1 : 0, 9999);
+            number(F::executeCooldown, "处决冷却", t.executeCooldown, 0.5F, 60.0F);
+        }
+        if ((policy.Allows(F::refractionResistBonus) || policy.Allows(F::overloadWarmupSeconds)) && ImGui::CollapsingHeader("折射与过载")) {
+            number(F::refractionResistBonus, "折射法抗加成", t.refractionResistBonus, identified ? 1 : 0, 95);
+            number(F::overloadWarmupSeconds, "过载预热", t.overloadWarmupSeconds, identified ? 0.001F : 0.0F, 10.0F);
+            number(F::overloadSpeedMult, "过载移速倍率", t.overloadSpeedMult, 1.0F, 5.0F);
+            number(F::overloadAttackSpeedMult, "过载攻速倍率", t.overloadAttackSpeedMult, 1.0F, 5.0F);
+        }
+        if (policy.Allows(F::totemAura) && ImGui::CollapsingHeader("图腾光环")) {
+            ImGui::BeginDisabled(policy.Locks(F::totemAura));
+            int kind = static_cast<int>(t.totemAura) - (identified ? 1 : 0);
+            if (ImGui::Combo("光环类型", &kind, identified ? "疾行\0匿踪\0偏折\0" : "无\0疾行\0匿踪\0偏折\0")) {
+                t.totemAura = static_cast<TotemAuraKind>(kind + (identified ? 1 : 0));
+                if (identified) {
+                    const EnemyTemplate defaults;
+                    t.auraHasteBonus = defaults.auraHasteBonus;
+                    t.deflectDistance = defaults.deflectDistance;
+                    t.deflectReduction = defaults.deflectReduction;
+                    if (t.auraRadius == 0 && t.totemAura != TotemAuraKind::Haste) t.auraRadius = 2;
+                }
+                policy = DescribeEnemyFields(t);
+                edit(F::totemAura, true);
+            }
+            ImGui::EndDisabled();
+            number(F::auraRadius, "光环半径", t.auraRadius, identified && t.totemAura != TotemAuraKind::Haste ? 0.001F : 0.0F, 32.0F);
+            number(F::auraHasteBonus, "疾行加成", t.auraHasteBonus, identified ? 0.001F : 0.0F, 3.0F);
+            number(F::deflectDistance, "偏折距离", t.deflectDistance, 0.5F, 20.0F);
+            number(F::deflectReduction, "偏折减伤", t.deflectReduction, identified ? 0.001F : 0.0F, 0.95F);
+        }
+        if (policy.Allows(F::canBreachObstacles) && ImGui::CollapsingHeader("破障与溅射")) {
+            toggle(F::canBreachObstacles, "允许破障", t.canBreachObstacles);
+            toggle(F::meleeSplashOrthogonal, "十字溅射", t.meleeSplashOrthogonal);
+            number(F::meleeSplashMaxDeltaY, "溅射最大高度差", t.meleeSplashMaxDeltaY, 0.1F, 10.0F);
+        }
+        if ((policy.Allows(F::transportable) || policy.Allows(F::carrierCapacity)) && ImGui::CollapsingHeader("运载")) {
+            toggle(F::transportable, "可被搭载", t.transportable);
+            toggle(F::unblockable, "不可阻挡", t.unblockable);
+            number(F::carrierCapacity, "搭载容量", t.carrierCapacity, identified ? 1 : 0, 4);
+            number(F::carrierPickupRadius, "搭载半径", t.carrierPickupRadius, 0.2F, 3.0F);
+        }
+        ImGui::PopItemWidth();
     }
     ImGui::EndChild();
-
-    auto& tpl = templates[static_cast<std::size_t>(m_selectedTemplate)];
-    if (m_templateNameIndex != m_selectedTemplate) {
-        SetText(m_templateNameBuf, tpl.name);
-        std::string tags;
-        for (const auto& tag : tpl.tags) {
-            if (!tags.empty()) tags += ", ";
-            tags += tag;
-        }
-        SetText(m_templateTagsBuf, tags);
-        m_templateNameIndex = m_selectedTemplate;
-    }
-    bool changed = false;
-    if (ImGui::InputText("模板名称", m_templateNameBuf.data(), m_templateNameBuf.size())) {
-        if (m_templateNameBuf.front() != '\0') {
-            tpl.name = m_templateNameBuf.data();
-            changed = true;
-        }
-    }
-    int variant = static_cast<int>(tpl.visualVariant);
-    if (ImGui::Combo("外观模型", &variant, "红角怪\0黄毛重装\0粉羊装甲\0小白羊\0")) {
-        tpl.visualVariant = static_cast<EnemyVisualVariant>(variant);
-        changed = true;
-    }
-    changed |= ImGui::ColorEdit3("染色 Tint", &tpl.colorTint.x);
-    changed |= ImGui::SliderFloat("模型缩放", &tpl.scale, 0.50F, 2.00F, "%.2f");
-    changed |= ImGui::SliderInt("最大生命值", &tpl.maxHp, 1, 200);
-    changed |= ImGui::SliderFloat("移动速度", &tpl.moveSpeed, 0.40F, 5.00F, "%.2f");
-    changed |= ImGui::SliderInt("近战攻击力", &tpl.attackDamage, 1, 30);
-    changed |= ImGui::SliderInt("重量 (1轻/2中/3重)", &tpl.baseWeight, 1, 3);
-    changed |= ImGui::Checkbox("免疫深坑", &tpl.pitImmune);
-    ImGui::SameLine();
-    changed |= ImGui::Checkbox("飞行单位", &tpl.isFlying);
-    changed |= ImGui::SliderInt("进基地扣血", &tpl.goalDamage, 1, 20);
-    int iconKind = static_cast<int>(tpl.iconKind);
-    if (ImGui::Combo("徽章图标", &iconKind, "自动\0步兵\0重装\0飞行\0法术\0精英\0")) {
-        tpl.iconKind = static_cast<EnemyIconKind>(iconKind);
-        changed = true;
-    }
-    int tier = static_cast<int>(tpl.tier);
-    if (ImGui::Combo("分级边框", &tier, "普通 (灰)\0精英 (琥珀金)\0Boss (亮紫)\0")) {
-        tpl.tier = static_cast<EnemyTier>(tier);
-        changed = true;
-    }
-    ImGui::SetNextItemWidth(260.0F);
-    ImGui::InputTextWithHint("##templateTags", "角色标签，逗号分隔（如：远程, 高护甲）",
-                             m_templateTagsBuf.data(), m_templateTagsBuf.size());
-    ImGui::SameLine();
-    if (ImGui::Button("应用标签")) {
-        std::vector<std::string> tags;
-        const std::string source = m_templateTagsBuf.data();
-        std::size_t begin = 0;
-        while (begin <= source.size() && tags.size() < 8) {
-            const std::size_t comma = source.find(',', begin);
-            const std::size_t end = comma == std::string::npos ? source.size() : comma;
-            std::string tag = source.substr(begin, end - begin);
-            const auto first = tag.find_first_not_of(" \t");
-            const auto last = tag.find_last_not_of(" \t");
-            if (first != std::string::npos) {
-                tag = tag.substr(first, last - first + 1);
-                if (tag.size() > 32) tag.resize(32);
-                tags.push_back(std::move(tag));
-            }
-            if (comma == std::string::npos) break;
-            begin = comma + 1;
-        }
-        tpl.tags = std::move(tags);
-        changed = true;
-    }
-    if (!tpl.tags.empty()) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("当前 %d 个标签", static_cast<int>(tpl.tags.size()));
-    }
-    if (changed) {
-        MarkDirty();
-        Mark(Refresh::Preview);
-    }
+    ImGui::PopID();
 }
 
 void LevelEditor::SpawnTimelineControls() {
@@ -3934,7 +4096,6 @@ void LevelEditor::DrawWaveTrackPanel(float bottomY) {
                 endCapsule(kPaintAmber);
                 beginCapsule();
                 if (TintedButton("选择怪物", kPaintViolet)) {
-                    if (cfg.enemyTemplates.empty()) cfg.enemyTemplates = DefaultEnemyTemplates();
                     m_openMonsterPicker = true;
                 }
                 ImGui::SameLine();
@@ -4058,9 +4219,8 @@ void LevelEditor::DrawWaveTrackPanel(float bottomY) {
 
 void LevelEditor::DrawMonsterPicker() {
     auto& cfg = m_draft->config;
-    auto& templates = cfg.enemyTemplates;
+    const auto& templates = LevelEditorData::Templates(cfg);
     if (m_openMonsterPicker) {
-        if (templates.empty()) templates = DefaultEnemyTemplates();
         ImGui::OpenPopup("选择怪物###MonsterPicker");
         m_openMonsterPicker = false;
     }
@@ -4557,7 +4717,8 @@ void LevelEditor::DrawSettingsSubPanel() {
             ResizeMap(m_editCols, m_editRows, true);
         }
         if (ImGui::Button("怪物模板管理…", {-1.0F, 0.0F})) ImGui::OpenPopup("怪物模板管理");
-        ImGui::SetNextWindowSize({560.0F, 560.0F}, ImGuiCond_Appearing);
+        const auto viewport = ImGui::GetIO().DisplaySize;
+        ImGui::SetNextWindowSize({std::min(860.0F, viewport.x * 0.94F), std::min(760.0F, viewport.y * 0.88F)});
         if (ImGui::BeginPopup("怪物模板管理")) {
             TemplateControls();
             ImGui::EndPopup();
@@ -4977,6 +5138,7 @@ LevelEditor::Actions LevelEditor::DrawPanel(const std::vector<LevelFile>& levels
         actions.save = SaveAction::Save;
     }
 
+    m_templateActive = false;
     float topBarBottom = 56.0F;
     DrawTopToolbar(actions, topBarBottom);
     DrawLibraryDrawer(levels, hasAutosave, topBarBottom, actions);
@@ -4990,6 +5152,7 @@ LevelEditor::Actions LevelEditor::DrawPanel(const std::vector<LevelFile>& levels
     }
     const float cardBottom = subBottom - (SubPanelVisible() ? SubPanelHeight() + kPanelGap : 0.0F);
     DrawSelectionCard(cardBottom);
+    if (!m_templateActive) FinishTemplateEdit();
     DrawModals(levels, actions);
 
     SyncSelectionView();
