@@ -5,6 +5,7 @@
 //   * m1Combat == true 的塔只有一个真相源：td::StepTower（冷却 / 攻速 / 触发帧 /
 //     技能计时 / 技力），本文件只负责"触发帧到了之后结算什么效果"。
 #include "Game.h"
+#include "TowerRange.h"
 
 #include <algorithm>
 #include <array>
@@ -17,8 +18,6 @@ constexpr std::array<int, static_cast<std::size_t>(td::TowerClass::Count)> kM1Da
     {2, 2, 3, 2, 2, 0, 1, 2}};
 constexpr int kBountyReward = 2;
 constexpr float kBountySeconds = 8.0F;
-constexpr float kMedicRadius = 12.0F;
-constexpr float kMedicMaxDeltaY = 3.0F;
 constexpr int kMedicHeal = 3;
 
 std::size_t ClassIndex(td::TowerClass cls) {
@@ -173,14 +172,23 @@ bool Game::SetTowerBurn(TileCoord cell, float dps, float seconds) {
 }
 
 const Game::Pillar* Game::PrecisionPillar(const Tower& tower) const {
-    const auto base = TowerBase(tower.placement.cell);
+    const TileCoord origin = tower.placement.cell;
+    const Facing facing = tower.placement.facing;
+    const glm::vec3 base = TowerBase(origin);
+    const td::TowerRangeSpec spec =
+        td::GetTowerRangeSpec(td::TowerClass::Sniper, td::TowerMode::Sniper_Precision, false);
     const Pillar* target = nullptr;
-    float best = 4.5F * 4.5F;
+    float best = std::numeric_limits<float>::infinity();
     for (const auto& pillar : m_pillars) {
         if (pillar.collapsed || pillar.fallStep) continue;
-        const auto delta = m_grid.CellCenter(pillar.cell) - base;
+        if (!td::IsCellInTowerRange(td::TowerClass::Sniper, td::TowerMode::Sniper_Precision,
+                                    origin, facing, false, m_grid, pillar.cell)) {
+            continue;
+        }
+        const glm::vec3 delta = m_grid.CellCenter(pillar.cell) - base;
+        if (std::abs(delta.y) > spec.maxDeltaY) continue;
         const float d2 = delta.x * delta.x + delta.z * delta.z;
-        if (std::abs(delta.y) <= 1.6F && d2 <= best) {
+        if (d2 < best) {
             target = &pillar;
             best = d2;
         }
@@ -190,97 +198,73 @@ const Game::Pillar* Game::PrecisionPillar(const Tower& tower) const {
 
 bool Game::HasValidTargetM1(const Tower& tower) const {
     const TileCoord origin = tower.placement.cell;
+    const Facing facing = tower.placement.facing;
     const glm::vec3 base = TowerBase(origin);
-    const auto usable = [](const Enemy& e) { return e.CanAcquireEnemy(); };
-    const auto within = [&base, &usable](const Enemy& e, float radius, float maxDy) {
-        if (!usable(e)) return false;
-        const glm::vec3 delta = e.position - base;
-        if (std::abs(delta.y) > maxDy) return false;
-        return delta.x * delta.x + delta.z * delta.z <= radius * radius;
+    const auto enemyInRange = [&](const Enemy& e, td::TowerMode mode, bool skillRange) {
+        return e.CanAcquireEnemy() &&
+               td::IsTargetInTowerRange(tower.cls, mode, origin, facing, skillRange, m_grid,
+                                        base, e.position, kEnemyHalfWidth, e.isFlying);
     };
 
     switch (tower.cls) {
         case td::TowerClass::Sniper: {
-            // M3：贯穿模式按轴向射程取目标（常态 5.5 格 / 超载 8.0 格）
             const bool overload = tower.combat.skillActive;
             const auto mode = td::EffectiveTowerMode(tower.cls,
                 overload ? tower.combat.activeSkillMode : tower.combat.mode);
-            if (mode == td::TowerMode::Sniper_Pierce) {
-                const TileCoord axis = ForwardStep(tower.placement.facing);
-                const float reach = overload ? 8.0F : 5.5F;
-                for (const Enemy& enemy : m_enemies) {
-                    if (!usable(enemy)) continue;
-                    const auto cell = m_grid.WorldToCell(enemy.position);
-                    if (!cell) continue;
-                    const int dx = cell->x - origin.x;
-                    const int dz = cell->z - origin.z;
-                    const int forward = dx * axis.x + dz * axis.z;
-                    const int across = -dx * axis.z + dz * axis.x;
-                    if (forward >= 1 && across == 0 && static_cast<float>(forward) <= reach) return true;
-                }
-                return false;
-            }
             for (const Enemy& e : m_enemies) {
-                if (within(e, 4.5F, 1.6F)) return true;
+                if (enemyInRange(e, mode, overload)) return true;
             }
-            return mode == td::TowerMode::Sniper_Precision && PrecisionPillar(tower);
+            return mode == td::TowerMode::Sniper_Precision && PrecisionPillar(tower) != nullptr;
         }
-        case td::TowerClass::Caster:
+        case td::TowerClass::Caster: {
+            const auto mode = td::EffectiveTowerMode(tower.cls, tower.combat.mode);
             for (const Enemy& e : m_enemies) {
-                if (within(e, 3.5F, 1.6F)) return true;
+                if (enemyInRange(e, mode, false)) return true;
             }
             return false;
+        }
         case td::TowerClass::Guard:
             // 近卫常态纯蛰伏：未开大时永远没有攻击目标。
             if (!tower.combat.skillActive) return false;
             for (const Enemy& e : m_enemies) {
-                if (within(e, 4.5F, 1.2F)) return true;
+                if (enemyInRange(e, td::TowerMode::Default, true)) return true;
             }
             return false;
         case td::TowerClass::Defender:
             if (BlockedCount(origin) > 0) return true;
             for (const Enemy& e : m_enemies) {
-                if (within(e, 1.8F, 1.2F)) return true;
+                if (enemyInRange(e, td::TowerMode::Default, false)) return true;
             }
             return false;
         case td::TowerClass::Vanguard:
             for (const Enemy& e : m_enemies) {
-                if (!usable(e) || e.isFlying) continue;
-                if (within(e, 1.8F, 1.2F) || within(e, 6.5F, 1.2F)) return true;
+                if (enemyInRange(e, td::TowerMode::Default, false)) return true;
             }
             return false;
         case td::TowerClass::Medic: {
             for (const Tower& other : m_towers) {
-                const glm::vec3 delta = TowerBase(other.placement.cell) - base;
-                if (std::abs(delta.y) > kMedicMaxDeltaY) continue;
-                if (delta.x * delta.x + delta.z * delta.z > kMedicRadius * kMedicRadius) continue;
+                if (!td::IsTargetInTowerRange(td::TowerClass::Medic, td::TowerMode::Default,
+                                              origin, facing, false, m_grid, base,
+                                              TowerBase(other.placement.cell), 0.0F, false)) {
+                    continue;
+                }
                 if (other.health < kTowerHealth) return true;
                 // M3：满血但带可驱散负面 -> 纯净化也算合法目标
                 if (other.effects.frozenRemaining > 0.0F || other.burnRemaining > 0.0F) return true;
             }
             return false;
         }
-        case td::TowerClass::Supporter:
+        case td::TowerClass::Supporter: {
+            const auto mode = td::EffectiveTowerMode(tower.cls, tower.combat.mode);
             for (const Enemy& e : m_enemies) {
-                if (!usable(e)) continue;
-                const auto cell = m_grid.WorldToCell(e.position);
-                const int manhattan = cell
-                    ? std::abs(cell->x - origin.x) + std::abs(cell->z - origin.z) : 9999;
-                if (manhattan <= 13 && std::abs(e.position.y - base.y) <= 3.0F) return true;
+                if (enemyInRange(e, mode, false)) return true;
             }
             return false;
+        }
         case td::TowerClass::Specialist: {
-            if (BlockedCount(origin) > 0) return true;
-            const TileCoord axis = ForwardStep(tower.placement.facing);
+            const auto mode = td::EffectiveTowerMode(tower.cls, tower.combat.mode);
             for (const Enemy& e : m_enemies) {
-                if (!usable(e) || e.isFlying) continue;
-                const auto cell = m_grid.WorldToCell(e.position);
-                if (!cell) continue;
-                const int dx = cell->x - origin.x;
-                const int dz = cell->z - origin.z;
-                const int forward = dx * axis.x + dz * axis.z;
-                const int across = -dx * axis.z + dz * axis.x;
-                if (forward >= 1 && forward <= 2 && std::abs(across) <= 1) return true;
+                if (enemyInRange(e, mode, false)) return true;
             }
             return false;
         }
@@ -367,20 +351,23 @@ void Game::UpdateTowersM1(float deltaSeconds) {
 void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
     const int damage = kM1Damage[ClassIndex(tower.cls)];
     const TileCoord origin = tower.placement.cell;
+    const Facing facing = tower.placement.facing;
     const glm::vec3 base = TowerBase(origin);
     const TowerPlacement& placement = tower.placement;
     const auto owner = tower.combat.id;
 
-    const auto nearest = [&](float radius, float maxDy, bool groundOnly, bool preferAir) -> Enemy* {
+    const auto inRange = [&](const Enemy& enemy, td::TowerMode mode, bool skillRange) {
+        return td::IsTargetInTowerRange(tower.cls, mode, origin, facing, skillRange, m_grid,
+                                        base, enemy.position, kEnemyHalfWidth, enemy.isFlying);
+    };
+    const auto nearest = [&](td::TowerMode mode, bool skillRange, bool preferAir) -> Enemy* {
         Enemy* best = nullptr;
         float bestScore = std::numeric_limits<float>::infinity();
         for (Enemy& enemy : m_enemies) {
             if (!enemy.CanAcquireEnemy()) continue;
-            if (groundOnly && enemy.isFlying) continue;
+            if (!inRange(enemy, mode, skillRange)) continue;
             const glm::vec3 delta = enemy.position - base;
-            if (std::abs(delta.y) > maxDy) continue;
             const float d2 = delta.x * delta.x + delta.z * delta.z;
-            if (d2 > radius * radius) continue;
             const float score = (preferAir && enemy.isFlying) ? d2 - 1.0e4F : d2;
             if (score < bestScore) {
                 bestScore = score;
@@ -397,32 +384,25 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
         Launch(tower, {BarrelTip(placement, m_grid), target.id, placement, amount,
                                  std::nullopt, base, type});
     };
-    const auto cleave = [&](float radius, float maxDy, int maxTargets, int amount, DamageType type) {
+    const auto cleave = [&](td::TowerMode mode, bool skillRange, int maxTargets, int amount, DamageType type) {
         int hits = 0;
         for (Enemy& enemy : m_enemies) {
             if (hits >= maxTargets) break;
             if (!enemy.CanAffectEnemy()) continue;
-            const glm::vec3 delta = enemy.position - base;
-            if (std::abs(delta.y) > maxDy) continue;
-            if (delta.x * delta.x + delta.z * delta.z > radius * radius) continue;
+            if (!inRange(enemy, mode, skillRange)) continue;
             damageEnemy(enemy, amount, type);
             ++hits;
         }
     };
     // 特种固定部署轴向推离（Void / 深坑走既有 forced-motion 坠落杀）
-    const auto pushAlongFacing = [&](int cells, bool slamAllowed) {
+    const auto pushAlongFacing = [&](int cells, bool slamAllowed, bool skillRange) {
         const TileCoord axis = ForwardStep(placement.facing);
         const glm::vec3 unit{static_cast<float>(axis.x), 0.0F, static_cast<float>(axis.z)};
         for (Enemy& enemy : m_enemies) {
-            if (!enemy.CanAffectEnemy() || enemy.isFlying) continue;
+            if (!enemy.CanAffectEnemy()) continue;
+            if (!inRange(enemy, td::TowerMode::Specialist_Push, skillRange)) continue;
             const auto cell = m_grid.WorldToCell(enemy.position);
             if (!cell) continue;
-            const int dx = cell->x - origin.x;
-            const int dz = cell->z - origin.z;
-            const int forward = dx * axis.x + dz * axis.z;
-            const int across = -dx * axis.z + dz * axis.x;
-            const bool blockedHere = enemy.blockedBy == origin;
-            if (!blockedHere && !(forward >= 1 && forward <= 2 && std::abs(across) <= 1)) continue;
             TileCoord dest = *cell;
             int travelCells = 0;
             bool blockedByWall = false;
@@ -493,17 +473,17 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
         }
     };
     // 特种牵引：拉向正前第 1 格锚点，到达锚点即停（锚点是 Void 时允许地形杀）
-    const auto pullToAnchor = [&]() {
+    const auto pullToAnchor = [&](bool skillRange) {
         const TileCoord axis = ForwardStep(placement.facing);
         const TileCoord anchor{origin.x + axis.x, origin.z + axis.z};
         for (Enemy& enemy : m_enemies) {
-            if (!enemy.CanAffectEnemy() || enemy.isFlying) continue;
+            if (!enemy.CanAffectEnemy()) continue;
+            if (!inRange(enemy, td::TowerMode::Specialist_Pull, skillRange)) continue;
             const auto cell = m_grid.WorldToCell(enemy.position);
             if (!cell || *cell == anchor) continue;
             const int dx = anchor.x - cell->x;
             const int dz = anchor.z - cell->z;
             if (dx == 0 && dz == 0) continue;
-            if (std::abs(dx) > 2 || std::abs(dz) > 2) continue;
             const TileCoord next{cell->x + (dx > 0 ? 1 : (dx < 0 ? -1 : 0)),
                                  cell->z + (dz > 0 ? 1 : (dz < 0 ? -1 : 0))};
             if (!m_grid.Contains(next)) continue;
@@ -537,9 +517,11 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
         float bestFraction = 2.0F;
         for (Tower& other : m_towers) {
             if (other.health >= kTowerHealth) continue;
-            const glm::vec3 delta = TowerBase(other.placement.cell) - base;
-            if (std::abs(delta.y) > kMedicMaxDeltaY) continue;
-            if (delta.x * delta.x + delta.z * delta.z > kMedicRadius * kMedicRadius) continue;
+            if (!td::IsTargetInTowerRange(td::TowerClass::Medic, td::TowerMode::Default,
+                                          origin, facing, false, m_grid, base,
+                                          TowerBase(other.placement.cell), 0.0F, false)) {
+                continue;
+            }
             const float fraction = static_cast<float>(other.health) / static_cast<float>(kTowerHealth);
             if (fraction < bestFraction) {
                 bestFraction = fraction;
@@ -551,7 +533,7 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
 
     switch (tower.cls) {
         case td::TowerClass::Sniper: {
-            // M3 三模式 + 超载：精准（护甲穿透/攻速翻倍）、扇射（5 目标 + 顿挫）、贯穿（8 格破甲）
+            // M3 三模式 + 超载：精准（3x4 / 攻速翻倍+破甲）、扇射（近宽扇形 / 5 目标+顿挫）、贯穿（6/9 格破甲）
             const bool overload = tower.combat.skillActive;
             const auto mode = td::EffectiveTowerMode(tower.cls,
                 overload ? tower.combat.activeSkillMode : tower.combat.mode);
@@ -567,23 +549,18 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
             };
             if (mode == td::TowerMode::Sniper_Pierce) {
                 const TileCoord axis = ForwardStep(placement.facing);
-                const float reach = overload ? 8.0F : 5.5F;
                 const float ignore = overload ? 0.50F : 0.0F;
                 int hits = 0;
-                int furthest = 0;
+                float furthest = -std::numeric_limits<float>::infinity();
                 glm::vec3 endpoint{0.0F};
                 for (Enemy& enemy : m_enemies) {
                     if (hits >= 4) break;
                     if (!enemy.CanAffectEnemy()) continue;
-                    const auto cell = m_grid.WorldToCell(enemy.position);
-                    if (!cell) continue;
-                    const int dx = cell->x - origin.x;
-                    const int dz = cell->z - origin.z;
-                    const int forward = dx * axis.x + dz * axis.z;
-                    const int across = -dx * axis.z + dz * axis.x;
-                    if (forward < 1 || across != 0 || static_cast<float>(forward) > reach) continue;
-                    if (forward > furthest) {
-                        furthest = forward;
+                    if (!inRange(enemy, mode, overload)) continue;
+                    const glm::vec3 rel = enemy.position - base;
+                    const float proj = rel.x * static_cast<float>(axis.x) + rel.z * static_cast<float>(axis.z);
+                    if (proj > furthest) {
+                        furthest = proj;
                         endpoint = EnemyDisplayPosition(enemy) + glm::vec3{0.0F, kEnemyCenterHeight, 0.0F};
                     }
                     // 贯穿是瞬时穿刺，直接结算；护甲穿透按超载与否生效
@@ -602,9 +579,7 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
                 for (Enemy& enemy : m_enemies) {
                     if (shots >= maxTargets) break;
                     if (!enemy.CanAcquireEnemy()) continue;
-                    const glm::vec3 delta = enemy.position - base;
-                    if (std::abs(delta.y) > 1.6F) continue;
-                    if (delta.x * delta.x + delta.z * delta.z > 4.5F * 4.5F) continue;
+                    if (!inRange(enemy, mode, overload)) continue;
                     const bool lowWeight = !enemy.isBossOrUnstoppable && EffectiveWeight(enemy) <= 1;
                     const float stun = (overload && lowWeight) ? 0.25F : 0.0F;
                     pushArrow(enemy, damage, td::SniperArrowKind::Triple, 0.0F, stun);
@@ -614,15 +589,13 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
                 Enemy* target = nullptr;
                 for (Enemy& enemy : m_enemies) {
                     if (!enemy.CanAcquireEnemy()) continue;
-                    const glm::vec3 delta = enemy.position - base;
-                    if (std::abs(delta.y) > 1.6F) continue;
-                    if (delta.x * delta.x + delta.z * delta.z > 4.5F * 4.5F) continue;
+                    if (!inRange(enemy, mode, overload)) continue;
                     if (!enemy.resonantMarked) continue;
                     target = &enemy;
                     break;
                 }
                 if (target == nullptr) {
-                    target = nearest(4.5F, 1.6F, false, true);
+                    target = nearest(mode, overload, true);
                 }
                 if (target != nullptr) {
                     pushArrow(*target, damage, td::SniperArrowKind::Single,
@@ -638,9 +611,10 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
             break;
         }
         case td::TowerClass::Caster: {
-            if (tower.combat.mode == td::TowerMode::Caster_Focus) {
+            const auto mode = td::EffectiveTowerMode(tower.cls, tower.combat.mode);
+            if (mode == td::TowerMode::Caster_Focus) {
                 // 集火：同一目标连续命中叠层（0~5），2.5s 无命中逐层清空
-                if (Enemy* target = nearest(3.5F, 1.6F, false, false)) {
+                if (Enemy* target = nearest(mode, false, false)) {
                     tower.focusStacks = std::min(5, tower.focusStacks + 1);
                     tower.focusDecayRemaining = 2.5F;
                     fire(*target, damage + tower.focusStacks - 1, DamageType::Arts);
@@ -650,9 +624,7 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
                 for (Enemy& enemy : m_enemies) {
                     if (hits >= 2) break;
                     if (!enemy.CanAcquireEnemy()) continue;
-                    const glm::vec3 delta = enemy.position - base;
-                    if (std::abs(delta.y) > 1.6F) continue;
-                    if (delta.x * delta.x + delta.z * delta.z > 3.5F * 3.5F) continue;
+                    if (!inRange(enemy, mode, false)) continue;
                     fire(enemy, damage, DamageType::Arts);
                     ++hits;
                 }
@@ -660,10 +632,11 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
             break;
         }
         case td::TowerClass::Guard:
-            cleave(4.5F, 1.2F, 4, damage, DamageType::Physical);
+            if (!tower.combat.skillActive) break;
+            cleave(td::TowerMode::Default, true, 4, damage, DamageType::Physical);
             break;
         case td::TowerClass::Defender:
-            cleave(1.8F, 1.2F, 8, damage, DamageType::Physical);
+            cleave(td::TowerMode::Default, false, 8, damage, DamageType::Physical);
             healTower(tower, 1);
             // M2: 每 2 次攻击额外蔓延一次禾田
             tower.goldenAttackCounter += 1;
@@ -672,11 +645,7 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
             }
             break;
         case td::TowerClass::Vanguard: {
-            Enemy* target = nearest(1.8F, 1.2F, true, false);
-            if (target == nullptr) {
-                target = nearest(6.5F, 1.2F, true, false);
-            }
-            if (target != nullptr) {
+            if (Enemy* target = nearest(td::TowerMode::Default, false, false)) {
                 tower.attackVisual = {base, EnemyDisplayPosition(*target), m_environment.AnimationTime()};
                 const auto impact = tower.attackVisual.to;
                 PushCombatVisualEvent({td::CombatVfxKind::SteedImpact, owner, target->id,
@@ -709,9 +678,11 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
                 // M3 常态满血纯净化：只清 1 项，不治疗、不产 SP
                 for (Tower& other : m_towers) {
                     if (other.health < kTowerHealth) continue;
-                    const glm::vec3 delta = TowerBase(other.placement.cell) - base;
-                    if (std::abs(delta.y) > kMedicMaxDeltaY) continue;
-                    if (delta.x * delta.x + delta.z * delta.z > kMedicRadius * kMedicRadius) continue;
+                    if (!td::IsTargetInTowerRange(td::TowerClass::Medic, td::TowerMode::Default,
+                                                  origin, facing, false, m_grid, base,
+                                                  TowerBase(other.placement.cell), 0.0F, false)) {
+                        continue;
+                    }
                     if (other.effects.frozenRemaining > 0.0F) {
                         other.effects.frozenRemaining = 0.0F;
                         break;
@@ -723,23 +694,28 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
                 }
             }
             break;
-        case td::TowerClass::Supporter:
-            if (Enemy* target = nearest(3.5F, 1.6F, false, false)) {
+        case td::TowerClass::Supporter: {
+            const auto mode = td::EffectiveTowerMode(tower.cls, tower.combat.mode);
+            if (Enemy* target = nearest(mode, false, false)) {
                 damageEnemy(*target, damage, DamageType::Arts);
                 target->slowedRemaining = std::max(target->slowedRemaining, 1.5F);
                 // M2 双刃祈愿：禁律 / 浮律整体绑定 4s（互斥覆盖，旧代价不残留）
-                const td::PrayerMode prayer = tower.combat.mode == td::TowerMode::Supporter_Weightless
+                const td::PrayerMode prayer = mode == td::TowerMode::Supporter_Weightless
                     ? td::PrayerMode::Weightless : td::PrayerMode::Silence;
                 ApplyPrayer(*target, prayer, 4.0F, owner);
             }
             break;
-        case td::TowerClass::Specialist:
-            if (tower.combat.mode == td::TowerMode::Specialist_Pull) {
-                pullToAnchor();
+        }
+        case td::TowerClass::Specialist: {
+            const auto mode = td::EffectiveTowerMode(tower.cls,
+                specialistSkill ? tower.combat.activeSkillMode : tower.combat.mode);
+            if (mode == td::TowerMode::Specialist_Pull) {
+                pullToAnchor(specialistSkill);
             } else {
-                pushAlongFacing(specialistSkill ? 2 : 1, true);
+                pushAlongFacing(specialistSkill ? 2 : 1, true, specialistSkill);
             }
             break;
+        }
         case td::TowerClass::Count:
             break;
     }
@@ -747,8 +723,13 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
 
 void Game::ResolveTowerSkillM1(Tower& tower) {
     const TileCoord origin = tower.placement.cell;
+    const Facing facing = tower.placement.facing;
     const glm::vec3 base = TowerBase(origin);
     const auto owner = tower.combat.id;
+    const auto inSkillRange = [&](const Enemy& enemy, td::TowerMode mode) {
+        return td::IsTargetInTowerRange(tower.cls, mode, origin, facing, true, m_grid,
+                                        base, enemy.position, kEnemyHalfWidth, enemy.isFlying);
+    };
     const auto damageEnemy = [&](Enemy& enemy, int amount, DamageType type) {
         ApplyDamage(enemy.id, DamageEvent{owner, base, static_cast<float>(amount), type,
                                          DamageCause::DirectAttack, true});
@@ -761,9 +742,7 @@ void Game::ResolveTowerSkillM1(Tower& tower) {
             const int burst = std::max(1, static_cast<int>(std::lround(3.0F * scale)));
             for (Enemy& enemy : m_enemies) {
                 if (!enemy.CanAffectEnemy()) continue;
-                const glm::vec3 delta = enemy.position - base;
-                if (std::abs(delta.y) > 1.2F) continue;
-                if (delta.x * delta.x + delta.z * delta.z > 4.5F * 4.5F) continue;
+                if (!inSkillRange(enemy, td::TowerMode::Default)) continue;
                 damageEnemy(enemy, burst, DamageType::Physical);
             }
             break;
@@ -773,9 +752,11 @@ void Game::ResolveTowerSkillM1(Tower& tower) {
             struct Recipient { const Tower* tower = nullptr; int priorHealth = kTowerHealth + 1; };
             std::array<Recipient, 3> recipients{};
             for (Tower& other : m_towers) {
-                const glm::vec3 delta = TowerBase(other.placement.cell) - base;
-                if (std::abs(delta.y) > kMedicMaxDeltaY) continue;
-                if (delta.x * delta.x + delta.z * delta.z > kMedicRadius * kMedicRadius) continue;
+                if (!td::IsTargetInTowerRange(td::TowerClass::Medic, td::TowerMode::Default,
+                                              origin, facing, true, m_grid, base,
+                                              TowerBase(other.placement.cell), 0.0F, false)) {
+                    continue;
+                }
                 Recipient candidate{&other, other.health};
                 for (auto& recipient : recipients) {
                     if (candidate.priorHealth < recipient.priorHealth) std::swap(candidate, recipient);
@@ -797,14 +778,14 @@ void Game::ResolveTowerSkillM1(Tower& tower) {
             break;
         }
         case td::TowerClass::Sniper: {
+            const auto mode = td::EffectiveTowerMode(tower.cls, tower.combat.activeSkillMode);
             Enemy* best = nullptr;
             float bestDistance = -1.0F;
             for (Enemy& enemy : m_enemies) {
                 if (!enemy.CanAcquireEnemy()) continue;
+                if (!inSkillRange(enemy, mode)) continue;
                 const glm::vec3 delta = enemy.position - base;
-                if (std::abs(delta.y) > 1.6F) continue;
                 const float d2 = delta.x * delta.x + delta.z * delta.z;
-                if (d2 > 4.5F * 4.5F) continue;
                 if (d2 > bestDistance) {
                     bestDistance = d2;
                     best = &enemy;
@@ -814,9 +795,9 @@ void Game::ResolveTowerSkillM1(Tower& tower) {
                 Projectile shot{BarrelTip(tower.placement, m_grid), best->id, tower.placement,
                                 4, std::nullopt, base, DamageType::Physical};
                 shot.arrowVisualId = ++m_nextArrowVisualId;
-                if (tower.combat.activeSkillMode == td::TowerMode::Sniper_Fan) {
+                if (mode == td::TowerMode::Sniper_Fan) {
                     shot.arrowKind = td::SniperArrowKind::Triple;
-                } else if (tower.combat.activeSkillMode == td::TowerMode::Sniper_Pierce) {
+                } else if (mode == td::TowerMode::Sniper_Pierce) {
                     shot.arrowKind = td::SniperArrowKind::Charged;
                 }
                 Launch(tower, shot, true);
@@ -824,13 +805,12 @@ void Game::ResolveTowerSkillM1(Tower& tower) {
             break;
         }
         case td::TowerClass::Caster: {
+            const auto mode = td::EffectiveTowerMode(tower.cls, tower.combat.activeSkillMode);
             int hits = 0;
             for (Enemy& enemy : m_enemies) {
                 if (hits >= 3) break;
                 if (!enemy.CanAcquireEnemy()) continue;
-                const glm::vec3 delta = enemy.position - base;
-                if (std::abs(delta.y) > 1.6F) continue;
-                if (delta.x * delta.x + delta.z * delta.z > 3.5F * 3.5F) continue;
+                if (!inSkillRange(enemy, mode)) continue;
                 PushCombatVisualEvent({td::CombatVfxKind::CasterSkillBeam, owner, enemy.id,
                     base + glm::vec3{0, 1.2F, 0},
                     EnemyDisplayPosition(enemy) + glm::vec3{0, kEnemyCenterHeight, 0},
@@ -841,67 +821,78 @@ void Game::ResolveTowerSkillM1(Tower& tower) {
             break;
         }
         case td::TowerClass::Defender:
+            // 自身中心 3x3 (|Δy| <= 1.0F) 伤害 + 友方塔（含自身）群奶 +3
             for (Enemy& enemy : m_enemies) {
                 if (!enemy.CanAffectEnemy()) continue;
-                const glm::vec3 delta = enemy.position - base;
-                if (std::abs(delta.y) > 1.2F) continue;
-                if (delta.x * delta.x + delta.z * delta.z > 1.8F * 1.8F) continue;
+                if (!inSkillRange(enemy, td::TowerMode::Default)) continue;
                 damageEnemy(enemy, 3, DamageType::Physical);
             }
-            tower.health = std::min(kTowerHealth, tower.health + 3);
+            for (Tower& other : m_towers) {
+                if (!td::IsTargetInTowerRange(td::TowerClass::Defender, td::TowerMode::Default,
+                                              origin, facing, true, m_grid, base,
+                                              TowerBase(other.placement.cell), 0.0F, false)) {
+                    continue;
+                }
+                other.health = std::min(kTowerHealth, other.health + 3);
+            }
             break;
         case td::TowerClass::Vanguard: {
-            // M3 千骑：立刻 +3 费，并按 0.35s 间隔放出 4 匹穿透战马（单次技能同敌只踩 1 次）
+            static_assert(StampedeHorse::kMaxPathCells == td::kMaxVanguardStampedeCells);
+            // M3 千骑：立刻 +3 费，并沿 FillVanguardStampedeCells 道路按 0.35s 间隔放出 4 匹穿透战马
             m_cost = std::min(kMaxCost, m_cost + 3);
             m_costProgress = m_cost == kMaxCost ? 0.0 : m_costProgress;
-            const auto slot = std::find_if(m_steedGroups.begin(), m_steedGroups.end(),
-                [](const StampedeGroup& g) { return g.remaining == 0; });
-            if (slot == m_steedGroups.end() || !m_nextStampedeId)
-                throw std::logic_error("stampede group capacity exhausted");
-            const auto group = static_cast<std::uint16_t>(slot - m_steedGroups.begin());
-            const std::uint32_t sid = m_nextStampedeId++;
-            *slot = {sid, 4};
-            const auto words = (m_capacity.maxEnemies + 63) / 64;
-            std::fill_n(m_steedHits.begin() + group * words, words, std::uint64_t{0});
-            const TileCoord axis = ForwardStep(tower.placement.facing);
-            for (int i = 0; i < 4; ++i) {
-                StampedeHorse horse;
-                horse.cell = origin;
-                horse.axis = axis;
-                horse.delay = 0.35F * static_cast<float>(i);
-                horse.step = 0;
-                horse.sid = sid;
-                horse.group = group;
-                horse.ownerId = owner;
-                horse.alive = true;
-                CheckedPush(m_stampedes, horse);
+            std::array<TileCoord, StampedeHorse::kMaxPathCells> road{};
+            const std::size_t roadLen = td::FillVanguardStampedeCells(
+                origin, facing, m_grid, road.data(), road.size());
+            if (roadLen > 0) {
+                const auto slot = std::find_if(m_steedGroups.begin(), m_steedGroups.end(),
+                    [](const StampedeGroup& g) { return g.remaining == 0; });
+                if (slot == m_steedGroups.end() || !m_nextStampedeId)
+                    throw std::logic_error("stampede group capacity exhausted");
+                const auto group = static_cast<std::uint16_t>(slot - m_steedGroups.begin());
+                const std::uint32_t sid = m_nextStampedeId++;
+                *slot = {sid, 4};
+                const auto words = (m_capacity.maxEnemies + 63) / 64;
+                std::fill_n(m_steedHits.begin() + group * words, words, std::uint64_t{0});
+                const TileCoord firstAxis{road[0].x - origin.x, road[0].z - origin.z};
+                for (int i = 0; i < 4; ++i) {
+                    StampedeHorse horse;
+                    horse.cell = origin;
+                    horse.prevCell = origin;
+                    horse.axis = firstAxis;
+                    horse.delay = 0.35F * static_cast<float>(i);
+                    horse.step = 0;
+                    horse.sid = sid;
+                    horse.group = group;
+                    horse.ownerId = owner;
+                    horse.alive = true;
+                    horse.path = road;
+                    horse.pathLen = static_cast<std::uint8_t>(roadLen);
+                    CheckedPush(m_stampedes, horse);
+                }
             }
             tower.bountyCooldown = 0.0F;
             break;
         }
-        case td::TowerClass::Supporter:
+        case td::TowerClass::Supporter: {
+            const auto mode = td::EffectiveTowerMode(tower.cls, tower.combat.activeSkillMode);
             for (Enemy& enemy : m_enemies) {
                 if (!enemy.CanAffectEnemy()) continue;
-                const glm::vec3 delta = enemy.position - base;
-                if (std::abs(delta.y) > 1.6F) continue;
-                if (delta.x * delta.x + delta.z * delta.z > 3.5F * 3.5F) continue;
+                if (!inSkillRange(enemy, mode)) continue; // 全图凛冬：isGlobal == true
                 damageEnemy(enemy, 2, DamageType::Arts);
                 enemy.slowedRemaining = std::max(enemy.slowedRemaining, 3.0F);
             }
             break;
+        }
         case td::TowerClass::Specialist: {
-            // M3：技能 = 强牵引 / 两格强推；普攻实现复用 ResolveTowerAttackM1
+            // M3：技能 = 自身中心 3x3 强牵引 / 两格强推；复用 ResolveTowerAttackM1(tower, true)
             ResolveTowerAttackM1(tower, true);
-            const bool pull = tower.combat.activeSkillMode == td::TowerMode::Specialist_Pull ||
-                              (tower.combat.activeSkillMode == td::TowerMode::Default &&
-                               tower.combat.mode == td::TowerMode::Specialist_Pull);
-            if (pull) {
-                // 强牵引只对真正产生位移的非霸体敌施加 0.8s 眩晕
-                const TileCoord axis = ForwardStep(tower.placement.facing);
-                const TileCoord anchor{origin.x + axis.x, origin.z + axis.z};
+            const auto mode = td::EffectiveTowerMode(tower.cls, tower.combat.activeSkillMode);
+            if (mode == td::TowerMode::Specialist_Pull) {
+                // 强牵引只对本次真正产生位移的非霸体敌施加 0.8s 眩晕
                 for (Enemy& enemy : m_enemies) {
                     if (!enemy.CanAffectEnemy() || enemy.isBossOrUnstoppable) continue;
-                    if (enemy.forced && enemy.forced->destination == anchor) {
+                    if (enemy.forced && enemy.forced->ownerId == owner && enemy.forced->elapsed == 0.0F) {
                         enemy.stunnedRemaining = std::max(enemy.stunnedRemaining, 0.8F);
                     }
                 }

@@ -157,9 +157,9 @@ void TestPrayersAndSniperPriority() {
 
     Game game(60);
     game.SetLevel(std::move(level));
-    Expect(game.PlaceTowerM1({2, 3}, td::TowerClass::Supporter, Facing::South) == Game::Placement::Allowed,
+    Expect(game.PlaceTowerM1({1, 3}, td::TowerClass::Supporter, Facing::North) == Game::Placement::Allowed,
            "[M2] supporter deploys on high ground");
-    Expect(game.SwitchTowerModeM1({2, 3}, td::TowerMode::Supporter_Weightless),
+    Expect(game.SwitchTowerModeM1({1, 3}, td::TowerMode::Supporter_Weightless),
            "[M2] supporter enters weightless mode");
     game.StartWave();
     StepSeconds(game, 1.4F); // 0.5s Morphing + 14f 攻击触发帧
@@ -179,7 +179,7 @@ void TestPrayersAndSniperPriority() {
 
     // 切到禁律：整体覆盖，旧代价不残留
     StepSeconds(game, 1.6F); // 等 1.5s 切换冷却
-    Expect(game.SwitchTowerModeM1({2, 3}, td::TowerMode::Supporter_Silence),
+    Expect(game.SwitchTowerModeM1({1, 3}, td::TowerMode::Supporter_Silence),
            "[M2] supporter enters silence mode");
     bool silenced = false;
     for (int i = 0; i < 240 && !silenced; ++i) {
@@ -260,7 +260,7 @@ void TestVanguardRedeployDiscount() {
 
     Game game(90);
     game.SetLevel(std::move(level));
-    Expect(game.PlaceTowerM1({1, 1}, td::TowerClass::Vanguard, Facing::South) ==
+    Expect(game.PlaceTowerM1({0, 1}, td::TowerClass::Vanguard, Facing::South) ==
            Game::Placement::Allowed, "[M2] vanguard deploys off-corridor for bounty farming");
     Expect(game.PlaceTowerM1({2, 3}, td::TowerClass::Sniper, Facing::South) == Game::Placement::Allowed,
            "[M2] sniper occupies the discount slot");
@@ -272,7 +272,7 @@ void TestVanguardRedeployDiscount() {
 
     game.StartWave();
     // 逐个错相位放战马（z=1 平地不阻挡走廊），让悬赏标记节奏远快于 10s 冷却
-    for (int x = 2; x <= 4; ++x) {
+    for (int x = 1; x <= 3; ++x) {
         StepSeconds(game, 0.5F);
         Expect(game.PlaceTowerM1({x, 1}, td::TowerClass::Vanguard, Facing::South) ==
                Game::Placement::Allowed, "[M2] extra vanguard deploys with a staggered phase");

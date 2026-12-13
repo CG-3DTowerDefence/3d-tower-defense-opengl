@@ -492,7 +492,7 @@ void TestSniperThreeModeSkills() {
 
         Game game(60);
         game.SetLevel(std::move(level));
-        Expect(game.PlaceTowerM1({2, 3}, td::TowerClass::Sniper, Facing::South) ==
+        Expect(game.PlaceTowerM1({2, 3}, td::TowerClass::Sniper, Facing::West) ==
                Game::Placement::Allowed, "[M3] sniper deploys on high ground");
         Expect(game.TrySwitchTowerModeM1({2, 3}, td::TowerMode::Sniper_Precision),
                "[M3] sniper enters precision mode");
@@ -560,7 +560,7 @@ void TestSniperThreeModeSkills() {
 
         Game game(60);
         game.SetLevel(std::move(level));
-        Expect(game.PlaceTowerM1({2, 3}, td::TowerClass::Sniper, Facing::South) ==
+        Expect(game.PlaceTowerM1({2, 3}, td::TowerClass::Sniper, Facing::West) ==
                Game::Placement::Allowed, "[M3] fan sniper deploys");
         Expect(game.TrySwitchTowerModeM1({2, 3}, td::TowerMode::Sniper_Fan),
                "[M3] sniper enters fan mode");
@@ -648,7 +648,7 @@ void TestTimestampedCasterVisualRing() {
     Game game(99);
     game.SetLevel(std::move(level));
     constexpr TileCoord cell{2, 3};
-    Expect(game.PlaceTowerM1(cell, td::TowerClass::Caster, Facing::South) == Game::Placement::Allowed,
+    Expect(game.PlaceTowerM1(cell, td::TowerClass::Caster, Facing::West) == Game::Placement::Allowed,
            "[M3] caster event fixture deploys");
     game.StartWave();
     StepSeconds(game, 0.20F);

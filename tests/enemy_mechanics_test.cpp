@@ -67,7 +67,7 @@ struct EnemyMechanicsTest {
         e.baseWeight = 0;
         CHECK(g.TryDisplaceEnemy(e.id, {1,0}) == Game::Displacement::Moved);
         e.forced.reset();
-        CheckedPush(g.m_enemies, {2, g.Grid().CellCenter({5,2}), TileCoord{6,2}});
+        CheckedPush(g.m_enemies, {2, g.Grid().CellCenter({4,2}), TileCoord{5,2}});
         auto& visible = g.m_enemies.back();
         visible.health = 100;
         tower.cls = td::TowerClass::Sniper;

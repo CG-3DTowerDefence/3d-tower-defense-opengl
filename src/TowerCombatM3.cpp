@@ -1,5 +1,6 @@
 // M3：禾田封顶蔓延 / 入田锚点与空间回弹 / 凛冬多源聚合 / 千骑践踏。
 #include "Game.h"
+#include "TowerRange.h"
 
 #include <algorithm>
 #include <cmath>
@@ -9,7 +10,7 @@ namespace {
 
 constexpr float kGoldenHealSeconds = 2.0F;
 constexpr float kRecallBeyondCells = 2.0F;
-constexpr int kStampedeMaxCells = 8;
+constexpr int kStampedeMaxCells = static_cast<int>(td::kMaxVanguardStampedeCells);
 constexpr int kStampedeHits = 4;
 constexpr float kStampedeStagger = 0.35F;
 constexpr int kStampedeDamage = 2;
@@ -153,6 +154,7 @@ void Game::UpdateDefenderRecalls(float nowSec) {
 }
 
 void Game::TickStampedes(float deltaSeconds) {
+    static_assert(StampedeHorse::kMaxPathCells == td::kMaxVanguardStampedeCells);
     for (StampedeHorse& horse : m_stampedes) {
         if (!horse.alive) continue;
         if (horse.delay > 0.0F) {
@@ -187,7 +189,8 @@ void Game::TickStampedes(float deltaSeconds) {
                 }
             }
         }
-        if (horse.step >= kStampedeMaxCells) {
+        const int limit = horse.pathLen > 0 ? static_cast<int>(horse.pathLen) : kStampedeMaxCells;
+        if (horse.step >= limit) {
             if (m_grid.Contains(horse.cell)) {
                 const auto impact = m_grid.CellCenter(horse.cell);
                 PushCombatVisualEvent({td::CombatVfxKind::SteedImpact, horse.ownerId, td::kInvalidEntity,
@@ -200,14 +203,23 @@ void Game::TickStampedes(float deltaSeconds) {
             horse.alive = false;
             continue;
         }
-        const TileCoord next{horse.cell.x + horse.axis.x, horse.cell.z + horse.axis.z};
-        if (m_grid.Contains(horse.cell) && !m_grid.Contains(next)) {
-            const auto impact = m_grid.CellCenter(horse.cell);
-            PushCombatVisualEvent({td::CombatVfxKind::SteedImpact, horse.ownerId, td::kInvalidEntity,
-                impact, impact, {0, 1, 0}, 0.0F, 0.30F, 0, td::CombatVisualEvent::kSkill});
+        if (horse.pathLen > 0) {
+            const TileCoord next = horse.path[static_cast<std::size_t>(horse.step)];
+            horse.prevCell = horse.cell;
+            horse.axis = {next.x - horse.cell.x, next.z - horse.cell.z};
+            horse.cell = next;
+            ++horse.step;
+        } else {
+            const TileCoord next{horse.cell.x + horse.axis.x, horse.cell.z + horse.axis.z};
+            if (m_grid.Contains(horse.cell) && !m_grid.Contains(next)) {
+                const auto impact = m_grid.CellCenter(horse.cell);
+                PushCombatVisualEvent({td::CombatVfxKind::SteedImpact, horse.ownerId, td::kInvalidEntity,
+                    impact, impact, {0, 1, 0}, 0.0F, 0.30F, 0, td::CombatVisualEvent::kSkill});
+            }
+            horse.prevCell = horse.cell;
+            horse.cell = next;
+            ++horse.step;
         }
-        horse.cell = next;
-        ++horse.step;
     }
     m_stampedes.erase(std::remove_if(m_stampedes.begin(), m_stampedes.end(),
         [](const StampedeHorse& horse) { return !horse.alive; }),
@@ -215,19 +227,16 @@ void Game::TickStampedes(float deltaSeconds) {
 }
 
 void Game::ApplySupporterPulse(Tower& tower, bool /*second*/) {
-    const TileCoord origin = tower.placement.cell;
-    const glm::vec3 base = TowerBase(origin);
-    const bool silence = tower.combat.activeSkillMode == td::TowerMode::Supporter_Silence ||
-                         (tower.combat.activeSkillMode == td::TowerMode::Default &&
-                          tower.combat.mode == td::TowerMode::Supporter_Silence);
+    // 技能期双响冻结随全图凛冬全图生效（禁律冻结 0.6s，仍受 6s/1.2s FreezeLimiter 封顶）。
+    const bool silence = td::EffectiveTowerMode(td::TowerClass::Supporter,
+        tower.combat.activeSkillMode != td::TowerMode::Default
+            ? tower.combat.activeSkillMode
+            : tower.combat.mode) == td::TowerMode::Supporter_Silence;
+    if (!silence) {
+        return; // 浮律铃域只提供免代价层，不做冻结脉冲
+    }
     for (Enemy& enemy : m_enemies) {
         if (enemy.health <= 0 || enemy.inStasis) continue;
-        const auto cell = m_grid.WorldToCell(enemy.position);
-        if (!cell) continue;
-        const int manhattan = std::abs(cell->x - origin.x) + std::abs(cell->z - origin.z);
-        if (manhattan > 13) continue;
-        if (std::abs(enemy.position.y - base.y) > 3.0F) continue;
-        if (!silence) continue; // 浮律铃域只提供免代价层，不做冻结脉冲
         if (enemy.isBossOrUnstoppable) continue;
         const float granted = enemy.freezeLimiter.RequestFreezeDuration(
             static_cast<double>(enemy.ActiveTick(LogicTick())) * kLogicStepSeconds, 0.6F, enemy.IsFrozen());

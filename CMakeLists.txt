@@ -49,6 +49,7 @@ set(TD_CORE_SOURCES
     src/TowerCombatM2.cpp
     src/TowerCombatM3.cpp
     src/TowerCombatSnapshots.cpp
+    src/TowerRange.cpp
     src/TowerRangePreview.cpp
 )
 
@@ -328,6 +329,12 @@ target_include_directories(tower_m3_skills_test PRIVATE src)
 target_link_libraries(tower_m3_skills_test PRIVATE glm::glm)
 td_set_warnings(tower_m3_skills_test)
 add_test(NAME tower_m3_skills_test COMMAND tower_m3_skills_test)
+
+add_executable(tower_directional_range_test tests/tower_directional_range_test.cpp ${TD_CORE_SOURCES})
+target_include_directories(tower_directional_range_test PRIVATE src)
+target_link_libraries(tower_directional_range_test PRIVATE glm::glm)
+td_set_warnings(tower_directional_range_test)
+add_test(NAME tower_directional_range_test COMMAND tower_directional_range_test)
 
 add_executable(tower_anim_bridge_test tests/tower_anim_bridge_test.cpp)
 target_include_directories(tower_anim_bridge_test PRIVATE src ${CGLTF_INCLUDE_DIR})

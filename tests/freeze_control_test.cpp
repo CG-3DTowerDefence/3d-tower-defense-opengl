@@ -135,12 +135,13 @@ struct FreezeControlTest {
         for (int i = 0; i < 8; ++i) g.MoveEnemies(dt);
         CHECK(!e.forced && e.position == g.Grid().CellCenter({5,2}) && e.IsFrozen());
         specialist.combat.mode = td::TowerMode::Specialist_Pull;
-        e.position = g.Grid().CellCenter({4,3});
+        specialist.combat.activeSkillMode = td::TowerMode::Specialist_Pull;
+        e.position = g.Grid().CellCenter({2,3});
         g.m_grid.SetTile({3,3}, {TileKind::Obstacle, 0});
-        g.ResolveTowerAttackM1(specialist);
+        g.ResolveTowerSkillM1(specialist);
         CHECK(!e.forced);
         g.m_grid.SetTile({3,3}, {TileKind::Path, 0});
-        g.ResolveTowerAttackM1(specialist);
+        g.ResolveTowerSkillM1(specialist);
         CHECK(e.forced);
         for (int i = 0; i < 15; ++i) g.MoveEnemies(dt);
         CHECK(e.position == g.Grid().CellCenter({3,2}));

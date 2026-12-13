@@ -66,7 +66,9 @@ void Game::CollectPhantomSteedSnapshots(std::vector<td::PhantomSteedSnapshot>& o
         if (!horse.alive || horse.step == 0 || !m_grid.Contains(horse.cell)) continue;
         td::PhantomSteedSnapshot snap;
         snap.ownerId = horse.ownerId;
-        const TileCoord previous{horse.cell.x - horse.axis.x, horse.cell.z - horse.axis.z};
+        const TileCoord previous = horse.pathLen > 0
+            ? horse.prevCell
+            : TileCoord{horse.cell.x - horse.axis.x, horse.cell.z - horse.axis.z};
         const glm::vec3 current = m_grid.CellCenter(horse.cell);
         const float fraction = 1.0F - std::clamp(horse.delay / StampedeHorse::kCellTravelSeconds, 0.0F, 1.0F);
         snap.worldPos = m_grid.Contains(previous) ? glm::mix(m_grid.CellCenter(previous), current, fraction) : current;
