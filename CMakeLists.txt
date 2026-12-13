@@ -131,7 +131,7 @@ set(TD_RUNTIME_SHADER_FILES
     dynamic_lights.glsl tile_light_layout.glsl light_cull.comp tile_heatmap.frag
     bloom_downsample.frag bloom_upsample.frag ssao_depth.glsl ssao.frag ssao_bilateral.frag
     weather_particles.comp weather_gpu.vert weather_gpu.frag fxaa.frag ssr.glsl ssr_opaque.frag
-    swe_flux.comp swe_integrate.comp water_tess.vert water.tesc water.tese
+    water_domain.glsl swe_flux.comp swe_integrate.comp water_tess.vert water.tesc water.tese
     spot_shadow.glsl spot_shadow_preview.comp dof_bokeh.frag ssgi.frag ssgi_filter.frag tile_pom.glsl
     taa.frag motion_blur_tilemax.frag motion_blur_neighbormax.frag motion_blur.frag
     luminance_histogram.comp luminance_adapt.comp decal.vert decal.frag

@@ -374,14 +374,12 @@ void main() {
         }
 
         // Step 13A: SWE-coupled dynamic wetness (porous darkening + water-film specular smoothness for SSR/IBL).
-        vec2 wetWorldXZ = vWorldPosition.xz;
-        if (top && vWorldPosition.y > 0.35) {
-            // Inset wetness sample slightly inside elevated platform tiles so GL_LINEAR doesn't bleed lowland tide onto dry cliff rims.
-            vec2 tileCenterXZ = uGrid.xy + (vec2(effectCell) + 0.5) / uGrid.z;
-            wetWorldXZ = mix(wetWorldXZ, tileCenterXZ, 0.22);
-        }
-        vec2 waterUv = clamp((wetWorldXZ - uWaterGridMin) / max(uWaterGridSize, vec2(1e-4)),
-                             vec2(0.0), vec2(1.0));
+        vec2 waterUv = (vWorldPosition.xz - uWaterGridMin) / max(uWaterGridSize, vec2(1e-4));
+        // Keep the entire linear footprint on this tile. Rain is independent of SWE.
+        vec2 halfTexel = 0.5 / vec2(textureSize(uWetnessMap, 0));
+        vec2 cells = vec2(textureSize(uTerrain, 0));
+        waterUv = clamp(waterUv, vec2(effectCell) / cells + halfTexel,
+                        (vec2(effectCell) + 1.0) / cells - halfTexel);
         float rawWet = (uDynamicWetness || uViewWetness) ? clamp(texture(uWetnessMap, waterUv).r, 0.0, 1.0) : 0.0;
         if (top) rawWet = max(rawWet, uRainWetness);
         if (!top) {

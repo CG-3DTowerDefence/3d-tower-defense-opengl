@@ -1,9 +1,29 @@
 #version 450 core
+#include "water_domain.glsl"
 
 layout(vertices = 4) out;
 
 in vec3 vPatchWorldPos[];
 out vec3 tcWorldPos[];
+
+layout(binding = 7) uniform sampler2D uTerrainHeight;
+layout(binding = 8) uniform sampler2D uWaterState;
+uniform vec2 uGridMin;
+uniform vec2 uGridSize;
+
+// Test the complete half-tile footprint. A corner-only test loses thin wet strips.
+bool ContainsWater(vec2 lo, vec2 hi) {
+    vec2 scale = vec2(textureSize(uWaterState, 0)) / uGridSize;
+    ivec2 first = ivec2(round((lo - uGridMin) * scale));
+    ivec2 end = ivec2(round((hi - uGridMin) * scale));
+    for (int y = first.y; y < end.y; ++y) {
+        for (int x = first.x; x < end.x; ++x) {
+            ivec2 p = ivec2(x, y);
+            if (WetSurface(texelFetch(uTerrainHeight, p, 0), texelFetch(uWaterState, p, 0).r)) return true;
+        }
+    }
+    return false;
+}
 
 uniform vec3 uEye;
 uniform float uWaterHeight;
@@ -31,6 +51,10 @@ void main() {
         vec3 p1 = vPatchWorldPos[1];
         vec3 p2 = vPatchWorldPos[2];
         vec3 p3 = vPatchWorldPos[3];
+        if (!ContainsWater(p0.xz, p2.xz)) {
+            gl_TessLevelOuter[0] = 0.0;
+            return;
+        }
         // Quad patch outer edges: 0=(p0,p3), 1=(p0,p1), 2=(p1,p2), 3=(p2,p3)
         float e0 = EdgeTessLevel(p0, p3);
         float e1 = EdgeTessLevel(p0, p1);

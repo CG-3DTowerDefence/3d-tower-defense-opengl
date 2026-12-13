@@ -66,15 +66,15 @@ private:
     RingSsbo m_impulseBuffer;
     GLuint m_patchVao = 0;
     GLuint m_patchVbo = 0;
-    GLuint m_patchEbo = 0;
-    GLsizei m_patchIndexCount = 0;
+    GLsizei m_patchVertexCount = 0;
 
     int m_simWidth = 0;
     int m_simHeight = 0;
     glm::vec2 m_gridMin{0.0F};
     glm::vec2 m_gridSize{16.0F, 8.0F};
-    glm::vec2 m_springPosA{-4.5F, -2.5F};
-    glm::vec2 m_springPosB{4.5F, -2.5F};
+    bool m_hasSpring = false;
+    glm::vec2 m_springPosA{10000.0F};
+    glm::vec2 m_springPosB{10000.0F};
     std::vector<glm::vec4> m_terrainCpu;
     std::vector<FluidImpulse> m_impulses;
     std::optional<std::uint64_t> m_obstacleHash;

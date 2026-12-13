@@ -1,4 +1,5 @@
 #version 450 core
+#include "water_domain.glsl"
 
 layout(local_size_x = 16, local_size_y = 16) in;
 
@@ -27,7 +28,6 @@ uniform vec2 uSpringPosB;
 uniform int uTideActive;
 uniform int uTideEbbing;
 uniform float uTideTarget;
-uniform float uPitDrainRate;
 
 float Sanitize(float v) {
     return (isnan(v) || isinf(v)) ? 0.0 : v;
@@ -47,12 +47,11 @@ void main() {
     vec2 worldXZ = uGridMin + uv * uGridSize;
 
     vec4 tC = imageLoad(uTerrainHeight, coord);
-    if (tC.g > 0.5) {
+    if (!WaterBed(tC)) {
         imageStore(uStateOut, coord, vec4(0.0));
         return;
     }
     float bC = tC.r;
-    bool isPit = tC.b > 0.5;
     vec4 prev = imageLoad(uStateIn, coord);
     float hOld = max(0.0, Sanitize(prev.r));
     float foam = clamp(Sanitize(prev.a), 0.0, 1.0);
@@ -76,7 +75,7 @@ void main() {
     }
 
     // High-Ground Spring: continuous gravity-fed water source cascading down steps.
-    if (uSpringEnabled != 0) {
+    if (uSpringEnabled != 0 && tC.a == WaterSpring) {
         float dA = length(worldXZ - uSpringPosA);
         float dB = length(worldXZ - uSpringPosB);
         if (dA < 0.48) {
@@ -93,9 +92,9 @@ void main() {
 
     // Progressive edge-inflow Tide: surge inward from map borders/lowlands, never spawning directly over pits.
     if (uTideActive != 0) {
-        float targetDepth = isPit ? 0.0 : max(0.0, uTideTarget - bC);
+        float targetDepth = max(0.0, uTideTarget - bC);
         if (uTideEbbing == 0) {
-            if (!isPit && targetDepth > 0.0) {
+            if (targetDepth > 0.0) {
                 float distEdgeX = min(worldXZ.x - uGridMin.x, (uGridMin.x + uGridSize.x) - worldXZ.x);
                 float distEdgeZ = min(worldXZ.y - uGridMin.y, (uGridMin.y + uGridSize.y) - worldXZ.y);
                 float edgeDist = min(distEdgeX, distEdgeZ);
@@ -122,11 +121,7 @@ void main() {
         hNew = max(0.0, hNew - evap * uSubDt);
     }
 
-    // Smooth exponential Pit Drain on pit INTERIOR only (pit rim stays continuously wet, zero 0<->1 jitter).
-    if (isPit && hNew > 0.0) {
-        hNew *= exp(-max(uPitDrainRate, 0.5) * uSubDt);
-    }
-
+    // Drain cells discard incoming volume and never return flux or form a surface.
     // Interactive impulses (wading enemies, collapsing pillars, projectiles).
     for (int i = 0; i < uImpulseCount; ++i) {
         vec4 p = impulses[i].posRadiusStrength;
@@ -148,15 +143,17 @@ void main() {
     vec4 tT = imageLoad(uTerrainHeight, ivec2(coord.x, max(coord.y - 1, 0)));
     vec4 tB = imageLoad(uTerrainHeight, ivec2(coord.x, min(coord.y + 1, dims.y - 1)));
     float bMinNb = min(min(tL.r, tR.r), min(tT.r, tB.r));
-    bool nearPit = isPit || (max(max(tL.b, tR.b), max(tT.b, tB.b)) > 0.5);
+    bool nearPit = (max(max(tL.b, tR.b), max(tT.b, tB.b)) > 0.5);
     float slopeDrop = max(0.0, bC - bMinNb);
     float speed = length(vel);
     float cascadeGen = (hNew > 0.008 && slopeDrop > 0.14) ? clamp(slopeDrop * (nearPit ? 1.85 : 1.35), 0.0, 1.0) : 0.0;
-    float pitSplash = (isPit && hNew > 0.008 && speed > 0.18) ? clamp(speed * 0.55, 0.0, 0.85) : 0.0;
+    float pitSplash = (nearPit && hNew > 0.008 && speed > 0.18) ? clamp(speed * 0.55, 0.0, 0.85) : 0.0;
     float rapidGen = (hNew > 0.015 && speed > 0.55) ? clamp((speed - 0.55) * 0.45, 0.0, 0.65) : 0.0;
     float targetFoam = hNew < 0.004 ? 0.0 : clamp(max(max(cascadeGen, pitSplash), rapidGen), 0.0, 1.0);
     float emaAlpha = 1.0 - exp(-5.0 * uSubDt);
     foam = clamp(mix(foam, targetFoam, emaAlpha), 0.0, 1.0);
 
+    // Prime only the configured source, after ebb and impulse updates.
+    if (uSpringEnabled != 0 && tC.a == WaterSpring) hNew = max(hNew, SpringSill);
     imageStore(uStateOut, coord, vec4(hNew, vel.x, vel.y, foam));
 }

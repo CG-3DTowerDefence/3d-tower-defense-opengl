@@ -1,4 +1,5 @@
 #version 450 core
+#include "water_domain.glsl"
 
 layout(quads, fractional_even_spacing, ccw) in;
 
@@ -20,46 +21,12 @@ uniform float uWaveSpeed;
 uniform float uWindForce;
 uniform int uStorm;
 
-// Sample exact (non-blurred) wet surface height so GL_LINEAR never blends road b=0 with cliff b=0.85.
-float SampleWetSurfaceY(ivec2 coord, ivec2 dims, float fallbackH) {
-    ivec2 c = clamp(coord, ivec2(0), dims - 1);
-    vec4 terr = texelFetch(uTerrainHeight, c, 0);
-    float h = max(0.0, texelFetch(uWaterState, c, 0).r);
-    if (terr.g > 0.5 || h < 0.005) {
-        return fallbackH;
-    }
-    return terr.r + h;
-}
-
-// Search 8-neighborhood at 1, 2, and 4 fluid texels (using exact texelFetch) for adjacent wet surface height.
-// Flattening dry boundary vertices onto the neighbor water plane prevents any triangle from
-// climbing up vertical high-ground walls like a translucent tent.
-bool FindNeighborWetY(ivec2 coord, ivec2 dims, out float wetY) {
-    const ivec2 dirs[8] = ivec2[8](
-        ivec2(-1,  0), ivec2( 1,  0), ivec2( 0, -1), ivec2( 0,  1),
-        ivec2(-1, -1), ivec2( 1, -1), ivec2(-1,  1), ivec2( 1,  1)
-    );
-    const int radii[3] = int[3](1, 2, 4);
-    float sumY = 0.0;
-    float count = 0.0;
-    for (int ring = 0; ring < 3; ++ring) {
-        int r = radii[ring];
-        for (int i = 0; i < 8; ++i) {
-            ivec2 nb = clamp(coord + dirs[i] * r, ivec2(0), dims - 1);
-            vec4 nbTerr = texelFetch(uTerrainHeight, nb, 0);
-            float nbH = max(0.0, texelFetch(uWaterState, nb, 0).r);
-            if (nbTerr.g < 0.5 && nbH >= 0.005) {
-                sumY += nbTerr.r + nbH;
-                count += 1.0;
-            }
-        }
-        if (count > 0.0) {
-            wetY = sumY / count;
-            return true;
-        }
-    }
-    wetY = 0.0;
-    return false;
+// The patch owns its bed. At a cliff use the inner sample on this side of the seam.
+float SurfaceY(ivec2 p, ivec2 dims, vec4 bed, float fallback) {
+    p = clamp(p, ivec2(0), dims - 1);
+    vec4 other = texelFetch(uTerrainHeight, p, 0);
+    float h = texelFetch(uWaterState, p, 0).r;
+    return SameWaterBed(bed, other) && WetSurface(other, h) ? bed.r + h : fallback;
 }
 
 void main() {
@@ -70,49 +37,54 @@ void main() {
     vec3 world = mix(p0, p1, v);
 
     vec2 gridUv = (world.xz - uGridMin) / uGridSize;
-    vec2 cUv = clamp(gridUv, vec2(0.002), vec2(0.998));
     ivec2 dims = textureSize(uWaterState, 0);
-    ivec2 coord = clamp(ivec2(floor(cUv * vec2(dims))), ivec2(0), dims - 1);
-    vec2 texel = 1.0 / vec2(dims);
-    vec4 terr = texelFetch(uTerrainHeight, coord, 0);
-    float b = terr.r;
-    float h = max(0.0, texelFetch(uWaterState, coord, 0).r);
-
-    bool isWet = (h >= 0.005) && (terr.g < 0.5);
-    float centerH = b;
+    vec2 scale = vec2(dims) / uGridSize;
+    ivec2 lo = ivec2(round((tcWorldPos[0].xz - uGridMin) * scale));
+    ivec2 hi = ivec2(round((tcWorldPos[2].xz - uGridMin) * scale)) - 1;
+    ivec2 p = clamp(ivec2(floor(gridUv * vec2(dims))), ivec2(0), dims - 1);
+    ivec2 coord = clamp(p, lo, hi);
+    vec4 bed = texelFetch(uTerrainHeight, coord, 0);
+    float h = texelFetch(uWaterState, coord, 0).r;
+    bool isWet = WetSurface(bed, h);
+    // Same-plane wet edges choose the same sample on both sides (including patch corners).
+    if (isWet && any(notEqual(coord, p))) {
+        vec4 next = texelFetch(uTerrainHeight, p, 0);
+        float depth = texelFetch(uWaterState, p, 0).r;
+        if (SameWaterBed(bed, next) && WetSurface(next, depth) &&
+            WetBridge(uTerrainHeight, uWaterState, bed, coord, p)) {
+            coord = p;
+            h = depth;
+        }
+    }
+    float centerH = tcWorldPos[0].y + (isWet ? h : 0.0);
     float microWave = 0.0;
     if (isWet) {
-        centerH = b + h;
         // Subtle wind-driven micro-wave displacement strictly gated by water presence.
         float wet = smoothstep(0.005, 0.045, h);
-        float windAmp = wet * uWindForce * (uStorm != 0 ? 0.030 : 0.010);
+        // A trough must not expose individual texels inside a shallow pool.
+        float windAmp = min(0.45 * h, wet * uWindForce * (uStorm != 0 ? 0.030 : 0.010));
         float s = max(uWaveScale, 0.25);
         float spd = uWaveSpeed;
         float phaseA = dot(world.xz, vec2(2.6, 0.9) * s) - uTime * 2.8 * spd;
         float phaseB = dot(world.xz, vec2(-1.2, 3.1) * s) + uTime * 2.1 * spd;
         microWave = windAmp * (0.62 * sin(phaseA) + 0.38 * sin(phaseB));
-    } else {
-        float nbWetY = 0.0;
-        if (FindNeighborWetY(coord, dims, nbWetY)) {
-            centerH = nbWetY;
-        }
     }
 
     world.y = centerH + microWave;
 
     // Clean wet-only finite-difference normal from exact SWE surface height (b + h).
-    float hL = SampleWetSurfaceY(coord + ivec2(-1, 0), dims, centerH);
-    float hR = SampleWetSurfaceY(coord + ivec2( 1, 0), dims, centerH);
-    float hT = SampleWetSurfaceY(coord + ivec2( 0,-1), dims, centerH);
-    float hB = SampleWetSurfaceY(coord + ivec2( 0, 1), dims, centerH);
-    float worldDx = 2.0 * uGridSize.x * texel.x;
-    float worldDz = 2.0 * uGridSize.y * texel.y;
+    float hL = SurfaceY(coord + ivec2(-1, 0), dims, bed, centerH);
+    float hR = SurfaceY(coord + ivec2( 1, 0), dims, bed, centerH);
+    float hT = SurfaceY(coord + ivec2( 0,-1), dims, bed, centerH);
+    float hB = SurfaceY(coord + ivec2( 0, 1), dims, bed, centerH);
+    float worldDx = 2.0 * uGridSize.x / float(dims.x);
+    float worldDz = 2.0 * uGridSize.y / float(dims.y);
     vec3 sweNormal = isWet
         ? normalize(vec3(-(hR - hL) / worldDx, 1.0, -(hB - hT) / worldDz))
         : vec3(0.0, 1.0, 0.0);
 
     vWorldPosition = world;
     vNormal = sweNormal;
-    vGridUv = cUv;
+    vGridUv = gridUv;
     gl_Position = uViewProjection * vec4(world, 1.0);
 }

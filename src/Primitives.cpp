@@ -519,6 +519,8 @@ Mesh CreateWaterMesh(const MapGrid& grid) {
     const auto stride = static_cast<std::uint32_t>(columns + 1);
     for (int z = 0; z < rows; ++z) {
         for (int x = 0; x < columns; ++x) {
+            const auto kind = grid.At({x / subdivisions, z / subdivisions}).kind;
+            if (kind == TileKind::Void || kind == TileKind::Pit) continue;
             const auto a = z * stride + static_cast<std::uint32_t>(x);
             indices.insert(indices.end(), {a, a + stride, a + 1,
                                            a + 1, a + stride, a + stride + 1});

@@ -181,7 +181,12 @@ void SceneRenderer::DrawWater(const Environment& environment, const Camera& came
         glBindTextureUnit(7, 0);
         glBindTextureUnit(8, 0);
     } else {
+        // The previous lighting pass may have reused unit 0. Legacy clipping needs the tile bed.
+        GLint previousTerrain = 0;
+        glGetIntegeri_v(GL_TEXTURE_BINDING_2D, 0, &previousTerrain);
+        glBindTextureUnit(0, m_terrainTexture);
         m_water.Draw();
+        glBindTextureUnit(0, static_cast<GLuint>(previousTerrain));
     }
     if (sweMode) {
         if (sceneColorTexture != 0) {
