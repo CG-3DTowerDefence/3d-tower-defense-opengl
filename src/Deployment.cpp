@@ -6,12 +6,7 @@
 
 namespace {
 
-constexpr float kAimDeadZone = 10.0F;
-constexpr std::array<int, 4> kScreenOrder{0, 1, 2, 3};
-const std::array<glm::vec2, 4> kScreenDirections{
-    glm::vec2{0.0F, -1.0F}, glm::vec2{1.0F, 0.0F},
-    glm::vec2{0.0F, 1.0F}, glm::vec2{-1.0F, 0.0F}
-};
+constexpr float kAimDeadZone = 16.0F;
 
 std::optional<glm::vec2> Project(const glm::mat4& viewProjection,
                                  const glm::vec3& world, glm::vec2 size) {
@@ -21,6 +16,27 @@ std::optional<glm::vec2> Project(const glm::mat4& viewProjection,
     }
     return glm::vec2{0.5F + 0.5F * clip.x / clip.w,
                      0.5F - 0.5F * clip.y / clip.w} * size;
+}
+
+std::optional<glm::vec3> IntersectHorizontalPlane(const glm::mat4& invViewProjection,
+                                                  glm::vec2 screen, glm::vec2 size, float planeY) {
+    const float ndcX = (2.0F * screen.x) / size.x - 1.0F;
+    const float ndcY = 1.0F - (2.0F * screen.y) / size.y;
+    const glm::vec4 nearH = invViewProjection * glm::vec4{ndcX, ndcY, -1.0F, 1.0F};
+    const glm::vec4 farH = invViewProjection * glm::vec4{ndcX, ndcY, 1.0F, 1.0F};
+    if (std::abs(nearH.w) < 1e-6F || std::abs(farH.w) < 1e-6F) {
+        return std::nullopt;
+    }
+    const glm::vec3 origin = glm::vec3(nearH) / nearH.w;
+    const glm::vec3 dir = glm::vec3(farH) / farH.w - origin;
+    if (std::abs(dir.y) < 1e-5F) {
+        return std::nullopt;
+    }
+    const float t = (planeY - origin.y) / dir.y;
+    if (t <= 0.0F) {
+        return std::nullopt;
+    }
+    return origin + dir * t;
 }
 
 } // namespace
@@ -251,9 +267,46 @@ void Deployment::Cancel() {
     m_inspectedStage = DeploymentStage::Idle;
 }
 
+Facing FacingFromHorizontalVector(glm::vec2 worldXZ) {
+    // 施加极小顺时针偏置，使精确 45° 斜视角下的四向正交输入始终落在互不重合的四个扇区。
+    constexpr float kQuarterPi = 0.25F * kFacingPi;
+    float angle = std::atan2(worldXZ.y, worldXZ.x) + 1.0e-4F;
+    if (angle > kFacingPi) {
+        angle -= 2.0F * kFacingPi;
+    }
+    if (angle >= -kQuarterPi && angle < kQuarterPi) {
+        return Facing::East;
+    }
+    if (angle >= kQuarterPi && angle < 3.0F * kQuarterPi) {
+        return Facing::South;
+    }
+    if (angle >= -3.0F * kQuarterPi && angle < -kQuarterPi) {
+        return Facing::North;
+    }
+    return Facing::West;
+}
+
+Facing FacingFromCameraDrag(const glm::mat4& view, glm::vec2 screenDelta) {
+    // glm 列主序视图矩阵：第 0 行为摄像机右轴，第 2 行取负为摄像机前轴。
+    glm::vec2 camRight{view[0][0], view[2][0]};
+    const float rLen = glm::length(camRight);
+    if (rLen > 1e-5F) {
+        camRight /= rLen;
+    } else {
+        camRight = {1.0F, 0.0F};
+    }
+    // 俯视右手系：right=(+1,0) 时 forward=(0,-1)，即 (right.z, -right.x)
+    const glm::vec2 camForward{camRight.y, -camRight.x};
+    const glm::vec2 worldXZ = camRight * screenDelta.x + camForward * (-screenDelta.y);
+    return FacingFromHorizontalVector(worldXZ);
+}
+
 std::optional<Facing> FacingAtCursor(const glm::mat4& viewProjection,
-    const glm::vec3& center, float tileSize, glm::vec2 cursor,
-    int width, int height, Facing current) {
+    const glm::vec3& center, float /*tileSize*/, glm::vec2 cursor,
+    int width, int height, Facing current, bool* inDeadZone) {
+    if (inDeadZone) {
+        *inDeadZone = false;
+    }
     const glm::vec2 size{static_cast<float>(width), static_cast<float>(height)};
     if (width <= 0 || height <= 0) {
         return std::nullopt;
@@ -266,35 +319,32 @@ std::optional<Facing> FacingAtCursor(const glm::mat4& viewProjection,
 
     const glm::vec2 delta = cursor - *screenCenter;
     if (glm::dot(delta, delta) < kAimDeadZone * kAimDeadZone) {
+        if (inDeadZone) {
+            *inDeadZone = true;
+        }
         return current;
     }
-    const int screenSide = std::abs(delta.x) >= std::abs(delta.y)
-        ? (delta.x > 0.0F ? 1 : 3) : (delta.y > 0.0F ? 2 : 0);
 
-    std::array<glm::vec2, 4> projectedSteps{};
-    for (std::size_t i = 0; i < kFacings.size(); ++i) {
-        const TileCoord step = ForwardStep(kFacings[i]);
-        const auto neighbor = Project(viewProjection, center + tileSize *
-            glm::vec3{static_cast<float>(step.x), 0.0F, static_cast<float>(step.z)}, size);
-        if (!neighbor || glm::length(*neighbor - *screenCenter) < 0.001F) {
-            return std::nullopt;
+    // 先由逆视图投影求出屏幕中心处的真实水平右/前正交基底，把拖拽位移映射到世界水平面。
+    const glm::mat4 invVP = glm::inverse(viewProjection);
+    const auto rightHit = IntersectHorizontalPlane(invVP, *screenCenter + glm::vec2{1.0F, 0.0F}, size, center.y);
+    if (rightHit) {
+        glm::vec2 camRight{rightHit->x - center.x, rightHit->z - center.z};
+        const float rLen = glm::length(camRight);
+        if (rLen > 1e-5F) {
+            camRight /= rLen;
+            const glm::vec2 camForward{camRight.y, -camRight.x};
+            const glm::vec2 worldXZ = camRight * delta.x + camForward * (-delta.y);
+            return FacingFromHorizontalVector(worldXZ);
         }
-        projectedSteps[i] = glm::normalize(*neighbor - *screenCenter);
     }
 
-    // Find the best one-to-one assignment so no grid direction disappears at diagonal yaws.
-    auto order = kScreenOrder;
-    auto best = order;
-    float bestScore = -std::numeric_limits<float>::infinity();
-    do {
-        float score = 0.0F;
-        for (std::size_t i = 0; i < order.size(); ++i) {
-            score += glm::dot(kScreenDirections[i], projectedSteps[order[i]]);
+    // 退化兜底：直接求光标射线与水平面 y = center.y 的交点。
+    if (const auto hit = IntersectHorizontalPlane(invVP, cursor, size, center.y)) {
+        const glm::vec2 worldXZ{hit->x - center.x, hit->z - center.z};
+        if (glm::dot(worldXZ, worldXZ) > 1e-6F) {
+            return FacingFromHorizontalVector(worldXZ);
         }
-        if (score > bestScore + 0.0001F) {
-            bestScore = score;
-            best = order;
-        }
-    } while (std::next_permutation(order.begin(), order.end()));
-    return kFacings[best[screenSide]];
+    }
+    return FacingFromHorizontalVector({delta.x, delta.y});
 }

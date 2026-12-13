@@ -9,6 +9,7 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 }
 #endif
 
+#include "BattleHud.h"
 #include "Camera.h"
 #include "Deployment.h"
 #include "Game.h"
@@ -21,6 +22,7 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 #include "SceneRenderer.h"
 
 #include <GLFW/glfw3.h>
+#include <imgui.h>
 
 #include <algorithm>
 #include <array>
@@ -386,6 +388,8 @@ void Run(GLFWwindow* window) {
     InputCallbacks inputCallbacks(window, input);
     // Install the ImGui callbacks after the game callbacks so its GLFW backend can chain them.
     RenderDebugPanel renderDebug(window);
+    BattleHud battleHud;
+    bool deployHasAimed = false;
     std::cout << "WASD move | Q/E or wheel zoom | RMB/MMB drag rotate | F overview\n"
                  "LMB card, tile, then direction | RMB click backs up | Esc cancels or exits\n"
                  "Space start/pause/resume | Enter start | T speed | R restart | L lighten weight 2 | F8 party mode\n"
@@ -613,14 +617,29 @@ void Run(GLFWwindow* window) {
             renderDebug.Toggle();
         }
         // Discard accumulated GLFW events if either ImGui frame owned the gesture.
-        const bool previousMouseCapture = renderDebug.CapturesMouse();
+        const bool classes8Ruleset = game.GetTowerRuleset() == Game::TowerRuleset::Classes8;
+        const bool showBattleHud = classes8Ruleset && !editor.Active() && !photoMode &&
+                                   !renderer.Gallery().Active();
+        const bool previousMouseCapture = renderDebug.CapturesMouse() ||
+                                          (showBattleHud && ImGui::GetIO().WantCaptureMouse);
         const bool previousKeyboardCapture = renderDebug.CapturesKeyboard();
         renderDebug.BeginFrame();
-        const bool mouseCaptured = debugToggled || toggleEditor || previousMouseCapture || renderDebug.CapturesMouse();
-        input.keyboardCaptured = mouseCaptured || previousKeyboardCapture || renderDebug.CapturesKeyboard();
+        const bool imguiMouseCapture = renderDebug.CapturesMouse() ||
+                                       (showBattleHud && ImGui::GetIO().WantCaptureMouse);
+        const bool mouseCaptured = debugToggled || toggleEditor || previousMouseCapture || imguiMouseCapture;
+        input.keyboardCaptured = debugToggled || toggleEditor || renderDebug.CapturesMouse() ||
+                                 previousKeyboardCapture || renderDebug.CapturesKeyboard();
         if (renderer.Gallery().Active()) input.keyboardCaptured = true;
         if (mouseCaptured) {
-            input.ClearMouse();
+            if (deployment.Locked() && !editor.Active() && !renderDebug.CapturesMouse()) {
+                // 选向态光标移过底栏时仍阻止左键穿透，但保留右键取消，避免卡死在选向态
+                input.scroll = 0.0;
+                input.orbitDelta = glm::vec2{0.0F};
+                input.leftClick.reset();
+                input.middleDown = false;
+            } else {
+                input.ClearMouse();
+            }
         }
         const bool wasInspecting = deployment.InspectedCell() || deployment.InspectedEnemy();
         std::optional<std::size_t> requestedLevel;
@@ -862,11 +881,13 @@ void Run(GLFWwindow* window) {
                 glfwSetWindowShouldClose(window, GLFW_TRUE);
             }
             deployment.Cancel();
+            deployHasAimed = false;
             input.leftClick.reset();
             noticeTime = 0.0F;
         }
         if (std::exchange(input.rightClick, false)) {
             deployment.Back();
+            deployHasAimed = false;
             input.leftClick.reset();
             noticeTime = 0.0F;
         }
@@ -929,6 +950,10 @@ void Run(GLFWwindow* window) {
                                  deployment.Stage() == DeploymentStage::BoxHover ||
                                  deployment.Stage() == DeploymentStage::PadHover)) {
             deployment.Cancel();
+            deployHasAimed = false;
+        }
+        if (!deployment.Locked()) {
+            deployHasAimed = false;
         }
 
         const auto inside = [windowWidth, windowHeight](glm::vec2 point) {
@@ -939,9 +964,9 @@ void Run(GLFWwindow* window) {
             return BuildRayFromScreen(camera, point.x, point.y, windowWidth, windowHeight,
                                       framebufferWidth, framebufferHeight);
         };
-        const auto facingAt = [&](const TowerPlacement& locked, glm::vec2 point) {
+        const auto facingAt = [&](const TowerPlacement& locked, glm::vec2 point, bool* inDeadZone = nullptr) {
             return FacingAtCursor(camera.Projection() * camera.View(), game.TowerBase(locked.cell),
-                                  grid.TileSize(), point, windowWidth, windowHeight, locked.facing);
+                                  grid.TileSize(), point, windowWidth, windowHeight, locked.facing, inDeadZone);
         };
         const auto towerTileAt = [&](glm::vec2 point) {
             const auto ray = rayAt(point);
@@ -978,12 +1003,13 @@ void Run(GLFWwindow* window) {
         };
         const bool castPressed = GamePressed(input, KeyDown(window, GLFW_KEY_Z), input.skillDown);
         const bool switchPressed = GamePressed(input, KeyDown(window, GLFW_KEY_C), input.modeDown);
-        // 8 职业：数字键 1-8 选卡；战术卡和快捷键共用操作入口。
-        if (game.GetTowerRuleset() == Game::TowerRuleset::Classes8) {
-            for (int i = 0; i < static_cast<int>(td::TowerClass::Count); ++i) {
-                if (GamePressed(input, KeyDown(window, GLFW_KEY_1 + i),
-                                input.classKeys[static_cast<std::size_t>(i)])) {
-                    const auto result = deployment.SelectClass(game, static_cast<td::TowerClass>(i));
+        // 8 职业：数字键 1-8 选卡（按 kHudClassOrder 排序）；战术卡和快捷键共用操作入口。
+        if (classes8Ruleset) {
+            for (std::size_t i = 0; i < kHudClassOrder.size(); ++i) {
+                if (GamePressed(input, KeyDown(window, GLFW_KEY_1 + static_cast<int>(i)),
+                                input.classKeys[i])) {
+                    deployHasAimed = false;
+                    const auto result = deployment.SelectClass(game, kHudClassOrder[i]);
                     notice = PlacementMessage(result);
                     noticeTime = result == Game::Placement::Allowed ? 0.0F : 2.4F;
                 }
@@ -995,67 +1021,76 @@ void Run(GLFWwindow* window) {
                 if (switchPressed && !photoMode) switchMode(*inspectedTower);
             }
         }
-        const HudLayout hud = MakeHudLayout(windowWidth, windowHeight, game.GetTowerRuleset() == Game::TowerRuleset::Classes8);
+        const HudLayout hud = MakeHudLayout(windowWidth, windowHeight, classes8Ruleset);
         const auto onPanel = [&](glm::vec2 point) {
             const auto stage = deployment.Stage();
+            if (classes8Ruleset && stage == DeploymentStage::InspectingTower) {
+                return false; // 8 职业详情面板已迁入 BattleHud (ImGui)
+            }
             const bool hasPanel = stage != DeploymentStage::Idle &&
                 (!deployment.Class() || stage == DeploymentStage::InspectingTower);
             return hasPanel && hud.panel.Contains(point);
         };
+        const auto onLegacyHud = [&](glm::vec2 point) {
+            if (classes8Ruleset) return onPanel(point);
+            return hud.HitCard(point).has_value() || hud.box.Contains(point) ||
+                   hud.pad.Contains(point) || hud.cost.Contains(point) || onPanel(point);
+        };
         const bool cameraDrag = input.rightDown || input.middleDown;
         std::optional<TileCoord> hovered;
-        if (!photoMode && !renderer.Gallery().Active() && !mouseCaptured && !cameraDrag && inside(input.cursor) && !hud.HitCard(input.cursor) &&
-            !hud.HitClassCard(input.cursor) &&
-            !hud.box.Contains(input.cursor) && !hud.pad.Contains(input.cursor) &&
-            !hud.cost.Contains(input.cursor) && !onPanel(input.cursor)) {
+
+        // 纯两段点击部署：选向期间移动鼠标仅实时旋转虚影与朝向格阵，绝不因松开左键或移动而自动落塔。
+        if (!photoMode && !renderer.Gallery().Active() && !cameraDrag && inside(input.cursor)) {
             if (const auto locked = deployment.Locked()) {
-                if (const auto facing = facingAt(*locked, input.cursor)) {
-                    deployment.Aim(*facing);
+                if (!renderDebug.CapturesMouse()) {
+                    bool inDeadZone = false;
+                    if (const auto facing = facingAt(*locked, input.cursor, &inDeadZone); facing && !inDeadZone) {
+                        deployment.Aim(*facing);
+                        deployHasAimed = true;
+                    }
                 }
-            } else if (deployment.Preset() || deployment.Class() || deployment.Stage() == DeploymentStage::BoxHover ||
-                       deployment.Stage() == DeploymentStage::PadHover) {
+            } else if (!mouseCaptured && !onLegacyHud(input.cursor) &&
+                       (deployment.Preset() || deployment.Class() ||
+                        deployment.Stage() == DeploymentStage::BoxHover ||
+                        deployment.Stage() == DeploymentStage::PadHover)) {
                 hovered = (deployment.Preset() || deployment.Class())
                     ? towerTileAt(input.cursor) : PickTile(rayAt(input.cursor), grid);
             }
         }
 
         const auto click = std::exchange(input.leftClick, std::nullopt);
-        if (!photoMode && !renderer.Gallery().Active() && !mouseCaptured && click && !cameraDrag && inside(*click)) {
-            if (const auto classCard = hud.HitClassCard(*click)) {
-                const auto result = deployment.SelectClass(game, *classCard);
+        if (!photoMode && !renderer.Gallery().Active() && !mouseCaptured &&
+            click && !cameraDrag && inside(*click)) {
+            if (!classes8Ruleset && hud.HitCard(*click)) {
+                const auto result = deployment.Select(game, *hud.HitCard(*click));
                 notice = PlacementMessage(result);
                 noticeTime = result == Game::Placement::Allowed ? 0.0F : 2.4F;
-            } else if (const auto card = hud.HitCard(*click)) {
-                const auto result = deployment.Select(game, *card);
-                notice = PlacementMessage(result);
-                noticeTime = result == Game::Placement::Allowed ? 0.0F : 2.4F;
-            } else if (hud.box.Contains(*click)) {
+            } else if (!classes8Ruleset && hud.box.Contains(*click)) {
                 const auto result = deployment.SelectBox(game);
                 notice = PlacementMessage(result);
                 noticeTime = result == Game::Placement::Allowed ? 0.0F : 2.4F;
-            } else if (hud.pad.Contains(*click)) {
+            } else if (!classes8Ruleset && hud.pad.Contains(*click)) {
                 const auto result = deployment.SelectPad(game);
                 notice = PlacementMessage(result);
                 noticeTime = result == Game::Placement::Allowed ? 0.0F : 2.4F;
-            } else if (onPanel(*click) || hud.cost.Contains(*click)) {
+            } else if (onPanel(*click) || (!classes8Ruleset && hud.cost.Contains(*click))) {
                 const auto cell = deployment.InspectedCell();
-                const auto* tower = cell ? game.FindTower(*cell) : nullptr;
-                if (tower && tower->m1Combat) {
-                    if (hud.classMode.Contains(*click) &&
-                        td::CanSwitchTowerMode(tower->combat, td::NextTowerMode(tower->cls, tower->combat.mode))) {
-                        switchMode(*tower);
-                    } else if (hud.classSkill.Contains(*click) && td::CanActivateSkill(tower->combat)) {
-                        castSkill(*cell);
-                    } else if (hud.classRetreat.Contains(*click)) {
-                        retreat();
-                    }
-                } else if (cell && hud.retreat.Contains(*click)) {
+                if (cell && hud.retreat.Contains(*click)) {
                     retreat();
                 }
             } else if (const auto locked = deployment.Locked()) {
-                if (const auto facing = facingAt(*locked, *click)) {
-                    deployment.Aim(*facing);
+                // 第 2 次左键按下：仅在死区外或已明确选出朝向时确认放置，中心死区未选向时不误放
+                bool inDeadZone = false;
+                const auto facing = facingAt(*locked, *click, &inDeadZone);
+                if (inDeadZone && !deployHasAimed) {
+                    notice = "Move cursor outward to pick a facing | RMB / Esc cancel";
+                    noticeTime = 1.6F;
+                } else if (facing) {
+                    if (!inDeadZone) {
+                        deployment.Aim(*facing);
+                    }
                     const auto result = deployment.Confirm(game);
+                    deployHasAimed = false;
                     notice = PlacementMessage(result);
                     noticeTime = 2.4F;
                 } else {
@@ -1063,9 +1098,13 @@ void Run(GLFWwindow* window) {
                     noticeTime = 2.4F;
                 }
             } else if (deployment.Preset() || deployment.Class()) {
+                // 第 1 次左键按下：仅锁定虚影位置进入选向态，当帧绝不触发 Confirm
                 const auto clickedTile = towerTileAt(*click);
                 const auto result = clickedTile ? deployment.Lock(game, *clickedTile)
                                                 : Game::Placement::OutsideMap;
+                if (result == Game::Placement::Allowed) {
+                    deployHasAimed = false;
+                }
                 notice = PlacementMessage(result);
                 noticeTime = result == Game::Placement::Allowed ? 0.0F : 2.4F;
             } else if (deployment.Stage() == DeploymentStage::BoxHover) {
@@ -1096,6 +1135,37 @@ void Run(GLFWwindow* window) {
                     cameraSelection.reset();
                 }
                 noticeTime = 0.0F;
+            }
+        }
+
+        if (showBattleHud) {
+            const auto hudActions = battleHud.Draw(game, deployment, windowWidth, windowHeight, false);
+            if (hudActions.hoveredAny) {
+                hovered.reset();
+            }
+            if (hudActions.selectClass) {
+                deployHasAimed = false;
+                const auto result = deployment.SelectClass(game, *hudActions.selectClass);
+                notice = PlacementMessage(result);
+                noticeTime = result == Game::Placement::Allowed ? 0.0F : 2.4F;
+            } else if (hudActions.selectBox) {
+                deployHasAimed = false;
+                const auto result = deployment.SelectBox(game);
+                notice = PlacementMessage(result);
+                noticeTime = result == Game::Placement::Allowed ? 0.0F : 2.4F;
+            } else if (hudActions.selectPad) {
+                deployHasAimed = false;
+                const auto result = deployment.SelectPad(game);
+                notice = PlacementMessage(result);
+                noticeTime = result == Game::Placement::Allowed ? 0.0F : 2.4F;
+            }
+            if (const auto inspectedCell = deployment.InspectedCell()) {
+                if (const Game::Tower* inspectedTower = game.FindTower(*inspectedCell);
+                    inspectedTower && inspectedTower->m1Combat) {
+                    if (hudActions.switchMode) switchMode(*inspectedTower);
+                    if (hudActions.activateSkill) castSkill(*inspectedCell);
+                    if (hudActions.retreat) retreat();
+                }
             }
         }
 

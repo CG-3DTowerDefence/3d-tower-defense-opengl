@@ -110,9 +110,10 @@ private:
     void DrawOpaque(const Game& game, const Camera& camera, const glm::mat4& viewProjection,
                     const glm::mat4& unjitteredViewProj, const glm::mat4& prevViewProj,
                     const BeatFrame& beat, const RenderSettings& settings, bool useMdi);
-    void DrawTransparent(const Game& game, const Camera& camera, const glm::mat4& view,
-                         const glm::mat4& projection, const glm::mat4& viewProjection,
-                         const glm::mat4& unjitteredViewProj,
+    void DrawTransparent(const Game& game, const Camera& camera, const Deployment& deployment,
+                         std::optional<TileCoord> hoveredCell, bool showDeploymentHints,
+                         const glm::mat4& view, const glm::mat4& projection,
+                         const glm::mat4& viewProjection, const glm::mat4& unjitteredViewProj,
                          const BeatFrame& beat, int framebufferHeight, const RenderSettings& settings,
                          GLuint& sceneDepthCopy, GpuTimer& timer);
     void DrawEditorOverlay(const Game& game, const glm::mat4& viewProjection, const LevelEditorView& editor) const;
@@ -151,7 +152,8 @@ private:
     void DrawGateMarkers(const Game& game, const Shader* depth = nullptr, float alpha = 1.0F) const;
     void DrawGateHoverPreview(const MapGrid& grid, TileCoord cell, int markerKind) const;
     void DrawGalleryModels(const Shader* depth, bool pbr) const;
-    void DrawGroundHints(const Game& game) const;
+    void DrawGroundHints(const Game& game, const Deployment& deployment,
+                         std::optional<TileCoord> hoveredCell, bool showDeploymentHints) const;
     void DrawResonance(const Game& game) const;
     void DrawPad(glm::vec3 top, float alpha, const Shader* depth = nullptr) const;
     void DrawWater(const Environment& environment, const Camera& camera, const glm::mat4& view,
@@ -164,11 +166,17 @@ private:
     void DrawObjectPreview(const Game& game, const Deployment& deployment,
                            std::optional<TileCoord> hovered) const;
     void DrawTileOverlay(const glm::vec3& top, float width, const glm::vec4& color) const;
+    void DrawTileFrame(const glm::vec3& top, float width, const glm::vec4& fill,
+                       const glm::vec4& border, float borderRatio = 0.08F) const;
+    void DrawFacingIndicator(const glm::vec3& top, Facing facing, float width,
+                             const glm::vec4& color, bool emphasized = false) const;
+    void DrawClassGhost(const glm::mat4& model, td::TowerClass cls, bool legal) const;
     void DrawDeployment(const Game& game, const Deployment& deployment,
                         std::optional<TileCoord> hoveredCell) const;
     void DrawInspection(const Game& game, TileCoord cell) const;
     void DrawClassRange(const Game& game, const TowerPlacement& placement, td::TowerClass cls,
-                        td::TowerMode mode, bool skillActive) const;
+                        td::TowerMode mode, bool skillActive, bool dormantPreview = false,
+                        bool locked = false) const;
     void DrawSelection(const Game& game, const Deployment& deployment,
                        const glm::mat4& viewProjection, const BeatFrame& beat) const;
     void DrawHealthBars(const Game& game, const glm::mat4& view, const BeatFrame& beat) const;

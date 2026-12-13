@@ -1,5 +1,6 @@
 // 阶段一：渲染层只读快照的采集实现（零 GL 依赖）。
 #include "Game.h"
+#include "TowerRange.h"
 
 #include <algorithm>
 
@@ -49,7 +50,7 @@ void Game::CollectCasterDroneSnapshots(std::vector<td::CasterDroneSnapshot>& out
             snap.slotIndex = static_cast<std::uint8_t>(slot);
             snap.worldPos = base + right * (static_cast<float>(slot - 1) * glm::mix(0.22F, 0.37F, flight)) +
                             forward * (0.73F * flight) + glm::vec3{0.0F, 0.86F + 0.22F * flight, 0.0F};
-            snap.yawRad = std::atan2(forward.x, forward.z);
+            snap.yawRad = std::atan2(forward.x, forward.z) + td::ClassModelYawOffset(td::TowerClass::Caster);
             snap.deployed = launched || returning;
             snap.attacking = attacking;
             snap.animTimeSec = tower.combat.animTimeSec;
@@ -73,7 +74,7 @@ void Game::CollectPhantomSteedSnapshots(std::vector<td::PhantomSteedSnapshot>& o
         const float fraction = 1.0F - std::clamp(horse.delay / StampedeHorse::kCellTravelSeconds, 0.0F, 1.0F);
         snap.worldPos = m_grid.Contains(previous) ? glm::mix(m_grid.CellCenter(previous), current, fraction) : current;
         const glm::vec2 dir{static_cast<float>(horse.axis.x), static_cast<float>(horse.axis.z)};
-        snap.yawRad = std::atan2(dir.x, dir.y);
+        snap.yawRad = std::atan2(dir.x, dir.y) + td::ClassModelYawOffset(td::TowerClass::Vanguard);
         snap.isSkillSteed = true;
         const float travelled = (static_cast<float>(horse.step - 1) + fraction) / 8.0F;
         snap.lifeRatio = std::clamp(1.0F - travelled, 0.0F, 1.0F);
@@ -87,8 +88,9 @@ void Game::CollectPhantomSteedSnapshots(std::vector<td::PhantomSteedSnapshot>& o
         const float progress = elapsed / td::kPhantomSteedTravelSec;
         const glm::vec3 delta = trace.to - trace.from;
         const TileCoord facing = ForwardStep(tower.placement.facing);
-        const float yaw = delta.x * delta.x + delta.z * delta.z > 1.0e-5F
-            ? std::atan2(delta.x, delta.z) : std::atan2(static_cast<float>(facing.x), static_cast<float>(facing.z));
+        const float yaw = (delta.x * delta.x + delta.z * delta.z > 1.0e-5F
+            ? std::atan2(delta.x, delta.z) : std::atan2(static_cast<float>(facing.x), static_cast<float>(facing.z)))
+            + td::ClassModelYawOffset(td::TowerClass::Vanguard);
         out.push_back({tower.combat.id, glm::mix(trace.from, trace.to, progress), yaw, false, 1.0F - progress});
     }
 }

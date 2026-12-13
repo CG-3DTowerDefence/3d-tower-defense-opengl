@@ -1,5 +1,6 @@
 #include "LevelEditor.h"
 #include "SceneRenderer.h"
+#include "TowerRange.h"
 #include "TowerRangePreview.h"
 
 #include "Primitives.h"
@@ -66,14 +67,25 @@ float LightenLift(const Game& game, const Game::Enemy& enemy) {
 }
 
 glm::mat4 TowerTransform(glm::vec3 base, Facing facing) {
-    const auto step = ForwardStep(facing);
-    const float yaw = std::atan2(static_cast<float>(step.x), static_cast<float>(step.z));
-    return glm::rotate(glm::translate(glm::mat4{1.0F}, base), yaw, {0.0F, 1.0F, 0.0F});
+    return glm::rotate(glm::translate(glm::mat4{1.0F}, base), FacingToYaw(facing), {0.0F, 1.0F, 0.0F});
+}
+
+glm::mat4 ClassTowerTransform(glm::vec3 base, td::TowerClass cls, Facing facing) {
+    return glm::rotate(glm::translate(glm::mat4{1.0F}, base), td::ClassFacingToYaw(cls, facing), {0.0F, 1.0F, 0.0F});
 }
 
 glm::mat4 PlacedTowerFrame(const Game& game, const TowerPlacement& tower, const BeatFrame& beat) {
     const float offset = static_cast<float>((tower.cell.x * 3 + tower.cell.z * 5) % 7) * 0.014F;
     return TowerTransform(game.TowerBase(tower.cell), tower.facing) * BeatDeformation(beat, offset);
+}
+
+glm::mat4 PlacedTowerFrame(const Game& game, const Game::Tower& tower, const BeatFrame& beat) {
+    if (!tower.m1Combat) {
+        return PlacedTowerFrame(game, tower.placement, beat);
+    }
+    const float offset = static_cast<float>((tower.placement.cell.x * 3 + tower.placement.cell.z * 5) % 7) * 0.014F;
+    return ClassTowerTransform(game.TowerBase(tower.placement.cell), tower.cls, tower.placement.facing) *
+           BeatDeformation(beat, offset);
 }
 
 float SniperCharge(const Game::Tower& tower) {
@@ -751,7 +763,7 @@ void SceneRenderer::UpdateMotionHistory(const Game& game, const BeatFrame& beat)
     std::unordered_map<std::uint64_t, glm::mat4> nextTowers;
     nextTowers.reserve(game.Towers().size());
     for (const auto& tower : game.Towers()) {
-        nextTowers[CellKey(tower.placement.cell)] = PlacedTowerFrame(game, tower.placement, beat);
+        nextTowers[CellKey(tower.placement.cell)] = PlacedTowerFrame(game, tower, beat);
     }
     m_towerPrevModels = std::move(nextTowers);
 
@@ -816,7 +828,7 @@ void SceneRenderer::PrepareSocketEffects(const Game& game, const Camera& camera,
         const auto* item = m_gallery.FindClassItem(tower.cls);
         if (!item) continue;
         auto& visual = found->second;
-        const auto root = PlacedTowerFrame(game, tower.placement, beat);
+        const auto root = PlacedTowerFrame(game, tower, beat);
         const auto socket = [&](int node) { return WorldSocket(root, visual.world, node); };
         const auto& sockets = item->sockets;
         const auto& combat = tower.combat;
@@ -917,7 +929,7 @@ void SceneRenderer::PrepareSocketEffects(const Game& game, const Camera& camera,
             if (item) {
                 const auto& sockets = item->sockets;
                 const int node = medic && skill && event.slotIndex < 3 ? sockets.crown[event.slotIndex] : sockets.muzzle;
-                const auto root = PlacedTowerFrame(game, source->placement, beat);
+                const auto root = PlacedTowerFrame(game, *source, beat);
                 from = WorldSocket(root, visual->second.world, node).value_or(from);
             }
         }
@@ -1394,8 +1406,11 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     }
     timer.Mark(GpuTimer::WaterEnd, waterVisible);
     if (!inspectLtc && transparentView) {
-        DrawTransparent(game, camera, view, projection, viewProjection, unjitteredViewProj, beat,
-                        m_pipeline.Size().y, settings, sceneDepthCopy, timer);
+        const bool showDeploymentHints = !editor && !photoMode && !m_gallery.Active() &&
+            (!deferred || settings.gbufferView == 0) && !inspectPostEffect && !inspectReactive;
+        DrawTransparent(game, camera, deployment, hoveredCell, showDeploymentHints, view, projection,
+                        viewProjection, unjitteredViewProj, beat, m_pipeline.Size().y, settings,
+                        sceneDepthCopy, timer);
     } else {
         timer.Mark(GpuTimer::VfxComputeEnd);
         timer.Mark(GpuTimer::WboitStart);
@@ -2829,8 +2844,9 @@ void SceneRenderer::DrawGalleryModels(const Shader* depth, bool pbr) const {
     m_gallery.Draw(m_shader, m_pbr.Materials(), pbr);
 }
 
-// Gameplay overlays share one layer above refraction and below portals and OIT.
-void SceneRenderer::DrawGroundHints(const Game& game) const {
+// Gameplay overlays share one layer above water and below portals and WBOIT.
+void SceneRenderer::DrawGroundHints(const Game& game, const Deployment& deployment,
+                                    std::optional<TileCoord> hoveredCell, bool showDeploymentHints) const {
     DrawResonance(game);
     const float alpha = 0.20F + 0.07F * std::sin(game.GetEnvironment().AnimationTime() * 3.0F);
     for (const auto& tower : game.Towers()) {
@@ -2839,16 +2855,56 @@ void SceneRenderer::DrawGroundHints(const Game& game) const {
             DrawTileOverlay(top, game.Grid().TileHalfWidth() * 2.0F, {0.49F, 1.0F, 0.64F, alpha});
         }
     }
+    if (!showDeploymentHints) {
+        return;
+    }
+    if (deployment.Stage() == DeploymentStage::InspectingTower) {
+        if (const auto inspected = deployment.InspectedCell()) {
+            if (const auto* tower = game.FindTower(*inspected); tower && tower->m1Combat) {
+                const bool skill = tower->combat.skillActive || tower->combat.state == td::TowerState::SkillStart;
+                const auto mode = td::EffectiveTowerMode(tower->cls, skill ? tower->combat.activeSkillMode : tower->combat.mode);
+                const bool dormant = tower->cls == td::TowerClass::Guard && !skill;
+                DrawClassRange(game, tower->placement, tower->cls, mode, skill, dormant, false);
+            }
+        }
+        return;
+    }
+    if (const auto cls = deployment.Class()) {
+        const auto locked = deployment.Locked();
+        if (!locked && !hoveredCell) {
+            return;
+        }
+        const TowerPlacement preview = locked ? *locked
+            : TowerPlacement{*hoveredCell, TowerPreset::Line, Facing::North};
+        const bool legal = game.CheckPlacementM1(preview.cell, *cls) == Game::Placement::Allowed;
+        const MapGrid& grid = game.Grid();
+        const float width = 2.0F * grid.TileHalfWidth();
+        const glm::vec3 tileTop = game.TowerBase(preview.cell);
+        if (legal) {
+            DrawClassRange(game, preview, *cls, td::TowerMode::Default, false,
+                           *cls == td::TowerClass::Guard, locked.has_value());
+        } else {
+            DrawTileFrame(tileTop + glm::vec3{0.0F, 0.026F, 0.0F}, width,
+                          {0.96F, 0.20F, 0.22F, 0.36F}, {1.00F, 0.36F, 0.36F, 0.92F}, 0.09F);
+        }
+    }
 }
 
-void SceneRenderer::DrawTransparent(const Game& game, const Camera& camera, const glm::mat4& view,
-                                    const glm::mat4& projection, const glm::mat4& viewProjection,
-                                    const glm::mat4& unjitteredViewProj,
+void SceneRenderer::DrawTransparent(const Game& game, const Camera& camera, const Deployment& deployment,
+                                    std::optional<TileCoord> hoveredCell, bool showDeploymentHints,
+                                    const glm::mat4& view, const glm::mat4& projection,
+                                    const glm::mat4& viewProjection, const glm::mat4& unjitteredViewProj,
                                     const BeatFrame& beat, int framebufferHeight, const RenderSettings& settings,
                                     GLuint& sceneDepthCopy, GpuTimer& timer) {
     const auto& environment = game.GetEnvironment();
     const auto& pbr = settings.pbr;
-    if (!settings.ssr.Inspect()) DrawGroundHints(game);
+    if (!settings.ssr.Inspect()) {
+        const bool hasRangeHint = showDeploymentHints &&
+            (deployment.Class().has_value() || deployment.Stage() == DeploymentStage::InspectingTower);
+        if (hasRangeHint) m_pipeline.SetReactiveOutput(true);
+        DrawGroundHints(game, deployment, hoveredCell, showDeploymentHints);
+        if (hasRangeHint) m_pipeline.SetReactiveOutput(false);
+    }
     if (!game.Portals().empty() && !settings.ssr.Inspect() && pbr.debugView == 0) {
         glDisable(GL_BLEND);
         glDepthMask(GL_TRUE);
@@ -2915,7 +2971,7 @@ void SceneRenderer::DrawTransparent(const Game& game, const Camera& camera, cons
         ice.SetVec3("uIceTint", glm::vec3{1.0F});
         for (const auto& tower : game.Towers()) {
             if (!tower.IsFrozen()) continue;
-            const auto model = PlacedTowerFrame(game, tower.placement, beat);
+            const auto model = PlacedTowerFrame(game, tower, beat);
             ice.SetMat4("uModel", model);
             ice.SetMat3("uNormal", glm::inverseTranspose(glm::mat3(model)));
             m_iceShell.Draw();
@@ -3077,7 +3133,7 @@ void SceneRenderer::DrawTranslucentTowers(const Game& game, const BeatFrame& bea
         const auto tint = SocketMaterialTint(tower, pose->second.modeBlend);
         const auto& parts = item->rig.Geometry().Parts();
         const int partCount = std::min(item->mesh->PartCount(), static_cast<int>(parts.size()));
-        const glm::mat4 base = PlacedTowerFrame(game, tower.placement, beat);
+        const glm::mat4 base = PlacedTowerFrame(game, tower, beat);
         m_shader.SetFloat("uHitFlash", HitFlash(tower.hitFlashRemaining));
         for (int part = 0; part < partCount; ++part) {
             const auto index = static_cast<std::size_t>(part);
@@ -3271,7 +3327,7 @@ void SceneRenderer::DrawSocketRings(const Game& game, const BeatFrame& beat) con
         const auto visual = m_m1TowerVisuals.find(tower.combat.id);
         const auto* item = m_gallery.FindClassItem(tower.cls);
         if (!item || visual == m_m1TowerVisuals.end()) continue;
-        const auto center = WorldSocket(PlacedTowerFrame(game, tower.placement, beat),
+        const auto center = WorldSocket(PlacedTowerFrame(game, tower, beat),
                                         visual->second.world, item->sockets.core);
         if (!center) continue;
         const float progress = tower.combat.animTimeSec / td::FrameToSec(9);
@@ -3735,7 +3791,7 @@ void SceneRenderer::DrawStructures(const Game& game, const BeatFrame& beat, cons
             if (pose == m_m1TowerVisuals.end()) continue;
             const auto& vis = pose->second;
             const auto tint = SocketMaterialTint(tower, vis.modeBlend);
-            const glm::mat4 base = PlacedTowerFrame(game, tower.placement, beat);
+            const glm::mat4 base = PlacedTowerFrame(game, tower, beat);
             const auto prevBaseIt = m_towerPrevModels.find(CellKey(tower.placement.cell));
             const glm::mat4& prevBase = prevBaseIt == m_towerPrevModels.end() ? base : prevBaseIt->second;
             const auto& parts = item->rig.Geometry().Parts();
@@ -4371,7 +4427,7 @@ void SceneRenderer::DrawIceShells(const Game& game, const BeatFrame& beat) const
     glEnable(GL_CULL_FACE);
     for (const Game::Tower& tower : game.Towers()) {
         if (tower.IsFrozen()) {
-            DrawMesh(m_iceShell, PlacedTowerFrame(game, tower.placement, beat),
+            DrawMesh(m_iceShell, PlacedTowerFrame(game, tower, beat),
                      {0.53F, 0.89F, 1.0F, 0.55F});
         }
     }
@@ -4381,6 +4437,110 @@ void SceneRenderer::DrawIceShells(const Game& game, const BeatFrame& beat) const
 void SceneRenderer::DrawTileOverlay(const glm::vec3& top, float width, const glm::vec4& color) const {
     const glm::mat4 model = glm::scale(glm::translate(glm::mat4{1.0F}, top), {width, 1.0F, width});
     DrawMesh(m_quad, model, color);
+}
+
+void SceneRenderer::DrawTileFrame(const glm::vec3& top, float width, const glm::vec4& fill,
+                                  const glm::vec4& border, float borderRatio) const {
+    const float edge = std::max(0.025F, width * borderRatio);
+    const float inner = std::max(0.01F, width - 2.0F * edge);
+    if (fill.a > 0.001F) {
+        DrawTileOverlay(top, inner, fill);
+    }
+    if (border.a > 0.001F) {
+        const float half = 0.5F * (width - edge);
+        const glm::vec3 raised = top + glm::vec3{0.0F, 0.002F, 0.0F};
+        DrawMesh(m_quad, glm::scale(glm::translate(glm::mat4{1.0F}, raised + glm::vec3{0.0F, 0.0F, -half}),
+                                    {width, 1.0F, edge}), border);
+        DrawMesh(m_quad, glm::scale(glm::translate(glm::mat4{1.0F}, raised + glm::vec3{0.0F, 0.0F, half}),
+                                    {width, 1.0F, edge}), border);
+        DrawMesh(m_quad, glm::scale(glm::translate(glm::mat4{1.0F}, raised + glm::vec3{-half, 0.0F, 0.0F}),
+                                    {edge, 1.0F, inner}), border);
+        DrawMesh(m_quad, glm::scale(glm::translate(glm::mat4{1.0F}, raised + glm::vec3{half, 0.0F, 0.0F}),
+                                    {edge, 1.0F, inner}), border);
+    }
+}
+
+void SceneRenderer::DrawFacingIndicator(const glm::vec3& top, Facing facing, float width,
+                                        const glm::vec4& color, bool emphasized) const {
+    const TileCoord step = ForwardStep(facing);
+    const glm::vec3 fwd{static_cast<float>(step.x), 0.0F, static_cast<float>(step.z)};
+    const glm::vec3 right{-fwd.z, 0.0F, fwd.x};
+    const float yaw = FacingToYaw(facing);
+    const float baseLift = 0.005F;
+    const glm::mat4 barBase = glm::rotate(
+        glm::translate(glm::mat4{1.0F}, top + fwd * (width * 0.42F) + glm::vec3{0.0F, baseLift, 0.0F}),
+        yaw, {0.0F, 1.0F, 0.0F});
+    DrawMesh(m_quad, glm::scale(barBase, {width * 0.72F, 1.0F, width * (emphasized ? 0.14F : 0.10F)}), color);
+    const float armLen = width * (emphasized ? 0.30F : 0.24F);
+    const float armThick = width * (emphasized ? 0.095F : 0.075F);
+    const glm::vec3 tip = top + fwd * (width * 0.28F) + glm::vec3{0.0F, baseLift + 0.002F, 0.0F};
+    for (const float sign : {-1.0F, 1.0F}) {
+        const glm::vec3 center = tip - fwd * (armLen * 0.35F) + right * (sign * armLen * 0.35F);
+        const glm::mat4 wing = glm::rotate(glm::translate(glm::mat4{1.0F}, center),
+                                           yaw + sign * 0.785398F, {0.0F, 1.0F, 0.0F});
+        DrawMesh(m_quad, glm::scale(wing, {armThick, 1.0F, armLen}), color);
+    }
+}
+
+void SceneRenderer::DrawClassGhost(const glm::mat4& model, td::TowerClass cls, bool legal) const {
+    const TowerGallery::Item* item = m_gallery.FindClassItem(cls);
+    if (item == nullptr || !item->mesh) {
+        return;
+    }
+    const GLboolean prevCull = glIsEnabled(GL_CULL_FACE);
+    const GLboolean prevBlend = glIsEnabled(GL_BLEND);
+    const GLboolean prevDepthTest = glIsEnabled(GL_DEPTH_TEST);
+    GLboolean prevDepthMask = GL_TRUE;
+    glGetBooleanv(GL_DEPTH_WRITEMASK, &prevDepthMask);
+
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDisable(GL_CULL_FACE);
+
+    m_shader.SetInt("uLit", 1);
+    m_shader.SetInt("uGlowObject", 0);
+    m_shader.SetFloat("uHitFlash", 0.0F);
+    m_shader.SetFloat("uLightenLift", 0.0F);
+    m_shader.SetFloat("uPrevLightenLift", 0.0F);
+    m_shader.SetFloat("uEmission", 0.0F);
+    const glm::vec4 ghostTint = legal
+        ? glm::vec4{0.34F, 0.96F, 0.84F, 0.56F}
+        : glm::vec4{1.00F, 0.26F, 0.26F, 0.60F};
+    const glm::vec3 ghostGlow = legal
+        ? glm::vec3{0.10F, 0.36F, 0.32F}
+        : glm::vec3{0.44F, 0.07F, 0.07F};
+    m_shader.SetVec4("uTint", ghostTint);
+    m_shader.SetVec3("uCombatEmission", ghostGlow);
+    m_shader.SetVec4("uModeEmission", glm::vec4{0.0F});
+
+    const auto& parts = item->rig.Geometry().Parts();
+    const int partCount = std::min(item->mesh->PartCount(), static_cast<int>(parts.size()));
+    const auto& partNodes = item->rig.PartNodes();
+    for (int part = 0; part < partCount; ++part) {
+        const auto index = static_cast<std::size_t>(part);
+        if (item->bowStringParts[index]) continue;
+        const int node = partNodes[index];
+        const glm::mat4 local = (node >= 0 && static_cast<std::size_t>(node) < item->restWorld.size())
+            ? item->restWorld[static_cast<std::size_t>(node)] : glm::mat4{1.0F};
+        const glm::mat4 partModel = model * local;
+        m_shader.SetMat4("uModel", partModel);
+        m_shader.SetMat4("uPrevModel", partModel);
+        m_shader.SetMat3("uNormalMatrix", glm::inverseTranspose(glm::mat3(partModel)));
+        item->mesh->DrawSubPart(part, m_shader, m_pbr.Materials(), false);
+    }
+
+    m_shader.SetVec3("uCombatEmission", glm::vec3{0.0F});
+    m_shader.SetVec4("uTint", glm::vec4{1.0F});
+    m_shader.SetInt("uLit", 0);
+    glDepthMask(prevDepthMask);
+    if (prevCull) glEnable(GL_CULL_FACE);
+    else glDisable(GL_CULL_FACE);
+    if (prevBlend) glEnable(GL_BLEND);
+    else glDisable(GL_BLEND);
+    if (prevDepthTest) glEnable(GL_DEPTH_TEST);
+    else glDisable(GL_DEPTH_TEST);
 }
 
 void SceneRenderer::DrawDeployment(const Game& game, const Deployment& deployment,
@@ -4401,12 +4561,15 @@ void SceneRenderer::DrawDeployment(const Game& game, const Deployment& deploymen
     const glm::vec3 tileTop = game.TowerBase(preview.cell);
     const float width = 2.0F * grid.TileHalfWidth();
 
+    if (cls) {
+        DrawClassGhost(ClassTowerTransform(tileTop, *cls, preview.facing), *cls, legal);
+        return;
+    }
+
     DrawTileOverlay(tileTop + glm::vec3{0.0F, 0.015F, 0.0F}, width,
                     legal ? glm::vec4{0.38F, 0.96F, 0.81F, 0.40F}
                           : glm::vec4{1.0F, 0.20F, 0.22F, 0.68F});
-    if (legal && cls) {
-        DrawClassRange(game, preview, *cls, td::TowerMode::Default, false);
-    } else if (legal) {
+    if (legal) {
         const glm::vec3 tint = PresetColor(preview.preset);
         for (int z = 0; z < grid.CellsZ(); ++z) {
             for (int x = 0; x < grid.CellsX(); ++x) {
@@ -4435,23 +4598,86 @@ void SceneRenderer::DrawDeployment(const Game& game, const Deployment& deploymen
 }
 
 void SceneRenderer::DrawClassRange(const Game& game, const TowerPlacement& placement,
-                                   td::TowerClass cls, td::TowerMode mode, bool skillActive) const {
-    std::vector<TileCoord> primary;
-    std::vector<TileCoord> secondary;
-    CollectTowerRangeCells(cls, mode, placement.cell, placement.facing, primary, secondary, skillActive);
+                                   td::TowerClass cls, td::TowerMode mode, bool skillActive,
+                                   bool dormantPreview, bool locked) const {
     const auto& grid = game.Grid();
     const float originHeight = game.TowerBase(placement.cell).y;
-    const float width = grid.TileSize();
-    const auto draw = [&](const std::vector<TileCoord>& cells, float scale, float lift, glm::vec4 color) {
-        for (const TileCoord cell : cells) {
-            if (cell == placement.cell || !grid.Contains(cell) || grid.At(cell).kind == TileKind::Void) continue;
-            const glm::vec3 top = cls == td::TowerClass::Medic ? game.TowerBase(cell) : grid.CellCenter(cell);
-            if (cls == td::TowerClass::Medic && std::abs(top.y - originHeight) > 3.0F) continue;
-            DrawTileOverlay(top + glm::vec3{0.0F, lift, 0.0F}, width * scale, color);
+    const float width = 2.0F * grid.TileHalfWidth();
+    const td::TowerMode effective = td::EffectiveTowerMode(cls, mode);
+    const td::TowerRangeSpec spec = td::GetTowerRangeSpec(cls, effective, skillActive);
+
+    std::array<TileCoord, td::kMaxTowerRangeCells> primary{};
+    const std::size_t primaryCount = td::FillTowerRangeCells(
+        cls, effective, placement.cell, placement.facing, skillActive,
+        &grid, primary.data(), primary.size(), /*clipVoid=*/true);
+
+    if (cls == td::TowerClass::Defender && !skillActive) {
+        std::array<TileCoord, td::kMaxTowerRangeCells> field{};
+        const std::size_t fieldCount = td::FillTowerRangeCells(
+            cls, effective, placement.cell, placement.facing, /*skillActive=*/true,
+            &grid, field.data(), field.size(), /*clipVoid=*/true);
+        for (std::size_t i = 0; i < fieldCount; ++i) {
+            const TileCoord cell = field[i];
+            const glm::vec3 top = grid.CellCenter(cell);
+            if (std::abs(top.y - originHeight) > 1.0F) continue;
+            DrawTileFrame(top + glm::vec3{0.0F, 0.019F, 0.0F}, width,
+                          {0.96F, 0.70F, 0.22F, 0.12F}, {0.98F, 0.74F, 0.26F, 0.56F}, 0.06F);
         }
-    };
-    draw(secondary, 0.91F, 0.021F, {0.97F, 0.61F, 0.23F, 0.48F});
-    draw(primary, 0.77F, 0.027F, {0.20F, 0.80F, 0.96F, 0.53F});
+    } else if (cls == td::TowerClass::Vanguard) {
+        std::array<TileCoord, td::kMaxVanguardStampedeCells> road{};
+        const std::size_t roadCount = td::FillVanguardStampedeCells(
+            placement.cell, placement.facing, grid, road.data(), road.size());
+        for (std::size_t i = 0; i < roadCount; ++i) {
+            const glm::vec3 top = grid.CellCenter(road[i]);
+            DrawTileFrame(top + glm::vec3{0.0F, 0.020F, 0.0F}, width * 0.92F,
+                          {0.96F, 0.64F, 0.20F, 0.18F}, {1.00F, 0.76F, 0.30F, 0.78F}, 0.07F);
+        }
+    }
+
+    glm::vec4 fill{0.17F, 0.74F, 0.91F, 0.26F};
+    glm::vec4 border{0.34F, 0.92F, 1.00F, 0.88F};
+    if (cls == td::TowerClass::Medic) {
+        fill = {0.20F, 0.84F, 0.64F, 0.25F};
+        border = {0.42F, 1.00F, 0.80F, 0.88F};
+    } else if (dormantPreview) {
+        fill = {0.42F, 0.56F, 0.86F, 0.16F};
+        border = {0.58F, 0.74F, 0.98F, 0.72F};
+    } else if (cls == td::TowerClass::Supporter && spec.isGlobal) {
+        fill = {0.36F, 0.86F, 1.00F, 0.30F};
+        border = {0.74F, 0.96F, 1.00F, 0.96F};
+    } else if (cls == td::TowerClass::Specialist) {
+        if (skillActive) {
+            fill = {0.96F, 0.60F, 0.22F, 0.30F};
+            border = {1.00F, 0.82F, 0.40F, 0.94F};
+        } else if (effective == td::TowerMode::Specialist_Pull) {
+            fill = {0.58F, 0.44F, 0.96F, 0.26F};
+            border = {0.78F, 0.66F, 1.00F, 0.90F};
+        }
+    }
+
+    for (std::size_t i = 0; i < primaryCount; ++i) {
+        const TileCoord cell = primary[i];
+        const glm::vec3 top = cls == td::TowerClass::Medic ? game.TowerBase(cell) : grid.CellCenter(cell);
+        if (cls == td::TowerClass::Medic && std::abs(top.y - originHeight) > spec.maxDeltaY) continue;
+        const bool isOrigin = cell == placement.cell;
+        const glm::vec4 cellFill = isOrigin ? glm::vec4{fill.r, fill.g, fill.b, fill.a + 0.10F} : fill;
+        DrawTileFrame(top + glm::vec3{0.0F, 0.025F, 0.0F}, width, cellFill, border, isOrigin ? 0.095F : 0.075F);
+    }
+
+    if (cls == td::TowerClass::Specialist && effective == td::TowerMode::Specialist_Pull) {
+        const TileCoord step = ForwardStep(placement.facing);
+        const TileCoord anchor{placement.cell.x + step.x, placement.cell.z + step.z};
+        if (grid.Contains(anchor) && grid.At(anchor).kind != TileKind::Void) {
+            DrawTileFrame(grid.CellCenter(anchor) + glm::vec3{0.0F, 0.029F, 0.0F}, width * 0.72F,
+                          {0.86F, 0.74F, 1.00F, 0.22F}, {0.95F, 0.86F, 1.00F, 0.95F}, 0.11F);
+        }
+    }
+
+    const glm::vec4 arrowColor = locked
+        ? glm::vec4{0.92F, 1.00F, 0.96F, 0.96F}
+        : glm::vec4{border.r, border.g, border.b, 0.92F};
+    DrawFacingIndicator(game.TowerBase(placement.cell) + glm::vec3{0.0F, 0.028F, 0.0F},
+                        placement.facing, width, arrowColor, locked);
 }
 
 void SceneRenderer::DrawInspection(const Game& game, TileCoord selected) const {
@@ -4460,9 +4686,6 @@ void SceneRenderer::DrawInspection(const Game& game, TileCoord selected) const {
         return;
     }
     if (tower->m1Combat) {
-        const bool skill = tower->combat.skillActive || tower->combat.state == td::TowerState::SkillStart;
-        const auto mode = skill ? tower->combat.activeSkillMode : tower->combat.mode;
-        DrawClassRange(game, tower->placement, tower->cls, mode, skill);
         return;
     }
     const auto& grid = game.Grid();
@@ -4521,7 +4744,7 @@ void SceneRenderer::DrawSelection(const Game& game, const Deployment& deployment
                     low = glm::min(low, part.center - part.size * 0.5F);
                     high = glm::max(high, part.center + part.size * 0.5F);
                 }
-                draw(PlacedTowerFrame(game, tower->placement, beat),
+                draw(PlacedTowerFrame(game, *tower, beat),
                      (low + high) * 0.5F, high - low);
             }
             break;

@@ -62,6 +62,8 @@ inline constexpr std::array<TowerPart, 4> kTowerParts{{
     {{0.0F, 0.64F, 0.32F}, {0.26F, 0.19F, 0.08F}}
 }};
 
+inline constexpr float kFacingPi = 3.14159265358979323846F;
+
 inline constexpr TileCoord ForwardStep(Facing facing) {
     switch (facing) {
         case Facing::North: return {0, -1};
@@ -70,6 +72,18 @@ inline constexpr TileCoord ForwardStep(Facing facing) {
         case Facing::West: return {-1, 0};
     }
     return {0, -1};
+}
+
+// 权威朝向角（将模型局部 +Z 旋转至 ForwardStep(facing)）：
+// North = π, East = +π/2, South = 0, West = -π/2。
+inline constexpr float FacingToYaw(Facing facing) {
+    switch (facing) {
+        case Facing::North: return kFacingPi;
+        case Facing::East: return 0.5F * kFacingPi;
+        case Facing::South: return 0.0F;
+        case Facing::West: return -0.5F * kFacingPi;
+    }
+    return kFacingPi;
 }
 
 inline glm::vec3 BarrelTip(const TowerPlacement& tower, const MapGrid& grid) {
