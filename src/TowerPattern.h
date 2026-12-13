@@ -62,7 +62,7 @@ inline constexpr std::array<TowerPart, 4> kTowerParts{{
     {{0.0F, 0.64F, 0.32F}, {0.26F, 0.19F, 0.08F}}
 }};
 
-inline TileCoord ForwardStep(Facing facing) {
+inline constexpr TileCoord ForwardStep(Facing facing) {
     switch (facing) {
         case Facing::North: return {0, -1};
         case Facing::East: return {1, 0};

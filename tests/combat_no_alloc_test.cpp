@@ -302,9 +302,11 @@ struct CombatStorageTest {
         Begin();
         g.StartWave();
         g.Update(1.0F / 60);
+        for (auto& e : g.m_enemies) e.position = g.Grid().CellCenter({2, 2});
         // Force simultaneous fan impacts independently of the economy and cooldowns.
         for (int x = 0; x < 4; ++x) {
-            CHECK(g.PlaceTowerM1({x, 3}, td::TowerClass::Sniper, Facing::North) == Game::Placement::Allowed);
+            const Facing facing = x == 0 ? Facing::East : Facing::North;
+            CHECK(g.PlaceTowerM1({x, 3}, td::TowerClass::Sniper, facing) == Game::Placement::Allowed);
             auto& tower = g.m_towers.back();
             tower.combat.skillActive = true;
             tower.combat.activeSkillMode = td::TowerMode::Sniper_Fan;

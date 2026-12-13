@@ -238,7 +238,7 @@ void TestVanguardBounty() {
 
     Game game(30);
     game.SetLevel(std::move(level));
-    Expect(game.PlaceTowerM1({2, 2}, td::TowerClass::Vanguard, Facing::East) == Game::Placement::Allowed,
+    Expect(game.PlaceTowerM1({1, 2}, td::TowerClass::Vanguard, Facing::West) == Game::Placement::Allowed,
            "[M1] vanguard deploys on the corridor");
     game.StartWave();
 
@@ -328,41 +328,56 @@ void TestTowerRangeContract() {
     };
 
     collect(td::TowerClass::Medic, td::TowerMode::Default);
-    Expect(covers(primary, {-7, 5}) && !covers(primary, {-7, 6}),
-           "[M1] medic projection uses a 12-unit radius");
+    Expect(primary.size() == 12 && covers(primary, {4, 4}) && covers(primary, {7, 6}) &&
+           !covers(primary, {3, 5}) && !covers(primary, {8, 5}),
+           "[M1] medic projection uses the directional 3x4 (back 1 + self + front 2) grid");
     Expect(secondary.empty(), "[M1] medic has no secondary band");
 
     collect(td::TowerClass::Supporter, td::TowerMode::Supporter_Silence);
-    Expect(covers(primary, {2, 5}) && !covers(primary, {2, 2}),
-           "[M1] supporter attacks use a 3.5-unit radius");
+    Expect(primary.size() == 13 && covers(primary, {7, 5}) && covers(primary, {5, 3}) &&
+           !covers(primary, {7, 6}),
+           "[M1] supporter attacks use the fixed 13-cell diamond");
 
     collect(td::TowerClass::Specialist, td::TowerMode::Specialist_Push);
-    Expect(primary.size() == 2 && secondary.size() == 6,
-           "[M1] specialist push shows 1x2 trigger and 3x2 payload");
+    Expect(primary.size() == 3 && covers(primary, {5, 5}) && covers(primary, {7, 5}) &&
+           !covers(primary, {8, 5}) && !covers(primary, {6, 4}),
+           "[M1] specialist push uses a 3-cell forward line");
     collect(td::TowerClass::Specialist, td::TowerMode::Specialist_Pull);
-    Expect(primary.size() == 3 && secondary.size() == 25 && covers(secondary, {4, 3}) &&
-           !covers(secondary, {4, 2}), "[M1] pull preview separates the axis from the anchor neighborhood");
+    Expect(primary.size() == 4 && covers(primary, {5, 5}) && covers(primary, {8, 5}) &&
+           !covers(primary, {9, 5}) && !covers(primary, {6, 4}),
+           "[M1] specialist pull uses a 4-cell forward line");
+    CollectTowerRangeCells(td::TowerClass::Specialist, td::TowerMode::Specialist_Push,
+                           origin, facing, primary, secondary, true);
+    Expect(primary.size() == 9 && covers(primary, {4, 4}) && covers(primary, {6, 6}),
+           "[M1] specialist skill expands to a centered 3x3 field");
 
     collect(td::TowerClass::Sniper, td::TowerMode::Sniper_Fan);
-    Expect(covers(primary, {1, 7}) && !covers(primary, {1, 8}),
-           "[M1] fan preview follows the current radial targeting");
+    Expect(primary.size() == 11 && covers(primary, {5, 4}) && covers(primary, {7, 3}) &&
+           covers(primary, {7, 7}) && !covers(primary, {6, 3}) && !covers(primary, {8, 5}),
+           "[M1] fan preview follows the near-wide fan grid");
     collect(td::TowerClass::Sniper, td::TowerMode::Sniper_Precision);
-    Expect(covers(primary, {1, 7}) && !covers(primary, {1, 8}),
-           "[M1] precision preview uses a 4.5-unit radius");
+    Expect(primary.size() == 12 && covers(primary, {5, 5}) && covers(primary, {8, 4}) &&
+           !covers(primary, {4, 5}) && !covers(primary, {9, 5}),
+           "[M1] precision preview uses the forward 3x4 grid");
     collect(td::TowerClass::Sniper, td::TowerMode::Sniper_Pierce);
-    Expect(primary.size() == 5 && primary.back() == TileCoord{10, 5},
-           "[M1] pierce preview follows the deployment axis for five cells");
+    Expect(primary.size() == 6 && primary.front() == TileCoord{5, 5} && primary.back() == TileCoord{10, 5},
+           "[M1] pierce preview covers self plus five cells along the deployment axis");
     CollectTowerRangeCells(td::TowerClass::Sniper, td::TowerMode::Sniper_Pierce,
                            origin, Facing::North, primary, secondary, true);
-    Expect(primary.size() == 8 && primary.back() == TileCoord{5, -3},
-           "[M1] overloaded pierce extends the rotated axis to eight cells");
+    Expect(primary.size() == 9 && primary.front() == TileCoord{5, 5} && primary.back() == TileCoord{5, -3},
+           "[M1] overloaded pierce extends the rotated axis to self plus eight cells");
 
     collect(td::TowerClass::Vanguard, td::TowerMode::Default);
-    Expect(covers(primary, {11, 5}) && !covers(primary, {12, 5}),
-           "[M1] vanguard preview includes the bounty reach");
+    Expect(primary.size() == 2 && covers(primary, {5, 5}) && covers(primary, {6, 5}) &&
+           !covers(primary, {7, 5}),
+           "[M1] vanguard preview covers self and one tile ahead");
 
     collect(td::TowerClass::Defender, td::TowerMode::Default);
-    Expect(primary.size() == 9, "[M1] defender preview is a 3x3 field around itself");
+    Expect(primary.size() == 2 && covers(primary, {5, 5}) && covers(primary, {6, 5}),
+           "[M1] defender normal preview covers self and one tile ahead");
+    CollectTowerRangeCells(td::TowerClass::Defender, td::TowerMode::Default,
+                           origin, facing, primary, secondary, true);
+    Expect(primary.size() == 9, "[M1] defender skill preview is a 3x3 field around itself");
 
 }
 

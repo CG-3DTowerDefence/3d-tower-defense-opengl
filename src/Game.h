@@ -773,6 +773,7 @@ private:
     // M3: vanguard stampede horses + supporter winter visual weight.
     struct StampedeHorse {
         static constexpr float kCellTravelSeconds = 0.08F;
+        static constexpr std::size_t kMaxPathCells = 8;
         TileCoord cell{};
         TileCoord axis{0, 0};
         float delay = 0.0F;
@@ -781,6 +782,9 @@ private:
         bool alive = false;
         std::uint16_t group = 0;
         td::TowerInstanceId ownerId = 0;
+        TileCoord prevCell{};
+        std::array<TileCoord, kMaxPathCells> path{};
+        std::uint8_t pathLen = 0;
     };
     struct StampedeGroup {
         std::uint32_t sid = 0;
