@@ -259,10 +259,14 @@ void HudRenderer::Draw(const Game& game, const Deployment& deployment, const Hud
 
 void HudRenderer::DrawCards(const Game& game, const Deployment& deployment, const HudLayout& layout,
                             glm::vec2 cursor, bool classes8) {
+    if (classes8) {
+        // Phase 2C: 8 职业底部中文选卡栏与费用条由 BattleHud (ImGui) 负责绘制
+        return;
+    }
     const float s = layout.scale;
     const HudRect cost = layout.cost;
     Quad(cost, kPanel);
-    Text({cost.x + 12.0F * s, cost.y + 5.0F * s}, classes8 ? "COST  |  8 CLASSES" : "COST", 14.0F * s, kGold);
+    Text({cost.x + 12.0F * s, cost.y + 5.0F * s}, "COST", 14.0F * s, kGold);
     const std::string total = std::to_string(game.Cost()) + " / " + std::to_string(Game::kMaxCost);
     Text({cost.x + cost.width - 12.0F * s - TextWidth(total, 15.0F * s), cost.y + 4.0F * s},
          total, 15.0F * s, kText);
@@ -288,70 +292,6 @@ void HudRenderer::DrawCards(const Game& game, const Deployment& deployment, cons
     Text({cost.x + (cost.width - TextWidth(time, 12.0F * s)) * 0.5F, cost.y - 17.0F * s},
          time, 12.0F * s, kText);
 
-    if (classes8) {
-        static constexpr std::array<const char*, 8> kClassNames{
-            "Sniper", "Caster", "Guard", "Defender", "Vanguard", "Medic", "Supporter", "Specialist"};
-        static constexpr std::array<const char*, 8> kClassKeys{
-            "1", "2", "3", "4", "5", "6", "7", "8"};
-        for (std::size_t i = 0; i < layout.classCards.size(); ++i) {
-            const HudRect card = layout.classCards[i];
-            const td::TowerClass cls = static_cast<td::TowerClass>(i);
-            const td::ClassRedeploySnapshot snap = game.GetRedeploySnapshotM1(cls);
-            const bool cooling = snap.remainingSec > 0.0F;
-            const bool affordable = game.Cost() >= snap.deployCost;
-            const bool available = !cooling && affordable &&
-                game.GetPhase() != Game::Phase::Victory && game.GetPhase() != Game::Phase::Defeat;
-            const bool selected = deployment.Class() == cls;
-            const glm::vec4 tint = available ? kIce : glm::vec4{0.52F, 0.56F, 0.61F, 1.0F};
-            Quad(card, selected ? kGold : kTrack);
-            const float edge = (selected ? 2.0F : 1.0F) * s;
-            Quad({card.x + edge, card.y + edge, card.width - 2.0F * edge, card.height - 2.0F * edge},
-                 available && card.Contains(cursor) ? glm::vec4{0.12F, 0.19F, 0.27F, 0.97F} : kPanel);
-            Text({card.x + 7.0F * s, card.y + 4.0F * s}, kClassKeys[i], 12.0F * s, kMuted);
-            Text({card.x + 21.0F * s, card.y + 3.0F * s}, kClassNames[i], 15.0F * s, tint);
-            const std::string price = std::to_string(snap.deployCost);
-            Text({card.x + card.width - 8.0F * s - TextWidth(price, 18.0F * s), card.y + 20.0F * s},
-                 price, 18.0F * s, affordable ? kGold : tint);
-            // 冷却遮罩：按剩余冷却占基准 10s 的比例压暗下半部分
-            if (cooling) {
-                const float ratio = std::min(1.0F, snap.remainingSec / 10.0F);
-                Quad({card.x + edge, card.y + card.height * (1.0F - ratio),
-                      card.width - 2.0F * edge, card.height * ratio},
-                     glm::vec4{0.03F, 0.05F, 0.08F, 0.72F});
-            }
-            // 先锋悬赏减 CD 角标
-            if (snap.reducedSec > 0.0F) {
-                char badge[16];
-                std::snprintf(badge, sizeof(badge), "-%.1fs", static_cast<double>(snap.reducedSec));
-                const float bw = TextWidth(badge, 11.0F * s) + 8.0F * s;
-                Quad({card.x + card.width - bw - 4.0F * s, card.y + card.height - 20.0F * s,
-                      bw, 15.0F * s}, kGold);
-                Text({card.x + card.width - bw - 2.0F * s, card.y + card.height - 19.0F * s},
-                     badge, 11.0F * s, glm::vec4{0.06F, 0.09F, 0.12F, 1.0F});
-            }
-            const std::string footer = cooling
-                ? std::to_string(static_cast<int>(std::ceil(snap.remainingSec))) + "s"
-                : (available ? "DEPLOY" : (affordable ? "UNAVAILABLE" : "LOW COST"));
-            Text({card.x + 7.0F * s, card.y + card.height - 18.0F * s}, footer,
-                 11.0F * s, available ? kMuted : tint);
-        }
-        const auto drawUtility = [&](HudRect rect, const char* name, const std::string& status,
-                                     glm::vec4 accent, bool available, bool selected) {
-            Quad(rect, selected ? accent : kTrack);
-            Quad({rect.x + s, rect.y + s, rect.width - 2.0F * s, rect.height - 2.0F * s},
-                 available && rect.Contains(cursor) ? glm::vec4{0.12F, 0.19F, 0.27F, 0.97F} : kPanel);
-            Text({rect.x + 7.0F * s, rect.y + 4.0F * s}, name, 13.0F * s, available ? accent : kMuted);
-            Text({rect.x + 7.0F * s, rect.y + 20.0F * s}, status, 11.0F * s, kMuted);
-        };
-        drawUtility(layout.box, "Route Box",
-                    std::to_string(game.AvailableBoxes()) + " / " + std::to_string(Game::kMaxBoxes),
-                    kBoxAccent, game.BoxAvailability() == Game::Placement::Allowed,
-                    deployment.Stage() == DeploymentStage::BoxHover);
-        const bool padAvailable = game.PadAvailability() == Game::Placement::Allowed;
-        drawUtility(layout.pad, "Float Pad", padAvailable ? "PLACE" : "HIGH TIDE ONLY", kPadAccent,
-                    padAvailable, deployment.Stage() == DeploymentStage::PadHover);
-        return;
-    }
     for (const auto preset : kTowerPresets) {
         const HudRect card = layout.cards[PresetIndex(preset)];
         const auto stats = StatsOf(preset);
@@ -443,7 +383,7 @@ void HudRenderer::DrawDetails(const Game& game, const Deployment& deployment, co
     const auto inspected = deployment.InspectedCell();
     const Game::Tower* tower = inspected ? game.FindTower(*inspected) : nullptr;
     if (tower != nullptr && tower->m1Combat) {
-        DrawClassDetails(game, *tower, layout, cursor);
+        // Phase 2C: 8 职业点选详情面板由 BattleHud (ImGui) 负责绘制
         return;
     }
     if (!tower && !deployment.Preset()) {

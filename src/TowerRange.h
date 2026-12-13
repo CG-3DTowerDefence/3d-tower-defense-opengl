@@ -18,6 +18,28 @@ constexpr float kVanguardStampedeMaxStepDeltaH = 0.35F;
 constexpr float kCasterTetherExpandCells = 1.5F;
 constexpr float kCasterTetherMaxDeltaY = 3.0F;
 
+// 8 职业 .glb 资产本地正面校准表（全 8 塔与独立猫经 glTF Socket/关键帧实测均为局部 -Z 正面，
+// 相对 FacingToYaw 的 +Z 基准统一叠加 +π；保留逐职业槽位便于未来个别资产微调）。
+inline constexpr float ClassModelYawOffset(TowerClass cls) {
+    switch (cls) {
+        case TowerClass::Sniper:     return kFacingPi;
+        case TowerClass::Caster:     return kFacingPi;
+        case TowerClass::Guard:      return kFacingPi;
+        case TowerClass::Defender:   return kFacingPi;
+        case TowerClass::Vanguard:   return kFacingPi;
+        case TowerClass::Medic:      return kFacingPi;
+        case TowerClass::Supporter:  return kFacingPi;
+        case TowerClass::Specialist: return kFacingPi;
+        case TowerClass::Count:      break;
+    }
+    return kFacingPi;
+}
+
+// 权威 8 职业世界旋转角：虚影、落位实体塔、战马与 Socket 挂点共用同一换算。
+inline constexpr float ClassFacingToYaw(TowerClass cls, Facing facing) {
+    return FacingToYaw(facing) + ClassModelYawOffset(cls);
+}
+
 struct LocalTileOffset {
     std::int8_t forward = 0; // 沿朝向正前方为正
     std::int8_t right = 0;   // 面向正前方时右手侧为正

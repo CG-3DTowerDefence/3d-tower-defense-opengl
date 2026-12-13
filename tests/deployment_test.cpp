@@ -1,9 +1,13 @@
 #include "Camera.h"
 #include "Deployment.h"
 #include "HudLayout.h"
+#include "TowerRange.h"
+
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <iostream>
 
 namespace {
@@ -132,5 +136,101 @@ int main() {
         Expect(hud.cost.y + hud.cost.height <= cards[0].y &&
                hud.panel.y + hud.panel.height <= hud.cost.y, "HUD regions do not overlap");
     }
+
+    // Phase 2C: 全角度 0°–359° 摄像机四向投影与死区回传校验
+    for (int deg = 0; deg < 360; ++deg) {
+        Camera camera;
+        camera.SetBounds({-8.0F, -0.25F, -4.0F}, {8.0F, 1.8F, 4.0F});
+        camera.SetViewport(1280, 720);
+        camera.Orbit(-static_cast<float>(deg) / 0.28F, -25.0F);
+        const glm::mat4 view = camera.View();
+        const glm::mat4 vp = camera.Projection() * view;
+        const glm::vec3 center{0.0F, 1.0F, -0.5F};
+        const glm::vec2 screenCenter = Screen(vp, center);
+
+        std::array<Facing, 4> camBasisDirs{};
+        std::array<Facing, 4> cursorDirs{};
+        for (std::size_t side = 0; side < kMouseSteps.size(); ++side) {
+            camBasisDirs[side] = FacingFromCameraDrag(view, kMouseSteps[side]);
+            bool inDeadZone = true;
+            const auto aimed = FacingAtCursor(vp, center, 1.0F, screenCenter + kMouseSteps[side],
+                                              1280, 720, Facing::West, &inDeadZone);
+            Expect(aimed.has_value() && !inDeadZone, "360-degree sweep outside deadzone yields valid facing");
+            if (aimed) {
+                cursorDirs[side] = *aimed;
+                const TileCoord step = ForwardStep(*aimed);
+                const glm::vec2 projected = Screen(vp, center + glm::vec3{step.x, 0.0F, step.z}) - screenCenter;
+                Expect(glm::dot(projected, kMouseSteps[side]) > 0.0F,
+                       "360-degree sweep facing matches screen drag half-plane");
+            }
+        }
+        for (std::size_t side = 0; side < 4; ++side) {
+            Expect(std::count(camBasisDirs.begin(), camBasisDirs.end(), camBasisDirs[side]) == 1,
+                   "FacingFromCameraDrag is a 1-to-1 bijection across 0..359 deg");
+            Expect(std::count(cursorDirs.begin(), cursorDirs.end(), cursorDirs[side]) == 1,
+                   "FacingAtCursor is a 1-to-1 bijection across 0..359 deg");
+        }
+        bool deadFlag = false;
+        const auto deadResult = FacingAtCursor(vp, center, 1.0F, screenCenter + glm::vec2{5.0F, -4.0F},
+                                               1280, 720, Facing::South, &deadFlag);
+        Expect(deadFlag && deadResult == Facing::South, "inside deadzone flags inDeadZone and keeps fallback");
+    }
+
+    // Phase 2C: 8 职业 ClassFacingToYaw 局部 -Z 与世界四向 100% 对齐校验
+    for (const Facing facing : kFacings) {
+        const TileCoord step = ForwardStep(facing);
+        const glm::vec3 expected{static_cast<float>(step.x), 0.0F, static_cast<float>(step.z)};
+        const glm::mat4 legacyRot = glm::rotate(glm::mat4{1.0F}, FacingToYaw(facing), {0.0F, 1.0F, 0.0F});
+        const glm::vec3 legacyFront = glm::vec3(legacyRot * glm::vec4{0.0F, 0.0F, 1.0F, 0.0F});
+        Expect(glm::length(legacyFront - expected) < 1.0e-5F, "Legacy FacingToYaw maps +Z to ForwardStep");
+
+        for (int ci = 0; ci < static_cast<int>(td::TowerClass::Count); ++ci) {
+            const auto cls = static_cast<td::TowerClass>(ci);
+            const float yaw = td::ClassFacingToYaw(cls, facing);
+            const glm::mat4 rot = glm::rotate(glm::mat4{1.0F}, yaw, {0.0F, 1.0F, 0.0F});
+            const glm::vec3 modelFront = glm::vec3(rot * glm::vec4{0.0F, 0.0F, -1.0F, 0.0F});
+            Expect(glm::length(modelFront - expected) < 1.0e-5F,
+                   "ClassFacingToYaw maps glTF local -Z front to exact ForwardStep");
+        }
+    }
+
+    // Phase 2C: 8 职业三态部署闭环校验（Hover -> Invalid -> Lock -> Aim -> Back -> Confirm）
+    {
+        Game classGame(Game::kMaxCost);
+        classGame.SetTowerRuleset(Game::TowerRuleset::Classes8);
+        Deployment classDeploy;
+        Expect(classDeploy.SelectClass(classGame, td::TowerClass::Sniper) == Result::Allowed &&
+               classDeploy.Stage() == Stage::HoverGhost &&
+               classDeploy.Class() == td::TowerClass::Sniper,
+               "SelectClass enters HoverGhost for Sniper");
+        // (1, 4) 是地面格，狙击仅高台可部署
+        Expect(classDeploy.Lock(classGame, {1, 4}) == Result::WrongHeight &&
+               classDeploy.Stage() == Stage::HoverGhost && !classDeploy.Locked(),
+               "invalid class tile stays in HoverGhost");
+        // (2, 4) 是高台格，锁定进入 ChoosingDirection
+        Expect(classDeploy.Lock(classGame, {2, 4}) == Result::Allowed &&
+               classDeploy.Stage() == Stage::ChoosingDirection &&
+               classDeploy.Locked().has_value() && classGame.Towers().empty(),
+               "valid class tile locks ghost without placing");
+        classDeploy.Aim(Facing::West);
+        Expect(classDeploy.Locked()->facing == Facing::West, "Aim rotates locked class ghost");
+        classDeploy.Back();
+        Expect(classDeploy.Stage() == Stage::HoverGhost && !classDeploy.Locked() &&
+               classDeploy.Class() == td::TowerClass::Sniper,
+               "Back returns from ChoosingDirection to HoverGhost keeping selected class");
+        Expect(classDeploy.Lock(classGame, {2, 4}) == Result::Allowed, "re-lock valid tile succeeds");
+        classDeploy.Aim(Facing::East);
+        Expect(classDeploy.Confirm(classGame) == Result::Allowed &&
+               classDeploy.Stage() == Stage::Idle && classGame.Towers().size() == 1,
+               "Confirm places m1Combat tower and clears deployment");
+        if (!classGame.Towers().empty()) {
+            const auto& placed = classGame.Towers().front();
+            Expect(placed.m1Combat && placed.cls == td::TowerClass::Sniper &&
+                   placed.placement.cell == TileCoord{2, 4} &&
+                   placed.placement.facing == Facing::East,
+                   "placed m1Combat tower matches ghost class, tile and facing");
+        }
+    }
+
     return failures == 0 ? 0 : 1;
 }

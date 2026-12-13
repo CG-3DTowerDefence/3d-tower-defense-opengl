@@ -46,7 +46,14 @@ private:
     DeploymentStage m_inspectedStage = DeploymentStage::Idle;
 };
 
-// A projected center must be visible. Near the center, retain the current facing.
+// 将世界水平向量 (x, z) 吸附为四向之一（循环对称 90° 半开扇区）。
+Facing FacingFromHorizontalVector(glm::vec2 worldXZ);
+
+// 将屏幕位移 (dx, dy) 经摄像机水平右/前基底投影后吸附为四向。
+Facing FacingFromCameraDrag(const glm::mat4& view, glm::vec2 screenDelta);
+
+// A projected center must be visible. Near the center, retain the current facing
+// and report *inDeadZone = true when requested.
 std::optional<Facing> FacingAtCursor(const glm::mat4& viewProjection,
     const glm::vec3& center, float tileSize, glm::vec2 cursor,
-    int width, int height, Facing current);
+    int width, int height, Facing current, bool* inDeadZone = nullptr);
