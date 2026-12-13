@@ -35,7 +35,7 @@ public:
 
     void Reset();
     void RebuildForLevel(const MapGrid& grid, const std::array<TileCoord, 2>& springCells);
-    void Update(const Game& game, const WaterSettings& settings, const TerrainPbrSettings& terrain);
+    bool Update(const Game& game, const WaterSettings& settings, const TerrainPbrSettings& terrain);
     void DrawPatches() const;
 
     bool Ready() const { return m_terrainHeight && m_terrainHeight->Id() != 0 && StateTexture() != 0; }
@@ -44,7 +44,7 @@ public:
     GLuint WetnessTexture() const { return m_wetness[m_wetCurr] ? m_wetness[m_wetCurr]->Id() : 0; }
     glm::vec2 GridMin() const { return m_gridMin; }
     glm::vec2 GridSize() const { return m_gridSize; }
-    bool ShouldRender(const Environment& env, const WaterSettings& settings) const;
+    bool ShouldRender() const { return m_hasFluid; }
 
 private:
     struct FluidImpulse {
@@ -52,6 +52,7 @@ private:
         glm::vec4 velFoam;
     };
 
+    void ClearFlow();
     void AllocateSimTextures(int simWidth, int simHeight);
     void RebuildPatchMesh(const MapGrid& grid);
     void RefreshTerrainIfNeeded(const Game& game);
@@ -82,4 +83,9 @@ private:
     int m_wetCurr = 0;
     float m_previousTime = 0.0F;
     bool m_hasFluid = false;
+    bool m_hasWetness = false;
+    float m_lowestBed = 0.0F;
+    GLuint m_activityBuffer = 0;
+    const GLuint* m_activity = nullptr;
+    GLsync m_activityFence = nullptr;
 };

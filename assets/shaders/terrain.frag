@@ -34,6 +34,7 @@ uniform bool uPbr;
 uniform bool uWriteGBuffer;
 uniform float uNormalStrength = 1.0;
 uniform float uAnimationTime;
+uniform bool uPortalResonance;
 
 // Step 13A: 4-channel Height-Lerp PBR + SWE dynamic wetness controls
 uniform bool uTerrainPbrEnabled = true;
@@ -361,7 +362,7 @@ void main() {
             m.base.rgb *= grooveShade;
             m.roughness = mix(m.roughness, min(1.0, m.roughness + 0.08), seam);
 
-            if (effects.x > 0.0) {
+            if (uPortalResonance && effects.x > 0.0) {
                 vec4 pattern = ResonancePattern(vec4(effects.xy, uAnimationTime, effects.z), grid);
                 m.base.rgb *= 1.0 - 0.50 * pattern.a;
                 m.emission += 0.36 * pattern.a * pattern.rgb;

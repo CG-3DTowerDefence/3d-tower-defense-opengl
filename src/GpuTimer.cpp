@@ -47,9 +47,10 @@ void GpuTimer::Poll(const std::function<void(const Sample&)>& consume, std::uint
                           frame.vxgi ? milliseconds(CloudTraceEnd, VxgiTraceEnd) : 0.0,
                           milliseconds(VxgiTraceEnd, SsrEnd),
                           frame.ssgi ? milliseconds(SsrEnd, SsgiEnd) : 0.0,
-                          0.0,
-                          0.0,
-                          milliseconds(VfxComputeEnd, WboitStart) + milliseconds(WboitEnd, TransparentEnd),
+                          frame.fluid ? milliseconds(VxgiInjectEnd, FluidEnd) : 0.0,
+                          frame.water ? milliseconds(WaterStart, WaterEnd) : 0.0,
+                          milliseconds(SsgiEnd, WaterStart) + milliseconds(VfxComputeEnd, WboitStart) +
+                              milliseconds(WboitEnd, TransparentEnd),
                           milliseconds(TransparentEnd, ParticleComputeEnd),
                           milliseconds(ParticleComputeEnd, ParticleDrawEnd),
                           milliseconds(ParticleDrawEnd, VolumetricEnd),
@@ -63,8 +64,8 @@ void GpuTimer::Poll(const std::function<void(const Sample&)>& consume, std::uint
                           milliseconds(PresentEnd, PreFxaaEnd) + milliseconds(FxaaEnd, OverlayEnd),
                           milliseconds(Start, OverlayEnd), frame.offscreen, frame.shadowLayers,
                           frame.path, frame.deferredMode, frame.lightCount, frame.ltcLights,
-                          milliseconds(SsgiEnd, VfxComputeEnd), milliseconds(WboitStart, WboitEnd),
-                          milliseconds(VxgiInjectEnd, PortalEnd),
+                          milliseconds(WaterEnd, VfxComputeEnd), milliseconds(WboitStart, WboitEnd),
+                          milliseconds(FluidEnd, PortalEnd),
                           frame.sequence};
         if (consume) consume(*m_latest);
         m_read = (m_read + 1) % m_frames.size();
@@ -92,8 +93,10 @@ void GpuTimer::Begin(bool offscreen, int shadowLayers, RenderPath path, Deferred
     }
 }
 
-void GpuTimer::Mark(Stamp stamp) {
+void GpuTimer::Mark(Stamp stamp, bool active) {
     if (m_recording) {
+        if (stamp == FluidEnd) m_frames[m_write].fluid = active;
+        if (stamp == WaterEnd) m_frames[m_write].water = active;
         glQueryCounter(m_frames[m_write].queries[stamp], GL_TIMESTAMP);
     }
 }

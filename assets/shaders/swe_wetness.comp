@@ -17,6 +17,8 @@ float NeighborDepth(ivec2 p, vec4 bed) {
     return imageLoad(uStateCurr, p).r;
 }
 
+layout(std430, binding = 3) buffer Activity { uint activity; };
+uniform bool uReportActivity;
 uniform float uDt;
 uniform float uDryRate;
 
@@ -32,7 +34,8 @@ void main() {
         imageStore(uWetOut, coord, vec4(0.0));
         return;
     }
-    float wet = clamp(imageLoad(uWetIn, coord).r, 0.0, 1.0);
+    float previous = clamp(imageLoad(uWetIn, coord).r, 0.0, 1.0);
+    float wet = previous;
     if (uDt <= 0.0) {
         imageStore(uWetOut, coord, vec4(wet, 0.0, 0.0, 0.0));
         return;
@@ -57,5 +60,12 @@ void main() {
         }
     }
 
+    // Round down by at least one half-float ULP so a slow dry rate cannot stall.
+    if (h <= 0.015 && wet < previous)
+        wet = min(wet, max(0.0, previous * (1.0 - 1.0 / 1024.0)));
     imageStore(uWetOut, coord, vec4(wet, 0.0, 0.0, 0.0));
+    if (uReportActivity) {
+        uint bits = (h > 0.0 ? 1u : 0u) | (wet > 0.0 ? 2u : 0u);
+        if (bits != 0u) atomicOr(activity, bits);
+    }
 }

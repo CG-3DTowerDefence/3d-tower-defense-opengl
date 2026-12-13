@@ -13,9 +13,9 @@
 class GpuTimer {
 public:
     enum Stamp { Start, AtmosphereEnd, GpuCullEnd, ShadowEnd, SpotShadowEnd, CloudShadowStart, CloudShadowEnd,
-                 VxgiInjectEnd, PortalEnd, RetestHiZStart, RetestHiZEnd,
+                 VxgiInjectEnd, FluidEnd, PortalEnd, RetestHiZStart, RetestHiZEnd,
                  RetestCullEnd, OpaqueEnd, HiZBuildEnd, DecalEnd, TileCullEnd, SsaoEnd, DeferredEnd, SsssEnd, SkyboxEnd,
-                 CloudTraceEnd, VxgiTraceEnd, SsrEnd, SsgiEnd, VfxComputeEnd,
+                 CloudTraceEnd, VxgiTraceEnd, SsrEnd, SsgiEnd, WaterStart, WaterEnd, VfxComputeEnd,
                  WboitStart, WboitEnd, TransparentEnd, ParticleComputeEnd, ParticleDrawEnd,
                  VolumetricEnd, DofEnd, TaaEnd, MotionBlurEnd, AutoExposureEnd, BloomEnd,
                  PresentEnd, PreFxaaEnd, FxaaEnd, OverlayEnd, StampCount };
@@ -74,7 +74,7 @@ public:
     void Poll(const std::function<void(const Sample&)>& consume = {}, std::uint64_t completedThrough = 0);
     void Begin(bool offscreen, int shadowLayers, RenderPath path, DeferredMode deferredMode, int lightCount,
                int spotSlots, bool ssgi, bool vxgi, bool clouds, int ltcLights);
-    void Mark(Stamp stamp);
+    void Mark(Stamp stamp, bool active = true);
     void End();
     const std::optional<Sample>& Latest() const { return m_latest; }
 
@@ -88,6 +88,8 @@ private:
         int lightCount = 0;
         int ltcLights = 0;
         int spotSlots = 0;
+        bool fluid = false;
+        bool water = false;
         bool ssgi = false;
         bool vxgi = false;
         bool clouds = false;

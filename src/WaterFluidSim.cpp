@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <stdexcept>
 
 namespace {
 
@@ -35,6 +37,16 @@ WaterFluidSim::WaterFluidSim(const std::filesystem::path& shaderDir, const MapGr
       m_wetnessShader(shaderDir / "swe_wetness.comp"),
       m_gridMin(grid.Min().x, grid.Min().z),
       m_gridSize(grid.Max().x - grid.Min().x, grid.Max().z - grid.Min().z) {
+    // One outstanding report. Only inspect the coherent word after its fence signals.
+    constexpr GLbitfield flags = GL_MAP_READ_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT;
+    glCreateBuffers(1, &m_activityBuffer);
+    glNamedBufferStorage(m_activityBuffer, sizeof(GLuint), nullptr, flags);
+    m_activity = static_cast<const GLuint*>(glMapNamedBufferRange(m_activityBuffer, 0, sizeof(GLuint), flags));
+    if (!m_activity) {
+        glDeleteBuffers(1, &m_activityBuffer);
+        throw std::runtime_error("Cannot map SWE activity buffer");
+    }
+
     glCreateVertexArrays(1, &m_patchVao);
     glCreateBuffers(1, &m_patchVbo);
     glVertexArrayVertexBuffer(m_patchVao, 0, m_patchVbo, 0, sizeof(glm::vec3));
@@ -93,22 +105,32 @@ void WaterFluidSim::RebuildPatchMesh(const MapGrid& grid) {
 }
 
 WaterFluidSim::~WaterFluidSim() {
+    if (m_activityFence) glDeleteSync(m_activityFence);
+    glUnmapNamedBuffer(m_activityBuffer);
+    glDeleteBuffers(1, &m_activityBuffer);
     glDeleteBuffers(1, &m_patchVbo);
     glDeleteVertexArrays(1, &m_patchVao);
 }
 
-void WaterFluidSim::Reset() {
-    if (!Ready()) return;
+void WaterFluidSim::ClearFlow() {
     glMemoryBarrier(GL_TEXTURE_UPDATE_BARRIER_BIT);
     constexpr float zero[4]{0.0F, 0.0F, 0.0F, 0.0F};
     for (int i = 0; i < 2; ++i) {
         glClearTexImage(m_state[i]->Id(), 0, GL_RGBA, GL_FLOAT, zero);
         glClearTexImage(m_flux[i]->Id(), 0, GL_RGBA, GL_FLOAT, zero);
-        glClearTexImage(m_wetness[i]->Id(), 0, GL_RED, GL_FLOAT, zero);
     }
     m_curr = 0;
+}
+
+void WaterFluidSim::Reset() {
+    if (!Ready()) return;
+    ClearFlow();
+    for (const auto& wet : m_wetness) glClearTexImage(wet->Id(), 0, GL_RED, GL_FLOAT, nullptr);
     m_wetCurr = 0;
     m_hasFluid = false;
+    m_hasWetness = false;
+    if (m_activityFence) glDeleteSync(m_activityFence);
+    m_activityFence = nullptr;
 }
 
 void WaterFluidSim::OnResetHistory() {
@@ -150,6 +172,7 @@ void WaterFluidSim::RefreshTerrainIfNeeded(const Game& game) {
     if (changed) glMemoryBarrier(GL_TEXTURE_UPDATE_BARRIER_BIT);
     const auto& grid = game.Grid();
     const auto& pillars = game.Level().pillarCells;
+    m_lowestBed = std::numeric_limits<float>::max();
 
     for (int y = 0; y < m_simHeight; ++y) {
         const float wz = m_gridMin.y + (static_cast<float>(y) + 0.5F) / static_cast<float>(m_simHeight) * m_gridSize.y;
@@ -196,6 +219,7 @@ void WaterFluidSim::RefreshTerrainIfNeeded(const Game& game) {
                 }
             }
             auto& sample = m_terrainCpu[static_cast<std::size_t>(y) * m_simWidth + x];
+            if (domain < 2.0F && obstacleMask == 0.0F) m_lowestBed = std::min(m_lowestBed, bedHeight);
             sample = {bedHeight, obstacleMask, drain ? 1.0F : 0.0F, domain};
         }
         // No simulation tick is guaranteed between a paused placement and removal.
@@ -216,13 +240,7 @@ void WaterFluidSim::RefreshTerrainIfNeeded(const Game& game) {
                         GL_RGBA, GL_FLOAT, m_terrainCpu.data());
 }
 
-bool WaterFluidSim::ShouldRender(const Environment& env, const WaterSettings& settings) const {
-    return m_hasFluid || (settings.highGroundSpring && m_hasSpring) ||
-           (env.State() == EnvironmentState::Tide &&
-            env.WaterHeight() + Environment::kMaxWaveHeight > 0.0F);
-}
-
-void WaterFluidSim::Update(const Game& game, const WaterSettings& settings, const TerrainPbrSettings& terrain) {
+bool WaterFluidSim::Update(const Game& game, const WaterSettings& settings, const TerrainPbrSettings& terrain) {
     RefreshTerrainIfNeeded(game);
 
     const auto& env = game.GetEnvironment();
@@ -236,9 +254,29 @@ void WaterFluidSim::Update(const Game& game, const WaterSettings& settings, cons
     const bool springActive = settings.highGroundSpring && m_hasSpring;
     const bool tideActive = env.State() == EnvironmentState::Tide;
     const float target = env.WaterHeight() * std::clamp(settings.visualHeightScale, 0.20F, 1.20F);
+    const bool supplied = springActive || (tideActive && target > m_lowestBed);
+    bool textureWork = false;
+    // A new source invalidates an older dry report. Never retire on a paused frame.
+    if (m_activityFence && (supplied || delta > 0.0F)) {
+        const GLenum status = supplied ? GL_ALREADY_SIGNALED : glClientWaitSync(m_activityFence, 0, 0);
+        if (status != GL_TIMEOUT_EXPIRED) {
+            if (!supplied && (status == GL_ALREADY_SIGNALED || status == GL_CONDITION_SATISFIED)) {
+                // Even with zero depth the last step may retain foam and outgoing flux.
+                if (m_hasFluid && (*m_activity & 1U) == 0) {
+                    ClearFlow();
+                    m_hasFluid = false;
+                    textureWork = true;
+                }
+                m_hasWetness = (*m_activity & 2U) != 0;
+            }
+            glDeleteSync(m_activityFence);
+            m_activityFence = nullptr;
+        }
+    }
     const bool tideEbbing = tideActive && env.Tide() == TideDirection::Ebbing;
     const bool storm = env.State() == EnvironmentState::OriginiumStorm;
-    if (tideActive && !m_hasFluid && game.Level().defaultAtmosphere.tideLevel) {
+    if (tideActive && target > m_lowestBed && !m_hasFluid && game.Level().defaultAtmosphere.tideLevel) {
+        textureWork = true;
         std::vector<glm::vec4> initial;
         initial.reserve(m_terrainCpu.size());
         for (const auto& terrainSample : m_terrainCpu) {
@@ -249,103 +287,115 @@ void WaterFluidSim::Update(const Game& game, const WaterSettings& settings, cons
         glTextureSubImage2D(m_state[m_curr]->Id(), 0, 0, 0, m_simWidth, m_simHeight,
                             GL_RGBA, GL_FLOAT, initial.data());
     }
-    if (tideActive || springActive) {
-        m_hasFluid = true;
-    }
-    if (!m_hasFluid || delta <= 0.0F) {
-        return;
-    }
+    m_hasFluid |= supplied;
+    if ((!m_hasFluid && !m_hasWetness) || delta <= 0.0F) return textureWork;
 
-    // Collect interactive fluid impulses (wading enemies, falling pillars, projectiles).
-    m_impulses.clear();
-    for (const auto& enemy : game.Enemies()) {
-        if (m_impulses.size() >= kMaxImpulses) break;
-        const glm::vec3 pos = game.EnemyDisplayPosition(enemy);
-        m_impulses.push_back({{pos.x, pos.z, 0.42F, 0.065F}, {0.35F, 0.65F, 0.0F, 0.0F}});
-    }
-    for (const auto& pillar : game.Pillars()) {
-        if (m_impulses.size() >= kMaxImpulses) break;
-        if (!pillar.collapsed && pillar.fallStep && pillar.fallElapsed >= Game::kPillarFallSeconds * 0.65F) {
-            const glm::vec3 pc = game.Grid().CellCenter(pillar.cell);
-            const glm::vec2 step{static_cast<float>(pillar.fallStep->x), static_cast<float>(pillar.fallStep->z)};
-            m_impulses.push_back({{pc.x + step.x * 0.8F, pc.z + step.y * 0.8F, 0.95F, 0.28F},
-                                  {step.x * 1.4F, 1.0F, step.y * 1.4F, 0.0F}});
-        }
-    }
-    for (const auto& proj : game.Projectiles()) {
-        if (m_impulses.size() >= kMaxImpulses) break;
-        m_impulses.push_back({{proj.position.x, proj.position.z, 0.30F, 0.045F}, {0.0F, 0.35F, 0.0F, 0.0F}});
-    }
-    m_impulseBuffer.Upload(m_impulses.data(), m_impulses.size() * sizeof(FluidImpulse));
-    m_impulseBuffer.Bind(kImpulseBinding);
-
-    constexpr int kSubsteps = 6;
-    const float subDt = delta / static_cast<float>(kSubsteps);
     const GLuint groupsX = static_cast<GLuint>((m_simWidth + 15) / 16);
     const GLuint groupsY = static_cast<GLuint>((m_simHeight + 15) / 16);
 
-    for (int step = 0; step < kSubsteps; ++step) {
-        const int next = 1 - m_curr;
+    if (m_hasFluid) {
+        // Collect interactive fluid impulses (wading enemies, falling pillars, projectiles).
+        m_impulses.clear();
+        for (const auto& enemy : game.Enemies()) {
+            if (m_impulses.size() >= kMaxImpulses) break;
+            const glm::vec3 pos = game.EnemyDisplayPosition(enemy);
+            m_impulses.push_back({{pos.x, pos.z, 0.42F, 0.065F}, {0.35F, 0.65F, 0.0F, 0.0F}});
+        }
+        for (const auto& pillar : game.Pillars()) {
+            if (m_impulses.size() >= kMaxImpulses) break;
+            if (!pillar.collapsed && pillar.fallStep && pillar.fallElapsed >= Game::kPillarFallSeconds * 0.65F) {
+                const glm::vec3 pc = game.Grid().CellCenter(pillar.cell);
+                const glm::vec2 step{static_cast<float>(pillar.fallStep->x), static_cast<float>(pillar.fallStep->z)};
+                m_impulses.push_back({{pc.x + step.x * 0.8F, pc.z + step.y * 0.8F, 0.95F, 0.28F},
+                                      {step.x * 1.4F, 1.0F, step.y * 1.4F, 0.0F}});
+            }
+        }
+        for (const auto& proj : game.Projectiles()) {
+            if (m_impulses.size() >= kMaxImpulses) break;
+            m_impulses.push_back({{proj.position.x, proj.position.z, 0.30F, 0.045F}, {0.0F, 0.35F, 0.0F, 0.0F}});
+        }
+        m_impulseBuffer.Upload(m_impulses.data(), m_impulses.size() * sizeof(FluidImpulse));
+        m_impulseBuffer.Bind(kImpulseBinding);
 
-        // Pass 1: Update virtual-pipe fluxes.
-        glBindImageTexture(0, m_terrainHeight->Id(), 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA32F);
-        glBindImageTexture(1, m_state[m_curr]->Id(), 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA32F);
-        glBindImageTexture(2, m_flux[m_curr]->Id(), 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA32F);
-        glBindImageTexture(3, m_flux[next]->Id(), 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA32F);
-        m_fluxShader.Use();
-        glUniform2f(glGetUniformLocation(m_fluxShader.Id(), "uGridMin"), m_gridMin.x, m_gridMin.y);
-        glUniform2f(glGetUniformLocation(m_fluxShader.Id(), "uGridSize"), m_gridSize.x, m_gridSize.y);
-        m_fluxShader.SetFloat("uFloodLevel", tideActive ? target : 0.0F);
-        m_fluxShader.SetInt("uSpringEnabled", springActive);
-        m_fluxShader.SetFloat("uSubDt", subDt);
-        m_fluxShader.SetFloat("uGravity", settings.gravity);
-        m_fluxShader.SetFloat("uDamping", settings.damping);
-        m_fluxShader.SetFloat("uWindForce", settings.windWaveForce);
-        m_fluxShader.SetFloat("uTime", now);
-        m_fluxShader.SetInt("uStorm", storm);
-        glDispatchCompute(groupsX, groupsY, 1);
-        glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+        constexpr int kSubsteps = 6;
+        const float subDt = delta / static_cast<float>(kSubsteps);
+        for (int step = 0; step < kSubsteps; ++step) {
+            const int next = 1 - m_curr;
 
-        // Pass 2: Integrate water height, velocity, spring/tide, sinks, impulses, and foam.
-        glBindImageTexture(0, m_terrainHeight->Id(), 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA32F);
-        glBindImageTexture(1, m_state[m_curr]->Id(), 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA32F);
-        glBindImageTexture(2, m_flux[next]->Id(), 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA32F);
-        glBindImageTexture(3, m_state[next]->Id(), 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA32F);
-        m_integrateShader.Use();
-        glUniform2f(glGetUniformLocation(m_integrateShader.Id(), "uGridMin"), m_gridMin.x, m_gridMin.y);
-        glUniform2f(glGetUniformLocation(m_integrateShader.Id(), "uGridSize"), m_gridSize.x, m_gridSize.y);
-        m_integrateShader.SetFloat("uSubDt", subDt);
-        m_integrateShader.SetInt("uImpulseCount", step == 0 ? static_cast<int>(m_impulses.size()) : 0);
-        m_integrateShader.SetFloat("uRippleStrength", settings.rippleStrength);
-        m_integrateShader.SetInt("uSpringEnabled", springActive);
-        glUniform2f(glGetUniformLocation(m_integrateShader.Id(), "uSpringPosA"), m_springPosA.x, m_springPosA.y);
-        glUniform2f(glGetUniformLocation(m_integrateShader.Id(), "uSpringPosB"), m_springPosB.x, m_springPosB.y);
-        m_integrateShader.SetInt("uTideActive", tideActive);
-        m_integrateShader.SetInt("uTideEbbing", tideEbbing);
-        m_integrateShader.SetFloat("uTideTarget", target);
-        glDispatchCompute(groupsX, groupsY, 1);
-        glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
+            // Pass 1: Update virtual-pipe fluxes.
+            glBindImageTexture(0, m_terrainHeight->Id(), 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA32F);
+            glBindImageTexture(1, m_state[m_curr]->Id(), 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA32F);
+            glBindImageTexture(2, m_flux[m_curr]->Id(), 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA32F);
+            glBindImageTexture(3, m_flux[next]->Id(), 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA32F);
+            m_fluxShader.Use();
+            glUniform2f(glGetUniformLocation(m_fluxShader.Id(), "uGridMin"), m_gridMin.x, m_gridMin.y);
+            glUniform2f(glGetUniformLocation(m_fluxShader.Id(), "uGridSize"), m_gridSize.x, m_gridSize.y);
+            m_fluxShader.SetFloat("uFloodLevel", tideActive ? target : 0.0F);
+            m_fluxShader.SetInt("uSpringEnabled", springActive);
+            m_fluxShader.SetFloat("uSubDt", subDt);
+            m_fluxShader.SetFloat("uGravity", settings.gravity);
+            m_fluxShader.SetFloat("uDamping", settings.damping);
+            m_fluxShader.SetFloat("uWindForce", settings.windWaveForce);
+            m_fluxShader.SetFloat("uTime", now);
+            m_fluxShader.SetInt("uStorm", storm);
+            glDispatchCompute(groupsX, groupsY, 1);
+            glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
 
-        m_curr = next;
+            // Pass 2: Integrate water height, velocity, spring/tide, sinks, impulses, and foam.
+            glBindImageTexture(0, m_terrainHeight->Id(), 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA32F);
+            glBindImageTexture(1, m_state[m_curr]->Id(), 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA32F);
+            glBindImageTexture(2, m_flux[next]->Id(), 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA32F);
+            glBindImageTexture(3, m_state[next]->Id(), 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA32F);
+            m_integrateShader.Use();
+            glUniform2f(glGetUniformLocation(m_integrateShader.Id(), "uGridMin"), m_gridMin.x, m_gridMin.y);
+            glUniform2f(glGetUniformLocation(m_integrateShader.Id(), "uGridSize"), m_gridSize.x, m_gridSize.y);
+            m_integrateShader.SetFloat("uSubDt", subDt);
+            m_integrateShader.SetInt("uImpulseCount", step == 0 ? static_cast<int>(m_impulses.size()) : 0);
+            m_integrateShader.SetFloat("uRippleStrength", settings.rippleStrength);
+            m_integrateShader.SetInt("uSpringEnabled", springActive);
+            glUniform2f(glGetUniformLocation(m_integrateShader.Id(), "uSpringPosA"), m_springPosA.x, m_springPosA.y);
+            glUniform2f(glGetUniformLocation(m_integrateShader.Id(), "uSpringPosB"), m_springPosB.x, m_springPosB.y);
+            m_integrateShader.SetInt("uTideActive", tideActive);
+            m_integrateShader.SetInt("uTideEbbing", tideEbbing);
+            m_integrateShader.SetFloat("uTideTarget", target);
+            glDispatchCompute(groupsX, groupsY, 1);
+            glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
+
+            m_curr = next;
+        }
     }
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, kImpulseBinding, 0);
-
+    // Reuse SSBO slot 3 after impulses. A wet-only tail never runs the six SWE substeps.
+    const bool report = !supplied && !m_activityFence;
+    if (report) {
+        glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
+        const GLuint zero = 0;
+        glClearNamedBufferData(m_activityBuffer, GL_R32UI, GL_RED_INTEGER, GL_UNSIGNED_INT, &zero);
+    }
     // Update dynamic GL_R16F wetness map directly from SWE water depth (m_state[m_curr]).
-    if (terrain.dynamicWetness || terrain.viewWetness) {
+    if (report || m_hasWetness || terrain.dynamicWetness || terrain.viewWetness) {
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, kImpulseBinding, m_activityBuffer);
         const int wetNext = 1 - m_wetCurr;
         glBindImageTexture(0, m_state[m_curr]->Id(), 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA32F);
         glBindImageTexture(1, m_wetness[m_wetCurr]->Id(), 0, GL_FALSE, 0, GL_READ_ONLY, GL_R16F);
         glBindImageTexture(2, m_wetness[wetNext]->Id(), 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_R16F);
         glBindImageTexture(3, m_terrainHeight->Id(), 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA32F);
         m_wetnessShader.Use();
+        m_wetnessShader.SetInt("uReportActivity", report);
         m_wetnessShader.SetFloat("uDt", delta);
         m_wetnessShader.SetFloat("uDryRate", std::max(terrain.dryRate, 0.005F));
         glDispatchCompute(groupsX, groupsY, 1);
         glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
         m_wetCurr = wetNext;
+        m_hasWetness = true;
+        if (report) {
+            glMemoryBarrier(GL_CLIENT_MAPPED_BUFFER_BARRIER_BIT);
+            m_activityFence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+        }
     }
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, kImpulseBinding, 0);
     glBindImageTextures(0, 4, nullptr);
     glUseProgram(0);
+    return true;
 }
 
 void WaterFluidSim::DrawPatches() const {
