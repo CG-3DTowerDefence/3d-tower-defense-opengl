@@ -755,6 +755,10 @@ SmartDeleteResult SmartDeleteCells(LevelData& level, const std::vector<TileCoord
     for (const auto cell : cells) {
         if (!grid.Contains(cell)) continue;
         result.clearedObjects |= RemoveEditorPillar(level, cell);
+        const auto rocksBefore = cfg.breachableRocks.size();
+        cfg.breachableRocks.erase(std::remove_if(cfg.breachableRocks.begin(), cfg.breachableRocks.end(),
+            [cell](const auto& rock) { return rock.cell == cell; }), cfg.breachableRocks.end());
+        result.clearedObjects |= rocksBefore != cfg.breachableRocks.size();
 
         const auto fBefore = cfg.fungiProps.size();
         cfg.fungiProps.erase(std::remove_if(cfg.fungiProps.begin(), cfg.fungiProps.end(),

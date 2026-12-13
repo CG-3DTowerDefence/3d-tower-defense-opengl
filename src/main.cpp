@@ -423,9 +423,7 @@ void Run(GLFWwindow* window) {
         reloadErrorTime = 5.0F;
         std::cerr << "Reload error: " << details << '\n';
     };
-    const auto applyLevel = [&](LevelData level, std::optional<std::string> source) {
-        std::string loadError;
-        if (!game.TrySetLevel(level, &loadError)) throw std::runtime_error(loadError);
+    const auto finishLevelChange = [&](std::optional<std::string> source) {
         currentLevelSource = std::move(source);
         deployment.Cancel();
         cameraSelection.reset();
@@ -440,6 +438,11 @@ void Run(GLFWwindow* window) {
         camera.ReturnToOverview();
         camera.Update(1.0F);
         renderer.RebuildForLevel(game);
+    };
+    const auto applyLevel = [&](LevelData level, std::optional<std::string> source) {
+        std::string loadError;
+        if (!game.TrySetLevel(level, &loadError)) throw std::runtime_error(loadError);
+        finishLevelChange(std::move(source));
     };
     const auto applyAtmosphere = [](RenderSettings& settings, const LevelAtmosphere& atmosphere) {
         settings.shadows.elevation = atmosphere.sunElevation;
@@ -464,7 +467,7 @@ void Run(GLFWwindow* window) {
         levels = DiscoverLevelFiles(levelDir);
         hasAutosave = HasAutosaveDraft(levelDir);
         if (editor.HasPlaytestStash()) {
-            editor.RestoreFromPlaytest();
+            if (!editor.RestoreFromPlaytest()) return;
             editor.RefreshPreview();
             renderer.RebuildForLevel(editor.Preview());
             glm::vec3 editMin = editor.Preview().Grid().Min();
@@ -491,28 +494,14 @@ void Run(GLFWwindow* window) {
         input.ClearMouse();
     };
     const auto playDraft = [&] {
-        editor.FinishStroke();
-        editor.RefreshPreview();
-        if (!editor.Connected()) {
-            const auto status = editor.GetRouteStatus();
-            if (status == LevelEditor::RouteStatus::MissingBoth ||
-                status == LevelEditor::RouteStatus::MissingSpawn ||
-                status == LevelEditor::RouteStatus::MissingGoal) {
-                editor.SetMessage("请至少放置 1 个起点和 1 个基地后再试玩", true);
-            } else {
-                editor.SetMessage("请先连通全部地面起点与基地后再试玩", true);
-            }
-            return;
-        }
-        auto draft = editor.Draft();
         const auto builtin = std::find_if(levels.begin(), levels.end(), [&](const LevelFile& file) {
             return file.readOnly && file.key == editor.SelectedKey();
         });
-        if (!editor.StashForPlaytest()) return;
+        if (!editor.StashForPlaytest(game)) return;
         renderDebug.SetEditorActive(false);
         renderDebug.SetPlaytestActive(true);
         input.ClearMouse();
-        applyLevel(std::move(draft), std::nullopt);
+        finishLevelChange(std::nullopt);
         activeFile = builtin == levels.end() ? std::nullopt : std::optional<LevelFile>{*builtin};
         applyAtmosphere(renderSettings, game.Level().defaultAtmosphere);
     };
@@ -646,7 +635,11 @@ void Run(GLFWwindow* window) {
                 try {
                     SaveAutosaveDraft(levelDir, editor.Draft());
                     hasAutosave = true;
-                } catch (const std::exception&) {
+                    editor.ClearSizeError();
+                } catch (const LevelSizeError& error) {
+                    editor.ReportSaveError(error.what(), true);
+                } catch (const std::exception& error) {
+                    editor.ShowToast(std::string{"自动备份失败，旧备份已保留："} + error.what(), true);
                 }
             }
             input.keyboardCaptured = mouseCaptured || renderDebug.WantsTextInput();
@@ -726,12 +719,10 @@ void Run(GLFWwindow* window) {
             if (actions.restoreAutosave) {
                 if (auto recovered = LoadAutosaveDraft(levelDir)) {
                     const std::string key = recovered->config.customId;
-                    editor.Load(std::move(*recovered), key, false, true);
-                    editor.ShowToast("已恢复上次未保存草稿（按 Ctrl+S 保存）", false, 3.0F);
+                    if (editor.Load(std::move(*recovered), key, false, true))
+                        editor.ShowToast("已恢复上次未保存草稿（按 Ctrl+S 保存）", false, 3.0F);
                 } else {
-                    editor.ShowToast("自动草稿文件损坏或已丢失", true, 3.0F);
-                    ClearAutosaveDraft(levelDir);
-                    hasAutosave = false;
+                    editor.ShowToast("自动草稿文件损坏或已丢失，未删除备份", true, 3.0F);
                 }
             }
             if (actions.dismissAutosave) {
@@ -801,7 +792,7 @@ void Run(GLFWwindow* window) {
             else if (refresh == LevelEditor::Refresh::Geometry) renderer.RefreshLevelGeometry(editor.Preview().Grid());
 
             auto previewSettings = renderSettings;
-            applyAtmosphere(previewSettings, editor.Draft().config.defaultAtmosphere);
+            applyAtmosphere(previewSettings, editor.Preview().Level().defaultAtmosphere);
             const auto hud = MakeHudLayout(windowWidth, windowHeight, game.GetTowerRuleset() == Game::TowerRuleset::Classes8);
             const std::string editorTitle = "3D Tower Defense | 自制关卡工作台 (F3) - " +
                                             editor.Draft().config.EffectiveDisplayName() +
@@ -841,13 +832,15 @@ void Run(GLFWwindow* window) {
                     } else if (actions.exitAfterSave) {
                         std::optional<std::string> source;
                         auto level = loadLevel(*saved, source);
-                        leaveEditor();
                         applyLevel(std::move(level), std::move(source));
+                        leaveEditor();
                         activeFile = *saved;
                         applyAtmosphere(renderSettings, game.Level().defaultAtmosphere);
                     } else if (actions.save == LevelEditor::SaveAction::SaveAndPlay) {
                         playDraft();
                     }
+                } catch (const LevelSizeError& error) {
+                    editor.ReportSaveError(error.what(), false);
                 } catch (const std::exception& error) {
                     editor.SetMessage(std::string{"保存失败："} + error.what(), true);
                 }

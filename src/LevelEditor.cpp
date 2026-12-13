@@ -173,7 +173,8 @@ constexpr const char* kScenePropLabels[]{
     "探照灯柱", "战术货箱", "防爆路障", "源石结晶簇", "冰晶柱", "风化碎石堆", "通讯信标塔"};
 constexpr const char* kSurfaceDecalLabels[]{
     "黄黑警示带", "地面裂纹", "焦痕弹坑", "源石侵蚀印记", "战术方向箭头"};
-constexpr int kFirstScenePropBrush = 6;
+constexpr int kRockBrush = 6;
+constexpr int kFirstScenePropBrush = 7;
 constexpr glm::vec3 kPaintCyan{0.169F, 0.737F, 0.910F};
 constexpr glm::vec3 kPaintAmber{0.949F, 0.600F, 0.220F};
 constexpr glm::vec3 kPaintViolet{0.714F, 0.361F, 1.0F};
@@ -281,6 +282,7 @@ void LevelEditor::Open(const Game& game, std::string_view key, bool readOnly) {
 }
 
 void LevelEditor::Close() {
+    m_numberBefore.reset();
     m_draft.reset();
     m_strokeBefore.reset();
     m_uiBefore.reset();
@@ -295,8 +297,7 @@ void LevelEditor::Close() {
     m_autosavePending = false;
     m_quickSaveRequested = false;
     m_toolMode = ToolMode::Select;
-    m_pickingWaypoints = false;
-    m_pickingAirdrop = false;
+    m_pick = Pick::None;
     m_selection.clear();
     m_marqueeAnchor.reset();
     m_marqueeBase.clear();
@@ -316,9 +317,13 @@ void LevelEditor::Close() {
     m_view.highlightPath.clear();
 }
 
-void LevelEditor::Load(LevelData level, std::string_view key, bool readOnly, bool keepDirty) {
-    level.config.NormalizeTimeline();
-    m_isReadOnly = readOnly;
+bool LevelEditor::Load(LevelData level, std::string_view key, bool readOnly, bool keepDirty) {
+    try {
+        level.config.NormalizeTimeline();
+    } catch (const std::invalid_argument& error) {
+        SetMessage(error.what(), true);
+        return false;
+    }
     if (level.config.displayName.empty()) {
         level.config.displayName = level.config.name;
     }
@@ -331,6 +336,18 @@ void LevelEditor::Load(LevelData level, std::string_view key, bool readOnly, boo
         }
     }
     level.config.SyncPillarYaws();
+    SyncLevelSpawnsAndGoals(level);
+    std::string error;
+    if (!m_preview.TrySetLevel(level, &error)) {
+        SetMessage("导入失败，保留原工作区：" + error, true);
+        return false;
+    }
+    m_preview.TogglePause();
+    m_isReadOnly = readOnly;
+    m_previewInvalid = false;
+    m_validationError.clear();
+    m_sizeError.clear();
+    m_numberBefore.reset();
     m_draft = std::move(level);
     m_editCols = m_draft->grid.CellsX();
     m_editRows = m_draft->grid.CellsZ();
@@ -351,8 +368,7 @@ void LevelEditor::Load(LevelData level, std::string_view key, bool readOnly, boo
     m_view.hover.reset();
     m_view.painting = false;
     m_toolMode = ToolMode::Select;
-    m_pickingWaypoints = false;
-    m_pickingAirdrop = false;
+    m_pick = Pick::None;
     m_selection.clear();
     m_marqueeAnchor.reset();
     m_marqueeBase.clear();
@@ -381,12 +397,13 @@ void LevelEditor::Load(LevelData level, std::string_view key, bool readOnly, boo
     m_pointerDown = false;
     m_strokeAllowed = false;
     m_message.clear();
+    UpdateRoute();
+    UpdatePathPreview();
     Mark(Refresh::Full);
-    RefreshPreview();
-    Mark(Refresh::Full);
+    return true;
 }
 
-void LevelEditor::NewBlank(int cols, int rows, std::string_view displayName, std::string_view key, bool markDirty) {
+bool LevelEditor::NewBlank(int cols, int rows, std::string_view displayName, std::string_view key, bool markDirty) {
     cols = std::clamp(cols, 6, 32);
     rows = std::clamp(rows, 6, 24);
     LevelData flat{LevelConfig{}, MapGrid{cols, rows, 1.0F}};
@@ -411,7 +428,7 @@ void LevelEditor::NewBlank(int cols, int rows, std::string_view displayName, std
     flat.grid.SetTile(flat.config.goalCell, {TileKind::Goal, 0.0F});
     flat.config.groundSpawns = {flat.config.entryCell};
     flat.config.goals = {flat.config.goalCell};
-    Load(std::move(flat), key, false, markDirty);
+    return Load(std::move(flat), key, false, markDirty);
 }
 
 void LevelEditor::ResizeMap(int newCols, int newRows, bool blank) {
@@ -506,6 +523,12 @@ void LevelEditor::ResizeMap(int newCols, int newRows, bool blank) {
             }
         }
         next.grid = std::move(nextGrid);
+        if (const auto error = LevelEditorData::MapConflict(previous.config, next); !error.empty()) {
+            SetMessage("无法缩图，请先移除越界物件或调整关联格：" + error, true);
+            m_editCols = previous.grid.CellsX();
+            m_editRows = previous.grid.CellsZ();
+            return;
+        }
         m_draft = std::move(next);
         PruneWaveCells();
         ShowToast("已无损调整尺寸为 " + std::to_string(newCols) + "×" + std::to_string(newRows));
@@ -516,8 +539,7 @@ void LevelEditor::ResizeMap(int newCols, int newRows, bool blank) {
     m_view.portalAnchor.reset();
     m_view.portalAnchorFacing.reset();
     m_toolMode = ToolMode::Select;
-    m_pickingWaypoints = false;
-    m_pickingAirdrop = false;
+    m_pick = Pick::None;
     m_selection.clear();
     SyncSpawnAndGoalLists();
     SyncSelectionView();
@@ -571,6 +593,7 @@ void LevelEditor::ResetAutosaveTimer() {
 }
 
 void LevelEditor::MarkSaved(std::string_view key, std::string_view displayName) {
+    m_sizeError.clear();
     m_dirty = false;
     m_isReadOnly = false;
     m_selectedKey = std::string(key);
@@ -592,11 +615,22 @@ void LevelEditor::MarkSaved(std::string_view key, std::string_view displayName) 
     ShowToast("已保存：" + label, false, 3.0F);
 }
 
-bool LevelEditor::StashForPlaytest() {
+void LevelEditor::ReportSaveError(std::string message, bool autosave) {
+    m_sizeError = "超出 1 MiB · " + message;
+    ShowToast((autosave ? "备份失败，旧备份已保留：" : "保存失败：") + m_sizeError, true);
+}
+
+bool LevelEditor::StashForPlaytest(Game& game) {
     if (!m_draft) return false;
+    FinishWaveDrag();
+    FinishNumber();
     FinishTemplateEdit();
     FinishStroke();
     RefreshPreview();
+    if (m_previewInvalid) {
+        SetMessage(m_validationError, true);
+        return false;
+    }
     if (!Connected()) {
         if (m_routeStatus == RouteStatus::MissingBoth ||
             m_routeStatus == RouteStatus::MissingSpawn ||
@@ -618,6 +652,11 @@ bool LevelEditor::StashForPlaytest() {
         m_isReadOnly,
         m_editCols,
         m_editRows};
+    std::string error;
+    if (!game.TrySetLevel(snap.draft, &error)) {
+        SetMessage("试玩失败：" + error, true);
+        return false;
+    }
     m_playtestStash = std::move(snap);
     Close();
     return true;
@@ -625,15 +664,15 @@ bool LevelEditor::StashForPlaytest() {
 
 bool LevelEditor::RestoreFromPlaytest() {
     if (!m_playtestStash) return false;
-    auto snap = std::move(*m_playtestStash);
-    m_playtestStash.reset();
-    Load(std::move(snap.draft), snap.selectedKey, snap.readOnly, snap.dirty);
+    auto& snap = *m_playtestStash;
+    if (!Load(snap.draft, snap.selectedKey, snap.readOnly, snap.dirty)) return false;
     m_undo = std::move(snap.undo);
     m_redo = std::move(snap.redo);
     SetFilename(snap.filename);
     SetText(m_name, snap.displayName);
     m_editCols = snap.editCols;
     m_editRows = snap.editRows;
+    m_playtestStash.reset();
     ShowToast("已返回编辑，未保存改动完整保留", false, 2.4F);
     return true;
 }
@@ -662,6 +701,8 @@ void LevelEditor::RequestExit() {
 
 void LevelEditor::RequestQuickSave() {
     if (!m_draft) return;
+    FinishWaveDrag();
+    FinishNumber();
     FinishTemplateEdit();
     FinishStroke();
     RefreshPreview();
@@ -704,6 +745,7 @@ void LevelEditor::AddSnapshot(std::deque<LevelData>& history, LevelData level) {
 }
 
 void LevelEditor::Record(LevelData level) {
+    if (m_numberBefore) FinishNumber();
     AddSnapshot(m_undo, std::move(level));
     m_redo.clear();
     MarkDirty();
@@ -711,7 +753,10 @@ void LevelEditor::Record(LevelData level) {
 
 void LevelEditor::Undo() {
     if (!Active()) return;
+    FinishWaveDrag();
     FinishTemplateEdit();
+    FinishNumber();
+    m_pick = Pick::None;
     FinishStroke();
     if (m_anchor) {
         m_anchor.reset();
@@ -736,7 +781,10 @@ void LevelEditor::Undo() {
 
 void LevelEditor::Redo() {
     if (!Active()) return;
+    FinishWaveDrag();
     FinishTemplateEdit();
+    FinishNumber();
+    m_pick = Pick::None;
     FinishStroke();
     if (m_redo.empty()) return;
     m_anchor.reset();
@@ -818,9 +866,9 @@ void LevelEditor::UpdateRoute() {
 
 void LevelEditor::SyncSelectionView() {
     m_view.selectedCells = m_selection;
-    m_view.selectMode = (m_toolMode == ToolMode::Select) && !m_pickingWaypoints && !m_pickingAirdrop;
+    m_view.selectMode = (m_toolMode == ToolMode::Select) && m_pick == Pick::None;
     m_view.portalBrushActive = (m_toolMode == ToolMode::Paint && m_brush == Brush::Portal &&
-                                !m_pickingWaypoints && !m_pickingAirdrop);
+                                m_pick == Pick::None);
     m_view.portalPreviewFacing = static_cast<Facing>(std::clamp(m_facing, 0, 3));
     m_view.portalPreviewColor = DefaultPortalColor(m_pair);
     if (m_draft) {
@@ -870,14 +918,18 @@ void LevelEditor::UpdatePastePreview() {
 
 bool LevelEditor::HandleRightClick() {
     FinishStroke();
+    if (m_pick != Pick::None) {
+        m_pick = Pick::None;
+        UpdatePathPreview();
+        return true;
+    }
     if (m_showPastePreview) {
         m_showPastePreview = false;
         SyncSelectionView();
         return true;
     }
-    if (m_pickingWaypoints || m_pickingAirdrop || m_anchor || m_toolMode != ToolMode::Select) {
-        m_pickingWaypoints = false;
-        m_pickingAirdrop = false;
+    if (m_anchor || m_toolMode != ToolMode::Select) {
+        m_pick = Pick::None;
         m_anchor.reset();
         m_view.portalAnchor.reset();
         m_view.portalAnchorFacing.reset();
@@ -1062,6 +1114,7 @@ bool LevelEditor::CopySelection() {
         auto& dst = clip.cells[static_cast<std::size_t>((c.z - minZ) * clip.width + (c.x - minX))];
         dst.occupied = true;
         dst.tile = grid.At(c);
+        dst.rockHp = LevelEditorData::RockHp(cfg, c);
         for (std::size_t i = 0; i < cfg.pillarCells.size(); ++i) {
             if (cfg.pillarCells[i] == c) {
                 dst.hasPillar = true;
@@ -1127,6 +1180,8 @@ bool LevelEditor::PasteClipboard() {
 
             // Clear existing objects on target cell before applying pasted cell.
             cfg.RemovePillar(dst);
+            LevelEditorData::RemoveRock(cfg, dst);
+            if (src.rockHp) cfg.breachableRocks.push_back({dst, src.rockHp});
             RemoveDecorations(cfg, dst);
             cfg.fungiProps.erase(std::remove_if(cfg.fungiProps.begin(), cfg.fungiProps.end(),
                 [&](const FungiPropSpec& f) { return f.cell == dst; }), cfg.fungiProps.end());
@@ -1172,8 +1227,9 @@ bool LevelEditor::PasteClipboard() {
     }
 
     if (changed) {
-        m_selection = std::move(pastedCells);
         SyncSpawnAndGoalLists();
+        if (!CheckMapEdit(before)) return false;
+        m_selection = std::move(pastedCells);
         SyncSelectionView();
         Record(std::move(before));
         Mark(Refresh::Full);
@@ -1209,6 +1265,7 @@ bool LevelEditor::MirrorSelection(bool horizontal) {
     struct SavedCell {
         TileCoord dst;
         Tile tile;
+        int rockHp = 0;
         bool hasPillar = false;
         float pillarYaw = 0.0F;
         bool hasResonance = false;
@@ -1231,6 +1288,7 @@ bool LevelEditor::MirrorSelection(bool horizontal) {
         SavedCell s;
         s.dst = dst;
         s.tile = editGrid.At(c);
+        s.rockHp = LevelEditorData::RockHp(cfg, c);
         for (std::size_t i = 0; i < cfg.pillarCells.size(); ++i) {
             if (cfg.pillarCells[i] == c) {
                 s.hasPillar = true;
@@ -1262,6 +1320,7 @@ bool LevelEditor::MirrorSelection(bool horizontal) {
 
     for (const auto& m : mirrored) {
         cfg.RemovePillar(m.dst);
+        LevelEditorData::RemoveRock(cfg, m.dst);
         RemoveDecorations(cfg, m.dst);
         cfg.fungiProps.erase(std::remove_if(cfg.fungiProps.begin(), cfg.fungiProps.end(),
             [&](const FungiPropSpec& f) { return f.cell == m.dst; }), cfg.fungiProps.end());
@@ -1279,6 +1338,7 @@ bool LevelEditor::MirrorSelection(bool horizontal) {
     }
     for (const auto& m : mirrored) {
         editGrid.SetTile(m.dst, m.tile);
+        if (m.rockHp) cfg.breachableRocks.push_back({m.dst, m.rockHp});
         if (m.hasGroundSpawn) cfg.groundSpawns.push_back(m.dst);
         if (m.hasGoal) cfg.goals.push_back(m.dst);
         if (m.hasPillar && !IsGroundWalkable(m.tile.kind) && m.tile.kind != TileKind::Pit) {
@@ -1293,6 +1353,7 @@ bool LevelEditor::MirrorSelection(bool horizontal) {
     }
 
     SyncSpawnAndGoalLists();
+    if (!CheckMapEdit(before)) return false;
     SyncSelectionView();
     Record(std::move(before));
     Mark(Refresh::Full);
@@ -1307,6 +1368,7 @@ bool LevelEditor::DeleteSelectedObjects() {
     FinishStroke();
     auto before = *m_draft;
     const SmartDeleteResult res = SmartDeleteCells(*m_draft, m_selection);
+    if (!CheckMapEdit(before)) return false;
     if (res.clearedObjects) {
         Record(std::move(before));
         Mark(Refresh::Full);
@@ -1333,6 +1395,7 @@ bool LevelEditor::DeleteSelectedTerrainToVoid() {
     bool changed = false;
     for (const auto cell : m_selection) {
         if (!grid.Contains(cell)) continue;
+        changed |= LevelEditorData::RemoveRock(cfg, cell);
         changed |= cfg.RemovePillar(cell);
         changed |= RemoveDecorations(cfg, cell);
         const auto fBefore = cfg.fungiProps.size();
@@ -1361,6 +1424,7 @@ bool LevelEditor::DeleteSelectedTerrainToVoid() {
     }
     if (changed) {
         SyncSpawnAndGoalLists();
+        if (!CheckMapEdit(before)) return false;
         Record(std::move(before));
         Mark(Refresh::Full);
         ShowToast("已将选区设为虚空空位（可 Ctrl+Z 撤销）", false, 2.2F);
@@ -1369,9 +1433,11 @@ bool LevelEditor::DeleteSelectedTerrainToVoid() {
 }
 
 void LevelEditor::UpdatePathPreview() {
-    m_view.selectMode = (m_toolMode == ToolMode::Select) && !m_pickingWaypoints && !m_pickingAirdrop;
-    m_view.pickingWaypoints = m_pickingWaypoints;
-    m_view.pickingAirdrop = m_pickingAirdrop;
+    if (m_previewInvalid) return;
+    UpdatePickView();
+    m_view.selectMode = (m_toolMode == ToolMode::Select) && m_pick == Pick::None;
+    m_view.pickingWaypoints = m_pick == Pick::Waypoint;
+    m_view.pickingAirdrop = m_pick == Pick::Airdrop;
     m_view.previewOrigin.reset();
     m_view.previewAirdropCell.reset();
     m_view.previewGoal.reset();
@@ -1405,11 +1471,9 @@ void LevelEditor::UpdatePathPreview() {
     if (!haveGroup) return;
 
     bool flying = (group.spawnType == SpawnSourceType::Air);
-    if (!cfg.enemyTemplates.empty()) {
-        const std::size_t ti = static_cast<std::size_t>(
-            std::clamp(group.enemyTemplateId, 0, static_cast<int>(cfg.enemyTemplates.size()) - 1));
-        flying = flying || cfg.enemyTemplates[ti].isFlying;
-    }
+    const auto& templates = LevelEditorData::Templates(cfg);
+    const auto ti = static_cast<std::size_t>(std::clamp(group.enemyTemplateId, 0, static_cast<int>(templates.size()) - 1));
+    flying = flying || templates[ti].isFlying;
     m_view.previewFlying = flying;
 
     if (group.spawnType == SpawnSourceType::Airdrop) {
@@ -1464,16 +1528,34 @@ LevelEditor::Refresh LevelEditor::RefreshPreview() {
         SyncSpawnAndGoalLists();
         std::string error;
         if (!m_preview.TrySetLevel(*m_draft, &error)) {
-            m_routeStatus = RouteStatus::Disconnected;
-            m_view.highlightPath.clear();
+            m_validationError = "数据或运行时非法 · " + error + " · 保留上次有效预览";
+            if (error.find("unloadCell") != std::string::npos || error.find("airdrop") != std::string::npos) {
+                const bool unload = error.find("unloadCell") != std::string::npos;
+                const auto& cfg = m_draft->config;
+                for (std::size_t i = 0; i < cfg.waves.size(); ++i) {
+                    const auto& groups = cfg.waves[i].groups;
+                    for (std::size_t j = 0; j < groups.size(); ++j) {
+                        const auto& g = groups[j];
+                        if (unload ? (g.unloadCell == kInvalidCell || !LevelEditorData::Carrier(cfg, g))
+                                   : g.spawnType != SpawnSourceType::Airdrop) continue;
+                        m_validationError += " · 检查第 " + std::to_string(i + 1) + " 波第 " + std::to_string(j + 1) +
+                            (unload ? " 组卸载格" : " 组空降格") + LevelEditorData::CellLabel(unload ? g.unloadCell : g.dropCell);
+                        if (m_validationError.size() > 300) break;
+                    }
+                    if (m_validationError.size() > 300) break;
+                }
+            }
+            m_view = {};
             m_previewInvalid = true;
             ShowToast(error, true);
             return Refresh::None;
         }
         if (m_previewInvalid) refresh = Refresh::Full;
         m_previewInvalid = false;
+        m_validationError.clear();
         m_preview.TogglePause();
         UpdateRoute();
+        UpdateWaveHighlight();
     }
     if (m_previewInvalid) return Refresh::None;
     SyncSelectionView();
@@ -1490,6 +1572,85 @@ void LevelEditor::FinishStroke() {
     m_view.painting = false;
     m_strokeAllowed = false;
     m_lastCell.reset();
+}
+
+void LevelEditor::StartPick(Pick mode, int wave, int group) {
+    FinishNumber();
+    m_showPastePreview = false;
+    m_pick = m_pick == mode && m_pickWave == wave && m_pickGroup == group ? Pick::None : mode;
+    m_pickWave = m_selectedWave = wave;
+    m_pickGroup = group;
+    EnsureWaveSelection();
+    UpdateWaveHighlight();
+}
+
+std::string LevelEditor::PickError(TileCoord cell) const {
+    const auto& cfg = m_draft->config;
+    const auto& grid = m_draft->grid;
+    if (!grid.Contains(cell)) return "地图范围外";
+    const auto kind = grid.At(cell).kind;
+    if (m_pick == Pick::Obstacle) {
+        if (m_pickWave <= 0 || m_pickWave >= static_cast<int>(cfg.waves.size())) return "第一波不能监听障碍";
+        if (LevelEditorData::FixedObstacle(cfg, cell)) return {};
+        if (kind != TileKind::Path || !grid.At(cell).boxAllowed || HasMarker(cfg.groundSpawns, cell) ||
+            HasMarker(cfg.airSpawns, cell) || HasMarker(cfg.goals, cell) ||
+            std::any_of(cfg.portals.begin(), cfg.portals.end(), [cell](const auto& p) {
+                return p.entryCell == cell || p.exitCell == cell;
+            })) return "请选择石柱、破障石或可放箱的空路格";
+        if (cfg.waves[static_cast<std::size_t>(m_pickWave)].trigger.maxWaitSeconds <= 0)
+            return "动态箱格需要先在触发器中设置大于 0 秒的保底超时";
+        return {};
+    }
+    const auto* group = SelectedWaveGroup();
+    if (!group || m_pickWave != m_selectedWave || m_pickGroup != m_selectedGroup) return "请重新选择波组";
+    if (m_pick == Pick::Unload && (!LevelEditorData::Carrier(cfg, *group) ||
+        !IsGroundWalkable(kind) || LevelEditorData::FixedObstacle(cfg, cell))) return "请选择未被占用的地面卸载格";
+    if (m_pick == Pick::Airdrop && (!CanAirdrop(kind) || LevelEditorData::FixedObstacle(cfg, cell)))
+        return "空降落点必须是未被占用的可通行地面";
+    if (m_pick == Pick::Waypoint) {
+        const auto& list = LevelEditorData::Templates(cfg);
+        const bool flying = group->spawnType == SpawnSourceType::Air || (group->enemyTemplateId >= 0 &&
+            static_cast<std::size_t>(group->enemyTemplateId) < list.size() &&
+            list[static_cast<std::size_t>(group->enemyTemplateId)].isFlying);
+        if (kind == TileKind::NoDeployHighGround || (!flying && !IsGroundWalkable(kind)))
+            return "该地形不能作为当前敌人的路径点";
+    }
+    return {};
+}
+
+void LevelEditor::UpdatePickView() {
+    m_view.obstacleCell.reset();
+    m_view.unloadCell.reset();
+    if (m_pickWave != m_selectedWave || (m_pick != Pick::Obstacle && m_pickGroup != m_selectedGroup))
+        m_pick = Pick::None;
+    m_view.pickingCell = m_pick != Pick::None;
+    m_view.validPick = m_view.pickingCell && m_view.hover && PickError(*m_view.hover).empty();
+    if (m_toolMode == ToolMode::Paint && m_brush == Brush::Prop && !m_decalTab && m_prop == kRockBrush &&
+        m_view.hover && m_draft && m_draft->grid.Contains(*m_view.hover)) {
+        m_view.pickingCell = true;
+        const auto cell = *m_view.hover;
+        const auto& cfg = m_draft->config;
+        const auto kind = m_draft->grid.At(cell).kind;
+        const auto occupied = [&](const Wave& wave) {
+            return std::any_of(wave.groups.begin(), wave.groups.end(), [&](const auto& group) {
+                return (group.spawnType == SpawnSourceType::Airdrop && group.dropCell == cell) ||
+                       (group.unloadCell == cell && LevelEditorData::Carrier(cfg, group));
+            });
+        };
+        m_view.validPick = (kind == TileKind::Path || kind == TileKind::NoDeployGround) &&
+            !LevelEditorData::FixedObstacle(cfg, cell) && !HasMarker(cfg.groundSpawns, cell) &&
+            !HasMarker(cfg.airSpawns, cell) && !HasMarker(cfg.goals, cell) &&
+            std::none_of(cfg.portals.begin(), cfg.portals.end(), [cell](const auto& portal) {
+                return portal.entryCell == cell || portal.exitCell == cell;
+            }) && std::none_of(cfg.waves.begin(), cfg.waves.end(), occupied);
+    }
+    if (m_category != Category::Wave || !m_draft) return;
+    const auto& waves = m_draft->config.waves;
+    if (m_selectedWave < 0 || m_selectedWave >= static_cast<int>(waves.size())) return;
+    const auto& trigger = waves[static_cast<std::size_t>(m_selectedWave)].trigger;
+    if (trigger.type == WaveTriggerType::ObstacleDestroyed) m_view.obstacleCell = trigger.obstacleCell;
+    if (const auto* group = SelectedWaveGroup(); group && group->unloadCell != kInvalidCell)
+        m_view.unloadCell = group->unloadCell;
 }
 
 void LevelEditor::UpdatePointer(bool down, std::optional<TileCoord> hover, bool shift) {
@@ -1515,51 +1676,33 @@ void LevelEditor::UpdatePointer(bool down, std::optional<TileCoord> hover, bool 
         m_lastCell.reset();
         return;
     }
-    if (m_pickingAirdrop) {
-        if (!pressed || !m_draft) return;
-        auto* group = SelectedWaveGroup();
-        if (!group) {
-            SetMessage("请先在波次轨道选择要空降的出怪组", true);
-            return;
-        }
-        if (!CanAirdrop(m_draft->grid.At(*hover).kind)) {
-            SetMessage("空降落点必须选在敌人可通行的地面上", true);
+    if (m_pick != Pick::None) {
+        if (!pressed) return;
+        if (const auto error = PickError(*hover); !error.empty()) {
+            SetMessage(error, true);
             return;
         }
         auto before = *m_draft;
-        group->spawnType = SpawnSourceType::Airdrop;
-        group->dropCell = *hover;
-        group->spawnIndex = 0;
-        Record(std::move(before));
-        ShowToast("已设置空降落点（右键短点返回选择模式）", false, 2.2F);
-        UpdateWaveHighlight();
-        Mark(Refresh::Preview);
-        return;
-    }
-    if (m_pickingWaypoints) {
-        if (!pressed || !m_draft) return;
-        auto* group = SelectedWaveGroup();
-        if (!group) {
-            SetMessage("请先在波次轨道选择要编排路径的出怪组", true);
-            return;
+        if (m_pick == Pick::Obstacle) {
+            auto& trigger = m_draft->config.waves[static_cast<std::size_t>(m_pickWave)].trigger;
+            trigger.type = WaveTriggerType::ObstacleDestroyed;
+            trigger.obstacleCell = *hover;
+        } else {
+            auto& group = *SelectedWaveGroup();
+            if (m_pick == Pick::Unload) group.unloadCell = *hover;
+            if (m_pick == Pick::Airdrop) {
+                group.spawnType = SpawnSourceType::Airdrop;
+                group.dropCell = *hover;
+                group.spawnIndex = 0;
+            }
+            if (m_pick == Pick::Waypoint) {
+                group.pathMode = SpawnPathMode::Waypoints;
+                group.waypoints.push_back({*hover, m_defaultWaypointWait});
+            }
         }
-        const auto& cfg = m_draft->config;
-        const auto kind = m_draft->grid.At(*hover).kind;
-        const bool flying = group->spawnType == SpawnSourceType::Air ||
-            (group->enemyTemplateId >= 0 &&
-             group->enemyTemplateId < static_cast<int>(cfg.enemyTemplates.size()) &&
-             cfg.enemyTemplates[static_cast<std::size_t>(group->enemyTemplateId)].isFlying);
-        if (kind == TileKind::NoDeployHighGround || (!flying && !IsGroundWalkable(kind))) {
-            SetMessage("该地形不能作为当前敌人的路径点", true);
-            return;
-        }
-        auto before = *m_draft;
-        group->pathMode = SpawnPathMode::Waypoints;
-        group->waypoints.push_back(PathWaypoint{*hover, std::max(0.0F, m_defaultWaypointWait)});
+        if (!CheckMapEdit(before)) return;
+        if (m_pick != Pick::Waypoint) m_pick = Pick::None;
         Record(std::move(before));
-        m_message.clear();
-        UpdateWaveHighlight();
-        UpdatePathPreview();
         Mark(Refresh::Preview);
         return;
     }
@@ -1612,8 +1755,7 @@ void LevelEditor::UpdatePointer(bool down, std::optional<TileCoord> hover, bool 
     const int sx = cell.x < hover->x ? 1 : -1;
     const int sz = cell.z < hover->z ? 1 : -1;
     int error = dx - dz;
-    std::optional<LevelData> before;
-    if (!m_strokeBefore) before = *m_draft;
+    auto before = *m_draft;
     bool changed = false;
     for (;;) {
         changed |= Paint(cell);
@@ -1623,13 +1765,22 @@ void LevelEditor::UpdatePointer(bool down, std::optional<TileCoord> hover, bool 
         if (twice < dx) { error += dx; cell.z += sz; }
     }
     if (changed) {
-        if (before) m_strokeBefore = std::move(before);
+        if (!CheckMapEdit(before)) return;
+        if (!m_strokeBefore) m_strokeBefore = std::move(before);
         m_message.clear();
         m_view.painting = true;
         MarkDirty();
         Mark(m_brush == Brush::Terrain || m_brush == Brush::Marker ? Refresh::Full :
              m_brush == Brush::Effect ? Refresh::Geometry : Refresh::Preview);
     }
+}
+
+bool LevelEditor::CheckMapEdit(LevelData& before) {
+    const auto problem = LevelEditorData::MapConflict(before.config, *m_draft);
+    if (problem.empty()) return true;
+    *m_draft = std::move(before);
+    SetMessage("操作被拦截：" + problem, true);
+    return false;
 }
 
 bool LevelEditor::Paint(TileCoord cell) {
@@ -1660,7 +1811,7 @@ bool LevelEditor::PaintMarker(TileCoord cell) {
             return false;
         }
         if (!CanAirdrop(tile.kind)) {
-            SetMessage("空降落点必须位于敌人可通行的地面或围栏上", true);
+            SetMessage("空降落点必须位于敌人可通行的地面", true);
             return false;
         }
         group->spawnType = SpawnSourceType::Airdrop;
@@ -1707,6 +1858,7 @@ bool LevelEditor::SetTerrain(TileCoord cell, TileKind kind, float height) {
     if (kind == TileKind::Void) {
         // Void brush: clear all objects/markers on this cell and carve tile to Void.
         bool changed = (old.kind != TileKind::Void);
+        changed |= LevelEditorData::RemoveRock(cfg, cell);
         changed |= cfg.RemovePillar(cell);
         changed |= RemoveDecorations(cfg, cell);
         const auto fBefore = cfg.fungiProps.size();
@@ -1811,7 +1963,13 @@ bool LevelEditor::PaintProp(TileCoord cell) {
         return PaintDecoration(cfg.sceneProps, {static_cast<ScenePropKind>(m_prop - kFirstScenePropBrush),
                                                 cell, m_scenePropYaw, 1.0F, glm::vec3{1.0F}});
     }
+    if (m_prop == kRockBrush) {
+        if (LevelEditorData::RockHp(cfg, cell)) return false;
+        cfg.breachableRocks.push_back({cell, m_rockHp});
+        return true;
+    }
     if (m_prop == 5) {
+        const bool removedRock = LevelEditorData::RemoveRock(cfg, cell);
         const bool removedDecoration = RemoveDecorations(cfg, cell);
         const bool removedPillar = RemoveEditorPillar(*m_draft, cell);
         const auto before = fungi.size() + cfg.airSpawns.size();
@@ -1821,7 +1979,7 @@ bool LevelEditor::PaintProp(TileCoord cell) {
         for (auto& spring : cfg.springCells) if (spring == cell) spring = kNoCell;
         if (cfg.springCells[0] == kNoCell) std::swap(cfg.springCells[0], cfg.springCells[1]);
         SyncSpawnAndGoalLists();
-        return removedDecoration || removedPillar || hadSpring || before != fungi.size() + cfg.airSpawns.size();
+        return removedRock || removedDecoration || removedPillar || hadSpring || before != fungi.size() + cfg.airSpawns.size();
     }
     if (tile.kind == TileKind::Void) {
         SetMessage("虚空空位无法放置物件，请先恢复地形", true);
@@ -1866,6 +2024,10 @@ bool LevelEditor::PaintProp(TileCoord cell) {
 
 bool LevelEditor::PaintPortal(TileCoord cell) {
     auto& portals = m_draft->config.portals;
+    if (LevelEditorData::RockHp(m_draft->config, cell)) {
+        SetMessage("传送门不能占用破障石", true);
+        return false;
+    }
     if (!IsGroundWalkable(m_draft->grid.At(cell).kind)) {
         SetMessage("传送门入口和出口都必须在路格上", true);
         return false;
@@ -2133,6 +2295,52 @@ void LevelEditor::ModelControls() {
     }
 }
 
+void LevelEditor::FinishWaveDrag() {
+    if (m_waveDragGroup < 0) return;
+    if (m_uiBefore && m_uiBeforeOwner == m_waveDragGroup) {
+        if (m_waveDragChanged) {
+            const auto key = m_waveDragGroup - 100000;
+            auto& group = m_draft->config.waves[static_cast<std::size_t>(key / 256)].groups[static_cast<std::size_t>(key % 256)];
+            group.offsetSeconds = std::round(group.offsetSeconds / kWaveSnapSeconds) * kWaveSnapSeconds;
+            Record(std::move(*m_uiBefore));
+            Mark(Refresh::Preview);
+        }
+        m_uiBefore.reset();
+        m_uiBeforeOwner = 0;
+    }
+    m_waveDragGroup = -1;
+    m_waveDragChanged = false;
+}
+
+void LevelEditor::FinishNumber() {
+    if (!m_numberBefore) return;
+    AddSnapshot(m_undo, std::move(*m_numberBefore));
+    m_numberBefore.reset();
+    m_redo.clear();
+    MarkDirty();
+}
+
+template<class T>
+void LevelEditor::EditNumber(const char* label, T& value, T low, T high) {
+    T next = value;
+    constexpr auto flags = ImGuiSliderFlags_AlwaysClamp;
+    bool changed;
+    if constexpr (std::is_same_v<T, int>)
+        changed = ImGui::DragInt(label, &next, 1, low, high, "%d", flags);
+    else
+        changed = ImGui::DragFloat(label, &next, 0.05F, low, high, "%.3f", flags);
+    const auto id = ImGui::GetItemID();
+    if (changed && value != next) {
+        if (id != m_numberId) FinishNumber();
+        if (!m_numberBefore) m_numberBefore = *m_draft;
+        m_numberId = id;
+        value = std::clamp(next, low, high);
+        MarkDirty();
+        Mark(Refresh::Preview);
+    }
+    if (m_numberBefore && id == m_numberId && ImGui::IsItemActive()) m_numberActive = true;
+}
+
 void LevelEditor::SelectionControls() {
     if (!m_draft || m_selection.empty()) return;
     auto& cfg = m_draft->config;
@@ -2169,7 +2377,7 @@ void LevelEditor::SelectionControls() {
                 const auto kind = kTerrainKinds[i];
                 if (!ImGui::Selectable(kTerrainLabels[i], currentKind == kind)) continue;
                 auto before = *m_draft;
-                if (SetTerrain(cell, kind, TerrainBrushHeight(kind, tile.height))) {
+                if (SetTerrain(cell, kind, TerrainBrushHeight(kind, tile.height)) && CheckMapEdit(before)) {
                     tile = grid.At(cell);
                     Record(std::move(before));
                     Mark(Refresh::Full);
@@ -2220,7 +2428,8 @@ void LevelEditor::SelectionControls() {
             auto before = *m_draft;
             tile.boxAllowed = boxOk;
             grid.SetTile(cell, tile);
-            Record(std::move(before));
+            if (CheckMapEdit(before)) Record(std::move(before));
+            else tile = grid.At(cell);
             Mark(Refresh::Full);
         }
         ImGui::EndDisabled();
@@ -2232,12 +2441,32 @@ void LevelEditor::SelectionControls() {
             if (hasAir) cfg.airSpawns.push_back(cell);
             else cfg.airSpawns.erase(std::remove(cfg.airSpawns.begin(), cfg.airSpawns.end(), cell), cfg.airSpawns.end());
             SyncSpawnAndGoalLists();
-            Record(std::move(before));
+            if (CheckMapEdit(before)) Record(std::move(before));
             Mark(Refresh::Full);
         }
         ImGui::EndDisabled();
 
         bool anyObject = false;
+        for (auto& rock : cfg.breachableRocks) {
+            if (rock.cell != cell) continue;
+            anyObject = true;
+            ImGui::PushID(cell.z * 32 + cell.x);
+            ImGui::SetNextItemWidth(128);
+            EditNumber("破障石生命", rock.maxHp, 1, 9999);
+            ImGui::SameLine();
+            const bool remove = ImGui::SmallButton("移除##rock");
+            ImGui::PopID();
+            if (remove) {
+                auto before = *m_draft;
+                LevelEditorData::RemoveRock(cfg, cell);
+                if (CheckMapEdit(before)) {
+                    Record(std::move(before));
+                    Mark(Refresh::Full);
+                }
+                return;
+            }
+            break;
+        }
         if (std::find(cfg.pillarCells.begin(), cfg.pillarCells.end(), cell) != cfg.pillarCells.end()) {
             anyObject = true;
             ImGui::Text("  - 石柱（%d°）", static_cast<int>(std::round(cfg.PillarYawFor(cell))));
@@ -2252,6 +2481,7 @@ void LevelEditor::SelectionControls() {
             if (ImGui::SmallButton("移除##pillar")) {
                 auto before = *m_draft;
                 RemoveEditorPillar(*m_draft, cell);
+                if (!CheckMapEdit(before)) return;
                 Record(std::move(before));
                 Mark(Refresh::Full);
             }
@@ -2438,6 +2668,7 @@ void LevelEditor::SelectionControls() {
         }
         if (changed) {
             SyncSpawnAndGoalLists();
+            if (!CheckMapEdit(before)) return;
             Record(std::move(before));
             Mark(Refresh::Full);
             ShowToast(msg, false, 2.0F);
@@ -2907,8 +3138,7 @@ void LevelEditor::SpawnTimelineControls() {
             events.erase(events.begin() + m_selectedEvent);
             m_selectedEvent = std::max(0, m_selectedEvent - 1);
             if (events.empty()) {
-                m_pickingWaypoints = false;
-                m_pickingAirdrop = false;
+                m_pick = Pick::None;
             }
             Record(std::move(before));
             Mark(Refresh::Preview);
@@ -2917,8 +3147,7 @@ void LevelEditor::SpawnTimelineControls() {
         if (ImGui::Button("清空")) {
             auto before = *m_draft;
             events.clear();
-            m_pickingWaypoints = false;
-            m_pickingAirdrop = false;
+            m_pick = Pick::None;
             Record(std::move(before));
             Mark(Refresh::Preview);
         }
@@ -2971,20 +3200,19 @@ void LevelEditor::SpawnTimelineControls() {
             (!m_draft->grid.Contains(ev.dropCell) || !CanAirdrop(m_draft->grid.At(ev.dropCell).kind))) {
             ev.dropCell = cfg.entryCell;
         }
-        if (ev.spawnType != SpawnSourceType::Airdrop) m_pickingAirdrop = false;
+        if (ev.spawnType != SpawnSourceType::Airdrop) m_pick = Pick::None;
         changed = true;
     }
     if (ev.spawnType == SpawnSourceType::Airdrop) {
         ImGui::Text("空降落点：(%d, %d)", ev.dropCell.x, ev.dropCell.z);
         ImGui::SameLine();
-        if (m_pickingAirdrop) {
+        if (m_pick == Pick::Airdrop) {
             UiTheme::PushAmberButton();
-            if (ImGui::Button("正在选空降点 (右键退出)")) m_pickingAirdrop = false;
+            if (ImGui::Button("正在选空降点 (右键退出)")) m_pick = Pick::None;
             UiTheme::PopAccentButton();
         } else {
             if (ImGui::Button("在地图上选空降点")) {
-                m_pickingAirdrop = true;
-                m_pickingWaypoints = false;
+                StartPick(Pick::Airdrop, m_selectedWave, m_selectedGroup);
             }
         }
     } else {
@@ -3059,19 +3287,18 @@ void LevelEditor::SpawnTimelineControls() {
     int pathMode = static_cast<int>(ev.pathMode);
     if (ImGui::Combo("寻路模式", &pathMode, "自动流场 (FlowField)\0自定义路径点 (Waypoints)\0")) {
         ev.pathMode = static_cast<SpawnPathMode>(pathMode);
-        if (ev.pathMode != SpawnPathMode::Waypoints) m_pickingWaypoints = false;
+        if (ev.pathMode != SpawnPathMode::Waypoints) m_pick = Pick::None;
         changed = true;
     }
 
     if (ev.pathMode == SpawnPathMode::Waypoints) {
-        if (m_pickingWaypoints) {
+        if (m_pick == Pick::Waypoint) {
             UiTheme::PushCyanActiveButton();
-            if (ImGui::Button("正在点选路径点 (右键退出)")) m_pickingWaypoints = false;
+            if (ImGui::Button("正在点选路径点 (右键退出)")) m_pick = Pick::None;
             UiTheme::PopAccentButton();
         } else {
             if (ImGui::Button("在地图上点选路径点")) {
-                m_pickingWaypoints = true;
-                m_pickingAirdrop = false;
+                StartPick(Pick::Waypoint, m_selectedWave, m_selectedGroup);
             }
         }
         ImGui::SameLine();
@@ -3182,24 +3409,28 @@ void LevelEditor::DrawTopToolbar(Actions& actions, float& topBarBottom) {
         ImGui::TextColored(m_dirty ? UiTheme::kAccentAmber : UiTheme::kTextMain, "%s%s%s",
                            title.c_str(), m_dirty ? " *" : "", m_isReadOnly ? " [只读]" : "");
         ImGui::SameLine(0.0F, 8.0F);
-        switch (m_routeStatus) {
+        if (m_previewInvalid || !m_sizeError.empty()) {
+            const auto& problem = m_previewInvalid ? m_validationError : m_sizeError;
+            ImGui::TextColored(UiTheme::kDangerRed, "%s", m_previewInvalid ? "[数据非法]" : "[超出 1 MiB]");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", problem.c_str());
+        } else switch (m_routeStatus) {
             case RouteStatus::Ready: {
                 const auto& cfg = m_draft->config;
                 if (cfg.groundSpawns.empty()) {
                     ImGui::TextColored(UiTheme::kAccentCyan, "[√ 飞行/空降就绪]");
                 } else {
-                    ImGui::TextColored(UiTheme::kSuccessGreen, "[√ 连通 %d 步]", *m_routeSteps);
+                    ImGui::TextColored(UiTheme::kSuccessGreen, "[可试玩 · 连通 %d 步]", *m_routeSteps);
                 }
                 break;
             }
             case RouteStatus::MissingBoth:
-                ImGui::TextColored(UiTheme::kAccentAmber, "[! 缺少起点与终点]");
+                ImGui::TextColored(UiTheme::kAccentAmber, "[草稿 · 缺少起点与终点]");
                 break;
             case RouteStatus::MissingSpawn:
-                ImGui::TextColored(UiTheme::kAccentAmber, "[! 缺少起点]");
+                ImGui::TextColored(UiTheme::kAccentAmber, "[草稿 · 缺少起点]");
                 break;
             case RouteStatus::MissingGoal:
-                ImGui::TextColored(UiTheme::kAccentAmber, "[! 缺少终点]");
+                ImGui::TextColored(UiTheme::kAccentAmber, "[草稿 · 缺少终点]");
                 break;
             case RouteStatus::Disconnected:
                 ImGui::TextColored(UiTheme::kDangerRed, "[! 未连通]");
@@ -3402,11 +3633,12 @@ bool LevelEditor::SubPanelVisible() const {
 }
 
 void LevelEditor::CollapseSubPanel() {
+    FinishWaveDrag();
+    FinishNumber();
     FinishStroke();
     m_category = Category::Select;
     m_toolMode = ToolMode::Select;
-    m_pickingWaypoints = false;
-    m_pickingAirdrop = false;
+    m_pick = Pick::None;
     m_anchor.reset();
     m_view.portalAnchor.reset();
     m_view.portalAnchorFacing.reset();
@@ -3425,14 +3657,15 @@ bool LevelEditor::HandleCategoryKey(int oneBasedIndex) {
 }
 
 void LevelEditor::SelectCategory(int oneBasedIndex) {
+    FinishWaveDrag();
+    FinishNumber();
     if (!m_draft || oneBasedIndex < 1 || oneBasedIndex > 7) return;
     FinishStroke();
     m_category = static_cast<Category>(oneBasedIndex - 1);
     m_anchor.reset();
     m_view.portalAnchor.reset();
     m_view.portalAnchorFacing.reset();
-    m_pickingWaypoints = false;
-    m_pickingAirdrop = false;
+    m_pick = Pick::None;
     switch (m_category) {
         case Category::Terrain:
             m_toolMode = ToolMode::Paint;
@@ -3531,8 +3764,7 @@ bool LevelEditor::HandleEyedropper(std::optional<TileCoord> cell) {
     m_brush = Brush::Terrain;
     m_category = Category::Terrain;
     m_anchor.reset();
-    m_pickingWaypoints = false;
-    m_pickingAirdrop = false;
+    m_pick = Pick::None;
     SyncSelectionView();
     UpdatePathPreview();
     ShowToast("吸管：已吸取 " + std::string(kTerrainLabels[m_terrain]) + " (高度 " +
@@ -3581,7 +3813,7 @@ void LevelEditor::UpdateWaveHighlight() {
     m_view.highlightWave = -1;
     m_view.highlightGroup = -1;
     m_view.routeDimmed = false;
-    if (!m_draft || m_category != Category::Wave) return;
+    if (!m_draft || m_previewInvalid || m_category != Category::Wave) return;
     EnsureWaveSelection();
     const auto* group = SelectedWaveGroup();
     if (!group) return;
@@ -3598,7 +3830,6 @@ void LevelEditor::UpdateWaveHighlight() {
         const int idx = std::clamp(group->spawnIndex, 0, static_cast<int>(cfg.airSpawns.size()) - 1);
         start = cfg.airSpawns[static_cast<std::size_t>(idx)];
     }
-    if (start == kNoCell && grid.Contains(cfg.entryCell)) start = cfg.entryCell;
     if (start == kNoCell) return;
 
     std::vector<PathWaypoint> path;
@@ -3614,6 +3845,7 @@ void LevelEditor::UpdateWaveHighlight() {
         }
     }
 
+    if (LevelEditorData::Carrier(cfg, *group) && group->unloadCell != kInvalidCell) pushCell(group->unloadCell);
     std::optional<RouteField> dedicated;
     if (group->targetGoalIndex >= 0 && group->targetGoalIndex < static_cast<int>(cfg.goals.size())) {
         dedicated.emplace(grid, cfg.goals[static_cast<std::size_t>(group->targetGoalIndex)],
@@ -3649,9 +3881,153 @@ void LevelEditor::PruneWaveCells() {
     }
 }
 
+namespace {
+constexpr const char* kTriggerNames[]{"计时开始", "上一波清空", "场上剩余 ≤", "关键目标击败", "障碍物摧毁"};
+static_assert(IM_ARRAYSIZE(kTriggerNames) == static_cast<int>(WaveTriggerType::Count));
+
+std::string TriggerSummary(const WaveTrigger& trigger) {
+    std::string label = kTriggerNames[static_cast<int>(trigger.type)];
+    if (trigger.type == WaveTriggerType::ObstacleDestroyed)
+        label += LevelEditorData::CellLabel(trigger.obstacleCell);
+    if (trigger.type == WaveTriggerType::RemainingAtMost)
+        label += std::to_string(trigger.remainingThreshold);
+    return label;
+}
+}
+
+void LevelEditor::DrawTrigger(int wave) {
+    auto& cfg = m_draft->config;
+    auto& trigger = cfg.waves[static_cast<std::size_t>(wave)].trigger;
+    ImGui::PushID(wave);
+    ImGui::TextColored(UiTheme::kAccentAmber, "第 %d 波 · %s", wave + 1, TriggerSummary(trigger).c_str());
+    for (int i = 0; i < IM_ARRAYSIZE(kTriggerNames); ++i) {
+        const auto type = static_cast<WaveTriggerType>(i);
+        const bool obstacle = type == WaveTriggerType::ObstacleDestroyed;
+        if (i % 2) ImGui::SameLine();
+        ImGui::BeginDisabled(obstacle && wave == 0);
+        if (ImGui::Button(kTriggerNames[i], {210, 34})) {
+            if (obstacle) {
+                StartPick(Pick::Obstacle, wave);
+                ImGui::CloseCurrentPopup();
+            } else if (trigger.type != type) {
+                auto before = *m_draft;
+                trigger.type = type;
+                trigger.obstacleCell = kInvalidCell;
+                m_pick = Pick::None;
+                Record(std::move(before));
+                Mark(Refresh::Preview);
+            }
+        }
+        ImGui::EndDisabled();
+    }
+    if (!wave) ImGui::TextDisabled("第一波不能监听障碍");
+    else {
+        ImGui::TextDisabled("点障碍物摧毁后在地图选格，右键取消");
+        ImGui::TextColored(UiTheme::kAccentAmber, "动态阻路箱格必须设置保底超时 > 0 秒");
+    }
+    if (trigger.type == WaveTriggerType::RemainingAtMost)
+        EditNumber("剩余阈值", trigger.remainingThreshold, 0, 999);
+    EditNumber("延迟 (秒)", trigger.delaySeconds, 0.0F, 3600.0F);
+    const bool dynamic = trigger.type == WaveTriggerType::ObstacleDestroyed &&
+                         !LevelEditorData::FixedObstacle(cfg, trigger.obstacleCell);
+    EditNumber("保底超时 (秒)", trigger.maxWaitSeconds, dynamic ? 0.001F : 0.0F, 3600.0F);
+    ImGui::TextDisabled("保底到时强制推进，0 表示关闭");
+    ImGui::PopID();
+}
+
+void LevelEditor::DrawGroupDetails(WaveSpawnGroup& group) {
+    const auto& cfg = m_draft->config;
+    ImGui::TextDisabled("关卡时钟 (秒) · 负值为出生即激活");
+    const auto activation = [&](const char* label, float& value) {
+        ImGui::PushID(label);
+        ImGui::SetNextItemWidth(180);
+        // Keep -1 reserved for the explicit reset. Imported fractions are untouched until edited.
+        EditNumber(label, value, std::nextafter(-1.0F, 0.0F), 3600.0F);
+        ImGui::SameLine();
+        if (ImGui::SmallButton("恢复默认") && value != -1.0F) {
+            auto before = *m_draft;
+            value = -1.0F;
+            Record(std::move(before));
+            Mark(Refresh::Preview);
+        }
+        ImGui::PopID();
+    };
+    activation("移动激活", group.moveActivationTime);
+    activation("攻击激活", group.attackActivationTime);
+    activation("能力激活", group.abilityActivationTime);
+    const auto goalLabel = [&](int index) {
+        if (index < 0) return std::string{"自动"};
+        const auto n = static_cast<std::size_t>(index);
+        return "#" + std::to_string(index) + (n < cfg.goals.size() ? LevelEditorData::CellLabel(cfg.goals[n]) : " 已失效");
+    };
+    if (ImGui::BeginCombo("目标基地", goalLabel(group.targetGoalIndex).c_str())) {
+        for (int i = -1; i < std::min(128, static_cast<int>(cfg.goals.size())); ++i) {
+            if (ImGui::Selectable(goalLabel(i).c_str(), i == group.targetGoalIndex) && i != group.targetGoalIndex) {
+                auto before = *m_draft;
+                group.targetGoalIndex = i;
+                Record(std::move(before));
+                Mark(Refresh::Preview);
+            }
+        }
+        ImGui::EndCombo();
+    }
+    const bool carrier = LevelEditorData::Carrier(cfg, group);
+    ImGui::Text("卸载格 %s", group.unloadCell == kInvalidCell ? "未指定" : LevelEditorData::CellLabel(group.unloadCell).c_str());
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!carrier);
+    if (ImGui::SmallButton("点选卸载格")) {
+        StartPick(Pick::Unload, m_selectedWave, m_selectedGroup);
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndDisabled();
+    if (group.unloadCell != kInvalidCell) {
+        ImGui::SameLine();
+        if (ImGui::SmallButton("清除卸载格")) {
+            auto before = *m_draft;
+            group.unloadCell = kInvalidCell;
+            Record(std::move(before));
+            Mark(Refresh::Preview);
+        }
+    }
+    if (!carrier) ImGui::TextDisabled("仅搭载容量大于 0 的模板可指定卸载格");
+    ImGui::SeparatorText("路径点 · 停留秒数");
+    ImGui::SetNextItemWidth(140);
+    ImGui::DragFloat("新增点默认停留", &m_defaultWaypointWait, 0.1F, 0, 60, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+    auto& points = group.waypoints;
+    if (!points.empty() && ImGui::SmallButton("清空路径点")) {
+        auto before = *m_draft;
+        points.clear();
+        Record(std::move(before));
+        Mark(Refresh::Preview);
+    }
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        ImGui::PushID(static_cast<int>(i));
+        ImGui::Text("%zu  (%d,%d)", i + 1, points[i].cell.x, points[i].cell.z);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(112);
+        EditNumber("##wait", points[i].waitSeconds, 0.0F, 60.0F);
+        ImGui::SameLine();
+        const bool up = ImGui::SmallButton("上移") && i > 0;
+        ImGui::SameLine();
+        const bool down = ImGui::SmallButton("下移") && i + 1 < points.size();
+        ImGui::SameLine();
+        const bool remove = ImGui::SmallButton("删除");
+        ImGui::PopID();
+        if (up || down || remove) {
+            auto before = *m_draft;
+            if (remove) points.erase(points.begin() + static_cast<std::ptrdiff_t>(i));
+            else std::swap(points[i], points[up ? i - 1 : i + 1]);
+            Record(std::move(before));
+            Mark(Refresh::Preview);
+            break;
+        }
+    }
+}
+
 void LevelEditor::DrawWaveTrackPanel(float bottomY) {
     auto& cfg = m_draft->config;
     auto& waves = cfg.waves;
+    const auto& templates = LevelEditorData::Templates(cfg);
     const float x = kUiMargin + (m_drawerOpen ? m_leftDrawerWidth : 0.0F);
     const float w = SubPanelWidth();
     const float panelH = SubPanelHeight();
@@ -3670,9 +4046,8 @@ void LevelEditor::DrawWaveTrackPanel(float bottomY) {
         ImGui::TextDisabled("%d 波 · %d 组 · %d 怪",
                             static_cast<int>(waves.size()), totalGroups, cfg.TotalEnemyCount());
         ImGui::SameLine(0.0F, 12.0F);
-        if (TintedButton("+ 波次", kPaintGreen)) {
+        if (waves.size() < 64 && TintedButton("+ 波次", kPaintGreen)) {
             auto before = *m_draft;
-            if (cfg.enemyTemplates.empty()) cfg.enemyTemplates = DefaultEnemyTemplates();
             Wave wave;
             wave.name = "第 " + std::to_string(waves.size() + 1) + " 波";
             wave.trigger.type = waves.empty() ? WaveTriggerType::AfterTime : WaveTriggerType::PreviousWaveCleared;
@@ -3694,7 +4069,7 @@ void LevelEditor::DrawWaveTrackPanel(float bottomY) {
         }
         ImGui::SameLine();
         ImGui::BeginDisabled(waves.empty());
-        if (TintedButton("复制整波", kPaintSteel)) {
+        if (waves.size() < 64 && TintedButton("复制整波", kPaintSteel)) {
             auto before = *m_draft;
             m_selectedWave = std::clamp(m_selectedWave, 0, static_cast<int>(waves.size()) - 1);
             Wave copy = waves[static_cast<std::size_t>(m_selectedWave)];
@@ -3707,7 +4082,11 @@ void LevelEditor::DrawWaveTrackPanel(float bottomY) {
             UpdateWaveHighlight();
         }
         ImGui::SameLine();
-        if (TintedButton("删除波次", kPaintRed)) {
+        const bool canDelete = LevelEditorData::CanDeleteWave(cfg, m_selectedWave);
+        const bool deleteWave = TintedButton("删除波次", kPaintRed);
+        if (deleteWave && !canDelete) SetMessage("请先修改第 2 波的障碍触发器，第一波不能监听障碍", true);
+        if (deleteWave && canDelete) {
+            m_pick = Pick::None;
             auto before = *m_draft;
             m_selectedWave = std::clamp(m_selectedWave, 0, static_cast<int>(waves.size()) - 1);
             waves.erase(waves.begin() + m_selectedWave);
@@ -3718,6 +4097,15 @@ void LevelEditor::DrawWaveTrackPanel(float bottomY) {
         }
         ImGui::EndDisabled();
 
+        if (m_pick != Pick::None) {
+            ImGui::SameLine();
+            const char* mode = m_pick == Pick::Obstacle ? "监听格" : m_pick == Pick::Unload ? "卸载格" :
+                               m_pick == Pick::Waypoint ? "路径点" : "空降格";
+            ImGui::TextColored(UiTheme::kAccentAmber, "点选%s · 右键取消", mode);
+        } else if (!waves.empty()) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", TriggerSummary(waves[static_cast<std::size_t>(m_selectedWave)].trigger).c_str());
+        }
         const float editorH = ImGui::GetFrameHeight() * 3.0F + ImGui::GetTextLineHeight() + 35.0F;
         const float scrollH = panelH - 44.0F - editorH - 10.0F;
         auto* draw = ImGui::GetWindowDrawList();
@@ -3726,14 +4114,13 @@ void LevelEditor::DrawWaveTrackPanel(float bottomY) {
 
         const auto addGroup = [&](std::size_t waveIndex) {
             auto before = *m_draft;
-            if (cfg.enemyTemplates.empty()) cfg.enemyTemplates = DefaultEnemyTemplates();
             WaveSpawnGroup group;
             group.count = 1;
             group.intervalSeconds = 1.2F;
             group.enemyTemplateId = 0;
             if (cfg.groundSpawns.empty() && !cfg.airSpawns.empty()) group.spawnType = SpawnSourceType::Air;
             auto& groups = cfg.waves[waveIndex].groups;
-            if (!groups.empty()) group.offsetSeconds = groups.back().offsetSeconds + 2.0F;
+            if (!groups.empty()) group.offsetSeconds = std::min(3600.0F, groups.back().offsetSeconds + 2.0F);
             groups.push_back(group);
             m_selectedWave = static_cast<int>(waveIndex);
             m_selectedGroup = static_cast<int>(groups.size()) - 1;
@@ -3770,7 +4157,7 @@ void LevelEditor::DrawWaveTrackPanel(float bottomY) {
                                                                          : UiTheme::kTextMain,
                                    "波次 %d", static_cast<int>(wi) + 1);
                 ImGui::SameLine(0.0F, 5.0F);
-                if (TintedButton("+ 组", kPaintGreen, true)) addGroup(wi);
+                if (wave.groups.size() < 128 && TintedButton("+ 组", kPaintGreen, true)) addGroup(wi);
                 ImGui::SameLine(0.0F, 3.0F);
                 if (TintedButton("触发", kPaintAmber, true)) {
                     m_triggerWave = static_cast<int>(wi);
@@ -3782,6 +4169,7 @@ void LevelEditor::DrawWaveTrackPanel(float bottomY) {
                 for (std::size_t gi = 0; gi < wave.groups.size(); ++gi) {
                     auto& group = wave.groups[gi];
                     ImGui::PushID(static_cast<int>(gi));
+                    const int dragKey = 100000 + static_cast<int>(wi) * 256 + static_cast<int>(gi);
                     const bool selected = (m_selectedWave == static_cast<int>(wi) &&
                                            m_selectedGroup == static_cast<int>(gi));
                     const glm::vec3 spawnColor = group.spawnType == SpawnSourceType::Ground
@@ -3789,42 +4177,31 @@ void LevelEditor::DrawWaveTrackPanel(float bottomY) {
                         : group.spawnType == SpawnSourceType::Air ? glm::vec3{0.71F, 0.36F, 1.0F}
                                                                   : glm::vec3{0.95F, 0.37F, 0.18F};
                     const EnemyTier tier = (group.enemyTemplateId >= 0 &&
-                                            group.enemyTemplateId < static_cast<int>(cfg.enemyTemplates.size()))
-                        ? cfg.enemyTemplates[static_cast<std::size_t>(group.enemyTemplateId)].tier
+                                            group.enemyTemplateId < static_cast<int>(templates.size()))
+                        ? templates[static_cast<std::size_t>(group.enemyTemplateId)].tier
                         : EnemyTier::Normal;
                     const ImVec2 p = ImGui::GetCursorScreenPos();
                     const ImVec2 cardSize{kWaveColumnW - 8.0F, kWaveGroupCardH};
                     ImGui::InvisibleButton("##waveGroup", cardSize);
                     const bool hovered = ImGui::IsItemHovered();
                     if (ImGui::IsItemActivated()) {
-                        m_waveDragGroup = static_cast<int>(gi);
+                        m_waveDragGroup = dragKey;
                         m_waveDragChanged = false;
                         if (!m_uiBefore) {
                             m_uiBefore = *m_draft;
-                            m_uiBeforeOwner = 9000 + static_cast<int>(wi) * 100 + static_cast<int>(gi);
+                            m_uiBeforeOwner = dragKey;
                         }
                     }
-                    if (ImGui::IsItemActive() && m_waveDragGroup == static_cast<int>(gi)) {
+                    if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left) && m_waveDragGroup == dragKey) {
                         const float delta = ImGui::GetIO().MouseDelta.x / kWaveDragPixelsPerSecond;
                         if (std::abs(delta) > 1e-5F) {
-                            group.offsetSeconds = std::max(0.0F, group.offsetSeconds + delta);
+                            group.offsetSeconds = std::clamp(group.offsetSeconds + delta, 0.0F, 3600.0F);
                             m_waveDragChanged = true;
                             MarkDirty();
                             Mark(Refresh::Preview);
                         }
                     }
-                    if (ImGui::IsItemDeactivated() && m_waveDragGroup == static_cast<int>(gi)) {
-                        group.offsetSeconds = std::round(group.offsetSeconds / kWaveSnapSeconds) * kWaveSnapSeconds;
-                        if (m_uiBefore && m_uiBeforeOwner == 9000 + static_cast<int>(wi) * 100 + static_cast<int>(gi)) {
-                            if (m_waveDragChanged) {
-                                Record(std::move(*m_uiBefore));
-                            }
-                            m_uiBefore.reset();
-                            m_uiBeforeOwner = 0;
-                        }
-                        m_waveDragGroup = -1;
-                        m_waveDragChanged = false;
-                    }
+                    if (ImGui::IsItemDeactivated() && m_waveDragGroup == dragKey) FinishWaveDrag();
                     if (ImGui::IsItemClicked()) {
                         m_selectedWave = static_cast<int>(wi);
                         m_selectedGroup = static_cast<int>(gi);
@@ -3843,8 +4220,8 @@ void LevelEditor::DrawWaveTrackPanel(float bottomY) {
                     draw->AddRect(p, q, selected ? IM_COL32(43, 188, 232, 255) : border, 6.0F, 0,
                                   (tier == EnemyTier::Boss || selected) ? 2.0F : 1.0F);
                     const EnemyTemplate* tpl = (group.enemyTemplateId >= 0 &&
-                                                group.enemyTemplateId < static_cast<int>(cfg.enemyTemplates.size()))
-                        ? &cfg.enemyTemplates[static_cast<std::size_t>(group.enemyTemplateId)] : nullptr;
+                                                group.enemyTemplateId < static_cast<int>(templates.size()))
+                        ? &templates[static_cast<std::size_t>(group.enemyTemplateId)] : nullptr;
                     const EnemyIconKind icon = tpl ? ResolveEnemyIcon(*tpl) : EnemyIconKind::Infantry;
                     const std::string tplName = tpl ? shorten(tpl->name, 4) : std::string("默认怪");
                     draw->AddText(font, fontSize * kCardIconScale, {p.x + 13.0F, p.y + 8.0F},
@@ -3910,15 +4287,8 @@ void LevelEditor::DrawWaveTrackPanel(float bottomY) {
                                   IM_COL32(22, 27, 36, 255), "◆");
                     if (dh) {
                         const auto& trig = waves[wi + 1].trigger;
-                        const char* typeName = trig.type == WaveTriggerType::AfterTime ? "计时"
-                            : trig.type == WaveTriggerType::PreviousWaveCleared ? "上一波清空"
-                            : trig.type == WaveTriggerType::RemainingAtMost ? "场上剩余"
-                            : "关键目标击败";
-                        ImGui::SetTooltip("触发判定点：%s\n延迟 %.1fs%s%s", typeName,
-                                          static_cast<double>(trig.delaySeconds),
-                                          trig.maxWaitSeconds > 0.0F ? " · 保底 " : "",
-                                          trig.maxWaitSeconds > 0.0F
-                                              ? (std::to_string(static_cast<int>(trig.maxWaitSeconds)) + "s").c_str() : "");
+                        ImGui::SetTooltip("触发判定点：%s\n延迟 %.3fs · 保底 %.3fs", TriggerSummary(trig).c_str(),
+                                          static_cast<double>(trig.delaySeconds), static_cast<double>(trig.maxWaitSeconds));
                     }
                     if (ImGui::IsItemClicked()) {
                         m_triggerWave = static_cast<int>(wi) + 1;
@@ -3932,9 +4302,8 @@ void LevelEditor::DrawWaveTrackPanel(float bottomY) {
             }
             if (!waves.empty()) {
                 ImGui::SameLine(0.0F, kPanelGap);
-                if (TintedButton("+ 波次", kPaintGreen, false, {90.0F, 30.0F})) {
+                if (waves.size() < 64 && TintedButton("+ 波次", kPaintGreen, false, {90.0F, 30.0F})) {
                     auto before = *m_draft;
-                    if (cfg.enemyTemplates.empty()) cfg.enemyTemplates = DefaultEnemyTemplates();
                     Wave wave;
                     wave.name = "第 " + std::to_string(waves.size() + 1) + " 波";
                     wave.trigger.type = WaveTriggerType::PreviousWaveCleared;
@@ -3957,20 +4326,7 @@ void LevelEditor::DrawWaveTrackPanel(float bottomY) {
             ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2{6.0F, 4.0F});
             if (ImGui::BeginChild("##waveGroupEditor", {0.0F, editorH}, false,
                                   ImGuiWindowFlags_HorizontalScrollbar)) {
-                const int owner = 7000 + m_selectedWave * 100 + m_selectedGroup;
-                const auto beginEdit = [&] {
-                    if (!m_uiBefore) {
-                        m_uiBefore = *m_draft;
-                        m_uiBeforeOwner = owner;
-                    }
-                };
-                const auto endEdit = [&] {
-                    if (m_uiBefore && m_uiBeforeOwner == owner) {
-                        Record(std::move(*m_uiBefore));
-                        m_uiBefore.reset();
-                        m_uiBeforeOwner = 0;
-                    }
-                };
+                ImGui::PushID(m_selectedWave * 256 + m_selectedGroup);
                 auto* groupDraw = ImGui::GetWindowDrawList();
                 ImDrawListSplitter layers;
                 layers.Split(groupDraw, 2);
@@ -3993,46 +4349,30 @@ void LevelEditor::DrawWaveTrackPanel(float bottomY) {
                 };
                 ImGui::TextColored(UiTheme::kAccentCyan, "波 %d · 组 %d", m_selectedWave + 1, m_selectedGroup + 1);
                 ImGui::SameLine();
+                if (TintedButton("激活 / 卸载 / 路点", kPaintCyan, true)) ImGui::OpenPopup("##details");
+                ImGui::SetNextWindowSizeConstraints({480, 0}, {660, ImGui::GetIO().DisplaySize.y * 0.78F});
+                if (ImGui::BeginPopup("##details")) {
+                    DrawGroupDetails(*group);
+                    ImGui::EndPopup();
+                }
+                ImGui::SameLine();
                 ImGui::TextDisabled("拖动色块改相对时间 · 0.5s 吸附");
                 beginCapsule();
                 LeadingLabel("相对时间", 94.0F);
-                float offsetValue = group->offsetSeconds;
-                const bool offsetChanged = ImGui::DragFloat("##offset", &offsetValue, 0.1F, 0.0F, 600.0F, "%.2fs");
-                if (offsetChanged) {
-                    beginEdit();
-                    group->offsetSeconds = offsetValue;
-                    MarkDirty();
-                    Mark(Refresh::Preview);
-                }
-                if (ImGui::IsItemDeactivated()) endEdit();
+                EditNumber("##offset", group->offsetSeconds, 0.0F, 3600.0F);
                 ImGui::SameLine();
                 LeadingLabel("数量", 72.0F);
-                int countValue = group->count;
-                const bool countChanged = ImGui::SliderInt("##count", &countValue, 1, 50);
-                if (countChanged) {
-                    beginEdit();
-                    group->count = countValue;
-                    MarkDirty();
-                    Mark(Refresh::Preview);
-                }
-                if (ImGui::IsItemDeactivated()) endEdit();
+                EditNumber("##count", group->count, 1, 200);
                 ImGui::SameLine();
                 LeadingLabel("间隔", 86.0F);
-                float intervalValue = group->intervalSeconds;
-                const bool intervalChanged = ImGui::DragFloat("##interval", &intervalValue, 0.05F, 0.05F, 30.0F, "%.2fs");
-                if (intervalChanged) {
-                    beginEdit();
-                    group->intervalSeconds = intervalValue;
-                    MarkDirty();
-                    Mark(Refresh::Preview);
-                }
-                if (ImGui::IsItemDeactivated()) endEdit();
+                EditNumber("##interval", group->intervalSeconds, 0.05F, 120.0F);
                 endCapsule(kPaintCyan);
                 beginCapsule();
                 int spawnType = static_cast<int>(group->spawnType);
                 LeadingLabel("来源", 104.0F);
                 if (ImGui::Combo("##source", &spawnType, "地面\0飞行\0空降\0")) {
                     auto before = *m_draft;
+                    m_pick = Pick::None;
                     group->spawnType = static_cast<SpawnSourceType>(spawnType);
                     group->spawnIndex = 0;
                     if (group->spawnType == SpawnSourceType::Airdrop &&
@@ -4052,15 +4392,13 @@ void LevelEditor::DrawWaveTrackPanel(float bottomY) {
                     if (spawnList.empty()) {
                         std::snprintf(cur, sizeof(cur), "无可用出怪口");
                     } else {
-                        group->spawnIndex = std::clamp(group->spawnIndex, 0,
-                                                       static_cast<int>(spawnList.size()) - 1);
-                        std::snprintf(cur, sizeof(cur), "#%d (%d,%d)", group->spawnIndex,
-                                      spawnList[static_cast<std::size_t>(group->spawnIndex)].x,
-                                      spawnList[static_cast<std::size_t>(group->spawnIndex)].z);
+                        const int si = std::clamp(group->spawnIndex, 0, static_cast<int>(spawnList.size()) - 1);
+                        const auto c = spawnList[static_cast<std::size_t>(si)];
+                        std::snprintf(cur, sizeof(cur), "#%d (%d,%d)", si, c.x, c.z);
                     }
                     LeadingLabel("出怪口", std::max(116.0F, ImGui::CalcTextSize(cur).x + ImGui::GetFrameHeight() + 10.0F));
                     if (ImGui::BeginCombo("##spawn", cur)) {
-                        for (int si = 0; si < static_cast<int>(spawnList.size()); ++si) {
+                        for (int si = 0; si < std::min(128, static_cast<int>(spawnList.size())); ++si) {
                             char item[48]{};
                             std::snprintf(item, sizeof(item), "#%d (%d,%d)", si,
                                           spawnList[static_cast<std::size_t>(si)].x,
@@ -4078,9 +4416,8 @@ void LevelEditor::DrawWaveTrackPanel(float bottomY) {
                 } else {
                     ImGui::Text("落点 (%d,%d)", group->dropCell.x, group->dropCell.z);
                     ImGui::SameLine();
-                    if (ImGui::SmallButton(m_pickingAirdrop ? "点选中…" : "在地图选点")) {
-                        m_pickingAirdrop = !m_pickingAirdrop;
-                        m_pickingWaypoints = false;
+                    if (ImGui::SmallButton(m_pick == Pick::Airdrop ? "点选中…" : "在地图选点")) {
+                        StartPick(Pick::Airdrop, m_selectedWave, m_selectedGroup);
                     }
                 }
                 ImGui::SameLine();
@@ -4104,22 +4441,21 @@ void LevelEditor::DrawWaveTrackPanel(float bottomY) {
                 if (ImGui::Combo("##pathMode", &pathMode, "流场\0路径点\0")) {
                     auto before = *m_draft;
                     group->pathMode = static_cast<SpawnPathMode>(pathMode);
-                    if (group->pathMode != SpawnPathMode::Waypoints) m_pickingWaypoints = false;
+                    if (group->pathMode != SpawnPathMode::Waypoints) m_pick = Pick::None;
                     Record(std::move(before));
                     MarkDirty();
                     UpdateWaveHighlight();
                     Mark(Refresh::Preview);
                 }
                 ImGui::SameLine();
-                if (TintedButton(m_pickingWaypoints ? "点选路径点中" : "在地图点选路径点", kPaintGreen)) {
-                    m_pickingWaypoints = !m_pickingWaypoints;
-                    m_pickingAirdrop = false;
+                if (TintedButton(m_pick == Pick::Waypoint ? "点选路径点中" : "在地图点选路径点", kPaintGreen)) {
+                    StartPick(Pick::Waypoint, m_selectedWave, m_selectedGroup);
                 }
                 ImGui::SameLine();
-                if (TintedButton("复制组", kPaintSteel)) {
+                if (waves[static_cast<std::size_t>(m_selectedWave)].groups.size() < 128 && TintedButton("复制组", kPaintSteel)) {
                     auto before = *m_draft;
                     WaveSpawnGroup copy = *group;
-                    copy.offsetSeconds += 0.5F;
+                    copy.offsetSeconds = std::min(3600.0F, copy.offsetSeconds + 0.5F);
                     auto& groups = cfg.waves[static_cast<std::size_t>(m_selectedWave)].groups;
                     groups.insert(groups.begin() + m_selectedGroup + 1, std::move(copy));
                     ++m_selectedGroup;
@@ -4132,6 +4468,7 @@ void LevelEditor::DrawWaveTrackPanel(float bottomY) {
                 if (TintedButton("删除组", kPaintRed)) {
                     auto before = *m_draft;
                     auto& groups = cfg.waves[static_cast<std::size_t>(m_selectedWave)].groups;
+                    m_pick = Pick::None;
                     groups.erase(groups.begin() + m_selectedGroup);
                     EnsureWaveSelection();
                     Record(std::move(before));
@@ -4141,6 +4478,7 @@ void LevelEditor::DrawWaveTrackPanel(float bottomY) {
                 }
                 endCapsule(kPaintViolet);
                 layers.Merge(groupDraw);
+                ImGui::PopID();
             }
             ImGui::EndChild();
             ImGui::PopStyleVar();
@@ -4154,62 +4492,7 @@ void LevelEditor::DrawWaveTrackPanel(float bottomY) {
     }
     if (ImGui::BeginPopup("触发判定点###WaveTriggerPopup")) {
         const int wi = std::clamp(m_triggerWave, 0, std::max(0, static_cast<int>(waves.size()) - 1));
-        if (wi < static_cast<int>(waves.size())) {
-            auto& trigger = waves[static_cast<std::size_t>(wi)].trigger;
-            ImGui::TextColored(UiTheme::kAccentAmber, "波次 %d 的触发判定点", wi + 1);
-            ImGui::Separator();
-            static constexpr const char* kTypeLabels[]{
-                "计时开始", "上一波清空", "场上剩余 ≤", "关键目标击败"};
-            static constexpr const char* kTypeHints[]{
-                "开局或上一波开始后计时", "上一波全部刷出并被消灭/进门", "当前场上存活敌人数量", "上一波关键目标被击败"};
-            for (int t = 0; t < 4; ++t) {
-                if (t > 0) {
-                    if (t % 2 == 0) ImGui::NewLine();
-                    else ImGui::SameLine();
-                }
-                ImGui::PushID(t);
-                const bool active = static_cast<int>(trigger.type) == t;
-                if (active) UiTheme::PushCyanActiveButton();
-                if (ImGui::Button(kTypeLabels[t], {210.0F, 34.0F})) {
-                    auto before = *m_draft;
-                    trigger.type = static_cast<WaveTriggerType>(t);
-                    Record(std::move(before));
-                    MarkDirty();
-                    Mark(Refresh::Preview);
-                }
-                if (active) UiTheme::PopAccentButton();
-                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kTypeHints[t]);
-                ImGui::PopID();
-            }
-            ImGui::Separator();
-            if (trigger.type == WaveTriggerType::RemainingAtMost) {
-                int threshold = trigger.remainingThreshold;
-                if (ImGui::SliderInt("剩余阈值", &threshold, 0, 30)) {
-                    auto before = *m_draft;
-                    trigger.remainingThreshold = threshold;
-                    Record(std::move(before));
-                    MarkDirty();
-                    Mark(Refresh::Preview);
-                }
-            }
-            float delay = trigger.delaySeconds;
-            if (ImGui::SliderFloat("延迟 (秒)", &delay, 0.0F, 30.0F, "%.1f")) {
-                auto before = *m_draft;
-                trigger.delaySeconds = delay;
-                Record(std::move(before));
-                MarkDirty();
-                Mark(Refresh::Preview);
-            }
-            float maxWait = trigger.maxWaitSeconds;
-            if (ImGui::SliderFloat("保底超时 (秒，0=关闭)", &maxWait, 0.0F, 120.0F, "%.1f")) {
-                auto before = *m_draft;
-                trigger.maxWaitSeconds = maxWait;
-                Record(std::move(before));
-                MarkDirty();
-                Mark(Refresh::Preview);
-            }
-            ImGui::TextDisabled("保底超时 > 0 时，即使条件未满足也会强制推进下一波");
-        }
+        if (wi < static_cast<int>(waves.size())) DrawTrigger(wi);
         ImGui::EndPopup();
     }
     DrawMonsterPicker();
@@ -4554,10 +4837,10 @@ void LevelEditor::DrawPropCards() {
     ImGui::SameLine();
     if (TintedButton("地表贴花", m_decalTab ? kPaintAmber : kPaintSteel)) chooseTab(true);
 
-    static constexpr const char* kLegacyLabels[]{"石柱", "高台涌泉", "大橙巨菇", "发光果冻菇", "成簇菌群", "橡皮擦"};
+    static constexpr const char* kLegacyLabels[]{"石柱", "高台涌泉", "大橙巨菇", "发光果冻菇", "成簇菌群", "橡皮擦", "破障石"};
     static constexpr glm::vec3 kLegacyColors[]{
         {0.66F, 0.58F, 0.45F}, {0.15F, 0.66F, 0.95F}, {0.95F, 0.58F, 0.22F},
-        {0.24F, 0.92F, 0.88F}, {0.72F, 0.46F, 0.92F}, kPaintRed};
+        {0.24F, 0.92F, 0.88F}, {0.72F, 0.46F, 0.92F}, kPaintRed, kPaintAmber};
     static constexpr glm::vec3 kPropColors[]{
         {0.65F, 0.67F, 0.56F}, {0.40F, 0.59F, 0.55F}, {0.67F, 0.54F, 0.32F},
         {0.81F, 0.34F, 0.19F}, {0.50F, 0.76F, 0.85F}, {0.51F, 0.47F, 0.38F},
@@ -4641,6 +4924,11 @@ void LevelEditor::DrawPropCards() {
         }
         ImGui::SameLine();
         ImGui::Checkbox("随机配色", &m_randomColor);
+    }
+    if (m_prop == kRockBrush) {
+        ImGui::SetNextItemWidth(200);
+        ImGui::DragInt("破障石默认生命", &m_rockHp, 1, 1, 9999, "%d", ImGuiSliderFlags_AlwaysClamp);
+        return;
     }
     const bool rotatable = m_prop != 1 && m_prop != 5;
     if (rotatable) {
@@ -4982,19 +5270,24 @@ void LevelEditor::DrawModals(const std::vector<LevelFile>& levels, Actions& acti
             try {
                 const auto validKey = CustomLevelKey(m_modalKey.data());
                 const std::string title = m_modalTitle[0] != '\0' ? std::string(m_modalTitle.data()) : validKey;
+                bool created = false;
                 if (m_modalSourceMode == 0) {
-                    NewBlank(m_modalCols, m_modalRows, title, validKey, true);
+                    created = NewBlank(m_modalCols, m_modalRows, title, validKey, true);
                 } else {
                     auto copy = *m_draft;
                     copy.config.id = LevelId::Custom;
                     copy.config.customId = validKey;
                     copy.config.displayName = title;
                     copy.config.name = title;
-                    Load(std::move(copy), validKey, false, true);
+                    created = Load(std::move(copy), validKey, false, true);
                 }
-                actions.save = SaveAction::Save;
-                m_modalError.clear();
-                ImGui::CloseCurrentPopup();
+                if (created) {
+                    actions.save = SaveAction::Save;
+                    m_modalError.clear();
+                    ImGui::CloseCurrentPopup();
+                } else {
+                    m_modalError = m_message;
+                }
             } catch (const std::exception& e) {
                 m_modalError = std::string("文件名无效：") + e.what();
             }
@@ -5138,9 +5431,20 @@ LevelEditor::Actions LevelEditor::DrawPanel(const std::vector<LevelFile>& levels
         actions.save = SaveAction::Save;
     }
 
+    m_numberActive = false;
     m_templateActive = false;
     float topBarBottom = 56.0F;
     DrawTopToolbar(actions, topBarBottom);
+    if (!m_validationError.empty() || !m_sizeError.empty()) {
+        ImGui::SetNextWindowPos({kUiMargin, topBarBottom + 3.0F});
+        ImGui::SetNextWindowSize({std::min(850.0F, ImGui::GetIO().DisplaySize.x - 2 * kUiMargin), 0});
+        if (ImGui::Begin("##draftError", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
+                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize)) {
+            for (const auto* text : {&m_validationError, &m_sizeError})
+                if (!text->empty()) ImGui::TextWrapped("%s", text->c_str());
+        }
+        ImGui::End();
+    }
     DrawLibraryDrawer(levels, hasAutosave, topBarBottom, actions);
     float bottomBarTop = ImGui::GetIO().DisplaySize.y - kBottomBarHeight - kUiMargin;
     DrawBottomBar(bottomBarTop);
@@ -5152,6 +5456,7 @@ LevelEditor::Actions LevelEditor::DrawPanel(const std::vector<LevelFile>& levels
     }
     const float cardBottom = subBottom - (SubPanelVisible() ? SubPanelHeight() + kPanelGap : 0.0F);
     DrawSelectionCard(cardBottom);
+    if (!m_numberActive) FinishNumber();
     if (!m_templateActive) FinishTemplateEdit();
     DrawModals(levels, actions);
 

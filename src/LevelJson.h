@@ -3,9 +3,14 @@
 #include "LevelMap.h"
 
 #include <filesystem>
+#include <stdexcept>
 #include <optional>
 #include <string>
 #include <string_view>
+
+struct LevelSizeError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
 
 std::filesystem::path LevelJsonPath(const std::filesystem::path& directory, LevelId level);
 std::filesystem::path CustomLevelsDirectory(const std::filesystem::path& directory);
