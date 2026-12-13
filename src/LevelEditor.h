@@ -22,6 +22,9 @@ struct LevelEditorView {
     bool showRoutes = true;
     bool painting = false;
     bool selectMode = true;
+    std::optional<TileCoord> obstacleCell, unloadCell;
+    bool pickingCell = false;
+    bool validPick = false;
     bool pickingWaypoints = false;
     bool pickingAirdrop = false;
     bool previewFlying = false;
@@ -69,7 +72,7 @@ public:
 
     void Open(const Game& game, std::string_view key, bool readOnly);
     void Close();
-    void Load(LevelData level, std::string_view key, bool readOnly, bool keepDirty = false);
+    bool Load(LevelData level, std::string_view key, bool readOnly, bool keepDirty = false);
     bool Active() const { return m_draft.has_value(); }
     const LevelData& Draft() const { return *m_draft; }
     const Game& Preview() const { return m_preview; }
@@ -80,7 +83,7 @@ public:
     bool IsReadOnly() const { return m_isReadOnly; }
     enum class RouteStatus { Ready, MissingBoth, MissingSpawn, MissingGoal, Disconnected };
     RouteStatus GetRouteStatus() const { return m_routeStatus; }
-    bool Connected() const { return m_routeStatus == RouteStatus::Ready; }
+    bool Connected() const { return !m_previewInvalid && m_routeStatus == RouteStatus::Ready; }
     float LeftDrawerWidth() const { return m_leftDrawerWidth; }
     // Bottom UI footprint used by the 3D XYZ gizmo to avoid the new bottom bar.
     float EditorGizmoBottomInset() const;
@@ -107,7 +110,9 @@ public:
     // Unity-style lossless playtest snapshot loop.
     bool HasPlaytestStash() const { return m_playtestStash.has_value(); }
     bool IsPlaytestStashDirty() const { return m_playtestStash && m_playtestStash->dirty; }
-    bool StashForPlaytest();
+    bool StashForPlaytest(Game& game);
+    void ReportSaveError(std::string message, bool autosave);
+    void ClearSizeError() { m_sizeError.clear(); }
     bool RestoreFromPlaytest();
     void DiscardPlaytestStash() { m_playtestStash.reset(); }
 
@@ -128,6 +133,13 @@ public:
     bool DeleteSelectedObjects();
     bool DeleteSelectedTerrainToVoid();
     void FinishStroke();
+    enum class Pick { None, Waypoint, Airdrop, Obstacle, Unload };
+    void StartPick(Pick mode, int wave, int group = -1);
+    void ResizeMap(int newCols, int newRows, bool blank);
+    void SelectRockBrush(int maxHp = 6);
+    void AppendTemplate(EnemyTemplate value, bool copy = false);
+    std::size_t UndoDepth() const { return m_undo.size(); }
+    std::size_t RedoDepth() const { return m_redo.size(); }
     void Undo();
     void Redo();
     void RotatePortal();
@@ -146,6 +158,7 @@ private:
     struct ClipboardCell {
         bool occupied = false;
         Tile tile{};
+        int rockHp = 0;
         bool hasPillar = false;
         float pillarYaw = 0.0F;
         bool hasResonance = false;
@@ -178,8 +191,7 @@ private:
         int editRows = 8;
     };
 
-    void NewBlank(int cols, int rows, std::string_view displayName, std::string_view key, bool markDirty);
-    void ResizeMap(int newCols, int newRows, bool blank);
+    bool NewBlank(int cols, int rows, std::string_view displayName, std::string_view key, bool markDirty);
     void Record(LevelData level);
     void AddSnapshot(std::deque<LevelData>& history, LevelData level);
     void Mark(Refresh refresh);
@@ -228,6 +240,8 @@ private:
     void SelectionControls();
     void AtmosphereControls();
     void TemplateControls();
+    void FinishTemplateEdit();
+    void ResetTemplateSelection();
     void SpawnTimelineControls();
 
     Category m_category = Category::Select;
@@ -304,8 +318,21 @@ private:
     float m_decalScale = 1.0F;
     int m_selectedTemplate = 0;
     int m_selectedEvent = 0;
-    bool m_pickingWaypoints = false;
-    bool m_pickingAirdrop = false;
+    Pick m_pick = Pick::None;
+    int m_pickWave = -1, m_pickGroup = -1;
+    int m_rockHp = 6;
+    std::string PickError(TileCoord cell) const;
+    void UpdatePickView();
+    bool CheckMapEdit(LevelData& before);
+    void DrawGroupDetails(WaveSpawnGroup& group);
+    void DrawTrigger(int wave);
+    template<class T> void EditNumber(const char* label, T& value, T low, T high);
+    void FinishNumber();
+    void FinishWaveDrag();
+    std::optional<LevelData> m_numberBefore;
+    unsigned m_numberId = 0;
+    bool m_numberActive = false;
+    std::string m_validationError, m_sizeError;
     float m_defaultWaypointWait = 0.0F;
     float m_batchHeight = kDefaultHighGroundHeight;
     int m_editCols = 16;
@@ -315,9 +342,12 @@ private:
     std::minstd_rand m_random{437};
     std::array<char, 64> m_filename{};
     std::array<char, 128> m_name{};
-    std::array<char, 96> m_templateNameBuf{};
-    std::array<char, 96> m_templateTagsBuf{};
-    int m_templateNameIndex = -1;
+    std::optional<LevelData> m_templateBefore;
+    EnemyField m_templateField = EnemyField::Count;
+    unsigned m_templateItem = 0;
+    int m_templateRevision = 0;
+    bool m_templateActive = false;
+    std::string m_templateError;
     std::string m_selectedKey;
     std::string m_message;
     bool m_messageError = false;

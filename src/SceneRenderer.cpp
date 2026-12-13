@@ -3470,6 +3470,30 @@ void SceneRenderer::DrawEditorOverlay(const Game& game, const glm::mat4& viewPro
         glDepthMask(GL_TRUE);
     };
 
+    // F3-only annotations use the same flat overlay primitives as the selection tools.
+    for (const auto& rock : game.Level().breachableRocks) {
+        if (!grid.Contains(rock.cell)) continue;
+        const auto p = grid.CellCenter(rock.cell);
+        DrawBox(p + glm::vec3{0, 0.16F, 0}, {0.67F, 0.32F, 0.62F}, {0.46F, 0.36F, 0.27F, 1});
+        DrawBox(p + glm::vec3{0, 0.33F, 0}, {0.55F, 0.03F, 0.09F}, {1, 0.57F, 0.18F, 1});
+    }
+    if (editor.obstacleCell && grid.Contains(*editor.obstacleCell)) {
+        const auto c = grid.CellCenter(*editor.obstacleCell);
+        const glm::vec4 gold{1, 0.72F, 0.12F, 1};
+        marker(*editor.obstacleCell, gold);
+        const auto diamond = glm::rotate(glm::translate(glm::mat4{1}, c + glm::vec3{0, 0.58F, 0}),
+                                         0.785398F, {0, 1, 0});
+        DrawMesh(m_cube, glm::scale(diamond, {0.32F, 0.06F, 0.32F}), gold);
+    }
+    if (editor.unloadCell && grid.Contains(*editor.unloadCell)) {
+        const auto p = grid.CellCenter(*editor.unloadCell);
+        const glm::vec4 mint{0.1F, 1, 0.62F, 1};
+        marker(*editor.unloadCell, mint);
+        for (float radius : {0.25F, 0.37F}) {
+            const auto ring = glm::translate(glm::mat4{1}, p + glm::vec3{0, 0.07F, 0});
+            DrawMesh(m_socketRing, glm::scale(ring, {radius, 0.04F, radius}), mint);
+        }
+    }
     // 3D selection cubes: electric cyan (#2BBCE8) translucent faces + 12 bright cyan edges.
     if (!editor.selectedCells.empty()) {
         for (const auto sel : editor.selectedCells) {
@@ -3628,14 +3652,13 @@ void SceneRenderer::DrawEditorOverlay(const Game& game, const glm::mat4& viewPro
         }
     }
     if (editor.hover && grid.Contains(*editor.hover)) {
-        const glm::vec4 hoverEdge = editor.pickingAirdrop ? glm::vec4{1.00F, 0.38F, 0.14F, 1.0F}
-                                  : editor.pickingWaypoints ? glm::vec4{0.25F, 1.00F, 0.55F, 1.0F}
-                                  : editor.selectMode ? glm::vec4{0.88F, 0.97F, 1.00F, 1.0F}
-                                                      : glm::vec4{1.00F, 0.83F, 0.19F, 1.0F};
+        const glm::vec4 hoverEdge = editor.pickingCell
+            ? (editor.validPick ? glm::vec4{0.1F, 0.9F, 1, 1} : glm::vec4{1, 0.1F, 0.1F, 1})
+            : (editor.selectMode ? glm::vec4{0.88F, 0.97F, 1.00F, 1.0F} : glm::vec4{1.00F, 0.83F, 0.19F, 1.0F});
         const glm::vec4 hoverFace{hoverEdge.r, hoverEdge.g, hoverEdge.b, editor.selectMode ? 0.14F : 0.19F};
         drawSelectionCube(*editor.hover, hoverFace, hoverEdge, 0.022F, 0.028F);
         if (editor.portalBrushActive) {
-            const bool validPortalTile = IsGroundWalkable(grid.At(*editor.hover).kind);
+            const bool validPortalTile = IsGroundWalkable(grid.At(*editor.hover).kind) && !game.HasBreachableRock(*editor.hover);
             drawPortalGhost(*editor.hover, editor.portalPreviewFacing, editor.portalPreviewColor, validPortalTile, 0.82F);
         }
     }

@@ -21,6 +21,40 @@ int main() {
         CHECK(spec.id == id && !spec.jsonKey.empty() && !e.name.empty());
         CHECK(e.archetypeId == spec.archetype && e.baseTemplateId == id);
         CHECK(ArchetypeOf(id) == spec.archetype);
+        CHECK(&EnemyTemplateCatalog().at(static_cast<std::size_t>(i)) == &spec);
+        const auto fields = DescribeEnemyFields(e);
+        const auto caps = AllowedCapabilities(spec.archetype);
+        using C = EnemyCapability;
+        using F = EnemyField;
+        const auto has = [caps](C c) { return (caps & static_cast<EnemyCapabilityMask>(c)) != 0; };
+        CHECK((fields.required & ~fields.allowed) == 0 && (fields.locked & ~fields.allowed) == 0);
+        CHECK(fields.Locks(F::archetypeId) && fields.Locks(F::baseTemplateId));
+        CHECK(fields.Allows(F::baseWeight) && !fields.Locks(F::baseWeight));
+        CHECK(has(C::Transportable) == fields.Allows(F::transportable));
+        CHECK(has(C::Ranged) == (e.attackRange > 0) && has(C::Ranged) == fields.Allows(F::attackInterval));
+        CHECK(has(C::Flying) == e.isFlying && e.isFlying == fields.Locks(F::isFlying));
+        CHECK(has(C::Deathrattle) == fields.Locks(F::deathrattle));
+        CHECK(fields.Allows(F::splitTemplateIndex) == (id == T::E1_Split));
+        CHECK(fields.Allows(F::burnDps) == (id == T::E1_Explode));
+        CHECK(has(C::Bleed) == fields.Allows(F::selfBleedPctPerSec));
+        CHECK(has(C::Stealth) == fields.Locks(F::intrinsicStealth));
+        CHECK(has(C::Execute) == fields.Allows(F::executeDamage));
+        CHECK(has(C::Refraction) == fields.Allows(F::refractionResistBonus));
+        CHECK(has(C::Breach) == fields.Locks(F::canBreachObstacles));
+        CHECK(has(C::Overload) == fields.Allows(F::overloadSpeedMult));
+        CHECK(has(C::HitCount) == fields.Allows(F::hitCountHp));
+        CHECK(has(C::Carrier) == fields.Locks(F::unblockable));
+        CHECK(has(C::Aura) == fields.Locks(F::totemAura));
+        CHECK(fields.Allows(F::auraHasteBonus) == (id == T::E11_Haste));
+        CHECK(fields.Allows(F::deflectReduction) == (id == T::E11_Deflect));
+        auto partial = e;
+        partial.archetypeId.reset();
+        CHECK(DescribeEnemyFields(partial).allowed == fields.allowed);
+        partial = e;
+        partial.baseTemplateId.reset();
+        CHECK(DescribeEnemyFields(partial).allowed == fields.allowed);
+        CHECK(!DescribeEnemyFields(partial).Locks(F::deathrattle));
+        CHECK(!DescribeEnemyFields(partial).Locks(F::totemAura));
         ++counts.at(static_cast<std::size_t>(spec.archetype));
         for (int j = 0; j < i; ++j)
             CHECK(DescribeEnemyTemplate(static_cast<T>(j)).jsonKey != spec.jsonKey);
@@ -40,7 +74,10 @@ int main() {
     const auto legacy = DefaultEnemyTemplates();
     CHECK(legacy.size() == 4 && legacy[0].maxHp == 4 && legacy[1].maxHp == 9 &&
           legacy[2].moveSpeed == 2.45F && legacy[3].isFlying);
-    for (const auto& e : legacy) CHECK(!e.archetypeId && !e.baseTemplateId);
+    for (const auto& e : legacy) {
+        CHECK(!e.archetypeId && !e.baseTemplateId);
+        CHECK(DescribeEnemyFields(e).allowed == FieldBit(EnemyField::Count) - 1);
+    }
     for (int i = 0; i < 4; ++i) CHECK(cfg.enemyTemplates[i].transportable);
     CHECK(MakeEnemyTemplate(T::B2).baseWeight == 0 && MakeEnemyTemplate(T::B3).artsResist == 0);
     CHECK(MakeEnemyTemplate(T::B4).attackRange == 3.75F && MakeEnemyTemplate(T::B5).isFlying);

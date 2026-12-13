@@ -9,7 +9,7 @@ using T = EnemyTemplateId;
 constexpr std::string_view kKeys[] = {
     "B1","B2","B3","B4","B5","B6","E1","E2","E3","E4","E5","E6","E7","E8","E9","E10","E11"
 };
-constexpr EnemyTemplateDescriptor kCatalog[] = {
+constexpr EnemyCatalog kCatalog{{
     {T::B1, A::B1, "B1", "近战步兵"},
     {T::B2, A::B2, "B2", "高速突击兽"},
     {T::B3, A::B3, "B3", "重装盾卫"},
@@ -30,64 +30,144 @@ constexpr EnemyTemplateDescriptor kCatalog[] = {
     {T::E11_Haste, A::E11, "E11_Haste", "疾行图腾"},
     {T::E11_Stealth, A::E11, "E11_Stealth", "匿踪图腾"},
     {T::E11_Deflect, A::E11, "E11_Deflect", "偏折图腾"}
-};
+}};
 static_assert(std::size(kKeys) == 17 && static_cast<int>(A::Count) == 17);
 static_assert(std::size(kCatalog) == 20 && static_cast<int>(T::Count) == 20);
 
+using F = EnemyField;
+using C = EnemyCapability;
+constexpr EnemyCapabilityMask Bit(C c) { return static_cast<EnemyCapabilityMask>(c); }
+constexpr EnemyCapabilityMask kCapabilities[] = {
+    Bit(C::Transportable), Bit(C::Transportable), Bit(C::Transportable), // B1..3
+    Bit(C::Transportable) | Bit(C::Ranged), Bit(C::Flying), 0,           // B4..6
+    Bit(C::Deathrattle) | Bit(C::Transportable), Bit(C::Bleed), Bit(C::Ranged),
+    Bit(C::Stealth), Bit(C::Execute), Bit(C::Refraction), Bit(C::Breach), Bit(C::Overload),
+    Bit(C::HitCount) | Bit(C::Transportable), Bit(C::Carrier), Bit(C::Aura)
+};
+static_assert(std::size(kCapabilities) == std::size(kKeys));
+
 void ValidateIdentity(const EnemyTemplate& e, std::size_t index) {
     if (!e.archetypeId && !e.baseTemplateId) return; // Legacy free-form configuration.
-    const auto base = e.baseTemplateId;
-    const A a = base ? ArchetypeOf(*base) : *e.archetypeId;
+    const auto fields = DescribeEnemyFields(e);
     const auto require = [index](bool ok, const char* reason) {
         if (!ok) throw std::invalid_argument("enemyTemplates[" + std::to_string(index) + "] " + reason);
     };
-    require(a < A::Count && (!e.archetypeId || *e.archetypeId == a), "invalid or mismatched identity");
     const EnemyTemplate d;
-    const bool ranged = a == A::B4 || a == A::E3;
+    const bool ranged = fields.Allows(F::attackRange);
     require(ranged ? e.attackRange > 0 && e.attackInterval >= 0.1F :
             e.attackRange == 0 && e.attackInterval == d.attackInterval, "ranged attack");
-    require(e.isFlying == (a == A::B5) && (e.isFlying ? e.flightHeight >= 0 : e.flightHeight == 0), "flight");
-    require(!e.transportable || a <= A::B4 || a == A::E1 || a == A::E9, "transportable");
+    require(e.isFlying == (fields.Allows(F::isFlying)) && (e.isFlying ? e.flightHeight >= 0 : e.flightHeight == 0), "flight");
+    require(!e.transportable || fields.Allows(F::transportable), "transportable");
     const bool split = e.deathrattle == DeathrattleKind::Split;
     const bool explode = e.deathrattle == DeathrattleKind::Explode;
-    require(a == A::E1 ? split || explode : e.deathrattle == DeathrattleKind::None, "deathrattle");
-    require(!base || a != A::E1 || (*base == T::E1_Split) == split, "wrong E1 variant");
+    require(fields.Allows(F::deathrattle) ? (split || (explode && fields.Allows(F::explodeRadius))) : e.deathrattle == DeathrattleKind::None, "deathrattle");
+    require(!split || fields.Allows(F::splitCount), "wrong E1 variant");
     require(split ? e.splitCount >= 0 && e.splitCount <= 16 :
             e.splitCount == 0 && e.splitTemplateIndex == -1, "split configuration");
     require(explode ? e.explodeRadius > 0 && e.explodeDamage >= 0 &&
             ((e.burnDps == 0 && e.burnDuration == 0) || (e.burnDps > 0 && e.burnDuration > 0)) &&
             (e.explodeDamage > 0 || e.burnDps > 0) :
             e.explodeRadius == d.explodeRadius && !e.explodeDamage && !e.burnDps && !e.burnDuration, "explosion");
-    require(a == A::E2 ? e.selfBleedPctPerSec > 0 && e.selfBleedPctPerSec <= 1 :
+    require(fields.Allows(F::selfBleedPctPerSec) ? e.selfBleedPctPerSec > 0 && e.selfBleedPctPerSec <= 1 :
             e.selfBleedPctPerSec == 0, "self bleed");
-    require(a == A::E4 ? e.intrinsicStealth && e.openingStrikeMultiplier > 1 :
+    require(fields.Allows(F::intrinsicStealth) ? e.intrinsicStealth && e.openingStrikeMultiplier > 1 :
             !e.intrinsicStealth && e.openingStrikeMultiplier == 1, "stealth or opening strike");
-    require(a == A::E5 ? e.executeChargeSeconds > 0 && e.executeDamage > 0 && e.executeCooldown >= 0.5F :
+    require(fields.Allows(F::executeDamage) ? e.executeChargeSeconds > 0 && e.executeDamage > 0 && e.executeCooldown >= 0.5F :
             !e.executeChargeSeconds && !e.executeDamage && e.executeCooldown == d.executeCooldown, "execution");
-    require(a == A::E6 ? e.refractionResistBonus > 0 && e.refractionResistBonus <= 95 :
+    require(fields.Allows(F::refractionResistBonus) ? e.refractionResistBonus > 0 && e.refractionResistBonus <= 95 :
             !e.refractionResistBonus, "refraction");
-    require(a == A::E7 ? e.canBreachObstacles && e.meleeSplashOrthogonal && e.meleeSplashMaxDeltaY > 0 :
+    require(fields.Allows(F::canBreachObstacles) ? e.canBreachObstacles && e.meleeSplashOrthogonal && e.meleeSplashMaxDeltaY > 0 :
             !e.canBreachObstacles && !e.meleeSplashOrthogonal && e.meleeSplashMaxDeltaY == d.meleeSplashMaxDeltaY,
             "breach or splash");
-    require(a == A::E8 ? e.overloadWarmupSeconds > 0 && e.overloadSpeedMult >= 1 && e.overloadAttackSpeedMult >= 1 :
+    require(fields.Allows(F::overloadWarmupSeconds) ? e.overloadWarmupSeconds > 0 && e.overloadSpeedMult >= 1 && e.overloadAttackSpeedMult >= 1 :
             !e.overloadWarmupSeconds && e.overloadSpeedMult == d.overloadSpeedMult &&
             e.overloadAttackSpeedMult == d.overloadAttackSpeedMult, "overload");
-    require(a == A::E9 ? e.hitCountHp > 0 : e.hitCountHp == 0, "hit count");
-    require(a == A::E10 ? e.unblockable && e.carrierCapacity > 0 && e.carrierCapacity <= 4 &&
+    require(fields.Allows(F::hitCountHp) ? e.hitCountHp > 0 : e.hitCountHp == 0, "hit count");
+    require(fields.Allows(F::carrierCapacity) ? e.unblockable && e.carrierCapacity > 0 && e.carrierCapacity <= 4 &&
             e.carrierPickupRadius >= 0.2F : !e.unblockable && !e.carrierCapacity &&
             e.carrierPickupRadius == d.carrierPickupRadius, "carrier");
     const bool haste = e.totemAura == TotemAuraKind::Haste;
     const bool stealth = e.totemAura == TotemAuraKind::Stealth;
     const bool deflect = e.totemAura == TotemAuraKind::Deflect;
-    require(a == A::E11 ? (haste || stealth || deflect) && (haste ? e.auraRadius >= 0 : e.auraRadius > 0) :
+    require(fields.Allows(F::totemAura) ? (haste || stealth || deflect) && (haste ? e.auraRadius >= 0 : e.auraRadius > 0) :
             e.totemAura == TotemAuraKind::None && !e.auraRadius, "totem aura");
-    require(!base || a != A::E11 || *base == (haste ? T::E11_Haste : stealth ? T::E11_Stealth : T::E11_Deflect),
+    require(haste == fields.Allows(F::auraHasteBonus) && deflect == fields.Allows(F::deflectDistance),
             "wrong E11 variant");
     require(haste ? e.auraHasteBonus > 0 : e.auraHasteBonus == d.auraHasteBonus, "haste");
     require(deflect ? e.deflectDistance >= 0.5F && e.deflectReduction > 0 && e.deflectReduction <= 0.95F :
             e.deflectDistance == d.deflectDistance && e.deflectReduction == d.deflectReduction, "deflection");
 }
 } // namespace
+
+const EnemyCatalog& EnemyTemplateCatalog() { return kCatalog; }
+
+EnemyCapabilityMask AllowedCapabilities(EnemyArchetypeId id) {
+    if (id >= A::Count) throw std::invalid_argument("invalid archetypeId");
+    return kCapabilities[static_cast<std::size_t>(id)];
+}
+
+EnemyFieldPolicy DescribeEnemyFields(const EnemyTemplate& e) {
+    const auto base = e.baseTemplateId;
+    const auto identity = FieldBit(F::archetypeId) | FieldBit(F::baseTemplateId);
+    if (!base && !e.archetypeId) return {FieldBit(F::Count) - 1, 0, identity};
+    const auto a = base ? ArchetypeOf(*base) : *e.archetypeId;
+    if (e.archetypeId && a != *e.archetypeId) throw std::invalid_argument("invalid or mismatched identity");
+    const auto caps = AllowedCapabilities(a);
+    const auto has = [caps](C c) { return (caps & Bit(c)) != 0; };
+    // Common presentation and combat fields through artsResist, except flight.
+    EnemyFieldPolicy p{((FieldBit(F::hitCountHp) - 1) & ~FieldBit(F::isFlying)) | identity, 0, identity};
+    const auto add = [&](F field, bool required = true, bool fixed = false) {
+        p.allowed |= FieldBit(field);
+        if (required) p.required |= FieldBit(field);
+        if (fixed) p.locked |= FieldBit(field);
+    };
+    if (has(C::Transportable)) add(F::transportable, false);
+    if (has(C::Ranged)) { add(F::attackRange); add(F::attackInterval); }
+    if (has(C::Flying)) { add(F::isFlying, true, true); add(F::flightHeight, false); }
+    if (has(C::Deathrattle)) {
+        add(F::deathrattle, true, base.has_value());
+        const bool split = base ? *base == T::E1_Split : e.deathrattle == DeathrattleKind::Split;
+        if (split) {
+            add(F::splitCount);
+            add(F::splitTemplateIndex, false);
+        } else {
+            add(F::explodeRadius);
+            add(F::explodeDamage, e.burnDps == 0);
+            add(F::burnDps, e.burnDuration > 0 || !e.explodeDamage);
+            add(F::burnDuration, e.burnDps > 0 || !e.explodeDamage);
+        }
+    }
+    if (has(C::Bleed)) add(F::selfBleedPctPerSec);
+    if (has(C::Stealth)) { add(F::intrinsicStealth, true, true); add(F::openingStrikeMultiplier); }
+    if (has(C::Execute)) { add(F::executeChargeSeconds); add(F::executeDamage); add(F::executeCooldown); }
+    if (has(C::Refraction)) add(F::refractionResistBonus);
+    if (has(C::Breach)) {
+        add(F::canBreachObstacles, true, true);
+        add(F::meleeSplashOrthogonal, true, true);
+        add(F::meleeSplashMaxDeltaY);
+    }
+    if (has(C::Overload)) {
+        add(F::overloadWarmupSeconds);
+        add(F::overloadSpeedMult);
+        add(F::overloadAttackSpeedMult);
+    }
+    if (has(C::HitCount)) add(F::hitCountHp);
+    if (has(C::Carrier)) {
+        add(F::unblockable, true, true);
+        add(F::carrierCapacity);
+        add(F::carrierPickupRadius);
+    }
+    if (has(C::Aura)) {
+        add(F::totemAura, true, base.has_value());
+        add(F::auraRadius);
+        if (base ? *base == T::E11_Haste : e.totemAura == TotemAuraKind::Haste) add(F::auraHasteBonus);
+        if (base ? *base == T::E11_Deflect : e.totemAura == TotemAuraKind::Deflect) {
+            add(F::deflectDistance);
+            add(F::deflectReduction);
+        }
+    }
+    return p;
+}
 
 const EnemyTemplateDescriptor& DescribeEnemyTemplate(EnemyTemplateId id) {
     if (id >= T::Count) throw std::invalid_argument("invalid baseTemplateId");

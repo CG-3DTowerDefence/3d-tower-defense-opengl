@@ -1360,9 +1360,13 @@ void ValidateSave(const LevelData& level) {
     }
 }
 
-void WriteFileAtomic(const std::filesystem::path& destination, std::string_view text) {
+void CheckLevelBytes(std::string_view text) {
     if (text.size() > kMaxLevelJsonBytes)
-        throw std::runtime_error("Level exceeds 1048576 bytes: " + std::to_string(text.size()));
+        throw LevelSizeError("Level exceeds 1048576 bytes: " + std::to_string(text.size()));
+}
+
+void WriteFileAtomic(const std::filesystem::path& destination, std::string_view text) {
+    CheckLevelBytes(text);
     std::filesystem::create_directories(destination.parent_path());
     auto pending = destination;
     pending += ".editor-tmp";
@@ -1391,6 +1395,7 @@ std::string SaveCustomLevel(const std::filesystem::path& directory, const LevelD
     if (saved.config.name.empty()) saved.config.name = saved.config.displayName;
     ValidateSave(saved);
     const auto text = SerializeLevelJson(saved);
+    CheckLevelBytes(text);
     ParseLevelJson(text, LevelId::Custom, false);
 
     const auto customDir = CustomLevelsDirectory(directory);
@@ -1439,6 +1444,7 @@ void SaveAutosaveDraft(const std::filesystem::path& directory, const LevelData& 
     if (draft.config.name.empty()) draft.config.name = "未命名草稿";
     ValidateSave(draft);
     const auto text = SerializeLevelJson(draft);
+    CheckLevelBytes(text);
     ParseLevelJson(text, LevelId::Custom, false);
     WriteFileAtomic(AutosavePath(directory), text);
 }

@@ -76,6 +76,7 @@ add_executable(tower_defense
     src/Primitives.cpp
     src/RenderDebugPanel.cpp
     src/LevelEditor.cpp
+    src/LevelEditorData.cpp
     src/RenderPipeline.cpp
     src/RenderTargets.cpp
     src/SceneRenderer.cpp
@@ -346,3 +347,15 @@ target_compile_definitions(model_test PRIVATE
 target_link_libraries(model_test PRIVATE glm::glm)
 td_set_warnings(model_test)
 add_test(NAME model_test COMMAND model_test)
+
+# The same editor commands used by F3, without the window or drawing translation units.
+add_library(editor_test_core STATIC src/LevelEditorData.cpp ${TD_CORE_SOURCES})
+target_include_directories(editor_test_core PUBLIC src)
+target_link_libraries(editor_test_core PUBLIC glm::glm)
+td_set_warnings(editor_test_core)
+foreach(test IN ITEMS editor_template_test editor_wave_test editor_obstacle_test)
+    add_executable(${test} tests/${test}.cpp)
+    target_link_libraries(${test} PRIVATE editor_test_core)
+    td_set_warnings(${test})
+    add_test(NAME ${test} COMMAND ${test})
+endforeach()

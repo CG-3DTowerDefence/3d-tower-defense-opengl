@@ -200,6 +200,44 @@ struct EnemyTemplate {
     std::optional<EnemyTemplateId> baseTemplateId;
 };
 
+enum class EnemyCapability : std::uint32_t {
+    Transportable = 1u << 0, Ranged = 1u << 1, Flying = 1u << 2, Deathrattle = 1u << 3,
+    Bleed = 1u << 4, Stealth = 1u << 5, Execute = 1u << 6, Refraction = 1u << 7,
+    Breach = 1u << 8, Overload = 1u << 9, HitCount = 1u << 10, Carrier = 1u << 11, Aura = 1u << 12
+};
+using EnemyCapabilityMask = std::uint32_t;
+using EnemyFieldMask = std::uint64_t;
+enum class EnemyField : std::uint8_t {
+    name, visualVariant, colorTint, scale, maxHp,
+    moveSpeed, attackDamage, baseWeight, pitImmune, isFlying,
+    goalDamage, iconKind, tier, tags, defense,
+    artsResist, hitCountHp, attackRange, attackInterval, flightHeight,
+    deathrattle, splitCount, splitTemplateIndex, explodeRadius, explodeDamage,
+    burnDps, burnDuration, selfBleedPctPerSec, intrinsicStealth, openingStrikeMultiplier,
+    executeChargeSeconds, executeDamage, executeCooldown, refractionResistBonus, overloadWarmupSeconds,
+    overloadSpeedMult, overloadAttackSpeedMult, totemAura, auraRadius, auraHasteBonus,
+    deflectDistance, deflectReduction, unblockable, transportable, canBreachObstacles,
+    meleeSplashOrthogonal, meleeSplashMaxDeltaY, carrierCapacity, carrierPickupRadius, archetypeId,
+    baseTemplateId,
+    Count
+};
+static_assert(static_cast<unsigned>(EnemyField::Count) < 64);
+constexpr EnemyFieldMask FieldBit(EnemyField field) {
+    return EnemyFieldMask{1} << static_cast<unsigned>(field);
+}
+struct EnemyFieldPolicy {
+    EnemyFieldMask allowed = 0;  // Relevant fields, including fixed values.
+    EnemyFieldMask required = 0; // Mandatory capability parameters, possibly with valid zero values.
+    EnemyFieldMask locked = 0;   // Identity or variant fixes the value.
+    bool Allows(EnemyField f) const { return (allowed & FieldBit(f)) != 0; }
+    bool Locks(EnemyField f) const { return (locked & FieldBit(f)) != 0; }
+};
+
+using EnemyCatalog = std::array<EnemyTemplateDescriptor, static_cast<std::size_t>(EnemyTemplateId::Count)>;
+const EnemyCatalog& EnemyTemplateCatalog();
+EnemyCapabilityMask AllowedCapabilities(EnemyArchetypeId id);
+EnemyFieldPolicy DescribeEnemyFields(const EnemyTemplate& tpl);
+
 EnemyIconKind ResolveEnemyIcon(const EnemyTemplate& tpl);
 const char* EnemyIconKindKey(EnemyIconKind kind);
 const char* EnemyTierKey(EnemyTier tier);
