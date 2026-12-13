@@ -11,6 +11,7 @@ using Placement = Game::Placement;
 constexpr TowerPreset kLine = TowerPreset::Line;
 constexpr TowerPreset kFan = TowerPreset::Fan;
 constexpr float kStep = 0.01F;
+constexpr float kLogicStep = static_cast<float>(Game::kLogicStepSeconds);
 int failures = 0;
 
 void Expect(bool condition, const char* message) {
@@ -81,7 +82,7 @@ void TestTide() {
     game.Update(2.5F);
     game.PlaceTower({{0, 6}, kFan, Facing::North});
     game.StartWave();
-    game.Update(kStep);
+    game.Update(kLogicStep);
     Expect(!game.Projectiles().empty(), "high-platform towers still fire during high tide");
 }
 
@@ -96,18 +97,18 @@ void TestTideFireRate() {
         Expect(game.PlaceTower({kPillarAttackCell, kLine, Facing::North}) == Placement::Allowed,
                "a tower can aim at the same stationary pillar in all conditions");
         game.StartWave();
-        game.Update(kStep);
+        game.Update(kLogicStep);
         Expect(!game.Projectiles().empty(), "a ready tower fires its first shot immediately");
-        for (int frame = 1; frame <= 160; ++frame) {
+        for (int frame = 1; frame <= 96; ++frame) { // 1.6 seconds at 60 Hz
             const auto* tower = game.FindTower(kPillarAttackCell);
             if (!tower) {
                 break;
             }
             const float previousCooldown = tower->cooldown;
-            game.Update(kStep);
+            game.Update(kLogicStep);
             tower = game.FindTower(kPillarAttackCell);
             if (tower && tower->cooldown > previousCooldown) {
-                return frame * kStep;
+                return frame * kLogicStep;
             }
         }
         return 0.0F;
@@ -143,29 +144,29 @@ void TestDarkness() {
            "a daylight tower can light a later section of the route");
     game.ForceEnvironment(State::Darkness);
     game.StartWave();
-    game.Update(kStep);
+    game.Update(kLogicStep);
     bool accelerated = false;
     bool recovered = false;
-    for (int i = 0; i < 260; ++i) {
+    for (int i = 0; i < 156; ++i) { // 2.6 seconds at 60 Hz
         if (game.Enemies().empty() || game.Enemies().front().id != 1) {
             break;
         }
         const auto& enemy = game.Enemies().front();
         const bool dark = game.IsEmpowered(enemy);
         const float x = enemy.position.x;
-        game.Update(kStep);
+        game.Update(kLogicStep);
         if (game.Enemies().empty() || game.Enemies().front().id != 1) {
             break;
         }
         const auto& moved = game.Enemies().front();
         if (dark && game.IsEmpowered(moved)) {
-            accelerated |= moved.position.x - x > 0.028F;
+            accelerated |= moved.position.x - x > 2.8F * kLogicStep;
         }
         if (dark && !game.IsEmpowered(moved)) {
             const float litX = moved.position.x;
-            game.Update(kStep);
+            game.Update(kLogicStep);
             if (!game.Enemies().empty() && game.Enemies().front().id == 1) {
-                recovered = std::abs(game.Enemies().front().position.x - litX - 0.02F) < 0.001F;
+                recovered = std::abs(game.Enemies().front().position.x - litX - 2.0F * kLogicStep) < 0.001F;
             }
             break;
         }

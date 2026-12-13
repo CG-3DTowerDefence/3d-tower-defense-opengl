@@ -46,7 +46,7 @@
 1. **统一生命周期总线**：任何带跨帧状态或地图尺寸相关的缓冲（历史帧、流体、湿润度、体素、云影、VFX、蓄水池、传送门、天气粒子）必须接入同一套 `IRenderModule` 生命周期总线（`F2` 切关、`F3` 重建、`R` 重开、窗口缩放/最小化 `0×0` 保护、`Space` 暂停归一化像素误差 `< 1e-4`）。
 2. **显式核对 Binding 与 Barrier**：新增 Shader/Compute 必须核对现有 UBO（`binding = 0` 为 `CloudShadowBounds`）、SSBO 与纹理单元占用，调度后按实际消费者发全 `glMemoryBarrier`，杜绝读写竞争与深度反馈环。
 3. **GL 状态机出入口自清理**：显式设置并恢复自身触碰的 `glBlendFunci`、`glCullFace`、`glDepthMask`、`glDepthTest`、`glScissor`、`glViewport`、VAO 与 Shader Program，不依赖前序 Pass 的遗留状态。
-4. **玩法与测试隔离红线**：渲染与 VFX 特性仅只读观测 `Game` 状态，严禁破坏 10 个无窗口 CTest 的零 GL/GLFW/ImGui 依赖特性；任何改动交付前必须验证 Debug/Release `/W4` 零警告、10/10 CTest 全绿与实窗零 OpenGL 错误。
+4. **玩法与测试隔离红线**：渲染与 VFX 特性仅只读观测 `Game` 状态，严禁破坏 26 个无窗口 CTest 的零 GL/GLFW/ImGui 依赖特性；任何改动交付前必须验证 Debug/Release `/W4` 零警告、26/26 CTest 全绿与实窗零 OpenGL 错误。
 
 ## F3 重建与 VXGI 回归约定
 
@@ -63,3 +63,54 @@
 - 统一使用 **CMake + Ninja + MSVC（VS 2022/2026）+ vcpkg (`x64-windows`)**；个人路径差异写入被 Git 忽略的 `CMakeUserPresets.json`，不修改共用 `CMakePresets.json`。
 - 所有提交遵循 [README 的「提交与分支规则」](README.md#提交与分支规则)：从最新 `main` 开英文短分支 → PR → `main`，合并后删除分支，不对共享分支强推；不提交 `build/`、`.tools/`、`imgui.ini`、`*.blend1`、个人绝对路径或无许可素材。
 - 用户偏好中文解释，涉及代码改动与评审时需讲清目标、原理、改动范围、可调参数、自检问题与实机验证结果。
+
+## 构建、测试与实窗验证操作口径（踩坑记录，必须按此执行）
+
+### 1. 构建与测试
+
+- **必须用 `danger-full-access`**（`workspace-write` 下 ninja 会无输出卡死，或 vcpkg 锁文件报 `Access denied`）。
+- 顺序固定：先 `vcvars64.bat`，再 `D:\mingw64\bin\ninja.exe -C build/windows-ninja-debug`（不要用 `Get-Command cmake` 找到的 mingw cmake 直接驱动 MSVC 构建目录）。
+- 测试前设 `TEMP` / `TMP` = `<repo>\build\tmptest`，否则 `route_test` 会以 `0x80000003` 静默崩溃。
+- Release 离线配置：`-DVCPKG_MANIFEST_INSTALL=OFF -DVCPKG_INSTALLED_DIR=<repo>/build/windows-ninja-debug/vcpkg_installed`。
+- 启动游戏用 `Start-Process -RedirectStandardOutput/-RedirectStandardError`，否则子进程继承管道会把命令挂住。
+
+### 2. 截图（历史最大坑）
+
+- 必须先 `SetProcessDPIAware()`。不调用时 PowerShell 是 DPI-unaware，`GetClientRect` 只返回 `1706×996`，而实际窗口是 `2560×1494`，于是底栏「消失」、右侧按钮「缺失」——其实是截歪了。
+- 正确流程：`SetProcessDPIAware()` → `GetClientRect` + `ClientToScreen` → `Graphics.CopyFromScreen` 保存 PNG。
+- 目前已能稳定截出 `2560×1494` 与 `1280×720` 两种实窗。
+
+### 3. 键鼠注入（第二大坑）
+
+- `PostMessage` / `SendKeys` 不可靠，`SetForegroundWindow` 也可能「返回成功但没真前台」。
+- 稳定做法：`AttachThreadInput` + `SetForegroundWindow`，然后校验 `GetForegroundWindow() == 目标 HWND`，再用 `keybd_event` / `SetCursorPos` + `mouse_event`。
+- `F3 = 0x72`；数字切换分类 = `0x31..0x37`；`Space` 在 Build 阶段第一次是开波，第二次才是暂停。
+- 鼠标坐标必须用扣除标题栏后的 client 坐标，再 `ClientToScreen` 转屏幕坐标。
+
+### 4. 验收口径
+
+- `TOTAL_GL_ERRORS` 只在 Debug 构建退出时打印；必须用 `WM_CLOSE` 正常关窗后再读 `game.out.log`。
+- 暂停像素误差：抓两帧 PNG，用 Pillow / numpy 计算 `abs(a-b)/255`。
+- 交付前一律核验：Debug/Release `/W4` 零警告 + 26/26 CTest 全绿 + 实窗 `TOTAL_GL_ERRORS=0` + 暂停像素误差 0 + `2.5K` 与 `1280×720` 两种布局截图。
+
+### 已取得的验收基线
+
+- Debug / Release `/W4`：0 警告。
+- CTest：26/26 全绿。
+- 实窗：`TOTAL_GL_ERRORS = 0`。
+- 暂停像素误差：`max = 0.0`、`mean = 0.0`。
+- 布局截图：`2560×1494` 与 `1280×720` 两套均已归档于 `build/`。
+
+## R2-D 冻结契约
+
+- x64 开发环境先运行 vcvars64.bat，配置和构建前均执行 `chcp 65001`。双配置命令见 README。按配置运行 `ninja -C build/windows-ninja-debug` 和 `ctest --test-dir build/windows-ninja-debug --output-on-failure`，Release 替换目录后缀。用 Ninja 的 `-t deps` 核实公共头依赖。若 MSVC 包含前缀乱码，按 UTF-8 重新生成干净配置，避免漏编。
+- 保留 60 Hz 确定性、战斗及 Reset 零分配、冻结与外力解耦、跨代弹道归属、隐匿波及和 Stasis 计时。检查 fixed_timestep_test 与 combat_no_alloc_test。Enemy 仍为 MSVC x64 736 B，拆分仅见 docs/R2-12-enemy-memory-analysis.md。
+- 17 原型与 20 基础模板使用 EnemyRegistry.cpp 的映射，禁止改变 Legacy 四模板顺序。身份可缺省，显式身份须校验能力与变体，存储完整快照。关卡内引用使用本地索引。结构化波次保留非默认负激活时间，ObstacleDestroyed 按格监听真实破坏，首波禁用。同步维护注册与 JSON 两项测试。
+- 封版需重新链接两套战斗实窗，在 1280×720 MDI 和 2560×1494 常规路径分别验证冰壳、治疗束、刀光、XPBD 暂停，八组最大差和均值差均为零。另验正式程序开波暂停与正常退出，读 Debug GL 计数。
+
+## R2-E 回归约定
+
+- 关卡文件与自动备份上限均为 1 MiB。编辑器导入使用 LevelConfig::NormalizeTimeline，模板删除使用 TryRemoveEnemyTemplate。失败时保留原预览与草稿，坏关卡按文件隔离。
+- 路径查询不能推进路点游标。入口只允许传送，先处理路点等待与指定卸载。动态实体占用必须保护空降落点及强制位移剩余扫掠路径。精准狙击允许补击零血石柱。
+- 源石永久 DoT 每段有效时间只消耗一次。首次 0.30 秒，随后 1 秒，冻结继续、Stasis 暂停。普通伤害及持续伤害统一走 DamageEvent。未兑现的死亡生成计入清场条件。千骑位图与组槽计入 CombatCapacity 并原地重置。
+- 每次同时核验 level_persistence_safety_test、dynamic_topology_test、combat_lifecycle_test 和原 23 项。关卡夹具遵守每组 200 人、路点等待 60 秒和激活时间 3600 秒上限。

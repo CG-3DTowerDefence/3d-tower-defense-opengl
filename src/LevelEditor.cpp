@@ -315,6 +315,7 @@ void LevelEditor::Close() {
 }
 
 void LevelEditor::Load(LevelData level, std::string_view key, bool readOnly, bool keepDirty) {
+    level.config.NormalizeTimeline();
     m_isReadOnly = readOnly;
     if (level.config.displayName.empty()) {
         level.config.displayName = level.config.name;
@@ -354,14 +355,6 @@ void LevelEditor::Load(LevelData level, std::string_view key, bool readOnly, boo
     m_marqueeBase.clear();
     m_marqueeDragged = false;
     m_showPastePreview = false;
-    if (m_draft && !m_draft->config.spawnEvents.empty()) {
-        // Opening a legacy flat timeline in the editor upgrades it to the
-        // equivalent structured wave track, without changing spawn timing.
-        if (m_draft->config.waves.empty()) {
-            m_draft->config.waves = BuildEffectiveWaves(m_draft->config);
-        }
-        m_draft->config.spawnEvents.clear();
-    }
     m_selectedWave = 0;
     m_selectedGroup = -1;
     m_waveDragGroup = -1;
@@ -1455,13 +1448,23 @@ void LevelEditor::UpdatePathPreview() {
 }
 
 LevelEditor::Refresh LevelEditor::RefreshPreview() {
-    const auto refresh = std::exchange(m_refresh, Refresh::None);
+    auto refresh = std::exchange(m_refresh, Refresh::None);
     if (refresh != Refresh::None && m_draft) {
         SyncSpawnAndGoalLists();
-        m_preview.SetLevel(*m_draft);
+        std::string error;
+        if (!m_preview.TrySetLevel(*m_draft, &error)) {
+            m_routeStatus = RouteStatus::Disconnected;
+            m_view.highlightPath.clear();
+            m_previewInvalid = true;
+            ShowToast(error, true);
+            return Refresh::None;
+        }
+        if (m_previewInvalid) refresh = Refresh::Full;
+        m_previewInvalid = false;
         m_preview.TogglePause();
         UpdateRoute();
     }
+    if (m_previewInvalid) return Refresh::None;
     SyncSelectionView();
     UpdatePathPreview();
     return refresh;
@@ -2595,7 +2598,11 @@ void LevelEditor::TemplateControls() {
         ImGui::SameLine();
         if (ImGui::Button("删除")) {
             auto before = *m_draft;
-            templates.erase(templates.begin() + m_selectedTemplate);
+            std::string error;
+            if (!TryRemoveEnemyTemplate(m_draft->config, m_selectedTemplate, &error)) {
+                ShowToast(error, true);
+                return;
+            }
             m_selectedTemplate = std::max(0, m_selectedTemplate - 1);
             m_templateNameIndex = -1;
             Record(std::move(before));

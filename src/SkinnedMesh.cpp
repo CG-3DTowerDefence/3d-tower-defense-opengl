@@ -8,6 +8,13 @@
 
 SkinnedMesh::SkinnedMesh(const SkinnedModel& model, const std::filesystem::path& imageDirectory)
     : m_indexCount(static_cast<GLsizei>(model.Indices().size())) {
+    if (!model.Vertices().empty()) {
+        m_boundsMin = m_boundsMax = model.Vertices().front().position;
+        for (const auto& vertex : model.Vertices()) {
+            m_boundsMin = glm::min(m_boundsMin, vertex.position);
+            m_boundsMax = glm::max(m_boundsMax, vertex.position);
+        }
+    }
     std::map<std::tuple<int, bool, int, int, int, int>, GLuint> cached;
     for (const auto& part : model.Parts()) {
         DrawPart draw{{part.factors}, part.firstIndex, static_cast<GLsizei>(part.indexCount)};
@@ -68,6 +75,7 @@ SkinnedMesh::SkinnedMesh(SkinnedMesh&& other) noexcept
       m_vertexBuffer(std::exchange(other.m_vertexBuffer, 0)),
       m_indexBuffer(std::exchange(other.m_indexBuffer, 0)),
       m_indexCount(std::exchange(other.m_indexCount, 0)),
+      m_boundsMin(other.m_boundsMin), m_boundsMax(other.m_boundsMax),
       m_parts(std::move(other.m_parts)), m_textures(std::move(other.m_textures)) {}
 
 SkinnedMesh& SkinnedMesh::operator=(SkinnedMesh&& other) noexcept {
@@ -77,6 +85,8 @@ SkinnedMesh& SkinnedMesh::operator=(SkinnedMesh&& other) noexcept {
         m_vertexBuffer = std::exchange(other.m_vertexBuffer, 0);
         m_indexBuffer = std::exchange(other.m_indexBuffer, 0);
         m_indexCount = std::exchange(other.m_indexCount, 0);
+        m_boundsMin = other.m_boundsMin;
+        m_boundsMax = other.m_boundsMax;
         m_parts = std::move(other.m_parts);
         m_textures = std::move(other.m_textures);
     }

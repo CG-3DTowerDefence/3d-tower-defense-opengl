@@ -41,7 +41,7 @@ DeploymentStage Deployment::Stage() const {
     if (m_locked) {
         return DeploymentStage::ChoosingDirection;
     }
-    return m_preset ? DeploymentStage::HoverGhost : DeploymentStage::Idle;
+    return (m_preset || m_class) ? DeploymentStage::HoverGhost : DeploymentStage::Idle;
 }
 
 Game::Placement Deployment::Select(const Game& game, TowerPreset preset) {
@@ -55,6 +55,26 @@ Game::Placement Deployment::Select(const Game& game, TowerPreset preset) {
         m_preset = preset;
     }
     return result;
+}
+
+Game::Placement Deployment::SelectClass(const Game& game, td::TowerClass cls) {
+    if (m_class == cls) {
+        Cancel();
+        return Game::Placement::Allowed;
+    }
+    const td::ClassRedeploySnapshot snapshot = game.GetRedeploySnapshotM1(cls);
+    if (game.GetPhase() == Game::Phase::Victory || game.GetPhase() == Game::Phase::Defeat) {
+        return Game::Placement::GameOver;
+    }
+    if (snapshot.remainingSec > 0.0F) {
+        return Game::Placement::Redeploying;
+    }
+    if (game.Cost() < snapshot.deployCost) {
+        return Game::Placement::InsufficientCost;
+    }
+    Cancel();
+    m_class = cls;
+    return Game::Placement::Allowed;
 }
 
 Game::Placement Deployment::SelectBox(const Game& game) {
@@ -106,7 +126,7 @@ Game::Placement Deployment::ConfirmPad(Game& game, TileCoord cell) {
 }
 
 void Deployment::Inspect(const Game& game, std::optional<TileCoord> cell) {
-    if (m_preset || m_boxSelected || m_padSelected) {
+    if (m_preset || m_class || m_boxSelected || m_padSelected) {
         return;
     }
     m_inspected.reset();
@@ -136,7 +156,7 @@ void Deployment::Inspect(const Game& game, std::optional<TileCoord> cell) {
 }
 
 void Deployment::InspectEnemy(const Game& game, std::uint32_t id) {
-    if (!m_preset && !m_boxSelected && !m_padSelected) {
+    if (!m_preset && !m_class && !m_boxSelected && !m_padSelected) {
         Cancel();
         if (game.FindEnemy(id)) {
             m_inspectedEnemy = id;
@@ -178,6 +198,13 @@ Game::Placement Deployment::Lock(const Game& game, TileCoord cell) {
     if (Stage() != DeploymentStage::HoverGhost) {
         return Game::Placement::NoSelection;
     }
+    if (m_class) {
+        const auto result = game.CheckPlacementM1(cell, *m_class);
+        if (result == Game::Placement::Allowed) {
+            m_locked = TowerPlacement{cell, TowerPreset::Line, Facing::North};
+        }
+        return result;
+    }
     const auto result = game.CheckPlacement(cell, *m_preset);
     if (result == Game::Placement::Allowed) {
         m_locked = TowerPlacement{cell, *m_preset, Facing::North};
@@ -195,7 +222,8 @@ Game::Placement Deployment::Confirm(Game& game) {
     if (!m_locked) {
         return Game::Placement::NoSelection;
     }
-    const auto result = game.PlaceTower(*m_locked);
+    const auto result = m_class ? game.PlaceTowerM1(m_locked->cell, *m_class, m_locked->facing)
+                                : game.PlaceTower(*m_locked);
     if (result == Game::Placement::Allowed) {
         Cancel();
     } else {
@@ -215,6 +243,7 @@ void Deployment::Back() {
 void Deployment::Cancel() {
     m_locked.reset();
     m_preset.reset();
+    m_class.reset();
     m_inspected.reset();
     m_inspectedEnemy.reset();
     m_boxSelected = false;

@@ -418,7 +418,8 @@ void ScreenEffects::DrawFroxelVolumetric(GLuint fullscreenVao, GLuint targetColo
     }
 
     const int next = 1 - m_froxelCurr;
-    const bool useTemporal = settings.temporalReprojection && m_froxelHistoryValid;
+    // A fixed jitter phase alone still converges toward the current fog on each paused frame.
+    const bool useTemporal = settings.temporalReprojection && m_froxelHistoryValid && params.advanceJitter;
 
     // Pass 1: Inject participating medium density, CSM sun god-rays, Spot Shadow Atlas beams & temporal reprojection.
     m_froxelInjectShader.Use();

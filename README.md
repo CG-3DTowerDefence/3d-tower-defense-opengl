@@ -14,13 +14,41 @@
 ```powershell
 $env:VCPKG_ROOT = "$env:USERPROFILE\vcpkg"
 chcp 65001
-cmake --preset windows-ninja-release
-cmake --build --preset windows-ninja-release
-ctest --test-dir build/windows-ninja-release --output-on-failure
+$env:TEMP = $env:TMP = (New-Item -Force -ItemType Directory build/tmptest).FullName
+foreach ($preset in 'windows-ninja-debug','windows-ninja-release') {
+    cmake --preset $preset
+    if ($LASTEXITCODE) { throw $preset }
+    ninja -C "build/$preset"
+    if ($LASTEXITCODE) { throw $preset }
+    ctest --test-dir "build/$preset" --output-on-failure
+    if ($LASTEXITCODE) { throw $preset }
+}
 .\build\windows-ninja-release\tower_defense.exe
 ```
 
-全部 10 个无窗口 CTest 均严格独立于 GLFW / OpenGL / ImGui。
+全部 26 个无窗口 CTest 均严格独立于 GLFW / OpenGL / ImGui。
+
+## R2 战斗与关卡契约
+
+- 逻辑固定 60 Hz，塔事件按 30 FPS 定义。倍速缩放新增时间，暂停保留余数。加载期按 16,384 个敌人和 128 MiB 上限校验，战斗与同关重开零堆分配。追踪弹道最长 600 步，保留发射快照与 64 位塔实例归属。冻结禁止自主行为，外力位移独立结算。
+- 石柱仅由塔归零后补击倾倒。E7 可破障石与阻路箱，永久岩石不可破。Stasis 冻结乘员计时。主动索敌排除隐匿，范围波及保留。
+- `MakeEnemyTemplate` 按 20 套初始配置生成 17 种原型，基础面板留待 Phase 4 调优。E1 拆分裂、自爆，E11 拆疾行、匿踪、偏折。原四套 `DefaultEnemyTemplates()` 和旧索引不变。波组 `enemyTemplateId` 是关卡内下标。可选字符串 `archetypeId` 与 `baseTemplateId` 约束完整快照，缺省两者沿用旧机制组合。B6 空降由波组指定，E3 定点等待由激活时间和路点指定。
+- `enemy_registry_test` 验证映射、非法组合和加载回滚。`enemy_json_roundtrip_test` 比对 51 字段、波次和破障石。旧时间轴单侧编辑按修改侧保存，两侧冲突报错。详见 [Enemy 内存分析](docs/R2-12-enemy-memory-analysis.md)。
+
+### R2-E 关卡与战斗回归
+
+- 关卡和自动备份统一限制为 1 MiB，超限保留旧文件。扫描按文件隔离异常。编辑器导入使用有效时间轴，删除模板经 `TryRemoveEnemyTemplate` 检查引用，预览失败保留旧游戏状态和草稿。
+- 地面流场强制从传送门入口到出口。空降避开实体障碍，动态恢复按曼哈顿距离、行、列排序。强制位移保留剩余扫掠路径。精准狙击没有合法敌人时可射击石柱，归零后补击才倾倒。
+- 同波未结算的分裂与遗留死亡生成会阻止提前清场。近战和 E7 使用攻击激活时间，E8 首击预警和 E10 主动行为使用能力激活时间。运兵车在入口卸载后传送。
+- 地面敌人接触源石后持续至死亡，0.30 秒首跳，以后每秒 1 点真实伤害。重复接触不重置，冻结照常掉血，Stasis 暂停，E9 每跳计一次命中。千骑按每次释放独立去重，阵亡或撤退不清除在途战马。
+- 新增 `level_persistence_safety_test`、`dynamic_topology_test`、`combat_lifecycle_test`。两档实窗夹具的路点等待上限为 60 秒。
+
+### R2-D 实窗基线与 Phase 2 交接
+
+RTX 5060 Laptop GPU，Debug High 固定 1.00，1280×720 MDI 和 2560×1494 常规路径。使用最新主程序目标文件替换入口并重新链接两套固定战斗场景。冰壳、危急治疗束、挥斩刀光和辅助 60f 后各两档，暂停后推进一次 50 ms 外部时间，逻辑步和模拟时间不变，八组 RGB 最大差与均值差均为 0。四次场景退出与正式程序首关开波、暂停、关窗均为零 GL 错误。截图与工具留在本地 build 目录。
+
+- 2B-1 检查禾田、战马、幽灵猫、三态箭矢与敌人状态。五层猫使用夹具设置层数，只覆盖显示。自然叠层和衰减仍需独立验证。
+- 2B-2 检查横弓与蓄力、刀光、治疗束与脚环、双脉冲、回弹、战马撞击、特种聚能和撞墙。辅助 Skill 转 Idle 前后仍为 6 条，撤退和切关为 0。近景可见飘带，远景受塔身遮挡。后续重点检查亮背景下弓弦、撞墙弧及叠加光效的辨识度。固定采样不覆盖所有视角穿插或逐帧挂点误差。
 
 ## 常用快捷键
 
@@ -104,9 +132,9 @@ python tools/blender/make_fungi_assets.py -- assets/models
 
 ## 场景编辑验收
 
-- MSVC Debug 和 Release 均以 `/W4` 构建，零警告、零错误，各通过 10 项无头 CTest。`route_test` 覆盖环境预设、摆件与贴花的 JSON 往返和删除／撤销快照，以及内置关卡、寻路和部署回归。
+- MSVC Debug 和 Release 均以 `/W4` 构建，零警告、零错误，各通过 23 项无头 CTest。`route_test` 覆盖环境预设、摆件与贴花的 JSON 往返和删除／撤销快照，以及内置关卡、寻路和部署回归。
 - RTX 5060 Laptop GPU 实窗以 `1280×720` 和 `2560×1440` 验证编辑面板及场景渲染，`TOTAL_GL_ERRORS = 0`。框选删除后，摆件、贴花和探照灯槽位计数归零，撤销后恢复。两种分辨率的 `Space` 暂停截帧归一化平均与最大像素误差均为 `0`。
 
 ## 提交与分支规则
 
-所有改动均走 **英文短分支 → Pull Request → `main`**，不直接向 `main` 提交或对共享分支强推；提交前确认 `/W4` 零警告、`10/10` CTest 全通过，不提交 `build/`、`.tools/`、`CMakeUserPresets.json`、`imgui.ini`、`*.blend1`、个人路径与无许可素材。
+所有改动均走 **英文短分支 → Pull Request → `main`**，不直接向 `main` 提交或对共享分支强推；提交前确认 `/W4` 零警告、`26/26` CTest 全通过，不提交 `build/`、`.tools/`、`CMakeUserPresets.json`、`imgui.ini`、`*.blend1`、个人路径与无许可素材。

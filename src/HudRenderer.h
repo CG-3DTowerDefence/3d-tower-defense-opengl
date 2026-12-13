@@ -31,7 +31,9 @@ private:
     void DrawGlyph(glm::vec2& position, wchar_t ch, float ratio, const glm::vec4& color);
     float TextWidth(std::string_view text, float size) const;
     void DrawCards(const Game& game, const Deployment& deployment, const HudLayout& layout,
-                   glm::vec2 cursor);
+                   glm::vec2 cursor, bool classes8);
+    void DrawClassDetails(const Game& game, const Game::Tower& tower, const HudLayout& layout,
+                          glm::vec2 cursor);
     void DrawDetails(const Game& game, const Deployment& deployment, const HudLayout& layout,
                      glm::vec2 cursor);
     void DrawBoxDetails(const Game& game, const Deployment& deployment, const HudLayout& layout,

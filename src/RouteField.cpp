@@ -1,5 +1,8 @@
 #include "RouteField.h"
 
+#include "CombatCapacity.h"
+
+#include <algorithm>
 #include <array>
 #include <cmath>
 
@@ -22,12 +25,24 @@ RouteField::RouteField(const MapGrid& grid, const std::vector<TileCoord>& goals,
       m_distance(static_cast<std::size_t>(m_width) * m_height, kBlocked),
       m_heights(static_cast<std::size_t>(m_width) * m_height, 0.0F),
       m_portals(portals) {
+    m_queue.reserve(m_distance.size());
+    Rebuild(grid, goals.data(), goals.size(), boxes, nullptr, candidate);
+}
+
+void RouteField::Rebuild(const MapGrid& grid, const TileCoord* goals, std::size_t count,
+                         const std::vector<TileCoord>& boxes, const std::vector<TileCoord>* rocks,
+                         std::optional<TileCoord> candidate, const std::int16_t* stoneIndex,
+                         RoutePolicy policy) {
+    if (grid.CellsX() != m_width || grid.CellsZ() != m_height)
+        throw std::logic_error("route workspace size mismatch");
+    std::fill(m_distance.begin(), m_distance.end(), kBlocked);
     for (int z = 0; z < m_height; ++z) {
         for (int x = 0; x < m_width; ++x) {
             const Tile& tile = grid.At({x, z});
             const std::size_t idx = Index({x, z});
             m_heights[idx] = tile.height;
-            if (IsGroundWalkable(tile.kind)) {
+            if (IsGroundWalkable(tile.kind) &&
+                (policy == RoutePolicy::Breacher || !stoneIndex || stoneIndex[idx] < 0)) {
                 m_distance[idx] = kUnreachable;
             }
         }
@@ -35,20 +50,24 @@ RouteField::RouteField(const MapGrid& grid, const std::vector<TileCoord>& goals,
     auto inBounds = [&](TileCoord cell) {
         return cell.x >= 0 && cell.x < m_width && cell.z >= 0 && cell.z < m_height;
     };
-    for (const auto box : boxes) {
-        if (inBounds(box)) {
-            m_distance[Index(box)] = kBlocked;
+    if (policy == RoutePolicy::Normal) {
+        for (const auto box : boxes) if (inBounds(box)) m_distance[Index(box)] = kBlocked;
+    }
+    if (rocks) {
+        for (const auto rock : *rocks) {
+            if (inBounds(rock)) m_distance[Index(rock)] = kBlocked;
         }
     }
     if (candidate && inBounds(*candidate)) {
         m_distance[Index(*candidate)] = kBlocked;
     }
 
-    std::vector<TileCoord> queue;
-    queue.reserve(m_distance.size());
-    for (const auto goal : goals) {
+    auto& queue = m_queue;
+    queue.clear();
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto goal = goals[i];
         if (Distance(goal) == kUnreachable) {
-            queue.push_back(goal);
+            CheckedPush(queue, goal);
             m_distance[Index(goal)] = 0;
         }
     }
@@ -60,10 +79,13 @@ RouteField::RouteField(const MapGrid& grid, const std::vector<TileCoord>& goals,
         // 1) Standard 4-neighbor walking edges restricted to walkable height difference <= 0.35.
         for (const auto step : kSteps) {
             const TileCoord neighbor{cell.x + step.x, cell.z + step.z};
+            // A portal entrance has no walking successors, only its directed exit.
             if (Distance(neighbor) == kUnreachable &&
+                std::none_of(m_portals.begin(), m_portals.end(),
+                             [neighbor](const PortalPair& p) { return p.entryCell == neighbor; }) &&
                 std::abs(m_heights[Index(neighbor)] - cellH) <= kMaxWalkableStep) {
                 m_distance[Index(neighbor)] = cellDist + 1;
-                queue.push_back(neighbor);
+                CheckedPush(queue, neighbor);
             }
         }
 
@@ -71,7 +93,7 @@ RouteField::RouteField(const MapGrid& grid, const std::vector<TileCoord>& goals,
         for (const auto& portal : m_portals) {
             if (portal.exitCell == cell && Distance(portal.entryCell) == kUnreachable) {
                 m_distance[Index(portal.entryCell)] = cellDist + 1;
-                queue.push_back(portal.entryCell);
+                CheckedPush(queue, portal.entryCell);
             }
         }
     }
@@ -102,8 +124,9 @@ std::optional<TileCoord> RouteField::Next(TileCoord cell) const {
         return std::nullopt;
     }
     for (const auto& portal : m_portals) {
-        if (portal.entryCell == cell && Distance(portal.exitCell) == distance - 1) {
-            return portal.exitCell;
+        if (portal.entryCell == cell) {
+            if (Distance(portal.exitCell) == distance - 1) return portal.exitCell;
+            return std::nullopt;
         }
     }
     const float cellH = m_heights[Index(cell)];

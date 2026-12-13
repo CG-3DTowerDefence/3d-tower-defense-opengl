@@ -3,6 +3,8 @@
 #include "pbr_surface.glsl"
 #include "shadow_sampling.glsl"
 #include "scene_lighting.glsl"
+#define WBOIT_WEIGHT_ONLY
+#include "wboit.glsl"
 
 in vec3 vColor;
 in vec3 vNormal;
@@ -40,6 +42,11 @@ uniform float uAlphaCutoff;
 uniform float uNormalStrength;
 
 uniform bool uWriteGBuffer;
+uniform bool uTowerTransparency;
+uniform bool uTowerOit;
+uniform bool uCombatFlat;
+uniform vec3 uCombatEmission;
+uniform vec4 uModeEmission;
 uniform bool uGlowObject;
 uniform float uSssParam; // 0: non-SSS, >0: Profile 0 (Giant Jelly) * mask, <0: Profile 1 (Monster Skin) * -mask.
 
@@ -47,6 +54,13 @@ layout(location = 0) out vec4 FragColor;
 layout(location = 1) out vec4 OutNormalRoughness;
 layout(location = 2) out vec4 OutEmissiveMetallic;
 layout(location = 3) out vec4 OutVelocity;
+
+void WriteTowerTransparency(vec3 color, float alpha) {
+    if (alpha <= 0.001) discard;
+    FragColor = uTowerOit ? WeightedTransparency(color, alpha) : vec4(color, alpha);
+    OutNormalRoughness = vec4(alpha);
+    OutEmissiveMetallic = vec4(alpha);
+}
 
 PbrSample SampleMaterial(vec3 geometricNormal) {
     PbrSample material;
@@ -111,6 +125,12 @@ void main() {
         FragColor = ResonancePattern(uResonance, grid);
         return;
     }
+    if (uCombatFlat) {
+        vec3 normal = SafeUnit(vNormal, vec3(0.0, 1.0, 0.0));
+        vec3 color = vColor * (uTint.rgb * (0.68 + 0.32 * abs(normal.y)) + uCombatEmission);
+        WriteTowerTransparency(color, uTint.a);
+        return;
+    }
     vec3 lightDirection = uLightDirection;
     vec3 normal = SafeUnit(vNormal, vec3(0.0, 1.0, 0.0));
     vec3 dxWorld = dFdx(vWorldPosition);
@@ -121,6 +141,10 @@ void main() {
             discard;
         }
         ApplySurfaceEffects(m);
+        if (uModeEmission.a > 0.0) {
+            m.emission = uModeEmission.rgb * (uModeEmission.a + 0.26 * length(m.emission));
+        }
+        m.emission += uCombatEmission;
         if (uWriteGBuffer) {
             FragColor = vec4(m.base.rgb, m.ao);
             OutNormalRoughness = vec4(m.normal, m.roughness);
@@ -132,7 +156,9 @@ void main() {
             OutVelocity = vec4((currNdc - prevNdc) * 0.5, max(vPrevClip.w, 0.0), uSssParam);
         } else {
             // Shared by portal captures and the simple translucent ice shell.
-            FragColor = vec4(ShadeSurface(m, vWorldPosition, dxWorld, dyWorld, 1.0, 1.0), uTint.a);
+            vec3 shaded = ShadeSurface(m, vWorldPosition, dxWorld, dyWorld, 1.0, 1.0);
+            if (uTowerTransparency) WriteTowerTransparency(shaded, m.base.a * uTint.a);
+            else FragColor = vec4(shaded, uTint.a);
         }
         return;
     }
@@ -171,5 +197,7 @@ void main() {
     if (uLit != 0 && uVisualizeCascades) {
         color = CascadeTint(layer, viewDepth, color);
     }
-    FragColor = vec4(color, alpha);
+    color += uCombatEmission + uModeEmission.rgb * uModeEmission.a;
+    if (uTowerTransparency) WriteTowerTransparency(color, alpha * uBaseColorFactor.a * vAlpha);
+    else FragColor = vec4(color, alpha);
 }

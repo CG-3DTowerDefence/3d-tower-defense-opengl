@@ -17,6 +17,8 @@ public:
 
     void Draw() const;
     void DrawMaterials(const Shader& shader, const MaterialLibrary& library, bool pbr) const;
+    glm::vec3 BoundsMin() const { return m_boundsMin; }
+    glm::vec3 BoundsMax() const { return m_boundsMax; }
 
 private:
     void Release();
@@ -25,6 +27,8 @@ private:
     GLuint m_vertexBuffer = 0;
     GLuint m_indexBuffer = 0;
     GLsizei m_indexCount = 0;
+    glm::vec3 m_boundsMin{0.0F};
+    glm::vec3 m_boundsMax{0.0F};
     struct DrawPart {
         PbrMaterial material;
         std::size_t firstIndex;

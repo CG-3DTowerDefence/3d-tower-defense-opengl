@@ -16,6 +16,8 @@ Mesh CreateHollowCubeFrameMesh(float outerSize = 0.86F, float beamThickness = 0.
 Mesh CreateHollowCubeCoreMesh(float radius = 0.12F);
 Mesh CreateWaterMesh(const MapGrid& grid);
 Mesh CreateIceShellMesh();
+Mesh CreateFlatPolygonMesh(int sides, bool filled);
+Mesh CreateFlatRingMesh(int sides, float arcRadians);
 Mesh CreateWindArrowMesh();
 Mesh CreateScenePropMesh(ScenePropKind kind);
 inline constexpr glm::vec3 kSearchlightHead{0.0F, 1.06F, 0.18F};

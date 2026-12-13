@@ -553,6 +553,38 @@ Mesh CreateIceShellMesh() {
     return Mesh(std::move(vertices), std::move(indices), GL_TRIANGLES);
 }
 
+Mesh CreateFlatPolygonMesh(int sides, bool filled) {
+    std::vector<Vertex> vertices;
+    std::vector<std::uint32_t> indices;
+    const float inside = filled ? 0.85F : 0.90F;
+    for (int i = 0; i < sides; ++i) {
+        const auto point = [sides](int corner) {
+            const float angle = 6.28318530718F * static_cast<float>(corner) / static_cast<float>(sides);
+            return glm::vec3{std::cos(angle), 0.0F, std::sin(angle)};
+        };
+        const glm::vec3 a = point(i);
+        const glm::vec3 b = point(i + 1);
+        AddQuad(vertices, indices, {a, a * inside, b * inside, b}, glm::vec3{1.0F});
+        if (filled) AddTriangle(vertices, indices, glm::vec3{0.0F}, b * inside, a * inside, glm::vec3{0.36F});
+    }
+    return Mesh(std::move(vertices), std::move(indices), GL_TRIANGLES);
+}
+
+Mesh CreateFlatRingMesh(int sides, float arcRadians) {
+    std::vector<Vertex> vertices;
+    std::vector<std::uint32_t> indices;
+    const auto point = [sides, arcRadians](int i) {
+        const float angle = arcRadians * (static_cast<float>(i) / static_cast<float>(sides) - 0.5F);
+        return glm::vec3{std::cos(angle), 0.0F, std::sin(angle)};
+    };
+    for (int i = 0; i < sides; ++i) {
+        const auto a = point(i);
+        const auto b = point(i + 1);
+        AddQuad(vertices, indices, {a, a * 0.88F, b * 0.88F, b}, glm::vec3{1.0F});
+    }
+    return Mesh(std::move(vertices), std::move(indices), GL_TRIANGLES);
+}
+
 Mesh CreateWindArrowMesh() {
     std::vector<Vertex> vertices;
     std::vector<std::uint32_t> indices;

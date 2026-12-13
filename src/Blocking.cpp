@@ -46,6 +46,10 @@ void Game::RefreshBlocks() {
 }
 
 bool Game::TryAssignBlock(Enemy& enemy, const Tower& tower) {
+    // Batch 3: unblockable units and cargo in Stasis can never be blocked.
+    if (enemy.unblockable || enemy.inStasis) {
+        return false;
+    }
     if (enemy.health <= 0 || enemy.isFlying || enemy.IsAirdropping() ||
         enemy.spawnBurstElapsed < kEnemySpawnBurstSeconds ||
         enemy.forced || tower.onPad || IsTowerSubmerged(tower) || !CanTowerAct(tower)) {
@@ -55,7 +59,9 @@ bool Game::TryAssignBlock(Enemy& enemy, const Tower& tower) {
     if (enemy.blockedBy == cell) {
         return true;
     }
-    const int capacity = StatsOf(tower.placement.preset).blockCount;
+    // M1: capacity comes from the 8-class contract table for M1 towers, and from
+    // the legacy preset stats for everything else.
+    const int capacity = TowerBlockCapacity(tower);
     if (capacity == 0 || BlockedCount(cell) >= capacity) {
         return false;
     }
@@ -63,6 +69,7 @@ bool Game::TryAssignBlock(Enemy& enemy, const Tower& tower) {
         return other.health > 0 && other.blockedBy == cell && other.blockOffset < 0.0F;
     });
     enemy.blockedBy = cell;
+    enemy.blockedById = tower.combat.id;
     enemy.blockOffset = capacity == 1 ? 0.0F : (leftTaken ? 0.24F : -0.24F);
     enemy.meleeProgress = 0.0;
     return true;
@@ -89,17 +96,31 @@ bool Game::AdvanceBlocking(Enemy& enemy, TileCoord cell, float seconds) {
         enemy.blockedBy.reset();
         return true;
     }
-    enemy.meleeProgress += seconds;
+    if (!enemy.AttackReady(m_waveClock)) return true;
+    // E8: overloaded enemies swing faster. E4: the opening strike is a one-time nuke.
+    const float swingSeconds = seconds * (enemy.IsOverloaded() ? enemy.overloadAttackSpeedMult : 1.0F);
+    enemy.meleeProgress += static_cast<double>(swingSeconds);
     const double hits = std::floor(enemy.meleeProgress / kEnemyMeleeInterval);
     enemy.meleeProgress -= hits * kEnemyMeleeInterval;
     if (hits > 0.0) {
         tower->hitFlashRemaining = kHitFlashSeconds;
     }
+    int damagePerHit = EnemyAttack(enemy);
+    if (hits > 0.0 && enemy.openingStrikeAvailable) {
+        damagePerHit = std::max(1, static_cast<int>(std::lround(
+            static_cast<float>(damagePerHit) * enemy.openingStrikeMultiplier)));
+        enemy.openingStrikeAvailable = false; // once per lifetime, never refreshed
+    }
     tower->health -= static_cast<int>(std::min(static_cast<double>(tower->health),
-                                              hits * EnemyAttack(enemy)));
+                                              hits * damagePerHit));
     if (tower->health == 0) {
         RemoveTowerAt(cell);
         SetTerrainNotice("Tower defeated in melee");
+    }
+    // Batch 3: E7 hammers splatter the cross-shaped neighbourhood, gated by pure
+    // world-space height difference instead of tile kind.
+    if (enemy.meleeSplashOrthogonal && hits > 0.0 && enemy.health > 0) {
+        MeleeSplashTowers(enemy, cell, damagePerHit);
     }
     return true;
 }
