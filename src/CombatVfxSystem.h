@@ -37,10 +37,11 @@ public:
               bool oit, float glow) const;
     void BeginSocketFrame();
     void QueueSocketBeam(glm::vec3 from, glm::vec3 to, glm::vec3 eye, float width,
-                         glm::vec4 startTint, glm::vec4 endTint);
+                         glm::vec4 startTint, glm::vec4 endTint, bool highContrast = false);
     void QueueBladeStrip(glm::vec3 baseA, glm::vec3 tipA, glm::vec3 baseB, glm::vec3 tipB,
                          glm::vec4 tintA, glm::vec4 tintB);
-    bool QueueRibbon(std::size_t slot, td::EntityId owner, glm::vec3 top, glm::vec3 bottom, glm::vec3 tint);
+    bool QueueRibbon(std::size_t slot, td::EntityId owner, glm::vec3 top, glm::vec3 bottom, glm::vec3 tint,
+                     glm::vec4 collider = glm::vec4{0.0F});
     void DrawSockets(const glm::mat4& viewProjection, glm::vec3 eye, glm::vec3 right, bool oit,
                      float simDt, float simTime, glm::vec2 wind) const;
     bool HasSocketDraws() const { return !m_socketStrips.empty() || !m_ribbonCommands.empty(); }
@@ -57,7 +58,7 @@ private:
     static constexpr std::size_t kMaxRibbons = kMaxCells * 6;
     static constexpr std::size_t kRibbonPoints = 9;
     struct SocketStrip { glm::vec4 a, b, c, d, tintA, tintB; };
-    struct RibbonCommand { glm::vec4 top, bottom, tint; glm::uvec4 metadata; };
+    struct RibbonCommand { glm::vec4 top, bottom, tint, collider; glm::uvec4 metadata; };
     struct RibbonSlot { td::EntityId owner = 0; std::uint64_t frame = 0; };
     struct Target {
         explicit Target(glm::ivec2 size);
@@ -90,6 +91,7 @@ private:
     RingSsbo m_instances;
     float m_prevTime = -1.0F;
     float m_time = 0.0F;
+    float m_lastEventSimTime = -1.0F;
     int m_cursor = 0;
     int m_count = 0;
     std::array<float, kCapacity> m_expires{};

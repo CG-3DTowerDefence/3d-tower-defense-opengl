@@ -14,6 +14,15 @@ void main() {
         if (vKind == 10) {
             float edge = 1.0 - smoothstep(0.72, 1.0, abs(vLocal.x) + abs(vLocal.y));
             WriteTransparent(vTint.rgb * 1.35, vTint.a * edge, edge * 0.75);
+        } else if (vKind == 11) {
+            // High-contrast beam: dark saturated outer rim + vivid luminous core for daylight/snow legibility.
+            float outer = 1.0 - smoothstep(0.72, 1.0, across);
+            float inner = 1.0 - smoothstep(0.0, 0.48, across);
+            vec3 darkRim = min(vTint.rgb, vec3(1.0)) * 0.14;
+            vec3 brightCore = mix(vTint.rgb * 1.55, vec3(1.0) * max(max(vTint.r, vTint.g), vTint.b), 0.28 * inner);
+            vec3 color = mix(darkRim, brightCore, smoothstep(0.28, 0.62, inner));
+            float alpha = vTint.a * outer;
+            WriteTransparent(color, alpha, outer * vTint.a * 0.90);
         } else {
             float edge = 1.0 - smoothstep(vKind == 9 ? 0.76 : 0.12, 1.0, across);
             float intensity = vKind == 9 ? mix(0.65, 1.2, core) : mix(0.75, 2.1, core);

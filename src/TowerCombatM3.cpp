@@ -226,12 +226,18 @@ void Game::TickStampedes(float deltaSeconds) {
         m_stampedes.end());
 }
 
-void Game::ApplySupporterPulse(Tower& tower, bool /*second*/) {
+void Game::ApplySupporterPulse(Tower& tower, bool second) {
     // 技能期双响冻结随全图凛冬全图生效（禁律冻结 0.6s，仍受 6s/1.2s FreezeLimiter 封顶）。
     const bool silence = td::EffectiveTowerMode(td::TowerClass::Supporter,
         tower.combat.activeSkillMode != td::TowerMode::Default
             ? tower.combat.activeSkillMode
             : tower.combat.mode) == td::TowerMode::Supporter_Silence;
+    const glm::vec3 base = TowerBase(tower.placement.cell);
+    PushCombatVisualEvent({td::CombatVfxKind::SupporterSkillWave, tower.combat.id, td::kInvalidEntity,
+        base, base, {0, 1, 0}, 0.0F, second ? 0.72F : 0.64F,
+        static_cast<std::uint8_t>(second ? 1 : 0),
+        static_cast<std::uint8_t>(td::CombatVisualEvent::kSkill |
+                                  (silence ? 0 : td::CombatVisualEvent::kVariant))});
     if (!silence) {
         return; // 浮律铃域只提供免代价层，不做冻结脉冲
     }

@@ -13,12 +13,33 @@
 namespace td {
 
 enum class CombatVfxKind : std::uint8_t {
-    MedicHealBeam, CasterSkillBeam, DefenderRecall, SpecialistWallSlam, SteedImpact
+    MedicHealBeam,
+    CasterSkillBeam,
+    DefenderRecall,
+    SpecialistWallSlam,
+    SteedImpact,
+    // Phase 2D-1a: #01 Sniper / #03 Guard / #04 Defender read-only combat events
+    SniperPierceBeam,
+    SniperPierceHit,
+    GuardSkillBurst,
+    GuardSwordWave,
+    DefenderSkillWave,
+    DefenderHealPulse,
+    // Phase 2D-1b: #05 Vanguard / #06 Medic / #07 Supporter / #08 Specialist read-only combat events
+    VanguardSlamWave,
+    VanguardSkillCall,
+    MedicSkillBurst,
+    MedicCleanse,
+    SupporterAttackRipple,
+    SupporterSkillWave,
+    SpecialistWindWave,
+    SpecialistPitVortex,
 };
 
 struct CombatVisualEvent {
     static constexpr std::uint8_t kCritical = 1;
     static constexpr std::uint8_t kSkill = 2;
+    static constexpr std::uint8_t kVariant = 4; // Mode/variant bit (e.g. Caster Focus vs Disperse)
     CombatVfxKind kind = CombatVfxKind::MedicHealBeam;
     EntityId sourceId = kInvalidEntity;
     EntityId targetId = kInvalidEntity;
@@ -35,21 +56,32 @@ struct CombatVisualEvent {
 struct CasterDroneSnapshot {
     EntityId  ownerId     = kInvalidEntity;
     uint8_t   slotIndex   = 0;     // 0..2 对应 Socket_Drone_Dock_1..3
-    glm::vec3 worldPos{ 0.0f };
+    glm::vec3 worldPos{ 0.0f };    // 目标部署位置（渲染层按 flightRatio 与真实 Dock 坐标平滑衔接）
     float     yawRad      = 0.0f;
+    float     pitchRad    = 0.0f;  // 速度平滑前倾/后仰俯仰角
+    float     bankRad     = 0.0f;  // 侧向掠飞倾角
+    float     flightRatio = 0.0f;  // 0.0 = 停靠 Dock，1.0 = 完全展开出击
     bool      deployed    = false; // true = 隐藏母塔停靠猫、渲染 drone_carlton_pbr.glb
     bool      attacking   = false;
-    float     animTimeSec = 0.0f;
+    bool      focusMode   = false; // true = 集火变体，false = 分散变体
+    bool      skillActive = false;
+    float     animTimeSec = 0.0f;  // 独立猫自身 24f (0.80s) / 45f (1.50s) 采样时间
     uint8_t   rampStacks  = 0;     // 0..5，供渲染层拉高 *_Socket_Halo 星夜紫 Bloom
+    bool      hasBeam     = false; // 独立猫 10f (0.333s) 施法光束窗口激活
+    float     beamAge     = 0.0f;  // 0..1 施法光束生命周期进度
+    glm::vec3 targetPos{ 0.0f };   // 施法光束落点（实时追踪锁定目标）
 };
 
 // #05 先锋：在途棱晶幻影战马快照（渲染层复用骑士网格并设 hideBaseStatic = true）
 struct PhantomSteedSnapshot {
-    EntityId  ownerId      = kInvalidEntity;
-    glm::vec3 worldPos{ 0.0f };
-    float     yawRad       = 0.0f;
-    bool      isSkillSteed = false;
-    float     lifeRatio    = 0.0f; // 剩余路程比例，1.0 -> 0.0
+    EntityId      ownerId      = kInvalidEntity;
+    glm::vec3     worldPos{ 0.0f };
+    float         yawRad       = 0.0f;
+    bool          isSkillSteed = false;
+    float         lifeRatio    = 0.0f; // 剩余路程比例，1.0 -> 0.0
+    std::uint64_t steedKey     = 0;    // 稳定槽位键（供 MotionSlotCache 做 TAA prevModel 分流）
+    std::uint8_t  horseIndex   = 0;    // 0..3（千骑分道错相与可读性分层）
+    float         animTimeSec  = 0.0f; // 奔驰动画采样时间（严格绑 AnimationTime）
 };
 inline constexpr float kPhantomSteedTravelSec = 0.42F;
 

@@ -9,7 +9,7 @@ uniform float uDt, uSeedTime;
 uniform vec3 uWind;
 uniform vec3 uGrid;
 struct RibbonPoint { vec4 position, previous; };
-struct RibbonCommand { vec4 top, bottom, tint; uvec4 metadata; };
+struct RibbonCommand { vec4 top, bottom, tint, collider; uvec4 metadata; };
 layout(std430, binding=13) buffer RibbonPool { RibbonPoint ribbonPoints[]; };
 layout(std430, binding=14) readonly buffer RibbonInputs { RibbonCommand ribbons[]; };
 uniform int uRibbonSolve;
@@ -77,7 +77,40 @@ void SolveRibbon(int index) {
                     DistanceConstraint(p[i], p[i + 2], 2.0 * spacing, i == 0 ? 0.0 : 1.0, bend, bendLambda[i]);
                 for (int i = 0; i < RibbonPoints - 1; ++i)
                     DistanceConstraint(p[i], p[i + 1], spacing, i == 0 ? 0.0 : 1.0, stretch, lengthLambda[i]);
-                for (int i = 1; i < RibbonPoints; ++i) p[i].y = min(p[i].y, top.y - float(i) * spacing * 0.30);
+                for (int i = 1; i < RibbonPoints; ++i) {
+                    p[i].y = min(p[i].y, top.y - float(i) * spacing * 0.30);
+                    // Radial bell-body anti-clipping repulsion cylinder.
+                    if (command.collider.w > 0.001 && abs(p[i].y - command.collider.y) < 0.56) {
+                        vec2 radial = p[i].xz - command.collider.xz;
+                        float r = length(radial);
+                        if (r < command.collider.w) {
+                            vec2 dir = r > 1e-4 ? (radial / r) : normalize(top.xz - command.collider.xz + vec2(1e-4, 0.0));
+                            p[i].xz = command.collider.xz + dir * command.collider.w;
+                        }
+                    }
+                }
+            }
+            // Hard 1.12x max total stretch & per-segment clamp (prevents 60f rapid-swing end-frame blowup).
+            float maxTotal = max(lengthTotal * 1.12, 0.03);
+            float maxSeg = max(spacing * 1.15, 0.005);
+            for (int i = 1; i < RibbonPoints; ++i) {
+                bool clamped = false;
+                vec3 seg = p[i] - p[i - 1];
+                float segLen = length(seg);
+                if (segLen > maxSeg) {
+                    p[i] = p[i - 1] + seg * (maxSeg / segLen);
+                    clamped = true;
+                }
+                vec3 fromRoot = p[i] - p[0];
+                float rootLen = length(fromRoot);
+                float allowed = min(maxTotal, float(i) * spacing * 1.12);
+                if (rootLen > allowed) {
+                    p[i] = p[0] + fromRoot * (allowed / rootLen);
+                    clamped = true;
+                }
+                if (clamped) {
+                    old[i] = mix(old[i], p[i], 0.65);
+                }
             }
         }
     }

@@ -26,7 +26,7 @@ foreach ($preset in 'windows-ninja-debug','windows-ninja-release') {
 .\build\windows-ninja-release\tower_defense.exe
 ```
 
-全部 29 个无窗口 CTest 均严格独立于 GLFW / OpenGL / ImGui。
+全部 30 个无窗口 CTest 均严格独立于 GLFW / OpenGL / ImGui。
 
 ## R2 战斗与关卡契约
 
@@ -100,6 +100,20 @@ RTX 5060 Laptop GPU，Debug High 固定 1.00，1280×720 MDI 和 2560×1494 常�
 
 同机位关闭潮汐的对照组两档各 180 帧均跳过 SWE 与 Water。性能数据仅代表上述场景。双档回归覆盖浮板与塔底、涉水、冰壳、石柱与粒子、五套氛围及独立风暴夹具、退潮再涨潮、F2 / F3 / R、缩放与最小化恢复、Legacy 虚空裁剪。验收图片、原始 CSV 和日志位于本地 `build/water23-window/`，不随仓库提交。
 
+### Phase 2D-1 塔侧全量 VFX 与 31 条 NLA 轨道封版
+
+- **基座与跨职业表现**：修复重装护盾根节点绑定（`Shu_BarrierHalo_Root` 驱动 `CoreLine + Glass` 1.85× 同步外扩），缓存全 8 塔与卡尔顿猫真实导出 Socket；补齐 Morphing（0.50s / 0.60s）双向六边形脉冲、技力/剑意满溢场内呼吸环与浮菱提示、以及基于 `MotionSlotCache` 的独立猫/幻影战马 TAA `prevModel` 连续/瞬移分流；所有动画、粒子、XPBD 飘带与 HUD 脉冲相位严格绑定 `Environment::AnimationTime()`。
+- **八职业塔侧特效**：
+  - `#01 狙击`：贯穿光束 + 沿途穿刺命中环、6.0s 超载三模式区分（精准准星激光 / 扇射紫翼能量弧 / 贯穿白炽离子轨）、亮地高对比双层细弓弦与箭矢残影。
+  - `#02 术士`：6.0s 母塔参战法球与集火/分散变体区分、独立猫真实 `Socket_Drone_Dock_1..3` 脱轨衔接 + 10f 施法光束 + 速度平滑俯仰。
+  - `#03 近卫`：10f 拔刀爆光斩击弧、10s 解放态刀身燃刃与脚底余烬、月牙实体剑气波、连砍首尾防闪回保护。
+  - `#04 重装`：16f 护盾震荡波 + 3×3 群奶上升环、玉青白金空间回弹双点环 + 抛物线折跃连线弧（与禾田琥珀金拉开色相）。
+  - `#05 先锋`：18f `Socket_VFX_Impact` 跃马砸地冲击波、24f 唤千骑启动光阵 + 塔顶金芒 + 只读广播驱动的 `BattleHud` 费用条 `+3` 脉冲、全息 Fresnel 幻影战马分层（解决密集冲锋 WBOIT 亮白糊团）。
+  - `#06 医疗`：12f 翡翠群抬爆发脉冲与晶星、异常净化瞬光（含满血纯净化分支）、强 Bloom 下常规暖琥珀金单束与技能高饱和翡翠青 3+1 束色相分离、同格自奶外绕晶笼弧线防穿模。
+  - `#07 辅助`：14f 摇铃能量线与双端波纹、16f/38f 禁律冰紫/浮律金青双响声波环、全图凛冬雪粒 2.5K 尺寸/对比度强化（不翻倍粒子数、不改 `Environment::State()`）、XPBD 飘带远景最小屏幕宽度保底 + 铃体径向防穿模排斥 + `1.12×` 总伸长硬钳制。
+  - `#08 特种`：M1 8f 普攻与 10f（3×3 爆发）定向推离/牵引风压波与气流线、强牵引聚拢涡旋、0.8s 眩晕头顶旋转金环、入坑/虚空风旋，以及晴昼高对比深青外缘 + 琥珀红/亮白内核撞墙弧。
+- **双配置与 RTX 5060 实窗验收**：Debug / Release MSVC `/W4` 0 警告、**30/30 CTest** 全绿（`combat_no_alloc_test` `new=0 crt=0`，`sizeof(Game::Enemy) == 736 B`）；RTX 5060 `1280×720` MDI（晴昼）与 `2560×1494` 常规（夜雨）原生 `1.00` 实窗及正式程序 `WM_CLOSE` 退出 `TOTAL_GL_ERRORS = 0`，密集特效 `Space` 暂停像素差严格 `MAX = 0 / MEAN = 0`，关键帧截图归档于本地 `build/vfx2d1a-window/` 与 `build/vfx2d1b-window/`。
+
 ## 场景编辑
 
 - **[5 摆件]** 的「3D 摆件」页签包含石柱、涌泉、蘑菇和七种程序化摆件：探照灯柱、战术货箱、防爆路障、源石结晶簇、冰晶柱、风化碎石堆、通讯信标塔。「地表贴花」页签提供黄黑警示带、地面裂纹、焦痕弹坑、源石侵蚀印记和战术方向箭头。
@@ -160,4 +174,4 @@ python tools/blender/make_fungi_assets.py -- assets/models
 
 ## 提交与分支规则
 
-所有改动均走 **英文短分支 → Pull Request → `main`**，不直接向 `main` 提交或对共享分支强推；提交前确认 `/W4` 零警告、`29/29` CTest 全通过，不提交 `build/`、`.tools/`、`CMakeUserPresets.json`、`imgui.ini`、`*.blend1`、个人路径与无许可素材。
+所有改动均走 **英文短分支 → Pull Request → `main`**，不直接向 `main` 提交或对共享分支强推；提交前确认 `/W4` 零警告、`30/30` CTest 全通过，不提交 `build/`、`.tools/`、`CMakeUserPresets.json`、`imgui.ini`、`*.blend1`、个人路径与无许可素材。

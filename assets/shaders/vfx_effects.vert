@@ -3,7 +3,7 @@ struct Beam { vec4 fromKind; vec4 toAge; vec4 colorWidth; };
 layout(std430,binding=11) readonly buffer Instances { Beam beams[]; };
 struct SocketStrip { vec4 a, b, c, d, tintA, tintB; };
 struct RibbonPoint { vec4 position, previous; };
-struct RibbonCommand { vec4 top, bottom, tint; uvec4 metadata; };
+struct RibbonCommand { vec4 top, bottom, tint, collider; uvec4 metadata; };
 layout(std430,binding=12) readonly buffer SocketStrips { SocketStrip strips[]; };
 layout(std430,binding=13) readonly buffer RibbonPool { RibbonPoint ribbonPoints[]; };
 layout(std430,binding=14) readonly buffer RibbonInputs { RibbonCommand ribbons[]; };
@@ -24,7 +24,8 @@ void main() {
         vec3 high = mix(strip.b.xyz, strip.d.xyz, uv.x);
         vLocal = uv;
         vTint = mix(strip.tintA, strip.tintB, uv.x);
-        vKind = strip.a.w > 0.5 ? 8 : 7;
+        int style = int(strip.a.w + 0.5);
+        vKind = style == 2 ? 11 : (style == 1 ? 8 : 7);
         gl_Position = uViewProj * vec4(mix(low, high, uv.y * 0.5 + 0.5), 1.0);
         return;
     }
@@ -41,7 +42,8 @@ void main() {
             vec3 up = Unit(cross(Unit(uEye - tip, vec3(0,0,1)), right), vec3(0,1,0));
             vLocal = vec2(2.0 * uv.x - 1.0, uv.y);
             vKind = 10;
-            gl_Position = uViewProj * vec4(tip + (right * vLocal.x + up * vLocal.y) * 0.031, 1.0);
+            float tipRadius = max(0.031, clamp(length(uEye - tip) * 0.0026, 0.0, 0.052));
+            gl_Position = uViewProj * vec4(tip + (right * vLocal.x + up * vLocal.y) * tipRadius, 1.0);
         } else {
             int knot = segment + int(uv.x);
             vec3 point = ribbonPoints[base + knot].position.xyz;
@@ -51,7 +53,9 @@ void main() {
             vec3 side = Unit(cross(tangent, uEye - point), uRight);
             vLocal = vec2(t, uv.y);
             vKind = 9;
-            gl_Position = uViewProj * vec4(point + uv.y * side * mix(0.034, 0.020, t), 1.0);
+            float dist = length(uEye - point);
+            float halfWidth = max(mix(0.034, 0.020, t), clamp(dist * 0.0028, 0.0, 0.056));
+            gl_Position = uViewProj * vec4(point + uv.y * side * halfWidth, 1.0);
         }
         return;
     }

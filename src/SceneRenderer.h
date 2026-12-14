@@ -187,7 +187,7 @@ private:
     void PrepareTowerPoses(const Game& game, float deltaSeconds);
     void PrepareSocketEffects(const Game& game, const Camera& camera, const BeatFrame& beat, float simDt);
     void DrawSocketRings(const Game& game, const BeatFrame& beat) const;
-    void PrepareSnapshotVisuals(const Game& game);
+    void PrepareSnapshotVisuals(const Game& game, const BeatFrame& beat);
     void DrawDrones(const Shader* depth, bool pbr, bool glass) const;
     void DrawArrows(bool pbr) const;
     void DrawSnapshotTransparency(const Game& game, const BeatFrame& beat,
@@ -265,8 +265,45 @@ private:
         std::size_t nextBlade = 0;
         std::size_t bladeCount = 0;
         bool swinging = false;
+        float lastGuardAnimTime = 0.0F;
     };
     std::unordered_map<td::TowerInstanceId, M1TowerVisual> m_m1TowerVisuals;
+    // Reusable per-slot TAA/MotionBlur prevModel cache (shared by Caster drones in 2D-1a
+    // and Vanguard phantom steeds in 2D-1b). Continuous flight preserves prevModel;
+    // first-seen / undock / teleport frames snap prevModel = currModel to kill smears.
+    struct MotionSlotCache {
+        struct Entry {
+            std::uint64_t key = 0;
+            glm::mat4 prevModel{1.0F};
+            std::uint64_t frame = 0;
+        };
+        std::vector<Entry> entries;
+        std::uint64_t frame = 0;
+
+        void Reserve(std::size_t count) { entries.reserve(count); }
+        void Reset() {
+            entries.clear();
+            frame = 0;
+        }
+        void BeginFrame() { ++frame; }
+        glm::mat4 Step(std::uint64_t key, const glm::mat4& currModel, bool continuous) {
+            for (auto& entry : entries) {
+                if (entry.key == key) {
+                    const bool validPrev = continuous && entry.frame + 1 == frame;
+                    const glm::mat4 prev = validPrev ? entry.prevModel : currModel;
+                    entry.prevModel = currModel;
+                    entry.frame = frame;
+                    return prev;
+                }
+            }
+            entries.push_back({key, currModel, frame});
+            return currModel;
+        }
+        void Prune() {
+            entries.erase(std::remove_if(entries.begin(), entries.end(),
+                [this](const Entry& e) { return e.frame != frame; }), entries.end());
+        }
+    };
     struct SnapshotVisuals : IRenderModule {
         struct Arrow {
             std::uint64_t id;
@@ -284,7 +321,14 @@ private:
         std::vector<td::PhantomSteedSnapshot> m_steedSnaps;
         std::vector<td::CasterDroneSnapshot> m_droneSnaps;
         std::vector<glm::mat4> droneWorld;
+        std::vector<glm::mat4> droneRoots;
+        std::vector<glm::mat4> dronePrevRoots;
         std::vector<StaticRig::NodePose> droneScratch;
+        std::vector<glm::mat4> steedWorld;
+        std::vector<glm::mat4> steedRoots;
+        std::vector<glm::mat4> steedPrevRoots;
+        std::vector<StaticRig::NodePose> steedScratch;
+        MotionSlotCache motionCache;
         std::vector<Arrow> arrows;
         std::vector<Arrow> previousArrows;
         bool dronesDeployed = false;

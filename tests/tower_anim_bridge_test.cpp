@@ -3,6 +3,7 @@
 #define CGLTF_IMPLEMENTATION
 #include "TowerAnimBridge.h"
 #include "TowerRenderSnapshot.h"
+#include "TowerRigPose.h"
 
 #include <cmath>
 #include <cstring>
@@ -369,21 +370,35 @@ void TestAllClassAssetsExactTracks() {
             Expect(animator.HasAnimation(expectation.tracks[t]), message);
         }
 
-        // 重装：半透护盾节点必须被定位到，且 shieldScale 真的放大它
+        // 重装：护盾缩放必须绑定父节点 Shu_BarrierHalo_Root，同时放大 CoreLine 与 Glass（防脱节）
         if (std::strstr(expectation.file, "defender") != nullptr) {
             Expect(animator.HasShieldNode(), "[2A] defender exposes a translucent shield node");
-            glm::mat4 flat(1.0f);
-            glm::mat4 expanded(1.0f);
+            std::vector<std::string> nodeNames;
+            nodeNames.reserve(raw->nodes_count);
+            for (cgltf_size ni = 0; ni < raw->nodes_count; ++ni) {
+                nodeNames.emplace_back(raw->nodes[ni].name ? raw->nodes[ni].name : "");
+            }
+            const int resolvedShield = FindTowerShieldNode(nodeNames);
+            Expect(resolvedShield >= 0 && nodeNames[static_cast<std::size_t>(resolvedShield)] == "Shu_BarrierHalo_Root",
+                   "[2D-1a] FindTowerShieldNode binds Shu_BarrierHalo_Root instead of CoreLine child");
+
+            glm::mat4 flatGlass(1.0f), expandedGlass(1.0f);
+            glm::mat4 flatCore(1.0f), expandedCore(1.0f);
             animator.Evaluate(TowerAnimSelection{"Idle", 0.3f, true}, TowerNodeOverrides{}, glm::mat4(1.0f));
-            animator.TryGetNodeWorldMatrix("Shu_BarrierHalo_Glass", flat);
+            animator.TryGetNodeWorldMatrix("Shu_BarrierHalo_Glass", flatGlass);
+            animator.TryGetNodeWorldMatrix("Shu_BarrierHalo_CoreLine", flatCore);
             TowerNodeOverrides shield{};
             shield.shieldScale = 1.85f;
             animator.Evaluate(TowerAnimSelection{"Idle", 0.3f, true}, shield, glm::mat4(1.0f));
-            animator.TryGetNodeWorldMatrix("Shu_BarrierHalo_Glass", expanded);
-            const float flatScale = glm::length(glm::vec3(flat[0]));
-            const float expandedScale = glm::length(glm::vec3(expanded[0]));
-            Expect(expandedScale > flatScale * 1.5f,
-                   "[2A] shieldScale expands the defender barrier halo");
+            animator.TryGetNodeWorldMatrix("Shu_BarrierHalo_Glass", expandedGlass);
+            animator.TryGetNodeWorldMatrix("Shu_BarrierHalo_CoreLine", expandedCore);
+            const float flatGlassScale = glm::length(glm::vec3(flatGlass[0]));
+            const float expandedGlassScale = glm::length(glm::vec3(expandedGlass[0]));
+            const float flatCoreScale = glm::length(glm::vec3(flatCore[0]));
+            const float expandedCoreScale = glm::length(glm::vec3(expandedCore[0]));
+            Expect(expandedGlassScale > flatGlassScale * 1.80f &&
+                   expandedCoreScale > flatCoreScale * 1.80f,
+                   "[2D-1a] shieldScale expands both Shu_BarrierHalo_Glass and Shu_BarrierHalo_CoreLine together");
         }
     }
     Expect(assetCount == 9, "[2A] every class asset parses (8 towers + caster drone)");

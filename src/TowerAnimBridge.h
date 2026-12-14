@@ -69,10 +69,13 @@ public:
                 if (name == "Turret_Yaw")          idxTurretYaw_  = static_cast<int>(i);
                 else if (name == "Bow_Pitch_Roll") idxBowRoll_    = static_cast<int>(i);
                 else if (name == "Base_Static")    idxBaseStatic_ = static_cast<int>(i);
-                // 重装护盾：名称优先（Shu_BarrierHalo_Glass 等），下方再用 BLEND 材质兜底
+                // 重装护盾：优先绑定父节点 (*Barrier*Root* / *Shield*Root*) 同步放大线框与半透玻璃环
                 else if (name.find("Barrier") != std::string_view::npos ||
                          name.find("Shield") != std::string_view::npos) {
-                    idxShield_ = static_cast<int>(i);
+                    const bool isRoot = name.find("Root") != std::string_view::npos;
+                    if (isRoot || idxShield_ < 0) {
+                        idxShield_ = static_cast<int>(i);
+                    }
                 }
             }
             // BLEND 材质兜底：任何使用半透材质的网格都可能是护盾/晶幕外壳
