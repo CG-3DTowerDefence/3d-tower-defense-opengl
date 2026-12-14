@@ -312,6 +312,160 @@ struct EnemyMechanicsTest {
         g.Update(dt);
         CHECK(cargo.freezeRemaining < 2 && cargo.bountyRemaining < 2 && cargo.ageSeconds > 1);
     }
+
+    static void VisualEvents2D2() {
+        static_assert(sizeof(Game::Enemy) == 736, "Game::Enemy size contract must remain 736 B");
+        auto level = Level();
+        level.grid.SetTile({5, 2}, {TileKind::Path, 0.0F, false, TileEffect::Originium});
+        level.grid.SetTile({6, 3}, {TileKind::Pit, -0.5F});
+        level.config.breachableRocks.push_back({{4, 2}, 4});
+        level.config.pillarCells.push_back({8, 2});
+        level.config.enemyTemplates[0].deathrattle = DeathrattleKind::Split;
+        level.config.enemyTemplates[0].splitCount = 2;
+        level.config.enemyTemplates[1].carrierCapacity = 2;
+        level.config.waves.front().groups.front().offsetSeconds = 100.0F;
+
+        Game g;
+        CHECK(g.TrySetLevel(level));
+        CHECK(g.BreachableRocks().size() == 1 && g.BreachableRocks().front().health == 4);
+        g.SetTowerRuleset(Game::TowerRuleset::Classes8);
+        CHECK(g.PlaceTowerM1({2, 2}, td::TowerClass::Defender, Facing::East) == Game::Placement::Allowed);
+        CHECK(g.PlaceTowerM1({2, 1}, td::TowerClass::Defender, Facing::East) == Game::Placement::Allowed);
+        g.StartWave();
+
+        const auto hasEvent = [&](td::CombatVfxKind kind, int slotFilter = -1) {
+            for (const auto& ev : g.GetCombatVisualEvents()) {
+                if (ev.durationSec > 0.0F && ev.kind == kind &&
+                    (slotFilter < 0 || static_cast<int>(ev.slotIndex) == slotFilter)) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        // 1. E6 refraction shatter + E5 execute interrupt + E11 3D deflect + E8 overload burst
+        CheckedPush(g.m_enemies, {101, g.Grid().CellCenter({3, 2}), TileCoord{4, 2}});
+        auto& e = g.m_enemies.back();
+        e.health = 50;
+        e.customMaxHp = 50;
+        e.refractionResistBonus = 70;
+        e.executeChargeSeconds = 2.0F;
+        e.executeDamage = 5;
+        e.executeTargetCell = TileCoord{2, 2};
+        e.executeTargetId = g.Towers().front().combat.id;
+        e.auraDeflectActive = true;
+        e.auraDeflectDistance = 2.0F;
+        e.auraDeflectReduction = 0.75F;
+        e.overloadWarmupSeconds = 0.10F;
+        CHECK(g.ApplyDamage(101, {0, g.Grid().CellCenter({9, 2}), 10.0F, DamageType::Physical, Game::DamageCause::DirectAttack, true}));
+        CHECK(hasEvent(td::CombatVfxKind::EnemyDeflectTrigger));
+        CHECK(g.SetEnemySilenced(101, true));
+        CHECK(hasEvent(td::CombatVfxKind::EnemyRefractionShatter));
+        CHECK(hasEvent(td::CombatVfxKind::EnemyExecuteInterrupt));
+        for (int i = 0; i < 12; ++i) g.UpdateEnemyAbilities(g.m_enemies.back(), dt);
+        CHECK(hasEvent(td::CombatVfxKind::EnemyOverloadBurst));
+
+        // 2. E5 execute completion + E4 opening strike + E7 orthogonal melee splash + B4/E3 ranged shot
+        g.m_enemies.clear();
+        CheckedPush(g.m_enemies, {102, g.Grid().CellCenter({2, 2}), TileCoord{3, 2}});
+        auto& e5 = g.m_enemies.back();
+        e5.health = 30;
+        e5.customMaxHp = 30;
+        e5.executeChargeSeconds = 0.05F;
+        e5.executeDamage = 2;
+        e5.executeTargetCell = TileCoord{2, 2};
+        e5.executeTargetId = g.Towers().front().combat.id;
+        e5.openingStrikeMultiplier = 2.0F;
+        e5.openingStrikeAvailable = true;
+        e5.meleeSplashOrthogonal = true;
+        e5.meleeSplashMaxDeltaY = 1.0F;
+        e5.attackRange = 5.0F;
+        e5.attackInterval = 3.0F;
+        e5.rangedCooldown = 0.0F;
+        g.UpdateEnemyAbilities(e5, 0.10F);
+        CHECK(hasEvent(td::CombatVfxKind::EnemyExecuteStrike));
+        g.AdvanceBlocking(e5, {2, 2}, 1.05F);
+        CHECK(hasEvent(td::CombatVfxKind::EnemyOpeningStrike));
+        CHECK(hasEvent(td::CombatVfxKind::EnemyMeleeSplash));
+        e5.blockedBy.reset();
+        g.MoveEnemies(dt);
+        CHECK(hasEvent(td::CombatVfxKind::EnemyRangedShot));
+
+        // 3. E1_Explode + TowerBurnTick + EnemyOriginiumTick + Normal & FrozenShatter & VoidSwallow deaths
+        g.m_enemies.clear();
+        CheckedPush(g.m_enemies, {103, g.Grid().CellCenter({2, 2}), TileCoord{3, 2}});
+        auto& bomber = g.m_enemies.back();
+        bomber.health = 1;
+        bomber.customMaxHp = 10;
+        bomber.deathrattle = DeathrattleKind::Explode;
+        bomber.explodeRadius = 2.0F;
+        bomber.explodeDamage = 1;
+        bomber.burnDps = 2.0F;
+        bomber.burnDuration = 2.0F;
+        bomber.freezeRemaining = 1.0F;
+        CHECK(g.ApplyDamage(103, 5));
+        g.MoveProjectiles(dt);
+        CHECK(hasEvent(td::CombatVfxKind::EnemyDeath, 1));
+        CHECK(hasEvent(td::CombatVfxKind::EnemyExplodeBurst));
+        for (int i = 0; i < 45; ++i) g.UpdateTowerEffects(dt);
+        CHECK(hasEvent(td::CombatVfxKind::TowerBurnTick));
+
+        CheckedPush(g.m_enemies, {104, g.Grid().CellCenter({5, 2}), TileCoord{6, 2}});
+        auto& orig = g.m_enemies.back();
+        orig.health = 5;
+        orig.customMaxHp = 5;
+        g.AdvanceEnemyFloor(orig, TileEffect::Originium, 0.35F);
+        CHECK(hasEvent(td::CombatVfxKind::EnemyOriginiumTick));
+        orig.deathrattle = DeathrattleKind::Split;
+        orig.splitCount = 2;
+        CHECK(g.ApplyDamage(104, 10));
+        g.MoveProjectiles(dt);
+        CHECK(hasEvent(td::CombatVfxKind::EnemyDeath, 0));
+        CHECK(hasEvent(td::CombatVfxKind::EnemySplitBurst));
+
+        CheckedPush(g.m_enemies, {105, g.Grid().CellCenter({6, 2}), TileCoord{7, 2}});
+        auto& faller = g.m_enemies.back();
+        faller.health = 5;
+        faller.forced = Game::ForcedMotion{{6, 2}, {6, 3}, faller.position, g.Grid().CellCenter({6, 3}), 0.01F, 0.0F, true};
+        g.MoveEnemies(0.05F);
+        CHECK(hasEvent(td::CombatVfxKind::EnemyDeath, 2));
+
+        // 4. BreachableRock ObstacleHit & ObstacleBreak + Pillar ObstacleHit & ObstacleBreak & PillarCrush death
+        g.m_enemies.clear();
+        CheckedPush(g.m_enemies, {106, g.Grid().CellCenter({3, 2}), TileCoord{4, 2}});
+        auto& breacher = g.m_enemies.back();
+        breacher.canBreachObstacles = true;
+        breacher.customAttack = 2;
+        g.TryBreachObstacle(breacher, 1.05F);
+        CHECK(g.BreachableRocks().front().health == 2);
+        CHECK(hasEvent(td::CombatVfxKind::ObstacleHit, 1));
+        g.TryBreachObstacle(breacher, 1.05F);
+        CHECK(g.BreachableRocks().front().health == 0);
+        CHECK(hasEvent(td::CombatVfxKind::ObstacleBreak, 1));
+
+        Game::Projectile pShot{};
+        pShot.source.cell = {7, 2};
+        pShot.source.facing = Facing::East;
+        pShot.originPos = g.Grid().CellCenter({7, 2});
+        pShot.damage = 6;
+        g.HitPillar({8, 2}, pShot);
+        CHECK(hasEvent(td::CombatVfxKind::ObstacleHit, 0));
+        g.HitPillar({8, 2}, pShot);
+        CheckedPush(g.m_enemies, {107, g.Grid().CellCenter({9, 2}), TileCoord{10, 2}});
+        g.FinishCollapse(g.m_pillars.front());
+        CHECK(hasEvent(td::CombatVfxKind::ObstacleBreak, 0));
+        CHECK(hasEvent(td::CombatVfxKind::EnemyDeath, 3));
+
+        // 5. E10 Carrier unload visual event
+        g.m_enemies.clear();
+        CheckedPush(g.m_enemies, {108, g.Grid().CellCenter({2, 2}), TileCoord{3, 2}});
+        CheckedPush(g.m_enemies, {109, g.Grid().CellCenter({2, 2}), TileCoord{3, 2}});
+        g.m_enemies[0].carrierCapacity = 2;
+        g.m_enemies[1].transportable = true;
+        g.UpdateCarrierBoarding(g.m_enemies[0]);
+        g.UnloadCarrierPassengers(g.m_enemies[0]);
+        CHECK(hasEvent(td::CombatVfxKind::EnemyCarrierUnload));
+    }
 };
 
 int main() {
@@ -322,4 +476,5 @@ int main() {
     EnemyMechanicsTest::Detour();
     EnemyMechanicsTest::Cargo(true);
     EnemyMechanicsTest::Cargo(false);
+    EnemyMechanicsTest::VisualEvents2D2();
 }

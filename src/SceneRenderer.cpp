@@ -402,6 +402,8 @@ SceneRenderer::SceneRenderer(const std::filesystem::path& shaderDir, const std::
     m_modules = {&m_pipeline, &m_pipeline.EffectsLifecycle(), &m_fluidSim, &m_pbr.Atmosphere(),
                  &m_portals, &m_vfx, &m_gpuDriven, &m_vxgi, &m_hizPyramid, &m_clouds, &m_particles,
                  &m_prayerSnow, &m_shadowMap, &m_spotShadows, &m_snapshotVisuals};
+    m_enemyFeedback.reserve(512);
+    m_obstacleFeedback.reserve(64);
     RebuildMapTextures(grid);
     for (int i = 0; i < static_cast<int>(ScenePropKind::Count); ++i) {
         m_scenePropMeshes.push_back(CreateScenePropMesh(static_cast<ScenePropKind>(i)));
@@ -591,6 +593,9 @@ void SceneRenderer::ResetHistory() {
     m_scorchMarks.clear();
     m_prevEnemyPositions.clear();
     m_enemyHistory.clear();
+    m_enemyFeedback.clear();
+    m_obstacleFeedback.clear();
+    m_feedbackFrame = 0;
     m_towerPrevModels.clear();
     m_m1TowerVisuals.clear();
     m_pillarPrevModels.clear();
@@ -749,9 +754,179 @@ void SceneRenderer::DrawTower(const glm::mat4& model, TowerPreset preset, float 
     }
 }
 
+void SceneRenderer::UpdateCombatFeedback(const Game& game, float simDt) {
+    const float simNow = game.SimTime();
+    if (m_hasPrevFrame && simDt <= 0.0F) {
+        return; // Strictly freeze render-side hit/obstacle timers during Space pause.
+    }
+    ++m_feedbackFrame;
+    const auto findEnemy = [&](std::uint32_t id) -> EnemyFeedbackEntry* {
+        for (auto& entry : m_enemyFeedback) {
+            if (entry.enemyId == id) return &entry;
+        }
+        return nullptr;
+    };
+    const auto makeAxis = [](std::uint32_t seed) -> glm::vec2 {
+        const float ang = static_cast<float>((seed * 137U + 29U) % 360U) * 0.01745329F;
+        return {std::cos(ang), std::sin(ang)};
+    };
+    for (const auto& enemy : game.Enemies()) {
+        if (enemy.health <= 0 || enemy.inStasis) continue;
+        EnemyFeedbackEntry* entry = findEnemy(enemy.id);
+        if (entry == nullptr) {
+            EnemyFeedbackEntry fresh{};
+            fresh.enemyId = enemy.id;
+            fresh.lastHealth = enemy.health;
+            fresh.lastRemainingHits = enemy.remainingHits;
+            fresh.lastHitFlash = enemy.hitFlashRemaining;
+            fresh.seenFrame = m_feedbackFrame;
+            if (enemy.hitFlashRemaining > 0.0F) {
+                const float elapsed = std::clamp(Game::kHitFlashSeconds - enemy.hitFlashRemaining, 0.0F, Game::kHitFlashSeconds);
+                fresh.shakeStartTime = simNow - elapsed;
+                fresh.shakeStrength = enemy.HasHitCountHp() ? 0.055F : 0.072F;
+                fresh.shakeAxis = makeAxis(enemy.id);
+            }
+            m_enemyFeedback.push_back(fresh);
+            continue;
+        }
+        const bool hit = enemy.hitFlashRemaining > entry->lastHitFlash + 1.0e-4F ||
+                         enemy.health < entry->lastHealth ||
+                         (enemy.HasHitCountHp() && enemy.remainingHits < entry->lastRemainingHits);
+        if (hit) {
+            const int loss = std::max(0, entry->lastHealth - enemy.health);
+            entry->shakeStartTime = simNow;
+            entry->shakeStrength = std::clamp(0.050F + 0.008F * static_cast<float>(loss), 0.050F, 0.095F);
+            entry->shakeAxis = makeAxis(enemy.id * 31U + static_cast<std::uint32_t>(enemy.health) * 17U +
+                                        static_cast<std::uint32_t>(m_feedbackFrame));
+        }
+        entry->lastHealth = enemy.health;
+        entry->lastRemainingHits = enemy.remainingHits;
+        entry->lastHitFlash = enemy.hitFlashRemaining;
+        entry->seenFrame = m_feedbackFrame;
+    }
+    m_enemyFeedback.erase(std::remove_if(m_enemyFeedback.begin(), m_enemyFeedback.end(),
+        [this](const EnemyFeedbackEntry& e) { return e.seenFrame != m_feedbackFrame; }),
+        m_enemyFeedback.end());
+
+    const auto findObs = [&](std::uint64_t key) -> ObstacleFeedbackEntry* {
+        for (auto& entry : m_obstacleFeedback) {
+            if (entry.cellKey == key) return &entry;
+        }
+        return nullptr;
+    };
+    const auto touchObstacle = [&](TileCoord cell, int hp, float existingHitFlash) {
+        const std::uint64_t key = CellKey(cell);
+        ObstacleFeedbackEntry* entry = findObs(key);
+        if (entry == nullptr) {
+            ObstacleFeedbackEntry fresh{key, hp, -10.0F, m_feedbackFrame};
+            if (existingHitFlash > 0.0F) {
+                fresh.hitStartTime = simNow - std::clamp(Game::kHitFlashSeconds - existingHitFlash, 0.0F, Game::kHitFlashSeconds);
+            } else {
+                const glm::vec3 center = game.Grid().CellCenter(cell);
+                for (const auto& ev : game.GetCombatVisualEvents()) {
+                    if (ev.kind == td::CombatVfxKind::ObstacleHit && VisualEventActive(ev, simNow) &&
+                        glm::dot(ev.startPos - center, ev.startPos - center) < 0.09F) {
+                        fresh.hitStartTime = std::max(fresh.hitStartTime, ev.spawnSimTime);
+                    }
+                }
+            }
+            m_obstacleFeedback.push_back(fresh);
+            return;
+        }
+        if (hp < entry->lastHealth || existingHitFlash > Game::kHitFlashSeconds * 0.85F) {
+            entry->hitStartTime = simNow;
+        }
+        entry->lastHealth = hp;
+        entry->seenFrame = m_feedbackFrame;
+    };
+    for (const auto& rock : game.BreachableRocks()) {
+        if (rock.health > 0) touchObstacle(rock.cell, rock.health, 0.0F);
+    }
+    for (const auto& pillar : game.Pillars()) {
+        if (!pillar.collapsed) touchObstacle(pillar.cell, pillar.health, pillar.hitFlashRemaining);
+    }
+    m_obstacleFeedback.erase(std::remove_if(m_obstacleFeedback.begin(), m_obstacleFeedback.end(),
+        [this](const ObstacleFeedbackEntry& e) { return e.seenFrame != m_feedbackFrame; }),
+        m_obstacleFeedback.end());
+}
+
+const SceneRenderer::EnemyFeedbackEntry* SceneRenderer::FindEnemyFeedback(std::uint32_t enemyId) const {
+    for (const auto& entry : m_enemyFeedback) {
+        if (entry.enemyId == enemyId) return &entry;
+    }
+    return nullptr;
+}
+
+const SceneRenderer::ObstacleFeedbackEntry* SceneRenderer::FindObstacleFeedback(TileCoord cell) const {
+    const std::uint64_t key = CellKey(cell);
+    for (const auto& entry : m_obstacleFeedback) {
+        if (entry.cellKey == key) return &entry;
+    }
+    return nullptr;
+}
+
+glm::vec3 SceneRenderer::EnemyHitShakeOffset(std::uint32_t enemyId, float simNow, float& recoilScaleY) const {
+    recoilScaleY = 1.0F;
+    const auto* entry = FindEnemyFeedback(enemyId);
+    if (!entry) return glm::vec3{0.0F};
+    constexpr float kShakeDuration = 0.14F;
+    const float age = simNow - entry->shakeStartTime;
+    if (age < 0.0F || age >= kShakeDuration) return glm::vec3{0.0F};
+    const float env = 1.0F - age / kShakeDuration;
+    const float damp = env * env;
+    const float osc = std::sin(age * 88.0F);
+    recoilScaleY = 1.0F - 0.065F * damp * std::abs(osc);
+    return {entry->shakeAxis.x * entry->shakeStrength * damp * osc, 0.0F,
+            entry->shakeAxis.y * entry->shakeStrength * damp * osc};
+}
+
+float SceneRenderer::ObstacleHitFlash(TileCoord cell, float simNow) const {
+    const auto* entry = FindObstacleFeedback(cell);
+    if (!entry) return 0.0F;
+    const float age = simNow - entry->hitStartTime;
+    if (age < 0.0F || age >= Game::kHitFlashSeconds) return 0.0F;
+    return HitFlash(Game::kHitFlashSeconds - age);
+}
+
+glm::vec3 SceneRenderer::ObstacleMicroShake(TileCoord cell, float simNow) const {
+    const auto* entry = FindObstacleFeedback(cell);
+    if (!entry) return glm::vec3{0.0F};
+    constexpr float kDuration = 0.16F;
+    const float age = simNow - entry->hitStartTime;
+    if (age < 0.0F || age >= kDuration) return glm::vec3{0.0F};
+    const float env = 1.0F - age / kDuration;
+    const float amp = 0.048F * env * env;
+    const float phase = age * 92.0F + static_cast<float>(cell.x * 3 + cell.z * 5);
+    return {std::sin(phase) * amp, 0.0F, std::cos(phase * 1.15F) * amp};
+}
+
+glm::mat4 SceneRenderer::BreachableRockTransform(const Game& game, const Game::BreachableRock& rock) const {
+    const float simNow = game.SimTime();
+    const glm::vec3 base = game.Grid().CellCenter(rock.cell) + ObstacleMicroShake(rock.cell, simNow);
+    const float yaw = static_cast<float>((rock.cell.x * 47 + rock.cell.z * 83) % 360) * 0.01745329F;
+    glm::mat4 model = glm::translate(glm::mat4{1.0F}, base);
+    model = glm::rotate(model, yaw, {0.0F, 1.0F, 0.0F});
+    // Taller, heavier fractured monolith silhouette distinct from low collapsed rubble debris.
+    return glm::scale(model, {1.36F, 1.78F, 1.36F});
+}
+
 void SceneRenderer::PrepareEnemyPose(EnemyPose& pose, const Game& game, const Game::Enemy& enemy,
                                      const BeatFrame& beat) const {
     const Environment& environment = game.GetEnvironment();
+    const float simNow = environment.AnimationTime();
+    float recoilY = 1.0F;
+    glm::vec3 visualShake = EnemyHitShakeOffset(enemy.id, simNow, recoilY);
+    if (enemy.overloadState == Game::Enemy::OverloadState::WarmingUp) {
+        const float p = enemy.overloadWarmupSeconds > 1.0e-4F
+            ? std::clamp(1.0F - enemy.overloadWarmupRemaining / enemy.overloadWarmupSeconds, 0.0F, 1.0F) : 1.0F;
+        const float tremor = 0.022F * (0.35F + 0.65F * p);
+        visualShake.x += std::sin(simNow * 74.0F + static_cast<float>(enemy.id)) * tremor;
+        visualShake.z += std::cos(simNow * 81.0F + static_cast<float>(enemy.id) * 1.7F) * tremor;
+    }
+    const float recoilXZ = 1.0F + 0.5F * (1.0F - recoilY);
+    const glm::mat4 hitJitter = glm::translate(glm::mat4{1.0F}, visualShake);
+    const glm::mat4 hitSquash = glm::scale(glm::mat4{1.0F}, {recoilXZ, recoilY, recoilXZ});
+
     const bool pinkSheep = UsesPinkSheepModel(enemy);
     const bool lamb = UsesLambModel(enemy);
     const bool fur = !pinkSheep && !lamb && UsesFurModel(enemy);
@@ -765,7 +940,7 @@ void SceneRenderer::PrepareEnemyPose(EnemyPose& pose, const Game& game, const Ga
               : m_monsterMesh.get();
     pose.lift = LightenLift(game, enemy);
     if (!pose.mesh) {
-        pose.model = glm::scale(glm::translate(EnemyFrame(game, enemy, beat, false),
+        pose.model = hitJitter * glm::scale(glm::translate(EnemyFrame(game, enemy, beat, false) * hitSquash,
                                    {0.0F, Game::kEnemyCenterHeight * enemy.visualScale, 0.0F}),
                                 kEnemySize * enemy.visualScale);
         return;
@@ -817,7 +992,7 @@ void SceneRenderer::PrepareEnemyPose(EnemyPose& pose, const Game& game, const Ga
         }
     }
     skinnedModel->ComputeJointMatrices(clip, time, pose.joints);
-    pose.model = glm::scale(EnemyFrame(game, enemy, beat, true), glm::vec3{scale});
+    pose.model = hitJitter * glm::scale(EnemyFrame(game, enemy, beat, true) * hitSquash, glm::vec3{scale});
 }
 
 void SceneRenderer::SetEnemyPose(const EnemyPose& pose, const Shader& shader,
@@ -1507,6 +1682,221 @@ void SceneRenderer::PrepareSocketEffects(const Game& game, const Camera& camera,
                                       {1.55F, 0.92F, 0.42F, 0.95F * fade},
                                       {1.35F, 0.32F, 0.10F, 0.0F}, true);
             }
+        } else if (event.kind == td::CombatVfxKind::EnemyRangedShot) {
+            // B4 sniper bolt / E3 heavy crimson-gold spear streak.
+            const float head = glm::smoothstep(0.0F, 0.62F, age);
+            const float tail = glm::smoothstep(0.18F, 0.95F, age);
+            const glm::vec3 p0 = glm::mix(event.startPos, event.endPos, tail);
+            const glm::vec3 p1 = glm::mix(event.startPos, event.endPos, head);
+            const float w = (variant ? 0.038F : 0.024F) * (0.35F + 0.65F * fade);
+            const glm::vec4 c0 = variant ? glm::vec4{1.45F, 0.22F, 0.14F, 0.92F * fade}
+                                         : glm::vec4{1.35F, 0.48F, 0.16F, 0.88F * fade};
+            const glm::vec4 c1 = variant ? glm::vec4{1.75F, 0.86F, 0.32F, 0.96F * fade}
+                                         : glm::vec4{1.65F, 0.82F, 0.36F, 0.92F * fade};
+            m_vfx.QueueSocketBeam(p0, p1, eye, w, c0, c1, true);
+        } else if (event.kind == td::CombatVfxKind::EnemyOpeningStrike) {
+            // E4 ambush opening strike: razor X-slash crimson-gold cross at target tower.
+            const glm::vec3 c = event.endPos + glm::vec3{0.0F, 0.56F, 0.0F};
+            const float span = 0.22F + 0.44F * glm::smoothstep(0.0F, 0.65F, age);
+            const glm::vec3 diagA{span, span * 0.65F, span * 0.45F};
+            const glm::vec3 diagB{-span, span * 0.65F, span * 0.45F};
+            m_vfx.QueueSocketBeam(c - diagA, c + diagA, eye, 0.036F * fade,
+                                  {1.45F, 0.14F, 0.38F, 0.96F * fade}, {1.80F, 0.86F, 0.32F, 0.96F * fade}, true);
+            m_vfx.QueueSocketBeam(c - diagB, c + diagB, eye, 0.036F * fade,
+                                  {1.80F, 0.86F, 0.32F, 0.96F * fade}, {1.45F, 0.14F, 0.38F, 0.96F * fade}, true);
+        } else if (event.kind == td::CombatVfxKind::EnemyExecuteStrike) {
+            // E5 judgment execution: towering crimson-white beam + locking strike tether.
+            const glm::vec3 dst = event.endPos + glm::vec3{0.0F, 0.06F, 0.0F};
+            const float pillarW = glm::mix(0.085F, 0.022F, age);
+            m_vfx.QueueSocketBeam(dst, dst + glm::vec3{0.0F, 3.6F, 0.0F}, eye, pillarW,
+                                  {1.65F, 0.14F, 0.38F, 0.98F * fade}, {1.85F, 0.86F, 0.92F, 0.28F * fade}, true);
+            m_vfx.QueueSocketBeam(event.startPos + glm::vec3{0.0F, 0.62F, 0.0F}, dst + glm::vec3{0.0F, 0.62F, 0.0F},
+                                  eye, 0.032F * fade, {1.50F, 0.16F, 0.44F, 0.92F * fade},
+                                  {1.85F, 0.72F, 0.80F, 0.92F * fade}, true);
+        } else if (event.kind == td::CombatVfxKind::EnemyMeleeSplash) {
+            // E7 orthogonal melee splash: 4 blazing amber-crimson ground cross arms.
+            const glm::vec3 c = event.startPos + glm::vec3{0.0F, 0.14F, 0.0F};
+            const float reach = glm::mix(0.28F, 1.18F, glm::smoothstep(0.0F, 0.78F, age));
+            for (const glm::vec3 arm : {glm::vec3{1, 0, 0}, glm::vec3{-1, 0, 0},
+                                        glm::vec3{0, 0, 1}, glm::vec3{0, 0, -1}}) {
+                m_vfx.QueueSocketBeam(c + arm * 0.18F, c + arm * reach, eye, 0.042F * fade,
+                                      {1.55F, 0.52F, 0.12F, 0.94F * fade},
+                                      {1.85F, 0.88F, 0.32F, 0.20F * fade}, true);
+            }
+        } else if (event.kind == td::CombatVfxKind::EnemyDeflectTrigger) {
+            // E11 3D deflection: crisp directional golden-cyan hex facet & ricochet streak facing incoming shot.
+            const glm::vec3 n = glm::length(event.normal) > 1.0e-4F ? glm::normalize(event.normal) : glm::vec3{0, 0, 1};
+            const glm::vec3 side = glm::length(glm::vec2{n.x, n.z}) > 1.0e-4F
+                ? glm::normalize(glm::vec3{-n.z, 0.0F, n.x}) : glm::vec3{1, 0, 0};
+            const glm::vec3 up = glm::normalize(glm::cross(side, n));
+            const glm::vec3 center = event.startPos + glm::vec3{0.0F, 0.46F, 0.0F} + n * 0.30F;
+            const float r = 0.24F + 0.16F * glm::smoothstep(0.0F, 0.75F, age);
+            for (int k = 0; k < 6; ++k) {
+                const float a0 = static_cast<float>(k) * (kPi / 3.0F);
+                const float a1 = static_cast<float>(k + 1) * (kPi / 3.0F);
+                const glm::vec3 p0 = center + (side * std::cos(a0) + up * std::sin(a0)) * r;
+                const glm::vec3 p1 = center + (side * std::cos(a1) + up * std::sin(a1)) * r;
+                m_vfx.QueueSocketBeam(p0, p1, eye, 0.022F * fade,
+                                      {1.55F, 0.96F, 0.24F, 0.96F * fade},
+                                      {0.34F, 0.94F, 1.45F, 0.96F * fade}, true);
+            }
+            // Ricochet deflection streak bouncing off the barrier.
+            const glm::vec3 bounce = glm::normalize(n * 0.55F + side * 0.65F + up * 0.45F);
+            m_vfx.QueueSocketBeam(center, center + bounce * (0.35F + 0.55F * age), eye, 0.024F * fade,
+                                  {1.70F, 0.95F, 0.34F, 0.95F * fade}, {0.36F, 0.95F, 1.45F, 0.0F}, true);
+        } else if (event.kind == td::CombatVfxKind::ObstacleBreak) {
+            // Directional rock/pillar smash kinetic streaks along collapse/breach vector.
+            const glm::vec3 dir = glm::length(glm::vec2{event.normal.x, event.normal.z}) > 1.0e-4F
+                ? glm::normalize(glm::vec3{event.normal.x, 0.0F, event.normal.z}) : glm::vec3{0, 0, 1};
+            const glm::vec3 right{-dir.z, 0.0F, dir.x};
+            const glm::vec3 origin = event.startPos + glm::vec3{0.0F, 0.34F, 0.0F};
+            const float spread = glm::smoothstep(0.0F, 0.85F, age);
+            for (int k = -2; k <= 2; ++k) {
+                const float lat = static_cast<float>(k) * 0.24F;
+                const glm::vec3 ray = glm::normalize(dir + right * lat + glm::vec3{0.0F, 0.35F + 0.12F * std::abs(lat), 0.0F});
+                m_vfx.QueueSocketBeam(origin + ray * (0.14F + 0.55F * spread),
+                                      origin + ray * (0.48F + 1.15F * spread), eye, 0.026F * fade,
+                                      {1.55F, 0.72F, 0.22F, 0.92F * fade},
+                                      {0.78F, 0.64F, 0.48F, 0.0F}, true);
+            }
+        }
+    }
+
+    // Phase 2D-2 persistent high-contrast enemy & obstacle socket beams (strictly AnimationTime-bound).
+    for (const auto& enemy : game.Enemies()) {
+        if (enemy.health <= 0 || enemy.inStasis) continue;
+        const glm::vec3 pos = game.EnemyDisplayPosition(enemy);
+        const float scale = enemy.visualScale;
+        // 1. B6 Airdrop twin contrail streaks during descent.
+        if (enemy.IsAirdropping()) {
+            const float trailLen = 0.95F;
+            const glm::vec3 side{0.16F * scale, 0.0F, 0.0F};
+            m_vfx.QueueSocketBeam(pos + side, pos + side + glm::vec3{0.0F, trailLen, 0.0F}, eye, 0.026F,
+                                  {1.55F, 0.74F, 0.22F, 0.92F}, {1.00F, 0.36F, 0.10F, 0.0F}, true);
+            m_vfx.QueueSocketBeam(pos - side, pos - side + glm::vec3{0.0F, trailLen, 0.0F}, eye, 0.026F,
+                                  {1.55F, 0.74F, 0.22F, 0.92F}, {1.00F, 0.36F, 0.10F, 0.0F}, true);
+            continue;
+        }
+        // 2. Blocked enemy tactical lock tether to blocking ground tower.
+        if (enemy.blockedBy) {
+            const glm::vec3 towerPos = game.TowerBase(*enemy.blockedBy) + glm::vec3{0.0F, 0.07F, 0.0F};
+            const glm::vec3 enemyFoot = pos + glm::vec3{0.0F, 0.07F, 0.0F};
+            if (glm::distance(towerPos, enemyFoot) > 0.06F) {
+                const float pulse = 0.72F + 0.28F * std::sin(now * 6.0F + static_cast<float>(enemy.id));
+                m_vfx.QueueSocketBeam(enemyFoot, towerPos, eye, 0.020F,
+                                      {1.10F * pulse, 0.68F * pulse, 0.18F, 0.84F},
+                                      {0.26F, 0.86F, 1.15F, 0.84F}, true);
+            }
+        }
+        // 3. E5 Execute live lock-on laser & target reticle cross-beams.
+        if (enemy.executeTargetCell) {
+            const float progress = enemy.executeChargeSeconds > 1.0e-4F
+                ? std::clamp(enemy.executeChargeElapsed / enemy.executeChargeSeconds, 0.0F, 1.0F) : 1.0F;
+            const glm::vec3 src = pos + glm::vec3{0.0F, 0.66F * scale, 0.0F};
+            const glm::vec3 dst = game.TowerBase(*enemy.executeTargetCell) + glm::vec3{0.0F, 0.68F, 0.0F};
+            const float flicker = 0.78F + 0.22F * std::sin(now * (10.0F + 18.0F * progress));
+            const float width = glm::mix(0.018F, 0.044F, progress);
+            m_vfx.QueueSocketBeam(src, dst, eye, width,
+                                  {1.55F * flicker, 0.14F, 0.42F, 0.92F},
+                                  {1.85F * flicker, 0.34F + 0.56F * progress, 0.58F + 0.36F * progress, 0.96F}, true);
+            // Converging vertical lock spire over E5.
+            const float spireH = 0.55F + 0.95F * progress;
+            m_vfx.QueueSocketBeam(src, src + glm::vec3{0.0F, spireH, 0.0F}, eye, 0.022F + 0.020F * progress,
+                                  {1.65F, 0.18F, 0.44F, 0.94F}, {1.85F, 0.86F, 0.92F, 0.18F}, true);
+        }
+        // 4. E11 Totem active vertical beacon spire & crisp thin tactical perimeter ring (suppressed if silenced).
+        if (enemy.totemAura != TotemAuraKind::None && !enemy.silenced &&
+            enemy.ActiveWaveTime(game.WaveClock()) >= static_cast<double>(enemy.abilityActivationTime)) {
+            const glm::vec3 col = enemy.totemAura == TotemAuraKind::Haste
+                ? glm::vec3{0.24F, 1.35F, 0.52F}
+                : (enemy.totemAura == TotemAuraKind::Stealth
+                    ? glm::vec3{0.62F, 0.30F, 1.48F}
+                    : glm::vec3{1.45F, 1.04F, 0.24F});
+            const glm::vec3 topCol = enemy.totemAura == TotemAuraKind::Deflect
+                ? glm::vec3{0.34F, 1.18F, 1.55F} : col * 1.15F;
+            const float pulse = 0.85F + 0.15F * std::sin(now * 4.2F + static_cast<float>(enemy.id));
+            const glm::vec3 base = pos + glm::vec3{0.0F, 0.14F, 0.0F};
+            m_vfx.QueueSocketBeam(base, base + glm::vec3{0.0F, 1.45F * scale * pulse, 0.0F}, eye, 0.030F,
+                                  glm::vec4{col, 0.92F}, glm::vec4{topCol, 0.22F}, true);
+            if (enemy.auraRadius > 0.0F) {
+                constexpr int kPerimSegs = 24;
+                const float r = enemy.auraRadius;
+                const float yPerim = pos.y + 0.06F;
+                const float spin = now * 0.32F;
+                for (int s = 0; s < kPerimSegs; ++s) {
+                    const float a0 = spin + static_cast<float>(s) * (2.0F * kPi / static_cast<float>(kPerimSegs));
+                    const float a1 = spin + static_cast<float>(s + 1) * (2.0F * kPi / static_cast<float>(kPerimSegs));
+                    const glm::vec3 p0{pos.x + std::cos(a0) * r, yPerim, pos.z + std::sin(a0) * r};
+                    const glm::vec3 p1{pos.x + std::cos(a1) * r, yPerim, pos.z + std::sin(a1) * r};
+                    const glm::vec4 cA{col, 0.78F * pulse};
+                    const glm::vec4 cB{topCol, 0.78F * pulse};
+                    m_vfx.QueueSocketBeam(p0, p1, eye, 0.022F, cA, cB, true);
+                }
+            }
+        }
+        // 4B. E1_Explode crisp thin blast-radius warning perimeter (constant slim width regardless of radius).
+        if (enemy.deathrattle == DeathrattleKind::Explode && !enemy.silenced) {
+            const float hpFrac = static_cast<float>(enemy.health) / static_cast<float>(std::max(1, enemy.MaxHealth()));
+            const float urgency = 1.0F - hpFrac;
+            const float fastPulse = 0.65F + 0.35F * std::sin(now * (5.5F + 9.0F * urgency));
+            const float r = std::clamp(enemy.explodeRadius, 0.6F, 3.2F);
+            const float yWarn = pos.y + 0.055F;
+            constexpr int kWarnSegs = 18;
+            const float spin = -now * 0.55F;
+            for (int s = 0; s < kWarnSegs; ++s) {
+                if ((s & 1) && urgency < 0.35F) continue; // Dashed when healthy, solid when low HP!
+                const float a0 = spin + static_cast<float>(s) * (2.0F * kPi / static_cast<float>(kWarnSegs));
+                const float a1 = spin + (static_cast<float>(s) + 0.78F) * (2.0F * kPi / static_cast<float>(kWarnSegs));
+                const glm::vec3 p0{pos.x + std::cos(a0) * r, yWarn, pos.z + std::sin(a0) * r};
+                const glm::vec3 p1{pos.x + std::cos(a1) * r, yWarn, pos.z + std::sin(a1) * r};
+                const float alpha = (0.48F + 0.44F * urgency) * fastPulse;
+                m_vfx.QueueSocketBeam(p0, p1, eye, 0.020F + 0.010F * urgency,
+                                      {1.45F, 0.34F, 0.08F, alpha}, {1.75F, 0.68F, 0.16F, alpha}, true);
+            }
+        }
+    }
+
+    // 5. Damaged BreachableRock & Pillar exterior glowing amber-orange fracture cracks (tightly hugging surface).
+    const auto drawCracks = [&](glm::vec3 center, float radiusBottom, float radiusTop, float height, float damageFrac, int seed) {
+        if (damageFrac <= 0.01F) return;
+        const int crackCount = damageFrac >= 0.65F ? 6 : (damageFrac >= 0.30F ? 4 : 2);
+        const float pulse = 0.80F + 0.20F * std::sin(now * (damageFrac >= 0.65F ? 8.5F : 4.0F) + static_cast<float>(seed));
+        const glm::vec4 colA{1.45F * pulse, 0.42F * pulse, 0.08F, 0.94F};
+        const glm::vec4 colB{1.85F * pulse, 0.88F * pulse, 0.28F, 0.96F};
+        const float width = damageFrac >= 0.65F ? 0.026F : 0.018F;
+        for (int c = 0; c < crackCount; ++c) {
+            const float ang0 = static_cast<float>(c) * (2.0F * kPi / static_cast<float>(crackCount)) +
+                               static_cast<float>(seed % 11) * 0.45F;
+            const float angMid = ang0 + ((c & 1) ? 0.30F : -0.30F);
+            const float angTop = angMid + ((c & 1) ? -0.18F : 0.18F);
+            const float f0 = 0.12F + 0.08F * static_cast<float>(c % 2);
+            const float f1 = 0.46F + 0.08F * static_cast<float>((c + 1) % 2);
+            const float f2 = 0.80F - 0.06F * static_cast<float>(c % 2);
+            const float r0 = glm::mix(radiusBottom, radiusTop, f0);
+            const float r1 = glm::mix(radiusBottom, radiusTop, f1);
+            const float r2 = glm::mix(radiusBottom, radiusTop, f2);
+            const glm::vec3 p0 = center + glm::vec3{std::cos(ang0) * r0, height * f0, std::sin(ang0) * r0};
+            const glm::vec3 p1 = center + glm::vec3{std::cos(angMid) * r1, height * f1, std::sin(angMid) * r1};
+            const glm::vec3 p2 = center + glm::vec3{std::cos(angTop) * r2, height * f2, std::sin(angTop) * r2};
+            m_vfx.QueueSocketBeam(p0, p1, eye, width, colA, colB, true);
+            m_vfx.QueueSocketBeam(p1, p2, eye, width * 0.85F, colB, colA, true);
+        }
+    };
+    for (const auto& rock : game.BreachableRocks()) {
+        if (rock.health <= 0 || rock.maxHealth <= 0) continue;
+        const float dmg = 1.0F - static_cast<float>(rock.health) / static_cast<float>(rock.maxHealth);
+        if (dmg > 0.01F) {
+            const glm::vec3 c = game.Grid().CellCenter(rock.cell) + ObstacleMicroShake(rock.cell, now);
+            drawCracks(c, 0.39F, 0.21F, 0.64F, dmg, rock.cell.x * 13 + rock.cell.z * 29);
+        }
+    }
+    for (const auto& pillar : game.Pillars()) {
+        if (pillar.collapsed || pillar.fallStep) continue;
+        const float dmg = 1.0F - static_cast<float>(pillar.health) / static_cast<float>(Game::kPillarHealth);
+        if (dmg > 0.01F) {
+            const glm::vec3 c = game.Grid().CellCenter(pillar.cell) + ObstacleMicroShake(pillar.cell, now);
+            drawCracks(c, 0.20F, 0.19F, Game::kPillarHeight * 0.88F, dmg,
+                       pillar.cell.x * 17 + pillar.cell.z * 31);
         }
     }
 }
@@ -1769,13 +2159,14 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
                              glm::length(camTarget - m_prevCameraTarget) > 1.0e-4F;
     const float depthRange = glm::length(camPos) + 12.0F;
 
+    const float simDt = m_hasPrevFrame && !game.IsPaused() ? std::max(0.0F, game.SimTime() - m_prevAnimTime) : 0.0F;
+    UpdateCombatFeedback(game, simDt);
     if (m_enemyPoses.size() < game.Enemies().size()) {
         m_enemyPoses.resize(game.Enemies().size());
     }
     for (std::size_t i = 0; i < game.Enemies().size(); ++i) {
         PrepareEnemyPose(m_enemyPoses[i], game, game.Enemies()[i], beat);
     }
-    const float simDt = m_hasPrevFrame && !game.IsPaused() ? std::max(0.0F, game.SimTime() - m_prevAnimTime) : 0.0F;
     PrepareTowerPoses(game, simDt);
     PrepareSnapshotVisuals(game, beat);
     PrepareSocketEffects(game, camera, beat, simDt);
@@ -2752,6 +3143,12 @@ void SceneRenderer::InjectVoxels(const Game& game, const BeatFrame& beat, const 
     for (const auto cell : game.Rocks()) {
         add(RockTransform(grid.CellCenter(cell)), -0.5F * kRockSize, 0.5F * kRockSize, {0.26F, 0.22F, 0.29F});
     }
+    for (const auto& rock : game.BreachableRocks()) {
+        if (rock.health <= 0) continue;
+        const float dmg = rock.maxHealth > 0 ? 1.0F - static_cast<float>(rock.health) / static_cast<float>(rock.maxHealth) : 0.0F;
+        add(translated(grid.CellCenter(rock.cell)), {-0.38F, 0.0F, -0.38F}, {0.38F, 0.76F, 0.38F},
+            {0.44F, 0.37F, 0.31F}, glm::vec3{0.32F, 0.11F, 0.02F} * dmg, true);
+    }
     for (const auto& pillar : game.Pillars()) {
         if (pillar.collapsed) continue;
         add(PillarTransform(grid.CellCenter(pillar.cell), pillar), {-Game::kPillarRadius, 0, -Game::kPillarRadius},
@@ -2759,6 +3156,7 @@ void SceneRenderer::InjectVoxels(const Game& game, const BeatFrame& beat, const 
             glm::vec3{0}, !pillar.fallStep);
     }
     for (const auto& enemy : game.Enemies()) {
+        if (enemy.inStasis) continue;
         const bool pinkSheep = UsesPinkSheepModel(enemy);
         const bool lamb = UsesLambModel(enemy);
         const bool furry = !pinkSheep && !lamb && UsesFurModel(enemy);
@@ -2939,17 +3337,37 @@ void SceneRenderer::BuildStaticInstances(const Game& game, const BeatFrame& beat
         m_gpuDriven.SubmitInstance(StaticAssetId::Rubble, model, model, glm::vec3{1.0F});
     }
 
+    // 4B) Formal Breachable Rocks (damage-graded tint + molten crack emission + hit flash & micro-shake)
+    const float simNow = game.SimTime();
+    for (const auto& rock : game.BreachableRocks()) {
+        if (rock.health <= 0) continue;
+        const glm::mat4 model = BreachableRockTransform(game, rock);
+        const float hpRatio = rock.maxHealth > 0
+            ? std::clamp(static_cast<float>(rock.health) / static_cast<float>(rock.maxHealth), 0.0F, 1.0F) : 1.0F;
+        const float dmg = 1.0F - hpRatio;
+        const float pulse = 0.80F + 0.20F * std::sin(simNow * (hpRatio <= 0.34F ? 8.0F : 3.5F));
+        const glm::vec3 tint = glm::mix(glm::vec3{0.84F, 0.78F, 0.70F}, glm::vec3{0.92F, 0.68F, 0.54F}, dmg);
+        const glm::vec3 crackEm = dmg > 0.01F ? glm::vec3{0.24F, 0.07F, 0.015F} * (dmg * dmg * pulse) : glm::vec3{0.0F};
+        m_gpuDriven.SubmitInstance(StaticAssetId::Rubble, model, model, tint,
+                                   ObstacleHitFlash(rock.cell, simNow), crackEm);
+    }
+
     // 5) Standing & Falling Stone Pillars
     for (const auto& pillar : game.Pillars()) {
         if (pillar.collapsed) {
             continue;
         }
-        const glm::mat4 model = PillarTransform(game.Grid().CellCenter(pillar.cell), pillar);
+        const glm::vec3 shake = pillar.fallStep ? glm::vec3{0.0F} : ObstacleMicroShake(pillar.cell, simNow);
+        const glm::mat4 model = PillarTransform(game.Grid().CellCenter(pillar.cell) + shake, pillar);
         const auto prevIt = m_pillarPrevModels.find(CellKey(pillar.cell));
         const glm::mat4 prevModel = (prevIt != m_pillarPrevModels.end()) ? prevIt->second : model;
-        const glm::vec3 tint = pillar.health == 0 ? glm::vec3{1.35F, 0.82F, 0.44F} : glm::vec3{1.0F};
+        const float dmg = 1.0F - std::clamp(static_cast<float>(pillar.health) / static_cast<float>(Game::kPillarHealth), 0.0F, 1.0F);
+        const float pulse = 0.82F + 0.18F * std::sin(simNow * (pillar.health == 0 ? 8.5F : 4.0F));
+        const glm::vec3 tint = pillar.health == 0 ? glm::vec3{1.10F, 0.78F, 0.54F}
+                                                  : glm::mix(glm::vec3{1.0F}, glm::vec3{1.04F, 0.90F, 0.78F}, dmg);
+        const glm::vec3 crackEm = dmg > 0.01F ? glm::vec3{0.22F, 0.07F, 0.015F} * (dmg * dmg * pulse) : glm::vec3{0.0F};
         m_gpuDriven.SubmitInstance(StaticAssetId::Pillar, model, prevModel,
-                                   tint, HitFlash(pillar.hitFlashRemaining));
+                                   tint, HitFlash(pillar.hitFlashRemaining), crackEm);
     }
 
     // 5B) Fungi Old Dam MDI Psychedelic Glowing Small Mushroom Clusters (zero extra draw calls + F8 beat velocity!)
@@ -3053,6 +3471,7 @@ void SceneRenderer::DrawShadowCasters(const Game& game, const BeatFrame& beat, c
     DrawPortalFrames(game, settings, &depth);
 
     for (std::size_t i = 0; i < game.Enemies().size(); ++i) {
+        if (game.Enemies()[i].inStasis) continue;
         const auto& pose = m_enemyPoses[i];
         if (!pose.mesh) {
             depth.SetFloat("uLightenLift", pose.lift);
@@ -3064,6 +3483,7 @@ void SceneRenderer::DrawShadowCasters(const Game& game, const BeatFrame& beat, c
     const auto& skinnedDepth = m_shadowMap.SkinnedShader();
     skinnedDepth.Use();
     for (std::size_t i = 0; i < game.Enemies().size(); ++i) {
+        if (game.Enemies()[i].inStasis) continue;
         const auto& pose = m_enemyPoses[i];
         if (pose.mesh) {
             SetEnemyPose(pose, skinnedDepth);
@@ -3256,12 +3676,31 @@ void SceneRenderer::DrawOpaque(const Game& game, const Camera& camera, const glm
     }
     for (std::size_t i = 0; i < game.Enemies().size(); ++i) {
         const auto& enemy = game.Enemies()[i];
+        if (enemy.inStasis) continue;
         const auto& pose = m_enemyPoses[i];
         const auto& shader = pose.mesh ? m_skinnedShader : m_shader;
         shader.Use();
+        const float animNow = environment.AnimationTime();
         const bool empowered = game.IsEmpowered(enemy);
-        const bool originium = game.EnemyFloor(enemy) == TileEffect::Originium;
-        shader.SetFloat("uEmission", empowered ? 0.32F : (enemy.isFlying ? 0.08F : 0.0F));
+        const bool originiumDot = enemy.originiumTickRemaining >= 0.0F || game.EnemyFloor(enemy) == TileEffect::Originium;
+        const bool stealthed = enemy.IsStealthed();
+        const bool overloading = enemy.overloadState == Game::Enemy::OverloadState::WarmingUp;
+        const bool overloaded = enemy.IsOverloaded();
+        const bool selfBleed = enemy.selfBleedPctPerSec > 0.0F;
+        float emission = empowered ? 0.32F : (enemy.isFlying ? 0.08F : 0.0F);
+        if (overloaded) {
+            emission = std::max(emission, 0.44F + 0.10F * std::sin(animNow * 9.0F));
+        } else if (overloading) {
+            const float p = enemy.overloadWarmupSeconds > 1.0e-4F
+                ? std::clamp(1.0F - enemy.overloadWarmupRemaining / enemy.overloadWarmupSeconds, 0.0F, 1.0F) : 1.0F;
+            emission = std::max(emission, 0.14F + 0.38F * p * (0.65F + 0.35F * std::sin(animNow * 16.0F)));
+        } else if (selfBleed) {
+            const float hpRatio = static_cast<float>(enemy.health) / static_cast<float>(std::max(1, enemy.MaxHealth()));
+            emission = std::max(emission, 0.12F + 0.20F * (1.0F - hpRatio));
+        } else if (stealthed) {
+            emission = std::max(emission, 0.10F);
+        }
+        shader.SetFloat("uEmission", emission);
         shader.SetFloat("uHitFlash", HitFlash(enemy.hitFlashRemaining));
         shader.SetFloat("uLighten", pose.lift > 0.0F ? 1.0F : 0.0F);
         const auto histIt = m_enemyHistory.find(enemy.id);
@@ -3269,11 +3708,19 @@ void SceneRenderer::DrawOpaque(const Game& game, const Camera& camera, const glm
         const EnemyHistory* prevEnemy = (histIt != m_enemyHistory.end() &&
                                          histIt->second.teleportGeneration == enemy.teleportGeneration)
             ? &histIt->second : nullptr;
-        const glm::vec4 customTint{enemy.colorTint, 1.0F};
+        glm::vec4 customTint{enemy.colorTint, 1.0F};
+        if (stealthed) {
+            // Spectral shadowy blue-violet cloak so stealthed enemies stand out clearly in both day & night.
+            customTint = glm::mix(customTint, glm::vec4{0.34F, 0.36F, 0.72F, 1.0F}, 0.68F);
+        } else if (overloaded) {
+            customTint = glm::mix(customTint, glm::vec4{1.00F, 0.54F, 0.22F, 1.0F}, 0.52F);
+        } else if (overloading) {
+            customTint = glm::mix(customTint, glm::vec4{1.00F, 0.72F, 0.32F, 1.0F}, 0.38F);
+        }
         if (pose.mesh) {
             const auto baseTint = empowered ? glm::vec4{0.86F, 0.35F, 1.0F, 1.0F}
-                                : originium ? glm::vec4{1.0F, 0.65F, 0.45F, 1.0F}
-                                            : glm::vec4{1.0F};
+                                : originiumDot ? glm::vec4{0.92F, 0.52F, 0.56F, 1.0F}
+                                               : glm::vec4{1.0F};
             shader.SetVec4("uTint", baseTint * customTint);
             shader.SetMat3("uNormalMatrix", glm::inverseTranspose(glm::mat3(pose.model)));
             SetEnemyPose(pose, shader, prevEnemy);
@@ -3285,8 +3732,8 @@ void SceneRenderer::DrawOpaque(const Game& game, const Camera& camera, const glm
             shader.SetFloat("uLightenLift", pose.lift);
             shader.SetFloat("uPrevLightenLift", prevEnemy ? prevEnemy->lift : pose.lift);
             const auto baseTint = empowered ? glm::vec4{0.86F, 0.35F, 1.0F, 1.0F}
-                                : originium ? glm::vec4{0.99F, 0.57F, 0.38F, 1.0F}
-                                            : glm::vec4{0.91F, 0.27F, 0.22F, 1.0F};
+                                : originiumDot ? glm::vec4{0.84F, 0.34F, 0.38F, 1.0F}
+                                               : glm::vec4{0.91F, 0.27F, 0.22F, 1.0F};
             DrawMesh(m_cube, pose.model, baseTint * customTint, nullptr, prevEnemy ? &prevEnemy->model : nullptr);
         }
     }
@@ -3571,14 +4018,28 @@ void SceneRenderer::DrawTransparent(const Game& game, const Camera& camera, cons
     const bool markedEnemy = showCombat && std::any_of(game.Enemies().begin(), game.Enemies().end(),
         [](const auto& enemy) {
             return enemy.health > 0 && !enemy.inStasis &&
-                   (enemy.HasBounty() || enemy.prayer.remainingTime > 0.0F || enemy.stunnedRemaining > 0.0F);
+                   (enemy.HasBounty() || enemy.prayer.remainingTime > 0.0F || enemy.stunnedRemaining > 0.0F ||
+                    enemy.slowedRemaining > 0.0F || enemy.IsFrozen() || enemy.originiumTickRemaining >= 0.0F ||
+                    enemy.silenced || enemy.isBossOrUnstoppable || enemy.deathrattle != DeathrattleKind::None ||
+                    enemy.selfBleedPctPerSec > 0.0F || enemy.IsStealthed() || enemy.openingStrikeAvailable ||
+                    enemy.executeTargetCell.has_value() ||
+                    (enemy.refractionResistBonus > 0 && !enemy.refractionBroken) ||
+                    enemy.breachProgress > 0.0F || enemy.overloadWarmupSeconds > 0.0F ||
+                    enemy.HasHitCountHp() || enemy.carrierCapacity > 0 || enemy.unblockable ||
+                    enemy.totemAura != TotemAuraKind::None || enemy.auraHasteApplied > 0.0F ||
+                    enemy.auraDeflectActive);
         });
     const bool towerGlass = showCombat && std::any_of(m_m1TowerVisuals.begin(), m_m1TowerVisuals.end(),
         [](const auto& entry) { return entry.second.translucent; });
     const bool socketDraws = showCombat && m_vfx.HasSocketDraws();
+    const bool damagedObstacle = showCombat && (
+        std::any_of(game.BreachableRocks().begin(), game.BreachableRocks().end(),
+            [](const auto& rock) { return rock.health > 0 && rock.maxHealth > 0 && rock.health < rock.maxHealth; }) ||
+        std::any_of(game.Pillars().begin(), game.Pillars().end(),
+            [](const auto& pillar) { return !pillar.collapsed && pillar.health == 0; }));
     const bool socketRings = showCombat &&
-        (std::any_of(game.Towers().begin(), game.Towers().end(), [](const auto& tower) {
-            if (tower.combat.emeraldVeilSec > 0.0F) return true;
+        (damagedObstacle || std::any_of(game.Towers().begin(), game.Towers().end(), [](const auto& tower) {
+            if (tower.combat.emeraldVeilSec > 0.0F || tower.IsBurning()) return true;
             if (!tower.m1Combat) return false;
             if (tower.combat.state == td::TowerState::Morphing || td::CanActivateSkill(tower.combat)) return true;
             if (tower.combat.skillActive &&
@@ -3592,6 +4053,8 @@ void SceneRenderer::DrawTransparent(const Game& game, const Camera& camera, cons
                        event.kind != td::CombatVfxKind::CasterSkillBeam &&
                        event.kind != td::CombatVfxKind::SniperPierceBeam &&
                        event.kind != td::CombatVfxKind::GuardSwordWave &&
+                       event.kind != td::CombatVfxKind::EnemyRangedShot &&
+                       event.kind != td::CombatVfxKind::EnemyOpeningStrike &&
                        VisualEventActive(event, game.SimTime());
             }));
     const bool snapshotGlass = showCombat && (markedEnemy || m_snapshotVisuals.dronesDeployed ||
@@ -3943,19 +4406,216 @@ void SceneRenderer::DrawSnapshotTransparency(const Game& game, const BeatFrame& 
         m_shader.SetInt("uCombatFlat", 1);
     }
     const glm::vec3 right{view[0][0], 0.0F, view[2][0]};
+    const auto statusRing = [&](const Mesh& mesh, glm::vec3 pos, float radius, glm::vec3 color, float alpha, float yawRad = 0.0F) {
+        auto m = glm::translate(glm::mat4{1.0F}, pos);
+        if (std::abs(yawRad) > 1.0e-4F) m = glm::rotate(m, yawRad, glm::vec3{0.0F, 1.0F, 0.0F});
+        m = glm::scale(m, glm::vec3{radius});
+        m_shader.SetVec3("uCombatEmission", color * (0.45F + 0.55F * alpha));
+        DrawMesh(mesh, m, glm::vec4{color, alpha});
+    };
     for (const auto& enemy : game.Enemies()) {
-        if (enemy.health <= 0 || enemy.inStasis ||
-            (!enemy.HasBounty() && enemy.prayer.remainingTime <= 0.0F && enemy.stunnedRemaining <= 0.0F)) continue;
+        if (enemy.health <= 0 || enemy.inStasis) continue;
         const auto feet = glm::vec3(EnemyFrame(game, enemy, beat, HasSkinnedEnemy())[3]) +
                           glm::vec3{0.0F, LightenLift(game, enemy), 0.0F};
         const float scale = enemy.visualScale;
         const float yaw = now * 1.35F + static_cast<float>(enemy.id % 23);
-        const auto marker = [&](glm::vec3 position, float size, glm::vec3 color) {
+        const float pulse = 0.5F + 0.5F * std::sin(now * 4.8F + static_cast<float>(enemy.id) * 0.7F);
+        const auto marker = [&](glm::vec3 position, float size, glm::vec3 color, float alpha = 0.93F) {
             auto model = glm::rotate(glm::translate(glm::mat4{1.0F}, position), yaw, glm::vec3{0, 1, 0});
             model = glm::scale(model, {size, 1.28F * size, size});
             m_shader.SetVec3("uCombatEmission", color * 0.78F);
-            DrawMesh(m_hollowGateCore, model, glm::vec4{color, 0.93F});
+            DrawMesh(m_hollowGateCore, model, glm::vec4{color, alpha});
         };
+
+        // ---- Tier 0..2 Ground Status Rings (strictly separated radii & heights to avoid muddying) ----
+        // Tier 0 (y+0.024): Silenced (Supporter Silence prayer OR direct silence)
+        if (enemy.silenced || (enemy.prayer.remainingTime > 0.0F && enemy.prayer.mode == td::PrayerMode::Silence)) {
+            const float radius = std::max(0.27F, 1.28F * Game::kEnemyHalfWidth * scale);
+            statusRing(m_silenceRing, feet + glm::vec3{0.0F, 0.024F, 0.0F}, radius,
+                       {0.68F, 0.16F, 0.44F}, 0.80F, now * 0.65F);
+        }
+        // Tier 1a (y+0.030): Frozen crisp base frost rim (complements WBOIT ice shell)
+        if (enemy.IsFrozen()) {
+            const float fade = glm::smoothstep(0.0F, 0.15F, enemy.freezeRemaining);
+            statusRing(m_socketRing, feet + glm::vec3{0.0F, 0.030F, 0.0F}, 0.39F * scale,
+                       {0.46F, 0.92F, 1.00F}, 0.82F * fade, -now * 0.8F);
+        }
+        // Tier 1b (y+0.036): Slowed icy-teal chill ring (distinct from Silence & Originium)
+        if (enemy.slowedRemaining > 0.0F) {
+            const float slowFade = glm::smoothstep(0.0F, 0.22F, enemy.slowedRemaining);
+            statusRing(m_socketRing, feet + glm::vec3{0.0F, 0.036F, 0.0F}, 0.34F * scale,
+                       {0.16F, 0.78F, 0.96F}, 0.78F * slowFade, now * 1.9F);
+        }
+        // Tier 2 (y+0.044): Originium permanent DoT dark crimson-obsidian outer corrosion ring + etched shards
+        if (enemy.originiumTickRemaining >= 0.0F) {
+            const float outerR = (enemy.IsFrozen() ? 0.50F : 0.44F) * scale;
+            statusRing(m_socketRing, feet + glm::vec3{0.0F, 0.044F, 0.0F}, outerR,
+                       {0.68F, 0.07F, 0.14F}, 0.84F, -now * 1.15F);
+            for (int k = 0; k < 3; ++k) {
+                const float ang = now * 1.6F + static_cast<float>(k) * 2.0944F + static_cast<float>(enemy.id);
+                const glm::vec3 shardPos = feet + glm::vec3{std::cos(ang) * outerR, 0.07F + 0.025F * pulse, std::sin(ang) * outerR};
+                const auto sm = glm::scale(glm::rotate(glm::translate(glm::mat4{1.0F}, shardPos), -ang, glm::vec3{0, 1, 0}),
+                                           glm::vec3{0.26F * scale, 0.44F * scale, 0.26F * scale});
+                m_shader.SetVec3("uCombatEmission", {0.72F, 0.05F, 0.12F});
+                DrawMesh(m_hollowGateCore, sm, {0.36F, 0.04F, 0.09F, 0.92F});
+            }
+        }
+
+        // ---- Tier 3 Body & Archetype Procedural Visuals (E1..E11 & Boss) ----
+        // Boss / Unstoppable authoritative royal crimson-gold double ring + crown
+        if (enemy.isBossOrUnstoppable) {
+            statusRing(m_socketRing, feet + glm::vec3{0.0F, 0.050F, 0.0F}, 0.54F * scale,
+                       {0.96F, 0.20F, 0.30F}, 0.88F, now * 0.85F);
+            statusRing(m_socketRing, feet + glm::vec3{0.0F, 0.056F, 0.0F}, 0.64F * scale,
+                       {1.00F, 0.78F, 0.22F}, 0.76F, -now * 0.65F);
+            marker(feet + glm::vec3{0.0F, 1.38F * scale + 0.08F, 0.0F}, 0.92F * scale, {1.00F, 0.78F, 0.22F});
+        }
+        // E1_Split: orbiting magenta-violet mitosis spores while unsilenced
+        if (enemy.deathrattle == DeathrattleKind::Split && !enemy.silenced) {
+            for (int k = 0; k < 2; ++k) {
+                const float ang = now * 2.4F + static_cast<float>(k) * kPi + static_cast<float>(enemy.id);
+                const glm::vec3 sp = feet + glm::vec3{std::cos(ang) * 0.34F * scale, 0.44F * scale + 0.06F * std::sin(ang),
+                                                      std::sin(ang) * 0.34F * scale};
+                marker(sp, 0.36F * scale, {0.94F, 0.28F, 1.00F}, 0.86F);
+            }
+        }
+        // E1_Explode: volatile fiery-orange pulsing core (blast perimeter drawn as slim dashed/solid beam ring)
+        if (enemy.deathrattle == DeathrattleKind::Explode && !enemy.silenced) {
+            const float hpFrac = static_cast<float>(enemy.health) / static_cast<float>(std::max(1, enemy.MaxHealth()));
+            const float urgency = 1.0F - hpFrac;
+            const float fastPulse = 0.5F + 0.5F * std::sin(now * (5.5F + 9.0F * urgency));
+            statusRing(m_socketRing, feet + glm::vec3{0.0F, 0.042F, 0.0F}, 0.36F * scale,
+                       {1.00F, 0.38F, 0.08F}, 0.65F + 0.30F * urgency, now * 1.4F);
+            marker(feet + glm::vec3{0.0F, 0.58F * scale, 0.0F}, (0.48F + 0.16F * fastPulse) * scale,
+                   {1.00F, 0.44F + 0.32F * fastPulse, 0.10F}, 0.92F);
+        }
+        // E2 Self-Bleed: crimson-scarlet berserk aura ring (intensifies as HP drops)
+        if (enemy.selfBleedPctPerSec > 0.0F) {
+            const float hpFrac = static_cast<float>(enemy.health) / static_cast<float>(std::max(1, enemy.MaxHealth()));
+            statusRing(m_socketRing, feet + glm::vec3{0.0F, 0.032F, 0.0F}, (0.31F + 0.05F * pulse) * scale,
+                       {0.92F, 0.10F, 0.18F}, 0.58F + 0.32F * (1.0F - hpFrac), -now * 2.2F);
+        }
+        // E4 Stealth cloak veil + opening-strike lethal glint
+        if (enemy.IsStealthed()) {
+            statusRing(m_socketRing, feet + glm::vec3{0.0F, 0.034F, 0.0F}, 0.37F * scale,
+                       {0.34F, 0.24F, 0.88F}, 0.74F, now * 1.7F);
+        }
+        if (enemy.openingStrikeAvailable) {
+            const glm::vec3 glintPos = feet + glm::vec3{0.0F, 0.72F * scale + 0.04F * pulse, 0.0F} + right * (0.22F * scale);
+            marker(glintPos, 0.44F * scale, {1.00F, 0.20F, 0.48F}, 0.94F);
+        }
+        // E5 Execute: closing countdown ring on target tower + converging charge diamond over E5
+        if (enemy.executeTargetCell) {
+            const float progress = enemy.executeChargeSeconds > 1.0e-4F
+                ? std::clamp(enemy.executeChargeElapsed / enemy.executeChargeSeconds, 0.0F, 1.0F) : 1.0F;
+            const glm::vec3 targetBase = game.TowerBase(*enemy.executeTargetCell) + glm::vec3{0.0F, 0.068F, 0.0F};
+            const float lockR = glm::mix(0.76F, 0.30F, progress);
+            statusRing(m_socketRing, targetBase, lockR, {1.00F, 0.14F, 0.38F}, 0.76F + 0.20F * progress, now * 3.2F);
+            statusRing(m_socketRing, targetBase + glm::vec3{0.0F, 0.014F, 0.0F}, 0.30F,
+                       {1.00F, 0.78F, 0.84F}, 0.55F + 0.40F * progress, -now * 2.6F);
+            marker(feet + glm::vec3{0.0F, (1.05F + 0.20F * progress) * scale, 0.0F},
+                   (0.55F + 0.28F * progress) * scale, {1.00F, 0.18F, 0.44F}, 0.96F);
+        }
+        // E6 Refraction: twin counter-rotating iridescent cyan-violet prismatic barrier rings (Fresnel mode)
+        if (enemy.refractionResistBonus > 0 && !enemy.refractionBroken) {
+            m_shader.SetInt("uCombatFlat", 2);
+            const glm::vec3 bodyCenter = feet + glm::vec3{0.0F, 0.44F * scale, 0.0F};
+            for (int rIdx = 0; rIdx < 2; ++rIdx) {
+                auto pm = glm::translate(glm::mat4{1.0F}, bodyCenter);
+                pm = glm::rotate(pm, now * (rIdx == 0 ? 1.8F : -2.2F) + static_cast<float>(enemy.id), glm::vec3{0, 1, 0});
+                pm = glm::rotate(pm, rIdx == 0 ? 0.62F : -0.68F, glm::vec3{1, 0, 0});
+                pm = glm::scale(pm, glm::vec3{0.38F * scale});
+                const glm::vec3 col = rIdx == 0 ? glm::vec3{0.34F, 0.92F, 1.00F} : glm::vec3{0.72F, 0.36F, 1.00F};
+                m_shader.SetVec3("uCombatEmission", col * 1.15F);
+                DrawMesh(m_socketRing, pm, {col, 0.86F});
+            }
+            m_shader.SetInt("uCombatFlat", 1);
+        }
+        // E7 Breach Hammer: heavy slam windup ring while smashing stone/box
+        if (enemy.breachProgress > 0.0F) {
+            const float bp = std::clamp(enemy.breachProgress / Game::kEnemyMeleeInterval, 0.0F, 1.0F);
+            statusRing(m_socketRing, feet + glm::vec3{0.0F, 0.052F, 0.0F}, glm::mix(0.26F, 0.56F, bp) * scale,
+                       {1.00F, 0.56F, 0.14F}, 0.62F + 0.34F * bp, bp * 3.14F);
+        }
+        // E8 Overload: 3-stage Dormant / WarmingUp / Active progression
+        if (enemy.overloadWarmupSeconds > 0.0F) {
+            if (enemy.overloadState == Game::Enemy::OverloadState::Dormant) {
+                statusRing(m_socketRing, feet + glm::vec3{0.0F, 0.032F, 0.0F}, 0.33F * scale,
+                           {0.32F, 0.64F, 0.96F}, 0.44F, now * 0.6F);
+            } else if (enemy.overloadState == Game::Enemy::OverloadState::WarmingUp) {
+                const float p = std::clamp(1.0F - enemy.overloadWarmupRemaining / enemy.overloadWarmupSeconds, 0.0F, 1.0F);
+                statusRing(m_socketRing, feet + glm::vec3{0.0F, 0.048F, 0.0F}, glm::mix(0.66F, 0.28F, p) * scale,
+                           {1.00F, 0.56F, 0.12F}, 0.78F + 0.20F * p, now * 4.5F);
+            } else {
+                statusRing(m_socketRing, feet + glm::vec3{0.0F, 0.048F, 0.0F}, (0.44F + 0.05F * pulse) * scale,
+                           {1.00F, 0.34F, 0.06F}, 0.88F, now * 3.6F);
+                statusRing(m_socketRing, feet + glm::vec3{0.0F, 0.52F * scale, 0.0F}, 0.32F * scale,
+                           {1.00F, 0.74F, 0.20F}, 0.74F, -now * 4.0F);
+            }
+        }
+        // E9 Hit-Count Shield: orbiting geometric crystal facets whose count drops with remainingHits
+        if (enemy.HasHitCountHp() && enemy.remainingHits > 0) {
+            const int maxFacets = std::min(6, enemy.hitCountHp);
+            const int facets = std::clamp((enemy.remainingHits * maxFacets + enemy.hitCountHp - 1) / enemy.hitCountHp, 1, maxFacets);
+            const float orbitR = 0.37F * scale;
+            const float orbitY = 0.46F * scale;
+            for (int f = 0; f < facets; ++f) {
+                const float ang = now * 2.1F + static_cast<float>(f) * (2.0F * kPi / static_cast<float>(facets));
+                const glm::vec3 fp = feet + glm::vec3{std::cos(ang) * orbitR, orbitY + 0.03F * std::sin(ang * 2.0F), std::sin(ang) * orbitR};
+                const auto fm = glm::scale(glm::rotate(glm::translate(glm::mat4{1.0F}, fp), -ang, glm::vec3{0, 1, 0}),
+                                           glm::vec3{0.34F * scale, 0.52F * scale, 0.34F * scale});
+                const glm::vec3 fCol = (f & 1) ? glm::vec3{0.36F, 0.94F, 1.00F} : glm::vec3{1.00F, 0.86F, 0.36F};
+                m_shader.SetVec3("uCombatEmission", fCol * 0.95F);
+                DrawMesh(m_hollowGateCore, fm, {fCol, 0.92F});
+            }
+        }
+        // E10 Armored Carrier: unblockable amber-gold clearance track + overhead cargo passenger pips
+        if (enemy.carrierCapacity > 0 || enemy.unblockable) {
+            statusRing(m_socketRing, feet + glm::vec3{0.0F, 0.042F, 0.0F}, 0.48F * scale,
+                       {0.98F, 0.74F, 0.16F}, 0.78F, now * 1.1F);
+            if (enemy.carrierCapacity > 0) {
+                const int cap = std::clamp(enemy.carrierCapacity, 1, Game::Enemy::kMaxCarrierPassengers);
+                const glm::vec3 rowCenter = feet + glm::vec3{0.0F, 1.10F * scale + 0.08F, 0.0F};
+                for (int s = 0; s < cap; ++s) {
+                    const float off = (static_cast<float>(s) - 0.5F * static_cast<float>(cap - 1)) * 0.18F;
+                    const bool loaded = s < enemy.passengerCount;
+                    marker(rowCenter + right * off, loaded ? 0.44F : 0.28F,
+                           loaded ? glm::vec3{0.16F, 0.94F, 0.88F} : glm::vec3{0.34F, 0.40F, 0.48F},
+                           loaded ? 0.96F : 0.48F);
+                }
+            }
+        }
+        // E11 Totem Auras (Haste / Stealth / Deflect) + buffed ally cues (outer radius drawn as crisp slim beam ring)
+        if (enemy.totemAura != TotemAuraKind::None && !enemy.silenced &&
+            enemy.ActiveWaveTime(game.WaveClock()) >= static_cast<double>(enemy.abilityActivationTime)) {
+            const glm::vec3 auraCol = enemy.totemAura == TotemAuraKind::Haste
+                ? glm::vec3{0.22F, 0.96F, 0.44F}
+                : (enemy.totemAura == TotemAuraKind::Stealth
+                    ? glm::vec3{0.52F, 0.26F, 1.00F}
+                    : glm::vec3{0.98F, 0.80F, 0.20F});
+            const bool globalHaste = enemy.totemAura == TotemAuraKind::Haste && enemy.auraRadius <= 0.0F;
+            if (globalHaste) {
+                const float waveR = 0.42F + 0.68F * std::fmod(now * 0.75F, 1.0F);
+                statusRing(m_socketRing, feet + glm::vec3{0.0F, 0.056F, 0.0F}, waveR, auraCol, 0.74F, now * 1.5F);
+            }
+            statusRing(m_socketRing, feet + glm::vec3{0.0F, 0.060F, 0.0F}, 0.46F * scale, auraCol, 0.86F, -now * 1.2F);
+            // Totem crown halo at top of spire
+            statusRing(m_socketRing, feet + glm::vec3{0.0F, 1.24F * scale, 0.0F}, 0.26F * scale, auraCol, 0.88F, now * 2.4F);
+        }
+        if (enemy.auraHasteApplied > 0.0F) {
+            statusRing(m_socketRing, feet + glm::vec3{0.0F, 0.038F, 0.0F}, 0.32F * scale,
+                       {0.24F, 0.96F, 0.46F}, 0.72F, now * 3.0F);
+        }
+        if (enemy.auraDeflectActive) {
+            // Rotating golden-cyan hex shield crest hovering beside body so player reads active 3D deflect buff
+            auto hm = glm::translate(glm::mat4{1.0F}, feet + glm::vec3{0.0F, 0.48F * scale, 0.0F});
+            hm = glm::rotate(hm, now * 1.6F + static_cast<float>(enemy.id), glm::vec3{0, 1, 0});
+            hm = glm::scale(hm, glm::vec3{0.42F * scale});
+            m_shader.SetVec3("uCombatEmission", {0.72F, 0.62F, 0.16F});
+            DrawMesh(m_goldenHex, hm, {1.00F, 0.82F, 0.24F, 0.46F});
+        }
+
+        // ---- Tier 4 Overhead Markers (Stun / Bounty / Weightless Resonant) ----
         if (enemy.stunnedRemaining > 0.0F) {
             // #08 Specialist / stun overhead rotating amber-gold halo + 3 orbiting spark diamonds.
             const float stunFade = glm::smoothstep(0.0F, 0.16F, enemy.stunnedRemaining);
@@ -3979,14 +4639,7 @@ void SceneRenderer::DrawSnapshotTransparency(const Game& game, const BeatFrame& 
         if (enemy.HasBounty()) {
             marker(feet + glm::vec3{0, 1.24F * scale + 0.08F, 0}, 0.98F, {0.055F, 0.50F, 0.95F});
         }
-        if (enemy.prayer.remainingTime <= 0.0F) continue;
-        if (enemy.prayer.mode == td::PrayerMode::Silence) {
-            const float radius = std::max(0.27F, 1.32F * Game::kEnemyHalfWidth * scale);
-            const auto ring = glm::scale(glm::translate(glm::mat4{1.0F}, feet + glm::vec3{0, 0.026F, 0}),
-                                         glm::vec3{radius});
-            m_shader.SetVec3("uCombatEmission", {0.20F, 0.035F, 0.105F});
-            DrawMesh(m_silenceRing, ring, {0.63F, 0.16F, 0.37F, 0.76F});
-        } else if (enemy.prayer.mode == td::PrayerMode::Weightless && enemy.resonantMarked) {
+        if (enemy.prayer.remainingTime > 0.0F && enemy.prayer.mode == td::PrayerMode::Weightless && enemy.resonantMarked) {
             marker(feet + right * (0.22F + 0.20F * scale) + glm::vec3{0, 0.99F * scale, 0},
                    0.60F, {1.0F, 0.59F, 0.17F});
         }
@@ -4012,6 +4665,25 @@ void SceneRenderer::DrawSocketRings(const Game& game, const BeatFrame& beat) con
         if (tower.combat.emeraldVeilSec > 0.0F) {
             const float fade = glm::smoothstep(0.0F, 0.30F, tower.combat.emeraldVeilSec);
             flatRing(m_socketRing, towerBase + glm::vec3{0, 0.046F, 0}, 0.53F, {0.08F, 1.0F, 0.47F}, fade * 0.75F);
+        }
+        if (tower.IsBurning()) {
+            // Blazing orange-amber Burn aura wrapped cleanly OUTSIDE WBOIT ice shell so Freeze + Burn coexist legibly.
+            const float burnFade = glm::smoothstep(0.0F, 0.25F, tower.burnRemaining);
+            const float flicker = 0.76F + 0.24F * std::sin(now * 11.5F + static_cast<float>(tower.placement.cell.x * 5 + tower.placement.cell.z));
+            const float ringR = tower.IsFrozen() ? 0.58F : 0.46F;
+            flatRing(m_socketRing, towerBase + glm::vec3{0, 0.056F, 0}, ringR,
+                     {1.00F, 0.40F, 0.06F}, 0.86F * burnFade * flicker, now * 2.2F);
+            flatRing(m_socketRing, towerBase + glm::vec3{0, 0.070F, 0}, ringR * 0.84F,
+                     {1.00F, 0.78F, 0.20F}, 0.72F * burnFade, -now * 2.8F);
+            for (int f = 0; f < 3; ++f) {
+                const float ang = now * 3.1F + static_cast<float>(f) * 2.0944F;
+                const float h = 0.24F + 0.34F * std::fmod(now * 1.9F + static_cast<float>(f) * 0.33F, 1.0F);
+                const glm::vec3 flamePos = towerBase + glm::vec3{std::cos(ang) * (ringR * 0.76F), h, std::sin(ang) * (ringR * 0.76F)};
+                const auto fm = glm::scale(glm::rotate(glm::translate(glm::mat4{1.0F}, flamePos), -ang, glm::vec3{0, 1, 0}),
+                                           glm::vec3{0.34F, 0.78F, 0.34F});
+                m_shader.SetVec3("uCombatEmission", {1.50F * flicker, 0.56F * flicker, 0.10F});
+                DrawMesh(m_hollowGateCore, fm, {1.00F, 0.66F, 0.16F, 0.88F * burnFade});
+            }
         }
         if (!tower.m1Combat) continue;
         const auto visual = m_m1TowerVisuals.find(tower.combat.id);
@@ -4332,7 +5004,123 @@ void SceneRenderer::DrawSocketRings(const Game& game, const BeatFrame& beat) con
                 const auto crystal = glm::translate(glm::mat4{1.0F}, point + radial * (0.15F + 0.65F * age));
                 DrawMesh(m_hollowGateCore, glm::scale(crystal, glm::vec3{0.28F, 0.51F, 0.28F}), {ice, alpha});
             }
+        } else if (event.kind == td::CombatVfxKind::EnemyDeath) {
+            const glm::vec3 base = event.startPos + glm::vec3{0.0F, 0.055F, 0.0F};
+            const float spread = glm::smoothstep(0.0F, 1.0F, age);
+            if (event.slotIndex == 1) {
+                // Frozen shatter death: crisp expanding cyan-white ring + 4 flying ice shards
+                flatRing(m_socketRing, base, glm::mix(0.22F, 0.92F, spread), {0.56F, 0.94F, 1.00F}, alpha * 0.96F, age * 1.8F);
+                for (int k = 0; k < 4; ++k) {
+                    const float ang = static_cast<float>(k) * 1.5708F + 0.35F + age * 1.4F;
+                    const glm::vec3 offset{std::cos(ang) * (0.18F + 0.72F * spread), 0.32F + 0.38F * (1.0F - age * age),
+                                           std::sin(ang) * (0.18F + 0.72F * spread)};
+                    const auto sm = glm::scale(glm::rotate(glm::translate(glm::mat4{1.0F}, event.startPos + offset), ang * 2.0F, glm::vec3{0, 1, 0}),
+                                               glm::vec3{0.34F, 0.58F, 0.34F} * (1.0F - 0.5F * age));
+                    m_shader.SetVec3("uCombatEmission", {0.72F, 1.35F, 1.65F});
+                    DrawMesh(m_hollowGateCore, sm, {0.78F, 0.96F, 1.00F, alpha * 0.95F});
+                }
+            } else if (event.slotIndex == 2) {
+                // Void / Pit swallow: dark abyssal imploding double funnel ring
+                flatRing(m_socketRing, base + glm::vec3{0.0F, 0.14F - 0.30F * age, 0.0F},
+                         glm::mix(0.74F, 0.12F, spread), {0.34F, 0.16F, 0.88F}, alpha * 0.96F, age * 5.0F);
+                flatRing(m_socketRing, base + glm::vec3{0.0F, 0.04F - 0.22F * age, 0.0F},
+                         glm::mix(0.54F, 0.08F, spread), {0.20F, 0.84F, 1.00F}, alpha * 0.88F, -age * 5.8F);
+            } else if (event.slotIndex == 3) {
+                // Pillar crush shock ring
+                flatRing(m_socketRing, base, glm::mix(0.24F, 1.08F, spread), {0.96F, 0.54F, 0.18F}, alpha * 0.92F, age);
+            } else {
+                // Normal kill: crisp readable crimson-violet dissipation ring
+                flatRing(m_socketRing, base, glm::mix(0.18F, 0.78F, spread), {0.94F, 0.30F, 0.62F}, alpha * 0.90F, age * 1.4F);
+            }
+        } else if (event.kind == td::CombatVfxKind::EnemyOriginiumTick) {
+            const float spread = glm::smoothstep(0.0F, 1.0F, age);
+            flatRing(m_socketRing, event.startPos + glm::vec3{0.0F, 0.048F, 0.0F},
+                     glm::mix(0.28F, 0.68F, spread), {0.72F, 0.06F, 0.14F}, alpha * 0.94F, -age * 1.8F);
+        } else if (event.kind == td::CombatVfxKind::TowerBurnTick) {
+            const float spread = glm::smoothstep(0.0F, 1.0F, age);
+            const glm::vec3 pos = event.startPos + glm::vec3{0.0F, 0.10F + 0.62F * spread, 0.0F};
+            flatRing(m_socketRing, pos, glm::mix(0.56F, 0.38F, spread), {1.00F, 0.44F, 0.08F}, alpha * 0.94F, age * 2.4F);
+        } else if (event.kind == td::CombatVfxKind::EnemySplitBurst) {
+            const float spread = glm::smoothstep(0.0F, 1.0F, age);
+            flatRing(m_socketRing, event.startPos + glm::vec3{0.0F, 0.06F, 0.0F},
+                     glm::mix(0.20F, 1.15F, spread), {0.94F, 0.26F, 1.00F}, alpha * 0.95F, age * 1.6F);
+        } else if (event.kind == td::CombatVfxKind::EnemyExplodeBurst) {
+            const float radius = std::clamp(event.normal.x, 0.8F, 4.5F);
+            const float spread = glm::smoothstep(0.0F, 0.88F, age);
+            flatRing(m_socketRing, event.startPos + glm::vec3{0.0F, 0.068F, 0.0F},
+                     glm::mix(0.32F, radius, spread), {1.00F, 0.36F, 0.06F}, alpha * 0.98F, age * 1.1F);
+            flatRing(m_socketRing, event.startPos + glm::vec3{0.0F, 0.082F, 0.0F},
+                     glm::mix(0.20F, radius * 0.72F, spread), {1.00F, 0.82F, 0.24F}, alpha * 0.90F, -age * 1.5F);
+        } else if (event.kind == td::CombatVfxKind::EnemyExecuteStrike) {
+            const float spread = glm::smoothstep(0.0F, 1.0F, age);
+            flatRing(m_socketRing, event.endPos + glm::vec3{0.0F, 0.072F, 0.0F},
+                     glm::mix(0.24F, 1.38F, spread), {1.00F, 0.14F, 0.36F}, alpha * 0.98F, age * 2.0F);
+            flatRing(m_socketRing, event.endPos + glm::vec3{0.0F, 0.088F, 0.0F},
+                     glm::mix(0.16F, 0.92F, spread), {1.00F, 0.86F, 0.90F}, alpha * 0.90F, -age * 2.5F);
+        } else if (event.kind == td::CombatVfxKind::EnemyRefractionShatter) {
+            const float spread = glm::smoothstep(0.0F, 1.0F, age);
+            flatRing(m_socketRing, event.startPos + glm::vec3{0.0F, 0.42F, 0.0F},
+                     glm::mix(0.28F, 1.05F, spread), {0.42F, 0.94F, 1.00F}, alpha * 0.95F, age * 2.2F);
+            for (int k = 0; k < 5; ++k) {
+                const float ang = static_cast<float>(k) * (2.0F * kPi / 5.0F) + age * 1.8F;
+                const glm::vec3 off{std::cos(ang) * (0.20F + 0.65F * spread), 0.42F + 0.26F * (1.0F - age),
+                                    std::sin(ang) * (0.20F + 0.65F * spread)};
+                const auto pm = glm::scale(glm::rotate(glm::translate(glm::mat4{1.0F}, event.startPos + off), -ang, glm::vec3{0, 1, 0}),
+                                           glm::vec3{0.32F, 0.56F, 0.32F} * (1.0F - 0.45F * age));
+                const glm::vec3 col = (k & 1) ? glm::vec3{0.76F, 0.36F, 1.00F} : glm::vec3{0.36F, 0.94F, 1.00F};
+                m_shader.SetVec3("uCombatEmission", col * 1.25F);
+                DrawMesh(m_hollowGateCore, pm, {col, alpha * 0.94F});
+            }
+        } else if (event.kind == td::CombatVfxKind::EnemyOverloadBurst) {
+            const float spread = glm::smoothstep(0.0F, 1.0F, age);
+            flatRing(m_socketRing, event.startPos + glm::vec3{0.0F, 0.064F, 0.0F},
+                     glm::mix(0.24F, 1.28F, spread), {1.00F, 0.36F, 0.06F}, alpha * 0.96F, age * 2.0F);
+            flatRing(m_socketRing, event.startPos + glm::vec3{0.0F, 0.078F, 0.0F},
+                     glm::mix(0.16F, 0.86F, spread), {1.00F, 0.80F, 0.22F}, alpha * 0.88F, -age * 2.4F);
+        } else if (event.kind == td::CombatVfxKind::EnemyCarrierUnload) {
+            const float spread = glm::smoothstep(0.0F, 1.0F, age);
+            flatRing(m_socketRing, event.endPos + glm::vec3{0.0F, 0.062F, 0.0F},
+                     glm::mix(0.24F, 1.18F, spread), {0.18F, 0.94F, 0.88F}, alpha * 0.95F, age * 1.5F);
+        } else if (event.kind == td::CombatVfxKind::EnemyDeflectTrigger) {
+            // Directional golden-cyan hexagonal deflection arc facing incoming projectile origin
+            const glm::vec3 normal = glm::length(event.normal) > 1.0e-4F ? glm::normalize(event.normal) : glm::vec3{0, 0, 1};
+            const glm::vec3 side = glm::length(glm::vec2{normal.x, normal.z}) > 1.0e-4F
+                ? glm::normalize(glm::vec3{-normal.z, 0.0F, normal.x}) : glm::vec3{1, 0, 0};
+            const glm::vec3 center = event.startPos + glm::vec3{0.0F, 0.44F, 0.0F} + normal * 0.28F;
+            const auto root = glm::mat4{glm::vec4{side, 0}, glm::vec4{normal, 0}, glm::vec4{0, 1, 0, 0}, glm::vec4{center, 1}};
+            const float radius = 0.22F + 0.34F * age;
+            m_shader.SetVec3("uCombatEmission", {1.35F, 0.92F, 0.20F});
+            DrawMesh(m_wallArc, glm::scale(root, glm::vec3{radius}), {1.00F, 0.84F, 0.24F, alpha * 0.96F});
+            m_shader.SetVec3("uCombatEmission", {0.32F, 0.96F, 1.35F});
+            DrawMesh(m_wallArc, glm::scale(root, glm::vec3{radius * 0.76F}), {0.42F, 0.96F, 1.00F, alpha * 0.92F});
+        } else if (event.kind == td::CombatVfxKind::ObstacleHit) {
+            const float spread = glm::smoothstep(0.0F, 1.0F, age);
+            const bool crit = (event.flags & td::CombatVisualEvent::kCritical) != 0;
+            flatRing(m_socketRing, event.startPos + glm::vec3{0.0F, 0.064F, 0.0F},
+                     glm::mix(0.32F, 0.88F, spread),
+                     crit ? glm::vec3{1.00F, 0.54F, 0.14F} : glm::vec3{0.84F, 0.72F, 0.54F},
+                     alpha * 0.92F, age * 1.4F);
+        } else if (event.kind == td::CombatVfxKind::ObstacleBreak) {
+            const float spread = glm::smoothstep(0.0F, 0.90F, age);
+            flatRing(m_socketRing, event.startPos + glm::vec3{0.0F, 0.068F, 0.0F},
+                     glm::mix(0.36F, 1.48F, spread), {1.00F, 0.56F, 0.16F}, alpha * 0.96F, age * 1.2F);
+            flatRing(m_socketRing, event.startPos + glm::vec3{0.0F, 0.082F, 0.0F},
+                     glm::mix(0.24F, 1.05F, spread), {0.72F, 0.60F, 0.46F}, alpha * 0.88F, -age * 1.5F);
         }
+    }
+    // Persistent damage-stage ground stress glow beneath damaged BreachableRocks & unstable Pillars.
+    for (const auto& rock : game.BreachableRocks()) {
+        if (rock.health <= 0 || rock.maxHealth <= 0 || rock.health >= rock.maxHealth) continue;
+        const float dmg = 1.0F - static_cast<float>(rock.health) / static_cast<float>(rock.maxHealth);
+        const float pulse = 0.72F + 0.28F * std::sin(now * (dmg >= 0.65F ? 8.0F : 3.5F));
+        flatRing(m_socketRing, game.Grid().CellCenter(rock.cell) + glm::vec3{0.0F, 0.048F, 0.0F},
+                 0.48F, {1.00F, 0.48F, 0.10F}, (0.36F + 0.48F * dmg) * pulse, now * 0.6F);
+    }
+    for (const auto& pillar : game.Pillars()) {
+        if (pillar.collapsed || pillar.fallStep || pillar.health > 0) continue;
+        const float pulse = 0.70F + 0.30F * std::sin(now * 8.5F);
+        flatRing(m_socketRing, game.Grid().CellCenter(pillar.cell) + glm::vec3{0.0F, 0.052F, 0.0F},
+                 0.44F, {1.00F, 0.46F, 0.10F}, 0.84F * pulse, -now * 1.2F);
     }
 }
 
@@ -4844,20 +5632,48 @@ void SceneRenderer::DrawStructures(const Game& game, const BeatFrame& beat, cons
                      {0.61F, 0.48F, 0.37F, 1.0F}, depth);
         }
     }
+    const float simNow = game.SimTime();
+    for (const auto& rock : game.BreachableRocks()) {
+        if (rock.health <= 0) continue;
+        const glm::mat4 model = BreachableRockTransform(game, rock);
+        const float hpRatio = rock.maxHealth > 0
+            ? std::clamp(static_cast<float>(rock.health) / static_cast<float>(rock.maxHealth), 0.0F, 1.0F) : 1.0F;
+        const float dmg = 1.0F - hpRatio;
+        const float pulse = 0.80F + 0.20F * std::sin(simNow * (hpRatio <= 0.34F ? 8.0F : 3.5F));
+        const glm::vec3 tint = glm::mix(glm::vec3{0.84F, 0.78F, 0.70F}, glm::vec3{0.92F, 0.68F, 0.54F}, dmg);
+        if (!depth) {
+            m_shader.SetFloat("uHitFlash", ObstacleHitFlash(rock.cell, simNow));
+            m_shader.SetVec3("uCombatEmission", dmg > 0.01F ? glm::vec3{0.24F, 0.07F, 0.015F} * (dmg * dmg * pulse) : glm::vec3{0.0F});
+        }
+        if (m_useStaticModels && m_staticAssets.rubble) {
+            DrawStaticMesh(*m_staticAssets.rubble, model, {tint, 1.0F}, depth, pbr);
+        } else {
+            const glm::vec3 base = game.Grid().CellCenter(rock.cell) + ObstacleMicroShake(rock.cell, simNow);
+            DrawMesh(m_cube, glm::scale(glm::translate(glm::mat4{1.0F}, base + glm::vec3{0.0F, 0.36F, 0.0F}),
+                                        {0.72F, 0.72F, 0.68F}), {tint * 0.65F, 1.0F}, depth);
+        }
+    }
+    if (!depth) {
+        m_shader.SetVec3("uCombatEmission", glm::vec3{0.0F});
+    }
     for (const auto& pillar : game.Pillars()) {
         if (pillar.collapsed) {
             continue;
         }
-        const auto model = PillarTransform(game.Grid().CellCenter(pillar.cell), pillar);
+        const glm::vec3 shake = pillar.fallStep ? glm::vec3{0.0F} : ObstacleMicroShake(pillar.cell, simNow);
+        const auto model = PillarTransform(game.Grid().CellCenter(pillar.cell) + shake, pillar);
         const auto prevIt = m_pillarPrevModels.find(CellKey(pillar.cell));
         const glm::mat4* prevM = (prevIt != m_pillarPrevModels.end()) ? &prevIt->second : nullptr;
         constexpr float width = kPillarWidth;
+        const float dmg = 1.0F - std::clamp(static_cast<float>(pillar.health) / static_cast<float>(Game::kPillarHealth), 0.0F, 1.0F);
+        const float pulse = 0.82F + 0.18F * std::sin(simNow * (pillar.health == 0 ? 8.5F : 4.0F));
         if (!depth) {
             m_shader.SetFloat("uHitFlash", HitFlash(pillar.hitFlashRemaining));
+            m_shader.SetVec3("uCombatEmission", dmg > 0.01F ? glm::vec3{0.22F, 0.07F, 0.015F} * (dmg * dmg * pulse) : glm::vec3{0.0F});
         }
         if (m_useStaticModels && m_staticAssets.pillar) {
-            const glm::vec4 tint = pillar.health == 0 ? glm::vec4{1.35F, 0.82F, 0.44F, 1.0F}
-                                                      : glm::vec4{1.0F};
+            const glm::vec4 tint = pillar.health == 0 ? glm::vec4{1.10F, 0.78F, 0.54F, 1.0F}
+                                                      : glm::vec4{glm::mix(glm::vec3{1.0F}, glm::vec3{1.04F, 0.90F, 0.78F}, dmg), 1.0F};
             DrawStaticMesh(*m_staticAssets.pillar, model, tint, depth, pbr, prevM);
             continue;
         }
@@ -4872,6 +5688,7 @@ void SceneRenderer::DrawStructures(const Game& game, const BeatFrame& beat, cons
     }
     if (!depth) {
         m_shader.SetFloat("uHitFlash", 0.0F);
+        m_shader.SetVec3("uCombatEmission", glm::vec3{0.0F});
     }
     if (!game.Level().fungiProps.empty() && m_useStaticModels && m_staticAssets.mushroomCluster) {
         const auto& props = game.Level().fungiProps;
@@ -5315,6 +6132,7 @@ void SceneRenderer::RenderPortals(const Game& game, const glm::mat4& mainView,
                 m_skinnedShader.SetInt("uLit", 1);
                 m_skinnedShader.SetVec4("uResonance", glm::vec4{0.0F});
                 for (std::size_t i = 0; i < game.Enemies().size(); ++i) {
+                    if (game.Enemies()[i].inStasis) continue;
                     const auto& pose = m_enemyPoses[i];
                     if (!pose.mesh) continue;
                     m_skinnedShader.SetFloat("uEmission", 0.0F);
@@ -5758,7 +6576,17 @@ void SceneRenderer::DrawHealthBars(const Game& game, const glm::mat4& view, cons
             }
         }
     }
+    for (const auto& rock : game.BreachableRocks()) {
+        if (rock.health > 0 && rock.maxHealth > 0 && rock.health < rock.maxHealth) {
+            const auto anchor = game.Grid().CellCenter(rock.cell) + glm::vec3{0.0F, 0.96F, 0.0F};
+            const float fraction = static_cast<float>(rock.health) / static_cast<float>(rock.maxHealth);
+            DrawStatusBar(cameraAxes, anchor, fraction,
+                          fraction <= 0.34F ? glm::vec4{1.00F, 0.52F, 0.18F, 1.0F}
+                                            : glm::vec4{0.92F, 0.76F, 0.46F, 1.0F});
+        }
+    }
     for (const Game::Enemy& enemy : game.Enemies()) {
+        if (enemy.inStasis) continue;
         const bool pinkSheep = UsesPinkSheepModel(enemy);
         const bool lamb = UsesLambModel(enemy);
         const bool fur = !pinkSheep && !lamb && UsesFurModel(enemy);

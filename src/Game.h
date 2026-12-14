@@ -427,6 +427,7 @@ public:
     const std::vector<TileCoord>& Boxes() const { return m_boxes; }
     const std::vector<TileCoord>& Pads() const { return m_pads; }
     const std::vector<TileCoord>& Rocks() const { return m_rocks; }
+    const std::vector<BreachableRock>& BreachableRocks() const { return m_breachableRocks; }
     const std::vector<Pillar>& Pillars() const { return m_pillars; }
     const char* TerrainNotice() const { return m_terrainNoticeTime > 0.0F ? m_terrainNotice : nullptr; }
     const RouteField& Routes() const { return m_routes; }

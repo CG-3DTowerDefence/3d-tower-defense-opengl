@@ -77,6 +77,29 @@ private:
         float lift = 0.0F;
         std::uint32_t teleportGeneration = 0;
     };
+    struct EnemyFeedbackEntry {
+        std::uint32_t enemyId = 0;
+        int lastHealth = 0;
+        int lastRemainingHits = 0;
+        float lastHitFlash = 0.0F;
+        float shakeStartTime = -10.0F;
+        float shakeStrength = 0.0F;
+        glm::vec2 shakeAxis{1.0F, 0.0F};
+        std::uint64_t seenFrame = 0;
+    };
+    struct ObstacleFeedbackEntry {
+        std::uint64_t cellKey = 0;
+        int lastHealth = 0;
+        float hitStartTime = -10.0F;
+        std::uint64_t seenFrame = 0;
+    };
+    void UpdateCombatFeedback(const Game& game, float simDt);
+    const EnemyFeedbackEntry* FindEnemyFeedback(std::uint32_t enemyId) const;
+    const ObstacleFeedbackEntry* FindObstacleFeedback(TileCoord cell) const;
+    glm::vec3 EnemyHitShakeOffset(std::uint32_t enemyId, float simNow, float& recoilScaleY) const;
+    float ObstacleHitFlash(TileCoord cell, float simNow) const;
+    glm::vec3 ObstacleMicroShake(TileCoord cell, float simNow) const;
+    glm::mat4 BreachableRockTransform(const Game& game, const Game::BreachableRock& rock) const;
     void PrepareEnemyPose(EnemyPose& pose, const Game& game, const Game::Enemy& enemy, const BeatFrame& beat) const;
     struct DecalBox {
         glm::mat4 model{1.0F};
@@ -248,6 +271,9 @@ private:
     std::unique_ptr<SkinnedMesh> m_sheepMesh;
     std::vector<EnemyPose> m_enemyPoses;
     std::unordered_map<int, EnemyHistory> m_enemyHistory;
+    std::vector<EnemyFeedbackEntry> m_enemyFeedback;
+    std::vector<ObstacleFeedbackEntry> m_obstacleFeedback;
+    std::uint64_t m_feedbackFrame = 0;
     std::unordered_map<std::uint64_t, glm::mat4> m_towerPrevModels;
     std::unordered_map<std::uint64_t, glm::mat4> m_pillarPrevModels;
     // 阶段 2A：M1 8 职业塔的逐节点姿态缓存（按 combat.id 索引，只读求值）

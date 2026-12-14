@@ -34,6 +34,23 @@ enum class CombatVfxKind : std::uint8_t {
     SupporterSkillWave,
     SpecialistWindWave,
     SpecialistPitVortex,
+    // Phase 2D-2: Enemy & destructible obstacle read-only combat events
+    EnemyDeath,            // slotIndex: 0=Normal, 1=FrozenShatter, 2=VoidSwallow, 3=PillarCrush
+    EnemyOriginiumTick,    // Permanent Originium floor corrosion DoT tick
+    TowerBurnTick,         // E1-B Burn DoT tick on tower
+    EnemyRangedShot,       // B4/E3 ranged projectile streak (flags: kVariant = heavy E3 spear)
+    EnemySplitBurst,       // E1_Split / legacy sheep death mitosis
+    EnemyExplodeBurst,     // E1_Explode detonation (normal.x = explodeRadius, flags: kVariant = applies burn)
+    EnemyOpeningStrike,    // E4 stealth ambush opening strike
+    EnemyExecuteStrike,    // E5 charged execution completion
+    EnemyExecuteInterrupt, // E5 charged execution interrupted
+    EnemyRefractionShatter,// E6 arts-refraction barrier shattered
+    EnemyMeleeSplash,      // E7 orthogonal melee splash cross wave
+    EnemyOverloadBurst,    // E8 warmup -> permanent overload ignition
+    EnemyCarrierUnload,    // E10 carrier passenger unload wave
+    EnemyDeflectTrigger,   // E11 3D distance deflection triggered (normal = toward attacker)
+    ObstacleHit,           // slotIndex: 0=Pillar, 1=BreachableRock, 2=Box; flags: kCritical=unstable/0 HP
+    ObstacleBreak,         // slotIndex: 0=Pillar, 1=BreachableRock, 2=Box; normal = fall/smash dir
 };
 
 struct CombatVisualEvent {
