@@ -42,6 +42,9 @@ void EvaluateTowerRigPose(const StaticRig& rig,
     }
     const td::TowerAnimSelection selection = td::SelectTowerAnimation(combat);
     int clip = rig.FindAnimation(selection.trackName);
+    if (clip < 0 && !selection.loop) {
+        clip = rig.FindAnimation("Attack");
+    }
     if (clip < 0) {
         clip = idleClip; // 缺轨防呆：退回 Idle，绝不基础姿势僵死
     }

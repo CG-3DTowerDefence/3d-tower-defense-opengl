@@ -52,7 +52,17 @@ void CacheSocketParts(TowerGallery::Item& item) {
     sockets.bladeBase = find("Socket_Blade_Base");
     sockets.bladeTip = find("Socket_Blade_Tip");
     sockets.core = find("Socket_VFX_Core");
+    sockets.vfxBase = find("Socket_VFX_Base");
+    sockets.hitCenter = find("Socket_HitCenter");
+    sockets.shockwave = find("Socket_VFX_Shockwave");
+    sockets.impact = find("Socket_VFX_Impact");
+    sockets.aura = find("Socket_VFX_Aura");
+    sockets.sideBladeL = find("Socket_SideBlade_L_Tip");
+    sockets.sideBladeR = find("Socket_SideBlade_R_Tip");
     sockets.crystal = find("BioCrystal_InnerNucleus");
+    for (std::size_t i = 0; i < sockets.droneDocks.size(); ++i) {
+        sockets.droneDocks[i] = find("Socket_Drone_Dock_" + std::to_string(i + 1));
+    }
     for (std::size_t i = 0; i < sockets.crown.size(); ++i) {
         sockets.crown[i] = find("Socket_CrownEmitter_" + std::to_string(i + 1));
     }
@@ -79,10 +89,20 @@ void CacheSocketParts(TowerGallery::Item& item) {
         item.bowStringParts[part] = sockets.HasBowString() && name == "Bow_String_Mesh";
         switch (item.cls) {
             case td::TowerClass::Sniper:
-                item.socketGlowParts[part] = name == "Bow_Hull_Mesh" || name.find("Bow_Cam_") == 0;
+                item.socketGlowParts[part] = name == "Bow_Hull_Mesh" ||
+                    name.find("Bow_Cam_") == 0 || name == "Bow_Reticle_Spin";
+                break;
+            case td::TowerClass::Caster:
+                item.socketGlowParts[part] = name == "Core_Crystal_Spin" ||
+                    name == "Astrolabe_Inner_Spin" || name == "Astrolabe_Outer_Spin";
                 break;
             case td::TowerClass::Guard:
-                item.socketGlowParts[part] = name == "Katana_Mesh";
+                item.socketGlowParts[part] = name == "Katana_Mesh" ||
+                    name == "UpperArm_SpiritShell" || name == "Forearm_SpiritShell";
+                break;
+            case td::TowerClass::Defender:
+                item.socketGlowParts[part] = name == "Shu_BarrierHalo_CoreLine" ||
+                    name == "Shu_BarrierHalo_Glass";
                 break;
             case td::TowerClass::Supporter:
                 item.socketGlowParts[part] = name.find("Bell_") == 0 || name.find("Supporter_ResonanceRing_") == 0;
@@ -153,12 +173,9 @@ bool TowerGallery::Load(const std::filesystem::path& modelsDirectory) {
                     item.turretNode = static_cast<int>(ni);
                 } else if (name == "Bow_Pitch_Roll") {
                     item.bowNode = static_cast<int>(ni);
-                } else if (item.shieldNode < 0 &&
-                           (name.find("Barrier") != std::string::npos ||
-                            name.find("Shield") != std::string::npos)) {
-                    item.shieldNode = static_cast<int>(ni);
                 }
             }
+            item.shieldNode = FindTowerShieldNode(names);
         }
         const auto& parents = item.rig.Parents();
         const auto& nodes = item.rig.NodeNames();
@@ -189,6 +206,14 @@ bool TowerGallery::Load(const std::filesystem::path& modelsDirectory) {
             }
         }
         if (item.filename == "drone_carlton_pbr.glb") {
+            const auto& names = item.rig.NodeNames();
+            for (std::size_t ni = 0; ni < names.size(); ++ni) {
+                if (names[ni] == "Drone_Carlton_Root_Socket_Muzzle") {
+                    item.sockets.droneMuzzle = static_cast<int>(ni);
+                } else if (names[ni] == "Drone_Carlton_Root_Socket_Halo") {
+                    item.sockets.droneHalo = static_cast<int>(ni);
+                }
+            }
             const auto& parts = item.rig.Geometry().Parts();
             item.droneGlassParts.resize(parts.size());
             for (std::size_t part = 0; part < parts.size(); ++part) {

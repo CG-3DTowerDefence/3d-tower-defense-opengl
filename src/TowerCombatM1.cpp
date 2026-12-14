@@ -457,6 +457,11 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
                 enemy.forced = ForcedMotion{*cell, dest, enemy.position,
                     enemy.position + unit * distance, std::clamp(entry, 0.0F, 1.0F) * kDisplacementSeconds,
                     0.0F, intoPit, owner};
+                if (intoPit) {
+                    PushCombatVisualEvent({td::CombatVfxKind::SpecialistPitVortex, owner, enemy.id,
+                        enemy.position, m_grid.CellCenter(dest), unit, 0.0F, 0.54F, 0,
+                        static_cast<std::uint8_t>(skillRange ? td::CombatVisualEvent::kSkill : 0)});
+                }
                 InterruptExecute(enemy);
             }
             // 撞墙顿挫：必须有有效位移（travelCells >= 1），紧贴墙面原地推不触发。
@@ -505,6 +510,12 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
             enemy.blockedFeedback = 0.0F;
             enemy.forced = ForcedMotion{*cell, next, enemy.position, end,
                 std::clamp(entry, 0.0F, 1.0F) * kDisplacementSeconds, 0.0F, pit, owner};
+            if (pit) {
+                PushCombatVisualEvent({td::CombatVfxKind::SpecialistPitVortex, owner, enemy.id,
+                    enemy.position, end, {0, 1, 0}, 0.0F, 0.54F, 0,
+                    static_cast<std::uint8_t>((skillRange ? td::CombatVisualEvent::kSkill : 0) |
+                                              td::CombatVisualEvent::kVariant)});
+            }
             InterruptExecute(enemy);
         }
     };
@@ -549,7 +560,9 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
             };
             if (mode == td::TowerMode::Sniper_Pierce) {
                 const TileCoord axis = ForwardStep(placement.facing);
+                const glm::vec3 pierceDir{static_cast<float>(axis.x), 0.0F, static_cast<float>(axis.z)};
                 const float ignore = overload ? 0.50F : 0.0F;
+                const std::uint8_t pierceFlags = overload ? td::CombatVisualEvent::kSkill : 0;
                 int hits = 0;
                 float furthest = -std::numeric_limits<float>::infinity();
                 glm::vec3 endpoint{0.0F};
@@ -559,10 +572,13 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
                     if (!inRange(enemy, mode, overload)) continue;
                     const glm::vec3 rel = enemy.position - base;
                     const float proj = rel.x * static_cast<float>(axis.x) + rel.z * static_cast<float>(axis.z);
+                    const glm::vec3 hitCenter = EnemyDisplayPosition(enemy) + glm::vec3{0.0F, kEnemyCenterHeight, 0.0F};
                     if (proj > furthest) {
                         furthest = proj;
-                        endpoint = EnemyDisplayPosition(enemy) + glm::vec3{0.0F, kEnemyCenterHeight, 0.0F};
+                        endpoint = hitCenter;
                     }
+                    PushCombatVisualEvent({td::CombatVfxKind::SniperPierceHit, owner, enemy.id,
+                        hitCenter, hitCenter, pierceDir, 0.0F, 0.28F, static_cast<std::uint8_t>(hits), pierceFlags});
                     // 贯穿是瞬时穿刺，直接结算；护甲穿透按超载与否生效
                     ApplyDamage(enemy.id, DamageEvent{owner, base,
                                                       static_cast<float>(damage + 1),
@@ -571,7 +587,10 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
                     ++hits;
                 }
                 if (hits > 0) {
-                    tower.attackVisual = {BarrelTip(placement, m_grid), endpoint, m_environment.AnimationTime()};
+                    const glm::vec3 muzzle = BarrelTip(placement, m_grid);
+                    tower.attackVisual = {muzzle, endpoint, m_environment.AnimationTime()};
+                    PushCombatVisualEvent({td::CombatVfxKind::SniperPierceBeam, owner, td::kInvalidEntity,
+                        muzzle, endpoint, pierceDir, 0.0F, overload ? 0.38F : 0.30F, 0, pierceFlags});
                 }
             } else if (mode == td::TowerMode::Sniper_Fan) {
                 const int maxTargets = overload ? 5 : 3;
@@ -631,10 +650,17 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
             }
             break;
         }
-        case td::TowerClass::Guard:
+        case td::TowerClass::Guard: {
             if (!tower.combat.skillActive) break;
             cleave(td::TowerMode::Default, true, 4, damage, DamageType::Physical);
+            const TileCoord step = ForwardStep(facing);
+            const glm::vec3 dir{static_cast<float>(step.x), 0.0F, static_cast<float>(step.z)};
+            PushCombatVisualEvent({td::CombatVfxKind::GuardSwordWave, owner, td::kInvalidEntity,
+                base + dir * 0.42F + glm::vec3{0.0F, 0.54F, 0.0F},
+                base + dir * 3.10F + glm::vec3{0.0F, 0.46F, 0.0F},
+                dir, 0.0F, 0.30F, 0, td::CombatVisualEvent::kSkill});
             break;
+        }
         case td::TowerClass::Defender:
             cleave(td::TowerMode::Default, false, 8, damage, DamageType::Physical);
             healTower(tower, 1);
@@ -648,6 +674,10 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
             if (Enemy* target = nearest(td::TowerMode::Default, false, false)) {
                 tower.attackVisual = {base, EnemyDisplayPosition(*target), m_environment.AnimationTime()};
                 const auto impact = tower.attackVisual.to;
+                const TileCoord step = ForwardStep(facing);
+                const glm::vec3 dir{static_cast<float>(step.x), 0.0F, static_cast<float>(step.z)};
+                PushCombatVisualEvent({td::CombatVfxKind::VanguardSlamWave, owner, target->id,
+                    base, impact, dir, 0.0F, 0.36F});
                 PushCombatVisualEvent({td::CombatVfxKind::SteedImpact, owner, target->id,
                     impact, impact, {0, 1, 0}, 0.0F, 0.30F}, td::kPhantomSteedTravelSec);
                 damageEnemy(*target, damage, DamageType::Physical);
@@ -664,10 +694,18 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
                 if (patient->health * 5 < kTowerHealth * 2) flags |= td::CombatVisualEvent::kCritical;
                 RecordMedicBeam(tower, *patient, 0, flags);
                 // M2 净化：每次有效治疗清 1 项可驱散状态（控制 -> DoT）
+                bool cleansed = false;
                 if (patient->effects.frozenRemaining > 0.0F) {
                     patient->effects.frozenRemaining = 0.0F;
+                    cleansed = true;
                 } else if (patient->burnRemaining > 0.0F) {
                     patient->CleanseBurn();
+                    cleansed = true;
+                }
+                if (cleansed) {
+                    PushCombatVisualEvent({td::CombatVfxKind::MedicCleanse, owner, patient->combat.id,
+                        base, TowerBase(patient->placement.cell), {0, 1, 0}, 0.0F, 0.46F, 0,
+                        static_cast<std::uint8_t>(tower.combat.skillActive ? td::CombatVisualEvent::kSkill : 0)});
                 }
                 healTower(*patient, kMedicHeal);
                 // M3：强化期同时刷新翡翠晶幕
@@ -683,12 +721,19 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
                                                   TowerBase(other.placement.cell), 0.0F, false)) {
                         continue;
                     }
+                    bool cleansed = false;
                     if (other.effects.frozenRemaining > 0.0F) {
                         other.effects.frozenRemaining = 0.0F;
-                        break;
-                    }
-                    if (other.burnRemaining > 0.0F) {
+                        cleansed = true;
+                    } else if (other.burnRemaining > 0.0F) {
                         other.CleanseBurn();
+                        cleansed = true;
+                    }
+                    if (cleansed) {
+                        RecordMedicBeam(tower, other, 0, td::CombatVisualEvent::kVariant);
+                        PushCombatVisualEvent({td::CombatVfxKind::MedicCleanse, owner, other.combat.id,
+                            base, TowerBase(other.placement.cell), {0, 1, 0}, 0.0F, 0.48F, 0,
+                            td::CombatVisualEvent::kVariant});
                         break;
                     }
                 }
@@ -703,13 +748,27 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
                 const td::PrayerMode prayer = mode == td::TowerMode::Supporter_Weightless
                     ? td::PrayerMode::Weightless : td::PrayerMode::Silence;
                 ApplyPrayer(*target, prayer, 4.0F, owner);
+                PushCombatVisualEvent({td::CombatVfxKind::SupporterAttackRipple, owner, target->id,
+                    base, EnemyDisplayPosition(*target), {0, 1, 0}, 0.0F, 0.44F, 0,
+                    static_cast<std::uint8_t>(prayer == td::PrayerMode::Weightless ? td::CombatVisualEvent::kVariant : 0)});
             }
             break;
         }
         case td::TowerClass::Specialist: {
             const auto mode = td::EffectiveTowerMode(tower.cls,
                 specialistSkill ? tower.combat.activeSkillMode : tower.combat.mode);
-            if (mode == td::TowerMode::Specialist_Pull) {
+            const TileCoord step = ForwardStep(facing);
+            const glm::vec3 dir{static_cast<float>(step.x), 0.0F, static_cast<float>(step.z)};
+            const TileCoord anchor{origin.x + step.x, origin.z + step.z};
+            const glm::vec3 anchorPos = m_grid.Contains(anchor)
+                ? m_grid.CellCenter(anchor) : (base + dir * m_grid.TileSize());
+            const bool isPull = mode == td::TowerMode::Specialist_Pull;
+            PushCombatVisualEvent({td::CombatVfxKind::SpecialistWindWave, owner, td::kInvalidEntity,
+                base, isPull ? anchorPos : (base + dir * (specialistSkill ? 2.25F : 1.50F)),
+                dir, 0.0F, specialistSkill ? 0.46F : 0.36F, 0,
+                static_cast<std::uint8_t>((specialistSkill ? td::CombatVisualEvent::kSkill : 0) |
+                                          (isPull ? td::CombatVisualEvent::kVariant : 0))});
+            if (isPull) {
                 pullToAnchor(specialistSkill);
             } else {
                 pushAlongFacing(specialistSkill ? 2 : 1, true, specialistSkill);
@@ -738,17 +797,30 @@ void Game::ResolveTowerSkillM1(Tower& tower) {
     switch (tower.cls) {
         case td::TowerClass::Guard: {
             // M3：拔刀横斩按开大瞬间的剑意比例缩放（baseDmg * (1 + 1.5 * ratio)）
-            const float scale = 1.0F + 1.5F * std::clamp(tower.combat.activeChargeRatio, 0.4F, 1.0F);
+            const float ratio = std::clamp(tower.combat.activeChargeRatio, 0.4F, 1.0F);
+            const float scale = 1.0F + 1.5F * ratio;
             const int burst = std::max(1, static_cast<int>(std::lround(3.0F * scale)));
             for (Enemy& enemy : m_enemies) {
                 if (!enemy.CanAffectEnemy()) continue;
                 if (!inSkillRange(enemy, td::TowerMode::Default)) continue;
                 damageEnemy(enemy, burst, DamageType::Physical);
             }
+            const TileCoord step = ForwardStep(facing);
+            const glm::vec3 dir{static_cast<float>(step.x), 0.0F, static_cast<float>(step.z)};
+            const std::uint8_t flags = static_cast<std::uint8_t>(td::CombatVisualEvent::kSkill |
+                (ratio >= 0.99F ? td::CombatVisualEvent::kCritical : 0));
+            PushCombatVisualEvent({td::CombatVfxKind::GuardSkillBurst, owner, td::kInvalidEntity,
+                base + glm::vec3{0.0F, 0.58F, 0.0F},
+                base + dir * 2.65F + glm::vec3{0.0F, 0.50F, 0.0F},
+                {dir.x, ratio, dir.z}, 0.0F, 0.42F, 0, flags});
             break;
         }
         case td::TowerClass::Medic: {
             // M3 群抬 + 全净化 + 翡翠晶幕（2.0s，不叠加，只看 presence）
+            const TileCoord step = ForwardStep(facing);
+            PushCombatVisualEvent({td::CombatVfxKind::MedicSkillBurst, owner, td::kInvalidEntity,
+                base, base, {static_cast<float>(step.x), 0.0F, static_cast<float>(step.z)},
+                0.0F, 0.58F, 0, td::CombatVisualEvent::kSkill});
             struct Recipient { const Tower* tower = nullptr; int priorHealth = kTowerHealth + 1; };
             std::array<Recipient, 3> recipients{};
             for (Tower& other : m_towers) {
@@ -761,12 +833,18 @@ void Game::ResolveTowerSkillM1(Tower& tower) {
                 for (auto& recipient : recipients) {
                     if (candidate.priorHealth < recipient.priorHealth) std::swap(candidate, recipient);
                 }
+                const bool hadDebuff = other.effects.frozenRemaining > 0.0F || other.burnRemaining > 0.0F;
                 if (other.health < kTowerHealth) {
                     other.health = std::min(kTowerHealth, other.health + 2);
                 }
                 other.effects.frozenRemaining = 0.0F;
                 other.CleanseBurn();
                 other.combat.emeraldVeilSec = 2.0F;
+                if (hadDebuff) {
+                    PushCombatVisualEvent({td::CombatVfxKind::MedicCleanse, owner, other.combat.id,
+                        base, TowerBase(other.placement.cell), {0, 1, 0}, 0.0F, 0.50F, 0,
+                        td::CombatVisualEvent::kSkill});
+                }
             }
             for (std::size_t i = 0; i < recipients.size(); ++i) {
                 const auto& recipient = recipients[i];
@@ -806,6 +884,8 @@ void Game::ResolveTowerSkillM1(Tower& tower) {
         }
         case td::TowerClass::Caster: {
             const auto mode = td::EffectiveTowerMode(tower.cls, tower.combat.activeSkillMode);
+            const std::uint8_t beamFlags = static_cast<std::uint8_t>(td::CombatVisualEvent::kSkill |
+                (mode == td::TowerMode::Caster_Focus ? td::CombatVisualEvent::kVariant : 0));
             int hits = 0;
             for (Enemy& enemy : m_enemies) {
                 if (hits >= 3) break;
@@ -814,7 +894,7 @@ void Game::ResolveTowerSkillM1(Tower& tower) {
                 PushCombatVisualEvent({td::CombatVfxKind::CasterSkillBeam, owner, enemy.id,
                     base + glm::vec3{0, 1.2F, 0},
                     EnemyDisplayPosition(enemy) + glm::vec3{0, kEnemyCenterHeight, 0},
-                    {0, 1, 0}, 0.0F, 0.25F});
+                    {0, 1, 0}, 0.0F, 0.28F, static_cast<std::uint8_t>(hits), beamFlags});
                 damageEnemy(enemy, 3, DamageType::Arts);
                 ++hits;
             }
@@ -822,6 +902,8 @@ void Game::ResolveTowerSkillM1(Tower& tower) {
         }
         case td::TowerClass::Defender:
             // 自身中心 3x3 (|Δy| <= 1.0F) 伤害 + 友方塔（含自身）群奶 +3
+            PushCombatVisualEvent({td::CombatVfxKind::DefenderSkillWave, owner, td::kInvalidEntity,
+                base, base, {0, 1, 0}, 0.0F, 0.62F, 0, td::CombatVisualEvent::kSkill});
             for (Enemy& enemy : m_enemies) {
                 if (!enemy.CanAffectEnemy()) continue;
                 if (!inSkillRange(enemy, td::TowerMode::Default)) continue;
@@ -834,6 +916,9 @@ void Game::ResolveTowerSkillM1(Tower& tower) {
                     continue;
                 }
                 other.health = std::min(kTowerHealth, other.health + 3);
+                PushCombatVisualEvent({td::CombatVfxKind::DefenderHealPulse, owner, other.combat.id,
+                    base, TowerBase(other.placement.cell), {0, 1, 0}, 0.0F, 0.56F, 0,
+                    td::CombatVisualEvent::kSkill});
             }
             break;
         case td::TowerClass::Vanguard: {
@@ -841,6 +926,13 @@ void Game::ResolveTowerSkillM1(Tower& tower) {
             // M3 千骑：立刻 +3 费，并沿 FillVanguardStampedeCells 道路按 0.35s 间隔放出 4 匹穿透战马
             m_cost = std::min(kMaxCost, m_cost + 3);
             m_costProgress = m_cost == kMaxCost ? 0.0 : m_costProgress;
+            ++m_vanguardCostPulseSeq;
+            m_vanguardCostPulseSimTime = SimTime();
+            const TileCoord facingStep = ForwardStep(facing);
+            PushCombatVisualEvent({td::CombatVfxKind::VanguardSkillCall, owner, td::kInvalidEntity,
+                base, base + glm::vec3{0.0F, 1.38F, 0.0F},
+                {static_cast<float>(facingStep.x), 0.0F, static_cast<float>(facingStep.z)},
+                0.0F, 0.72F, 0, td::CombatVisualEvent::kSkill});
             std::array<TileCoord, StampedeHorse::kMaxPathCells> road{};
             const std::size_t roadLen = td::FillVanguardStampedeCells(
                 origin, facing, m_grid, road.data(), road.size());
@@ -868,6 +960,7 @@ void Game::ResolveTowerSkillM1(Tower& tower) {
                     horse.alive = true;
                     horse.path = road;
                     horse.pathLen = static_cast<std::uint8_t>(roadLen);
+                    horse.horseIndex = static_cast<std::uint8_t>(i);
                     CheckedPush(m_stampedes, horse);
                 }
             }

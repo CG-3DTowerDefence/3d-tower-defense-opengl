@@ -469,8 +469,11 @@ public:
     double WaveClock() const { return m_waveClock; }
     float SimTime() const { return m_environment.AnimationTime(); }
     std::uint64_t LogicTick() const { return m_logicTick; }
-    static constexpr std::size_t kCombatVisualEventCapacity = 128;
+    static constexpr std::size_t kCombatVisualEventCapacity = 256;
     const auto& GetCombatVisualEvents() const { return m_combatVisualEvents; }
+    // #05 先锋 24f 技能 +3 费只读广播（供 BattleHud 费用条脉冲消费，严禁猜 Cost 差值）
+    std::uint32_t VanguardCostPulseSeq() const { return m_vanguardCostPulseSeq; }
+    float VanguardCostPulseSimTime() const { return m_vanguardCostPulseSimTime; }
 
     void ForceEnvironment(EnvironmentState state, TideDirection tide = TideDirection::Rising);
     bool IsFlooded(TileCoord cell) const;
@@ -785,6 +788,7 @@ private:
         TileCoord prevCell{};
         std::array<TileCoord, kMaxPathCells> path{};
         std::uint8_t pathLen = 0;
+        std::uint8_t horseIndex = 0;
     };
     struct StampedeGroup {
         std::uint32_t sid = 0;
@@ -795,6 +799,8 @@ private:
     std::vector<StampedeHorse> m_stampedes;
     std::array<td::CombatVisualEvent, kCombatVisualEventCapacity> m_combatVisualEvents{};
     std::size_t m_nextCombatVisualEvent = 0;
+    std::uint32_t m_vanguardCostPulseSeq = 0;
+    float m_vanguardCostPulseSimTime = -10.0F;
     std::uint32_t m_nextStampedeId = 1;
     float m_snowSkillWeight = 0.0F;
     TowerRuleset m_ruleset = TowerRuleset::Legacy5;

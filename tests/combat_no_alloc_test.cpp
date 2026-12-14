@@ -343,7 +343,7 @@ struct CombatStorageTest {
         g.Reset();
         td::CombatVisualEvent event{};
         event.durationSec = 1;
-        for (int i = 0; i < 130; ++i) g.PushCombatVisualEvent(event);
+        for (std::size_t i = 0; i < Game::kCombatVisualEventCapacity + 2; ++i) g.PushCombatVisualEvent(event);
         CHECK(g.VisualEventOverwrites() == 2);
         Game::Pillar pillar{{1, 1}};
         pillar.fallStep = TileCoord{1, 0};

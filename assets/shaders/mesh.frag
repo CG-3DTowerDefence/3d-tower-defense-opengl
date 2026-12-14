@@ -44,7 +44,7 @@ uniform float uNormalStrength;
 uniform bool uWriteGBuffer;
 uniform bool uTowerTransparency;
 uniform bool uTowerOit;
-uniform bool uCombatFlat;
+uniform int uCombatFlat;
 uniform vec3 uCombatEmission;
 uniform vec4 uModeEmission;
 uniform bool uGlowObject;
@@ -125,8 +125,21 @@ void main() {
         FragColor = ResonancePattern(uResonance, grid);
         return;
     }
-    if (uCombatFlat) {
+    if (uCombatFlat != 0) {
         vec3 normal = SafeUnit(vNormal, vec3(0.0, 1.0, 0.0));
+        if (uCombatFlat == 2) {
+            // Holographic Fresnel shading for phantom steeds: deep translucent core + crisp rim
+            // prevents dense overlapping steeds from washing out to solid white in WBOIT.
+            vec3 viewDir = SafeUnit(uEye - vWorldPosition, vec3(0.0, 1.0, 0.0));
+            float ndv = abs(dot(normal, viewDir));
+            float fresnel = pow(clamp(1.0 - ndv, 0.0, 1.0), 2.1);
+            float topShade = 0.24 + 0.34 * max(normal.y, 0.0);
+            vec3 core = vColor * uTint.rgb * topShade;
+            vec3 rim = uCombatEmission * (0.14 + 1.18 * fresnel);
+            float alpha = uTint.a * mix(0.32, 0.96, fresnel);
+            WriteTowerTransparency(core + rim, alpha);
+            return;
+        }
         vec3 color = vColor * (uTint.rgb * (0.68 + 0.32 * abs(normal.y)) + uCombatEmission);
         WriteTowerTransparency(color, uTint.a);
         return;

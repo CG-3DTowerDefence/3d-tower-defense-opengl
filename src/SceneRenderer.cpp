@@ -97,22 +97,106 @@ float SniperCharge(const Game::Tower& tower) {
            (1.0F - glm::smoothstep(td::FrameToSec(33), td::FrameToSec(39), time));
 }
 
-glm::vec4 SocketMaterialTint(const Game::Tower& tower, float mixRatio) {
+glm::vec3 TowerModeAccentColor(td::TowerClass cls, td::TowerMode mode) {
+    const td::TowerMode eff = td::EffectiveTowerMode(cls, mode);
+    switch (eff) {
+        case td::TowerMode::Sniper_Precision:     return {0.26F, 0.88F, 1.00F};
+        case td::TowerMode::Sniper_Fan:           return {0.66F, 0.42F, 1.00F};
+        case td::TowerMode::Sniper_Pierce:        return {0.76F, 0.96F, 1.00F};
+        case td::TowerMode::Caster_Focus:         return {0.64F, 0.20F, 1.00F};
+        case td::TowerMode::Caster_Disperse:      return {0.28F, 0.68F, 1.00F};
+        case td::TowerMode::Supporter_Silence:    return {0.68F, 0.27F, 0.94F};
+        case td::TowerMode::Supporter_Weightless: return {1.00F, 0.56F, 0.22F};
+        case td::TowerMode::Specialist_Push:      return {0.33F, 0.92F, 1.00F};
+        case td::TowerMode::Specialist_Pull:      return {0.48F, 0.30F, 0.96F};
+        case td::TowerMode::Default:              break;
+    }
+    switch (cls) {
+        case td::TowerClass::Guard:    return {1.00F, 0.44F, 0.08F};
+        case td::TowerClass::Defender: return {0.42F, 0.92F, 0.56F};
+        case td::TowerClass::Vanguard: return {0.34F, 0.78F, 1.00F};
+        case td::TowerClass::Medic:    return {0.22F, 0.94F, 0.66F};
+        default:                       return {0.36F, 0.84F, 1.00F};
+    }
+}
+
+float MorphProgress(const td::TowerCombatState& combat) {
+    if (combat.state != td::TowerState::Morphing) return -1.0F;
+    const float dur = td::kTowerSpecs[static_cast<std::size_t>(combat.cls)].morphDurationSec;
+    if (dur <= 1.0e-4F) return -1.0F;
+    return std::clamp(1.0F - combat.stateTimerSec / dur, 0.0F, 1.0F);
+}
+
+glm::vec4 SocketMaterialTint(const Game::Tower& tower, float mixRatio, float simNow) {
+    const auto& combat = tower.combat;
+    glm::vec4 result{0.0F};
     switch (tower.cls) {
-        case td::TowerClass::Sniper: return {0.24F, 0.64F, 1.0F, 0.05F + 1.30F * SniperCharge(tower)};
+        case td::TowerClass::Sniper: {
+            if (combat.skillActive) {
+                const auto mode = td::EffectiveTowerMode(tower.cls, combat.activeSkillMode);
+                const float pulse = 0.5F + 0.5F * std::sin(simNow * 7.5F);
+                if (mode == td::TowerMode::Sniper_Fan) {
+                    result = {0.68F, 0.40F, 1.00F, 1.45F + 0.30F * pulse};
+                } else if (mode == td::TowerMode::Sniper_Pierce) {
+                    result = {0.74F, 0.96F, 1.00F, 1.75F + 0.35F * pulse};
+                } else {
+                    result = {0.32F, 0.88F, 1.00F, 1.38F + 0.28F * pulse};
+                }
+            } else {
+                result = {0.24F, 0.64F, 1.0F, 0.06F + 1.30F * SniperCharge(tower)};
+            }
+            break;
+        }
+        case td::TowerClass::Caster: {
+            const auto mode = td::EffectiveTowerMode(tower.cls,
+                combat.skillActive ? combat.activeSkillMode : combat.mode);
+            const bool focus = mode == td::TowerMode::Caster_Focus;
+            const float stacks = static_cast<float>(std::clamp(tower.focusStacks, 0, 5)) / 5.0F;
+            const float pulse = 0.5F + 0.5F * std::sin(simNow * 6.0F);
+            const glm::vec3 color = focus ? glm::vec3{0.62F, 0.18F, 1.00F}
+                                          : glm::vec3{0.26F, 0.66F, 1.00F};
+            const float glow = (focus ? 0.22F + 0.55F * stacks : 0.18F) +
+                               (combat.skillActive ? (1.10F + 0.28F * pulse) : 0.0F);
+            result = {color, glow};
+            break;
+        }
         case td::TowerClass::Guard: {
-            const auto& combat = tower.combat;
             const float ratio = combat.maxSp > 0.0F ? combat.sp / combat.maxSp : 0.0F;
-            const float glow = combat.skillActive ? 2.4F : (ratio < 0.40F ? 0.05F + 0.35F * ratio
-                                                                        : 0.75F + ratio);
-            return {1.0F, 0.38F, 0.045F, glow};
+            const float pulse = 0.5F + 0.5F * std::sin(simNow * 6.5F);
+            if (combat.skillActive) {
+                result = {1.00F, 0.42F, 0.06F, 2.25F + 0.35F * pulse};
+            } else if (ratio >= 0.995F) {
+                result = {1.00F, 0.58F, 0.14F, 1.55F + 0.30F * pulse};
+            } else if (ratio >= 0.40F) {
+                result = {1.00F, 0.38F, 0.05F, 0.80F + 0.55F * ratio};
+            } else {
+                result = {1.00F, 0.36F, 0.045F, 0.05F + 0.30F * ratio};
+            }
+            break;
+        }
+        case td::TowerClass::Defender: {
+            if (combat.skillActive) {
+                const float pulse = 0.5F + 0.5F * std::sin(simNow * 4.8F);
+                result = {0.72F, 0.92F, 0.44F, 0.78F + 0.24F * pulse};
+            }
+            break;
         }
         case td::TowerClass::Supporter:
-            return {glm::mix(glm::vec3{0.68F, 0.27F, 0.94F}, glm::vec3{1.0F, 0.56F, 0.22F}, mixRatio), 0.87F};
+            result = {glm::mix(glm::vec3{0.68F, 0.27F, 0.94F}, glm::vec3{1.0F, 0.56F, 0.22F}, mixRatio), 0.87F};
+            break;
         case td::TowerClass::Specialist:
-            return {glm::mix(glm::vec3{0.33F, 0.92F, 1.0F}, glm::vec3{0.43F, 0.30F, 0.94F}, mixRatio), 0.92F};
-        default: return glm::vec4{0.0F};
+            result = {glm::mix(glm::vec3{0.33F, 0.92F, 1.0F}, glm::vec3{0.43F, 0.30F, 0.94F}, mixRatio), 0.92F};
+            break;
+        default: break;
     }
+    const float morphP = MorphProgress(combat);
+    if (morphP >= 0.0F) {
+        const float surge = std::sin(morphP * kPi);
+        const glm::vec3 accent = TowerModeAccentColor(tower.cls, combat.mode);
+        result = {glm::mix(glm::vec3(result), accent, result.a > 0.01F ? 0.65F * surge : 1.0F),
+                  result.a + 0.72F * surge};
+    }
+    return result;
 }
 
 std::optional<glm::vec3> WorldSocket(const glm::mat4& root, const std::vector<glm::mat4>& pose, int node) {
@@ -406,6 +490,9 @@ SceneRenderer::SceneRenderer(const std::filesystem::path& shaderDir, const std::
     m_gallery.Load(shaderDir.parent_path() / "models");
     if (const auto* drone = m_gallery.FindDroneItem()) {
         m_snapshotVisuals.droneScratch.resize(static_cast<std::size_t>(drone->rig.NodeCount()));
+    }
+    if (const auto* vanguard = m_gallery.FindClassItem(td::TowerClass::Vanguard)) {
+        m_snapshotVisuals.steedScratch.resize(static_cast<std::size_t>(vanguard->rig.NodeCount()));
     }
     m_snapshotVisuals.Reserve(grid);
     m_gpuDriven.Finalize();
@@ -832,6 +919,18 @@ void SceneRenderer::PrepareSocketEffects(const Game& game, const Camera& camera,
         const auto socket = [&](int node) { return WorldSocket(root, visual.world, node); };
         const auto& sockets = item->sockets;
         const auto& combat = tower.combat;
+
+        // Global Morphing (0.50s / 0.60s) vertical energy pulse between base and core.
+        if (const float morphP = MorphProgress(combat); morphP >= 0.0F) {
+            const float env = std::sin(morphP * kPi);
+            const glm::vec3 basePos = socket(sockets.vfxBase).value_or(game.TowerBase(tower.placement.cell) + glm::vec3{0, 0.06F, 0});
+            const glm::vec3 corePos = socket(sockets.core).value_or(basePos + glm::vec3{0, 0.92F, 0});
+            const glm::vec3 accent = TowerModeAccentColor(tower.cls, combat.mode);
+            m_vfx.QueueSocketBeam(basePos, corePos, eye, 0.032F + 0.024F * env,
+                                  glm::vec4{accent * 1.15F, 0.85F * env},
+                                  glm::vec4{accent * 1.45F, 0.25F * env}, true);
+        }
+
         switch (tower.cls) {
             case td::TowerClass::Sniper: {
                 const auto nock = socket(sockets.nock);
@@ -839,48 +938,103 @@ void SceneRenderer::PrepareSocketEffects(const Game& game, const Camera& camera,
                 const auto lower = socket(sockets.stringLower);
                 if (!nock || !upper || !lower) break;
                 const float charge = SniperCharge(tower);
-                const float width = 0.009F + 0.005F * charge;
-                const auto tintA = glm::vec4{glm::vec3{0.36F, 0.78F, 1.0F} * (1.1F + charge), 0.91F};
-                const auto tintB = glm::vec4{glm::vec3{0.63F, 0.89F, 1.0F} * (1.2F + charge), 0.92F};
-                m_vfx.QueueSocketBeam(*upper, *nock, eye, width, tintA, tintB);
-                m_vfx.QueueSocketBeam(*lower, *nock, eye, width, tintA, tintB);
-                if (const auto muzzle = socket(sockets.muzzle); muzzle && charge > 0.04F) {
+                const auto effMode = td::EffectiveTowerMode(tower.cls,
+                    combat.skillActive ? combat.activeSkillMode : combat.mode);
+                // 2B-2 high-contrast bowstring (dark saturated outer rim + luminous core).
+                const float width = 0.015F + 0.008F * charge;
+                glm::vec3 stringColor{0.34F, 0.84F, 1.00F};
+                if (combat.skillActive) {
+                    if (effMode == td::TowerMode::Sniper_Fan) stringColor = {0.72F, 0.46F, 1.00F};
+                    else if (effMode == td::TowerMode::Sniper_Pierce) stringColor = {0.78F, 0.96F, 1.00F};
+                    else stringColor = {0.42F, 0.94F, 1.00F};
+                }
+                const auto tintA = glm::vec4{stringColor * (0.95F + 0.45F * charge), 0.96F};
+                const auto tintB = glm::vec4{glm::mix(stringColor, glm::vec3{1.0F}, 0.25F) * (1.05F + 0.45F * charge), 0.98F};
+                m_vfx.QueueSocketBeam(*upper, *nock, eye, width, tintA, tintB, true);
+                m_vfx.QueueSocketBeam(*lower, *nock, eye, width, tintA, tintB, true);
+                if (const auto muzzle = socket(sockets.muzzle); muzzle && (charge > 0.04F || combat.skillActive)) {
                     const auto axis = *muzzle - *nock;
                     const float length = glm::length(axis);
                     if (length > 0.01F) {
-                        m_vfx.QueueSocketBeam(*muzzle - axis * (0.04F / length),
-                            *muzzle + axis * (0.13F / length), eye, 0.018F + 0.012F * charge,
-                            {0.29F, 0.96F, 1.8F, charge}, {0.20F, 0.58F, 1.2F, 0.0F});
+                        const glm::vec3 dir = axis / length;
+                        m_vfx.QueueSocketBeam(*muzzle - dir * 0.04F, *muzzle + dir * 0.16F, eye,
+                            0.020F + 0.014F * charge,
+                            glm::vec4{stringColor * 1.4F, 0.92F}, glm::vec4{stringColor * 0.8F, 0.0F}, true);
+                        // 6.0s Overload 3-mode visual differentiation.
+                        if (combat.skillActive) {
+                            const float pulse = 0.72F + 0.28F * std::sin(now * 9.0F);
+                            if (effMode == td::TowerMode::Sniper_Precision) {
+                                // Precision Overload: crisp cyan-gold forward target-lock laser sight.
+                                m_vfx.QueueSocketBeam(*muzzle, *muzzle + dir * 1.15F, eye, 0.014F * pulse,
+                                    {0.96F, 0.82F, 0.34F, 0.92F}, {0.28F, 0.88F, 1.00F, 0.0F}, true);
+                            } else if (effMode == td::TowerMode::Sniper_Fan) {
+                                // Fan Overload: twin swept royal-violet energy wing arcs flanking core.
+                                const glm::vec3 center = socket(sockets.core).value_or(*muzzle);
+                                const glm::vec3 side = glm::normalize(glm::cross(dir, glm::vec3{0, 1, 0}));
+                                for (float sgn : {-1.0F, 1.0F}) {
+                                    constexpr int kSegs = 5;
+                                    glm::vec3 prevPt = center + side * (0.14F * sgn) + dir * 0.10F;
+                                    for (int s = 1; s <= kSegs; ++s) {
+                                        const float u = static_cast<float>(s) / static_cast<float>(kSegs);
+                                        const float ang = u * 1.15F;
+                                        const glm::vec3 pt = center +
+                                            side * (sgn * (0.14F + 0.36F * std::sin(ang))) +
+                                            dir * (0.10F - 0.22F * u) + glm::vec3{0, 0.06F * std::sin(u * kPi), 0};
+                                        m_vfx.QueueSocketBeam(prevPt, pt, eye, 0.018F * (1.0F - 0.45F * u),
+                                            {0.72F, 0.42F, 1.00F, 0.88F * pulse},
+                                            {0.34F, 0.86F, 1.00F, 0.78F * (1.0F - u)}, true);
+                                        prevPt = pt;
+                                    }
+                                }
+                            } else {
+                                // Pierce Overload: supercharged white-plasma core rail from nock through muzzle.
+                                m_vfx.QueueSocketBeam(*nock, *muzzle + dir * 0.32F, eye, 0.024F * pulse,
+                                    {0.58F, 0.92F, 1.00F, 0.95F}, {1.00F, 0.96F, 0.82F, 0.92F}, true);
+                            }
+                        }
                     }
                 }
                 break;
             }
             case td::TowerClass::Guard: {
-                const bool swing = combat.state == td::TowerState::Attacking &&
+                // Anti-flashback guard: clear stale blade buffer on sheath, non-skill, or animation wrap.
+                if (!combat.skillActive || combat.state == td::TowerState::SkillEnd ||
+                    combat.animTimeSec + 1.0e-4F < visual.lastGuardAnimTime) {
+                    visual.bladeCount = 0;
+                    visual.nextBlade = 0;
+                    visual.swinging = false;
+                }
+                visual.lastGuardAnimTime = combat.animTimeSec;
+
+                const auto baseSocket = socket(sockets.bladeBase);
+                const auto tipSocket = socket(sockets.bladeTip);
+                // 10s Liberation persistent fiery edge glow along the drawn katana blade.
+                if (combat.skillActive && baseSocket && tipSocket) {
+                    const float pulse = 0.80F + 0.20F * std::sin(now * 8.5F);
+                    m_vfx.QueueSocketBeam(*baseSocket, *tipSocket, eye, 0.024F * pulse,
+                        {1.00F, 0.42F, 0.08F, 0.86F}, {1.00F, 0.84F, 0.34F, 0.94F}, true);
+                }
+                const bool swing = combat.skillActive && combat.state == td::TowerState::Attacking &&
                     combat.animTimeSec >= td::FrameToSec(6) && combat.animTimeSec <= td::FrameToSec(28);
-                if (swing && simDt > 0.0F) {
-                    const auto base = socket(sockets.bladeBase);
-                    const auto tip = socket(sockets.bladeTip);
-                    if (base && tip) {
-                        if (!visual.swinging) visual.bladeCount = visual.nextBlade = 0;
-                        visual.bladeTrail[visual.nextBlade] = {*base, *tip, now};
-                        visual.nextBlade = (visual.nextBlade + 1) % visual.bladeTrail.size();
-                        visual.bladeCount = std::min(visual.bladeCount + 1, visual.bladeTrail.size());
-                    }
+                if (swing && simDt > 0.0F && baseSocket && tipSocket) {
+                    if (!visual.swinging) visual.bladeCount = visual.nextBlade = 0;
+                    visual.bladeTrail[visual.nextBlade] = {*baseSocket, *tipSocket, now};
+                    visual.nextBlade = (visual.nextBlade + 1) % visual.bladeTrail.size();
+                    visual.bladeCount = std::min(visual.bladeCount + 1, visual.bladeTrail.size());
                 }
                 visual.swinging = swing;
                 const auto size = visual.bladeTrail.size();
                 const auto oldest = (visual.nextBlade + size - visual.bladeCount) % size;
                 const auto tint = [now](const M1TowerVisual::BladeSample& sample) {
                     const float fade = 1.0F - glm::smoothstep(0.0F, 0.20F, now - sample.time);
-                    return glm::vec4{2.1F, 0.64F, 0.13F, fade * 0.79F};
+                    return glm::vec4{2.1F, 0.64F, 0.13F, fade * 0.82F};
                 };
                 for (std::size_t i = 1; i < visual.bladeCount; ++i) {
                     const auto& a = visual.bladeTrail[(oldest + i - 1) % size];
                     const auto& b = visual.bladeTrail[(oldest + i) % size];
                     if (now - b.time < 0.20F) {
-                        m_vfx.QueueBladeStrip(glm::mix(a.base, a.tip, 0.24F), a.tip,
-                                              glm::mix(b.base, b.tip, 0.24F), b.tip, tint(a), tint(b));
+                        m_vfx.QueueBladeStrip(glm::mix(a.base, a.tip, 0.20F), a.tip,
+                                              glm::mix(b.base, b.tip, 0.20F), b.tip, tint(a), tint(b));
                     }
                 }
                 break;
@@ -889,8 +1043,8 @@ void SceneRenderer::PrepareSocketEffects(const Game& game, const Camera& camera,
                 const auto from = socket(sockets.crown[3]);
                 const auto to = socket(sockets.crystal);
                 if (combat.skillActive && from && to) {
-                    m_vfx.QueueSocketBeam(*from, *to, eye, 0.020F,
-                                           {0.48F, 1.35F, 0.83F, 0.81F}, {0.42F, 1.75F, 1.09F, 0.78F});
+                    m_vfx.QueueSocketBeam(*from, *to, eye, 0.022F,
+                                          {0.08F, 1.52F, 0.90F, 0.88F}, {0.14F, 1.78F, 0.98F, 0.84F}, true);
                 }
                 break;
             }
@@ -901,11 +1055,15 @@ void SceneRenderer::PrepareSocketEffects(const Game& game, const Camera& camera,
                 // Keep the cloth a deeper rose than the luminous bell and its pendants.
                 const auto tint = glm::mix(glm::vec3{0.52F, 0.07F, 0.76F},
                                            glm::vec3{0.94F, 0.21F, 0.13F}, visual.modeBlend);
+                const glm::vec3 bellCenter = socket(sockets.core)
+                    .value_or(socket(sockets.aura).value_or(game.TowerBase(cell) + glm::vec3{0.0F, 0.78F, 0.0F}));
+                const glm::vec4 bellCollider{bellCenter.x, bellCenter.y, bellCenter.z, 0.23F};
                 for (std::size_t i = 0; i < sockets.clothTop.size(); ++i) {
                     const auto top = socket(sockets.clothTop[i]);
                     const auto bottom = socket(sockets.clothBottom[i]);
                     if (top && bottom &&
-                        m_vfx.QueueRibbon(cellSlot * sockets.clothTop.size() + i, combat.id, *top, *bottom, tint)) {
+                        m_vfx.QueueRibbon(cellSlot * sockets.clothTop.size() + i, combat.id,
+                                          *top, *bottom, tint, bellCollider)) {
                         visual.physicalRibbons |= static_cast<std::uint8_t>(1U << i);
                     }
                 }
@@ -915,31 +1073,441 @@ void SceneRenderer::PrepareSocketEffects(const Game& game, const Camera& camera,
         }
     }
 
-    for (const auto& event : game.GetCombatVisualEvents()) {
-        const bool medic = event.kind == td::CombatVfxKind::MedicHealBeam;
-        if ((!medic && event.kind != td::CombatVfxKind::CasterSkillBeam) || !VisualEventActive(event, now)) continue;
-        glm::vec3 from = event.startPos;
-        const auto visual = m_m1TowerVisuals.find(event.sourceId);
-        const auto source = std::find_if(game.Towers().begin(), game.Towers().end(),
-            [&event](const auto& tower) { return tower.m1Combat && tower.combat.id == event.sourceId; });
-        const bool skill = event.flags & td::CombatVisualEvent::kSkill;
-        const bool critical = event.flags & td::CombatVisualEvent::kCritical;
-        if (source != game.Towers().end() && visual != m_m1TowerVisuals.end()) {
-            const auto* item = m_gallery.FindClassItem(source->cls);
-            if (item) {
-                const auto& sockets = item->sockets;
-                const int node = medic && skill && event.slotIndex < 3 ? sockets.crown[event.slotIndex] : sockets.muzzle;
-                const auto root = PlacedTowerFrame(game, *source, beat);
-                from = WorldSocket(root, visual->second.world, node).value_or(from);
+    // #02 Caster independent Carlton drone 10f cast beams from real Drone_Carlton_Root_Socket_Muzzle.
+    if (m_snapshotVisuals.dronesDeployed) {
+        if (const auto* droneItem = m_gallery.FindDroneItem()) {
+            const auto stride = m_snapshotVisuals.droneScratch.size();
+            const int muzzleNode = droneItem->sockets.droneMuzzle;
+            for (std::size_t i = 0; i < m_snapshotVisuals.m_droneSnaps.size(); ++i) {
+                const auto& snap = m_snapshotVisuals.m_droneSnaps[i];
+                if (!snap.deployed || !snap.hasBeam || i >= m_snapshotVisuals.droneRoots.size()) continue;
+                glm::vec3 muzzlePos = glm::vec3(m_snapshotVisuals.droneRoots[i][3]);
+                if (muzzleNode >= 0 && stride > static_cast<std::size_t>(muzzleNode)) {
+                    const glm::mat4* pose = m_snapshotVisuals.droneWorld.data() + i * stride;
+                    muzzlePos = glm::vec3((m_snapshotVisuals.droneRoots[i] * pose[muzzleNode])[3]);
+                }
+                const float fade = 1.0F - glm::smoothstep(0.08F, 1.0F, snap.beamAge);
+                const float stackBoost = 1.0F + 0.10F * static_cast<float>(snap.rampStacks);
+                const glm::vec3 startCol = snap.focusMode
+                    ? glm::vec3{0.78F, 0.26F, 1.65F} * stackBoost
+                    : glm::vec3{0.34F, 0.84F, 1.55F};
+                const glm::vec3 endCol = snap.focusMode
+                    ? glm::vec3{1.05F, 0.56F, 1.85F}
+                    : glm::vec3{0.58F, 0.42F, 1.45F};
+                const float beamWidth = (snap.focusMode ? 0.026F : 0.020F) * (0.45F + 0.55F * fade);
+                m_vfx.QueueSocketBeam(muzzlePos, snap.targetPos, eye, beamWidth,
+                                      glm::vec4{startCol, 0.92F * fade},
+                                      glm::vec4{endCol, 0.85F * fade}, true);
             }
         }
-        const float fade = 1.0F - glm::smoothstep(0.0F, event.durationSec, now - event.spawnSimTime);
-        const float strength = critical ? 1.45F : 1.0F;
-        const auto start = medic ? glm::vec3{1.55F, 0.91F, 0.31F} : glm::vec3{0.67F, 0.27F, 1.80F};
-        const auto finish = medic ? glm::vec3{0.35F, 1.44F, 0.81F} : glm::vec3{0.28F, 0.19F, 1.13F};
-        m_vfx.QueueSocketBeam(from, event.endPos, eye, (critical ? 0.065F : 0.038F) * (0.34F + 0.66F * fade),
-                               glm::vec4{start * strength, 0.87F * fade},
-                               glm::vec4{finish * strength, 0.82F * fade});
+    }
+
+    // #05 Vanguard phantom steed trailing airflow streaks (enhances charge readability without white washout).
+    for (std::size_t i = 0; i < m_snapshotVisuals.m_steedSnaps.size() && i < m_snapshotVisuals.steedRoots.size(); ++i) {
+        const auto& steed = m_snapshotVisuals.m_steedSnaps[i];
+        const float fade = glm::smoothstep(0.0F, 0.25F, steed.lifeRatio);
+        const glm::vec3 pos = glm::vec3(m_snapshotVisuals.steedRoots[i][3]);
+        const glm::vec3 fwd = glm::normalize(glm::vec3(-m_snapshotVisuals.steedRoots[i][2]));
+        const glm::vec3 side = glm::normalize(glm::vec3(m_snapshotVisuals.steedRoots[i][0]));
+        const float trailLen = steed.isSkillSteed ? 0.68F : 0.46F;
+        const glm::vec3 streakCol = (steed.horseIndex % 2 == 0)
+            ? glm::vec3{0.24F, 0.84F, 1.25F}
+            : glm::vec3{0.18F, 0.62F, 1.18F};
+        for (float sgn : {-1.0F, 1.0F}) {
+            const glm::vec3 p0 = pos + side * (0.14F * sgn) + glm::vec3{0.0F, 0.08F, 0.0F};
+            const glm::vec3 p1 = p0 - fwd * trailLen + glm::vec3{0.0F, 0.04F, 0.0F};
+            m_vfx.QueueSocketBeam(p0, p1, eye, 0.018F * fade,
+                                  glm::vec4{streakCol, 0.72F * fade},
+                                  glm::vec4{streakCol * 0.45F, 0.0F}, true);
+        }
+    }
+
+    for (const auto& event : game.GetCombatVisualEvents()) {
+        if (!VisualEventActive(event, now)) continue;
+        const float age = std::clamp((now - event.spawnSimTime) / event.durationSec, 0.0F, 1.0F);
+        const float fade = 1.0F - glm::smoothstep(0.0F, 1.0F, age);
+        const bool skill = (event.flags & td::CombatVisualEvent::kSkill) != 0;
+        const bool critical = (event.flags & td::CombatVisualEvent::kCritical) != 0;
+        const bool variant = (event.flags & td::CombatVisualEvent::kVariant) != 0;
+
+        if (event.kind == td::CombatVfxKind::MedicHealBeam || event.kind == td::CombatVfxKind::CasterSkillBeam) {
+            const bool medic = event.kind == td::CombatVfxKind::MedicHealBeam;
+            glm::vec3 from = event.startPos;
+            const auto visual = m_m1TowerVisuals.find(event.sourceId);
+            const auto source = std::find_if(game.Towers().begin(), game.Towers().end(),
+                [&event](const auto& tower) { return tower.m1Combat && tower.combat.id == event.sourceId; });
+            if (source != game.Towers().end() && visual != m_m1TowerVisuals.end()) {
+                if (const auto* item = m_gallery.FindClassItem(source->cls)) {
+                    const auto& sockets = item->sockets;
+                    const int node = medic && skill && event.slotIndex < 3 ? sockets.crown[event.slotIndex] : sockets.muzzle;
+                    const auto root = PlacedTowerFrame(game, *source, beat);
+                    from = WorldSocket(root, visual->second.world, node).value_or(from);
+                }
+            }
+            if (medic) {
+                const float strength = critical ? 1.32F : 1.0F;
+                const bool pureCleanse = !skill && variant;
+                // Strong Bloom hue separation: normal = warm amber-gold; skill 3+1 = high-saturation emerald-cyan; pure-cleanse = white-mint.
+                const glm::vec3 startCol = skill
+                    ? glm::vec3{0.08F, 1.56F, 0.88F}
+                    : (pureCleanse ? glm::vec3{0.92F, 1.48F, 1.24F} : glm::vec3{1.58F, 0.94F, 0.16F});
+                const glm::vec3 endCol = skill
+                    ? glm::vec3{0.06F, 1.28F, 0.58F}
+                    : (pureCleanse ? glm::vec3{0.48F, 1.38F, 1.06F} : glm::vec3{1.36F, 0.68F, 0.12F});
+                const float width = (critical ? 0.056F : 0.036F) * (0.36F + 0.64F * fade);
+                if (event.targetId == event.sourceId) {
+                    // Self-heal: route an external orbital healing arc outside the crystal cage to prevent clipping.
+                    const glm::vec3 towerOrigin = source != game.Towers().end()
+                        ? game.TowerBase(source->placement.cell) : glm::vec3{event.endPos.x, event.endPos.y - 0.53F, event.endPos.z};
+                    const glm::vec2 outXZ{from.x - towerOrigin.x, from.z - towerOrigin.z};
+                    const glm::vec3 outDir = glm::dot(outXZ, outXZ) > 1.0e-5F
+                        ? glm::normalize(glm::vec3{outXZ.x, 0.0F, outXZ.y}) : glm::vec3{1.0F, 0.0F, 0.0F};
+                    const glm::vec3 tangent{-outDir.z, 0.0F, outDir.x};
+                    const float baseAngle = static_cast<float>(event.slotIndex) * 2.0944F;
+                    constexpr int kOrbitSegs = 6;
+                    glm::vec3 prevPt = from;
+                    for (int s = 1; s <= kOrbitSegs; ++s) {
+                        const float u = static_cast<float>(s) / static_cast<float>(kOrbitSegs);
+                        const float ang = baseAngle + u * 2.45F;
+                        const float r = glm::mix(0.36F, 0.44F, std::sin(u * kPi));
+                        const glm::vec3 pt = towerOrigin +
+                            (std::cos(ang) * outDir + std::sin(ang) * tangent) * r +
+                            glm::vec3{0.0F, glm::mix(from.y - towerOrigin.y, 0.16F, u) + 0.12F * std::sin(u * kPi), 0.0F};
+                        m_vfx.QueueSocketBeam(prevPt, pt, eye, width * 0.92F,
+                            glm::vec4{glm::mix(startCol, endCol, u - 1.0F / kOrbitSegs) * strength, 0.90F * fade},
+                            glm::vec4{glm::mix(startCol, endCol, u) * strength, 0.86F * fade}, true);
+                        prevPt = pt;
+                    }
+                } else {
+                    // External target: arched trajectory stratified by slotIndex so 3+1 crown beams never cross/clip.
+                    const glm::vec3 delta = event.endPos - from;
+                    const glm::vec2 flat{delta.x, delta.z};
+                    const glm::vec3 side = glm::dot(flat, flat) > 1.0e-5F
+                        ? glm::normalize(glm::vec3{-flat.y, 0.0F, flat.x}) : glm::vec3{1.0F, 0.0F, 0.0F};
+                    const float slotFan = skill ? (static_cast<float>(event.slotIndex) - 1.0F) * 0.14F : 0.0F;
+                    const float lift = 0.14F + 0.11F * static_cast<float>(event.slotIndex);
+                    const glm::vec3 mid = (from + event.endPos) * 0.5F +
+                        glm::vec3{0.0F, lift, 0.0F} + side * slotFan;
+                    constexpr int kSegs = 6;
+                    glm::vec3 prevPt = from;
+                    for (int s = 1; s <= kSegs; ++s) {
+                        const float u = static_cast<float>(s) / static_cast<float>(kSegs);
+                        const float inv = 1.0F - u;
+                        const glm::vec3 pt = inv * inv * from + 2.0F * inv * u * mid + u * u * event.endPos;
+                        m_vfx.QueueSocketBeam(prevPt, pt, eye, width,
+                            glm::vec4{glm::mix(startCol, endCol, u - 1.0F / kSegs) * strength, 0.92F * fade},
+                            glm::vec4{glm::mix(startCol, endCol, u) * strength, 0.86F * fade}, true);
+                        prevPt = pt;
+                    }
+                }
+            } else {
+                // #02 Caster skill beams: Focus (kVariant) = thick deep astral-violet lock beam;
+                // Disperse (!kVariant) = luminous cyan-violet arched dispersal beams.
+                const glm::vec3 start = variant ? glm::vec3{0.82F, 0.24F, 1.85F} : glm::vec3{0.28F, 0.84F, 1.75F};
+                const glm::vec3 finish = variant ? glm::vec3{1.25F, 0.62F, 1.90F} : glm::vec3{0.62F, 0.32F, 1.55F};
+                const float width = (variant ? 0.056F : 0.042F) * (0.38F + 0.62F * fade);
+                if (variant) {
+                    m_vfx.QueueSocketBeam(from, event.endPos, eye, width,
+                                          glm::vec4{start, 0.94F * fade}, glm::vec4{finish, 0.90F * fade}, true);
+                } else {
+                    const glm::vec3 mid = (from + event.endPos) * 0.5F +
+                        glm::vec3{0.0F, 0.26F + 0.08F * static_cast<float>(event.slotIndex), 0.0F};
+                    constexpr int kSegs = 6;
+                    glm::vec3 prevPt = from;
+                    for (int s = 1; s <= kSegs; ++s) {
+                        const float u = static_cast<float>(s) / static_cast<float>(kSegs);
+                        const float inv = 1.0F - u;
+                        const glm::vec3 pt = inv * inv * from + 2.0F * inv * u * mid + u * u * event.endPos;
+                        m_vfx.QueueSocketBeam(prevPt, pt, eye, width,
+                            glm::vec4{glm::mix(start, finish, u - 1.0F / kSegs), 0.90F * fade},
+                            glm::vec4{glm::mix(start, finish, u), 0.86F * fade}, true);
+                        prevPt = pt;
+                    }
+                }
+            }
+        } else if (event.kind == td::CombatVfxKind::SniperPierceBeam) {
+            // #01 Sniper Pierce railgun beam (+ overload plasma sheath).
+            glm::vec3 from = event.startPos;
+            const auto visual = m_m1TowerVisuals.find(event.sourceId);
+            const auto source = std::find_if(game.Towers().begin(), game.Towers().end(),
+                [&event](const auto& tower) { return tower.m1Combat && tower.combat.id == event.sourceId; });
+            if (source != game.Towers().end() && visual != m_m1TowerVisuals.end()) {
+                if (const auto* item = m_gallery.FindClassItem(source->cls)) {
+                    from = WorldSocket(PlacedTowerFrame(game, *source, beat),
+                                       visual->second.world, item->sockets.muzzle).value_or(from);
+                }
+            }
+            const float coreW = (skill ? 0.072F : 0.048F) * (0.30F + 0.70F * fade);
+            const glm::vec3 beamCol = skill ? glm::vec3{0.82F, 0.98F, 1.35F} : glm::vec3{0.34F, 0.88F, 1.30F};
+            m_vfx.QueueSocketBeam(from, event.endPos, eye, coreW,
+                                  glm::vec4{beamCol * 1.15F, 0.96F * fade},
+                                  glm::vec4{beamCol * 0.95F, 0.82F * fade}, true);
+            if (skill) {
+                m_vfx.QueueSocketBeam(from, event.endPos, eye, coreW * 1.85F,
+                                      {0.58F, 0.36F, 1.35F, 0.44F * fade},
+                                      {0.26F, 0.82F, 1.30F, 0.24F * fade}, false);
+            }
+        } else if (event.kind == td::CombatVfxKind::GuardSkillBurst) {
+            // #03 Guard 10f unsheathe burst: wide fiery horizontal crescent slash arc.
+            const glm::vec3 dir = glm::length(glm::vec2{event.normal.x, event.normal.z}) > 1e-4F
+                ? glm::normalize(glm::vec3{event.normal.x, 0.0F, event.normal.z})
+                : glm::vec3{0, 0, 1};
+            const glm::vec3 right{-dir.z, 0.0F, dir.x};
+            const float radius = glm::mix(0.65F, critical ? 1.85F : 1.48F, glm::smoothstep(0.0F, 0.72F, age));
+            const float thickness = glm::mix(0.36F, 0.10F, age);
+            const glm::vec3 colLead = critical ? glm::vec3{2.4F, 1.55F, 0.48F} : glm::vec3{2.2F, 0.92F, 0.24F};
+            const glm::vec3 colTrail = {1.85F, 0.36F, 0.06F};
+            constexpr int kArcSegs = 8;
+            const float halfAngle = 1.15F;
+            for (int s = 0; s < kArcSegs; ++s) {
+                const float u0 = static_cast<float>(s) / static_cast<float>(kArcSegs);
+                const float u1 = static_cast<float>(s + 1) / static_cast<float>(kArcSegs);
+                const float a0 = glm::mix(-halfAngle, halfAngle, u0);
+                const float a1 = glm::mix(-halfAngle, halfAngle, u1);
+                const glm::vec3 r0 = std::cos(a0) * dir + std::sin(a0) * right;
+                const glm::vec3 r1 = std::cos(a1) * dir + std::sin(a1) * right;
+                const float e0 = std::sin(u0 * kPi);
+                const float e1 = std::sin(u1 * kPi);
+                m_vfx.QueueBladeStrip(
+                    event.startPos + r0 * std::max(0.15F, radius - thickness * e0),
+                    event.startPos + r0 * radius,
+                    event.startPos + r1 * std::max(0.15F, radius - thickness * e1),
+                    event.startPos + r1 * radius,
+                    glm::vec4{glm::mix(colTrail, colLead, e0), 0.92F * fade * (0.25F + 0.75F * e0)},
+                    glm::vec4{glm::mix(colTrail, colLead, e1), 0.92F * fade * (0.25F + 0.75F * e1)});
+            }
+        } else if (event.kind == td::CombatVfxKind::GuardSwordWave) {
+            // #03 Guard traveling solid crescent sword-wave across the 3x3 strike corridor.
+            const glm::vec3 dir = glm::length(event.normal) > 1e-4F ? glm::normalize(event.normal) : glm::vec3{0, 0, 1};
+            const glm::vec3 right{-dir.z, 0.0F, dir.x};
+            const glm::vec3 center = glm::mix(event.startPos, event.endPos, glm::smoothstep(0.0F, 1.0F, age));
+            const float halfSpan = 0.88F + 0.20F * age;
+            const float curveDepth = 0.42F;
+            const float bladeThickness = glm::mix(0.32F, 0.14F, age);
+            constexpr int kWaveSegs = 7;
+            for (int s = 0; s < kWaveSegs; ++s) {
+                const float u0 = static_cast<float>(s) / static_cast<float>(kWaveSegs);
+                const float u1 = static_cast<float>(s + 1) / static_cast<float>(kWaveSegs);
+                const float x0 = (u0 - 0.5F) * 2.0F;
+                const float x1 = (u1 - 0.5F) * 2.0F;
+                const float env0 = std::max(0.0F, 1.0F - x0 * x0);
+                const float env1 = std::max(0.0F, 1.0F - x1 * x1);
+                const glm::vec3 tip0 = center + right * (x0 * halfSpan) + dir * (curveDepth * env0);
+                const glm::vec3 tip1 = center + right * (x1 * halfSpan) + dir * (curveDepth * env1);
+                const glm::vec3 base0 = tip0 - dir * (bladeThickness * (0.25F + 0.75F * env0));
+                const glm::vec3 base1 = tip1 - dir * (bladeThickness * (0.25F + 0.75F * env1));
+                const glm::vec4 c0{glm::mix(glm::vec3{1.95F, 0.40F, 0.08F}, glm::vec3{2.45F, 1.55F, 0.48F}, env0),
+                                   0.94F * fade * (0.20F + 0.80F * env0)};
+                const glm::vec4 c1{glm::mix(glm::vec3{1.95F, 0.40F, 0.08F}, glm::vec3{2.45F, 1.55F, 0.48F}, env1),
+                                   0.94F * fade * (0.20F + 0.80F * env1)};
+                m_vfx.QueueBladeStrip(base0, tip0, base1, tip1, c0, c1);
+            }
+        } else if (event.kind == td::CombatVfxKind::DefenderRecall) {
+            // #04 Defender spatial recall: crisp jade-platinum vertical pillars + parabolic connecting warp arc.
+            const glm::vec3 p0 = event.startPos + glm::vec3{0.0F, 0.36F, 0.0F};
+            const glm::vec3 p1 = event.endPos + glm::vec3{0.0F, 0.36F, 0.0F};
+            const float dist = glm::distance(p0, p1);
+            const float archLift = 0.55F + std::min(dist * 0.16F, 0.75F);
+            const glm::vec3 mid = (p0 + p1) * 0.5F + glm::vec3{0.0F, archLift, 0.0F};
+            const glm::vec3 jade{0.28F, 0.96F, 0.88F};
+            const glm::vec3 platinum{0.92F, 0.99F, 1.00F};
+            // Vertical warp beacons at departure and arrival points.
+            const float pillarH = 0.88F * fade;
+            m_vfx.QueueSocketBeam(event.startPos + glm::vec3{0, 0.04F, 0},
+                                  event.startPos + glm::vec3{0, 0.04F + pillarH, 0}, eye, 0.036F * fade,
+                                  glm::vec4{jade, 0.88F * fade}, glm::vec4{platinum, 0.15F * fade}, true);
+            m_vfx.QueueSocketBeam(event.endPos + glm::vec3{0, 0.04F, 0},
+                                  event.endPos + glm::vec3{0, 0.04F + pillarH * 1.15F, 0}, eye, 0.042F * fade,
+                                  glm::vec4{platinum, 0.94F * fade}, glm::vec4{jade, 0.18F * fade}, true);
+            // Parabolic connecting arc with traveling head pulse from start -> end.
+            constexpr int kArcSegs = 10;
+            const float head = glm::smoothstep(0.0F, 0.78F, age);
+            glm::vec3 prevPt = p0;
+            for (int s = 1; s <= kArcSegs; ++s) {
+                const float u0 = static_cast<float>(s - 1) / static_cast<float>(kArcSegs);
+                const float u1 = static_cast<float>(s) / static_cast<float>(kArcSegs);
+                const float inv = 1.0F - u1;
+                const glm::vec3 pt = inv * inv * p0 + 2.0F * inv * u1 * mid + u1 * u1 * p1;
+                const float pulse0 = 0.45F + 0.55F * std::exp(-14.0F * (u0 - head) * (u0 - head));
+                const float pulse1 = 0.45F + 0.55F * std::exp(-14.0F * (u1 - head) * (u1 - head));
+                const glm::vec3 col0 = glm::mix(jade, platinum, pulse0);
+                const glm::vec3 col1 = glm::mix(jade, platinum, pulse1);
+                m_vfx.QueueSocketBeam(prevPt, pt, eye, (0.022F + 0.022F * pulse1) * (0.35F + 0.65F * fade),
+                                      glm::vec4{col0 * 1.15F, 0.92F * fade},
+                                      glm::vec4{col1 * 1.15F, 0.92F * fade}, true);
+                prevPt = pt;
+            }
+        } else if (event.kind == td::CombatVfxKind::VanguardSlamWave) {
+            // #05 Vanguard 18f leaping steed slam shockwave arc from Socket_VFX_Impact.
+            glm::vec3 impactPos = event.startPos + glm::vec3{0.0F, 0.14F, 0.0F};
+            if (const auto vis = m_m1TowerVisuals.find(event.sourceId); vis != m_m1TowerVisuals.end()) {
+                const auto src = std::find_if(game.Towers().begin(), game.Towers().end(),
+                    [&event](const auto& t) { return t.m1Combat && t.combat.id == event.sourceId; });
+                if (src != game.Towers().end()) {
+                    if (const auto* item = m_gallery.FindClassItem(td::TowerClass::Vanguard)) {
+                        impactPos = WorldSocket(PlacedTowerFrame(game, *src, beat),
+                                                vis->second.world, item->sockets.impact).value_or(impactPos);
+                    }
+                }
+            }
+            const glm::vec3 dir = glm::length(glm::vec2{event.normal.x, event.normal.z}) > 1e-4F
+                ? glm::normalize(glm::vec3{event.normal.x, 0.0F, event.normal.z}) : glm::vec3{0, 0, 1};
+            const glm::vec3 right{-dir.z, 0.0F, dir.x};
+            const float radius = glm::mix(0.32F, 1.18F, glm::smoothstep(0.0F, 0.82F, age));
+            const float thickness = glm::mix(0.22F, 0.07F, age);
+            constexpr int kSegs = 6;
+            for (int s = 0; s < kSegs; ++s) {
+                const float u0 = static_cast<float>(s) / static_cast<float>(kSegs);
+                const float u1 = static_cast<float>(s + 1) / static_cast<float>(kSegs);
+                const float a0 = glm::mix(-1.10F, 1.10F, u0);
+                const float a1 = glm::mix(-1.10F, 1.10F, u1);
+                const glm::vec3 r0 = std::cos(a0) * dir + std::sin(a0) * right;
+                const glm::vec3 r1 = std::cos(a1) * dir + std::sin(a1) * right;
+                const float e0 = std::sin(u0 * kPi);
+                const float e1 = std::sin(u1 * kPi);
+                m_vfx.QueueBladeStrip(
+                    impactPos + r0 * std::max(0.10F, radius - thickness * e0),
+                    impactPos + r0 * radius,
+                    impactPos + r1 * std::max(0.10F, radius - thickness * e1),
+                    impactPos + r1 * radius,
+                    {0.28F, 0.90F, 1.65F, 0.88F * fade * (0.30F + 0.70F * e0)},
+                    {0.62F, 0.96F, 1.85F, 0.88F * fade * (0.30F + 0.70F * e1)});
+            }
+        } else if (event.kind == td::CombatVfxKind::VanguardSkillCall) {
+            // #05 Vanguard 24f golden tower-top flare & +3 cost radiance column.
+            const glm::vec3 basePos = event.startPos + glm::vec3{0.0F, 0.08F, 0.0F};
+            const glm::vec3 topPos = event.endPos + glm::vec3{0.0F, 0.35F * age, 0.0F};
+            m_vfx.QueueSocketBeam(basePos, topPos, eye, 0.052F * (0.35F + 0.65F * fade),
+                                  {1.05F, 0.72F, 0.14F, 0.92F * fade},
+                                  {1.45F, 1.24F, 0.56F, 0.25F * fade}, true);
+            const float flareR = 0.26F + 0.36F * glm::smoothstep(0.0F, 0.65F, age);
+            for (int k = 0; k < 4; ++k) {
+                const float ang = static_cast<float>(k) * 1.5708F + age * 1.2F;
+                const glm::vec3 spoke{std::cos(ang) * flareR, 0.12F * (1.0F - age), std::sin(ang) * flareR};
+                m_vfx.QueueSocketBeam(topPos - spoke * 0.25F, topPos + spoke, eye, 0.022F * fade,
+                                      {1.40F, 1.12F, 0.42F, 0.94F * fade},
+                                      {1.00F, 0.66F, 0.14F, 0.0F}, true);
+            }
+        } else if (event.kind == td::CombatVfxKind::SupporterAttackRipple) {
+            // #07 Supporter 14f bell-chime energy thread from Socket_VFX_Aura to target.
+            glm::vec3 from = event.startPos + glm::vec3{0.0F, 0.82F, 0.0F};
+            if (const auto vis = m_m1TowerVisuals.find(event.sourceId); vis != m_m1TowerVisuals.end()) {
+                const auto src = std::find_if(game.Towers().begin(), game.Towers().end(),
+                    [&event](const auto& t) { return t.m1Combat && t.combat.id == event.sourceId; });
+                if (src != game.Towers().end()) {
+                    if (const auto* item = m_gallery.FindClassItem(td::TowerClass::Supporter)) {
+                        from = WorldSocket(PlacedTowerFrame(game, *src, beat),
+                                           vis->second.world, item->sockets.aura).value_or(from);
+                    }
+                }
+            }
+            const glm::vec3 col = variant ? glm::vec3{1.32F, 0.88F, 0.24F} : glm::vec3{0.82F, 0.36F, 1.38F};
+            const glm::vec3 to = event.endPos + glm::vec3{0.0F, 0.42F, 0.0F};
+            m_vfx.QueueSocketBeam(from, to, eye, 0.026F * (0.35F + 0.65F * fade),
+                                  glm::vec4{col, 0.88F * fade},
+                                  glm::vec4{glm::mix(col, glm::vec3{0.42F, 0.92F, 1.25F}, 0.45F), 0.72F * fade}, true);
+        } else if (event.kind == td::CombatVfxKind::SpecialistWindWave) {
+            // #08 Specialist 8f normal & 10f 3x3 skill directional push/pull wind pressure waves & airflow streaks.
+            const glm::vec3 dir = glm::length(glm::vec2{event.normal.x, event.normal.z}) > 1e-4F
+                ? glm::normalize(glm::vec3{event.normal.x, 0.0F, event.normal.z}) : glm::vec3{0, 0, 1};
+            const glm::vec3 right{-dir.z, 0.0F, dir.x};
+            glm::vec3 muzzlePos = event.startPos + glm::vec3{0.0F, 0.56F, 0.0F};
+            glm::vec3 leftTip = muzzlePos - right * 0.28F;
+            glm::vec3 rightTip = muzzlePos + right * 0.28F;
+            if (const auto vis = m_m1TowerVisuals.find(event.sourceId); vis != m_m1TowerVisuals.end()) {
+                const auto src = std::find_if(game.Towers().begin(), game.Towers().end(),
+                    [&event](const auto& t) { return t.m1Combat && t.combat.id == event.sourceId; });
+                if (src != game.Towers().end()) {
+                    if (const auto* item = m_gallery.FindClassItem(td::TowerClass::Specialist)) {
+                        const glm::mat4 root = PlacedTowerFrame(game, *src, beat);
+                        muzzlePos = WorldSocket(root, vis->second.world, item->sockets.muzzle).value_or(muzzlePos);
+                        leftTip = WorldSocket(root, vis->second.world, item->sockets.sideBladeL).value_or(leftTip);
+                        rightTip = WorldSocket(root, vis->second.world, item->sockets.sideBladeR).value_or(rightTip);
+                    }
+                }
+            }
+            const float progress = glm::smoothstep(0.0F, 1.0F, age);
+            if (!variant) {
+                // Push: sweeping cyan pressure wave blade + directional airflow streaks.
+                const float reach = skill ? 2.15F : 1.38F;
+                const glm::vec3 waveCenter = muzzlePos + dir * (0.28F + reach * progress);
+                const float halfSpan = (skill ? 1.38F : 0.78F) * (0.72F + 0.36F * progress);
+                const float bladeThick = glm::mix(skill ? 0.34F : 0.24F, 0.08F, age);
+                constexpr int kWaveSegs = 6;
+                for (int s = 0; s < kWaveSegs; ++s) {
+                    const float u0 = static_cast<float>(s) / static_cast<float>(kWaveSegs);
+                    const float u1 = static_cast<float>(s + 1) / static_cast<float>(kWaveSegs);
+                    const float x0 = (u0 - 0.5F) * 2.0F;
+                    const float x1 = (u1 - 0.5F) * 2.0F;
+                    const float e0 = std::max(0.0F, 1.0F - x0 * x0);
+                    const float e1 = std::max(0.0F, 1.0F - x1 * x1);
+                    const glm::vec3 tip0 = waveCenter + right * (x0 * halfSpan) + dir * (0.34F * e0);
+                    const glm::vec3 tip1 = waveCenter + right * (x1 * halfSpan) + dir * (0.34F * e1);
+                    m_vfx.QueueBladeStrip(
+                        tip0 - dir * (bladeThick * (0.25F + 0.75F * e0)), tip0,
+                        tip1 - dir * (bladeThick * (0.25F + 0.75F * e1)), tip1,
+                        {0.22F, 0.92F, 1.55F, 0.86F * fade * (0.25F + 0.75F * e0)},
+                        {0.58F, 0.98F, 1.75F, 0.86F * fade * (0.25F + 0.75F * e1)});
+                }
+                const std::array<glm::vec3, 3> origins{leftTip, muzzlePos, rightTip};
+                for (std::size_t k = 0; k < origins.size(); ++k) {
+                    const float lane = static_cast<float>(k) - 1.0F;
+                    const glm::vec3 p0 = origins[k] + dir * (reach * std::max(0.0F, progress - 0.35F));
+                    const glm::vec3 p1 = origins[k] + dir * (reach * std::min(1.0F, progress + 0.25F)) +
+                                         right * (lane * (skill ? 0.52F : 0.22F) * progress);
+                    m_vfx.QueueSocketBeam(p0, p1, eye, (skill ? 0.030F : 0.022F) * fade,
+                                          {0.18F, 0.88F, 1.45F, 0.88F * fade},
+                                          {0.74F, 0.98F, 1.65F, 0.12F * fade}, true);
+                }
+            } else {
+                // Pull: converging astral-violet inward airflow streams & swirling gather vortex toward anchor cell.
+                const glm::vec3 anchorCenter = event.endPos + glm::vec3{0.0F, 0.38F, 0.0F};
+                const int streamCount = skill ? 6 : 3;
+                const float outerR = skill ? 1.75F : 1.18F;
+                for (int k = 0; k < streamCount; ++k) {
+                    const float baseAng = skill
+                        ? (static_cast<float>(k) * (2.0F * kPi / 6.0F) + age * 1.4F)
+                        : (std::atan2(dir.x, dir.z) + (static_cast<float>(k) - 1.0F) * 0.62F);
+                    const glm::vec3 radial{std::sin(baseAng), 0.0F, std::cos(baseAng)};
+                    const glm::vec3 tangent{radial.z, 0.0F, -radial.x};
+                    const float rOuter = glm::mix(outerR, 0.18F, progress);
+                    const float rInner = glm::mix(outerR * 0.42F, 0.06F, progress);
+                    const glm::vec3 p0 = anchorCenter + radial * rOuter + tangent * (0.28F * (1.0F - progress)) +
+                                         glm::vec3{0.0F, 0.14F * (1.0F - progress), 0.0F};
+                    const glm::vec3 p1 = anchorCenter + radial * rInner;
+                    m_vfx.QueueSocketBeam(p0, p1, eye, (skill ? 0.032F : 0.024F) * fade,
+                                          {0.72F, 0.42F, 1.55F, 0.90F * fade},
+                                          {0.34F, 0.92F, 1.50F, 0.25F * fade}, true);
+                }
+            }
+        } else if (event.kind == td::CombatVfxKind::SpecialistWallSlam) {
+            // 2B-2 high-contrast wall slam arc + wall impact sparks for bright clear_daylight legibility.
+            const glm::vec3 normal = glm::length(event.normal) > 1e-4F ? glm::normalize(event.normal) : glm::vec3{0, 0, 1};
+            const glm::vec3 side{-normal.z, 0.0F, normal.x};
+            const glm::vec3 center = event.startPos + normal * 0.038F;
+            const float radius = 0.18F + 0.56F * glm::smoothstep(0.0F, 0.85F, age);
+            constexpr int kSegs = 6;
+            glm::vec3 prevPt = center - side * radius;
+            for (int s = 1; s <= kSegs; ++s) {
+                const float u = static_cast<float>(s) / static_cast<float>(kSegs);
+                const float ang = glm::mix(-1.42F, 1.42F, u);
+                const glm::vec3 pt = center + side * (std::sin(ang) * radius) +
+                                     glm::vec3{0.0F, std::cos(ang) * radius * 0.82F, 0.0F};
+                // Outer dark-backed deep-cyan rim + bright amber-red/white inner flash.
+                m_vfx.QueueSocketBeam(prevPt, pt, eye, 0.034F * (0.40F + 0.60F * fade),
+                                      {0.08F, 0.54F, 0.88F, 0.96F * fade},
+                                      {1.38F, 0.44F, 0.14F, 0.96F * fade}, true);
+                prevPt = pt;
+            }
+            for (int k = 0; k < 4; ++k) {
+                const float ang = glm::mix(-1.1F, 1.1F, static_cast<float>(k) / 3.0F);
+                const glm::vec3 ray = side * std::sin(ang) + glm::vec3{0.0F, std::cos(ang), 0.0F} + normal * 0.35F;
+                m_vfx.QueueSocketBeam(center + ray * (0.10F + 0.25F * age),
+                                      center + ray * (0.34F + 0.52F * age), eye, 0.018F * fade,
+                                      {1.55F, 0.92F, 0.42F, 0.95F * fade},
+                                      {1.35F, 0.32F, 0.10F, 0.0F}, true);
+            }
+        }
     }
 }
 
@@ -947,6 +1515,11 @@ void SceneRenderer::SnapshotVisuals::OnResetHistory() {
     m_goldenTileSnaps.clear();
     m_steedSnaps.clear();
     m_droneSnaps.clear();
+    droneRoots.clear();
+    dronePrevRoots.clear();
+    steedRoots.clear();
+    steedPrevRoots.clear();
+    motionCache.Reset();
     arrows.clear();
     previousArrows.clear();
     dronesDeployed = false;
@@ -961,33 +1534,98 @@ void SceneRenderer::SnapshotVisuals::Reserve(const MapGrid& grid) {
     m_goldenTileSnaps.reserve(cells * 2);
     m_steedSnaps.reserve(cells * 5);
     m_droneSnaps.reserve(cells * 3);
+    droneRoots.reserve(cells * 3);
+    dronePrevRoots.reserve(cells * 3);
+    const std::size_t maxSteedPoses = std::min<std::size_t>(cells * 5, 256);
+    steedRoots.reserve(maxSteedPoses);
+    steedPrevRoots.reserve(maxSteedPoses);
+    motionCache.Reserve(cells * 8 + maxSteedPoses);
     droneWorld.resize(cells * 3 * droneScratch.size());
+    steedWorld.resize(maxSteedPoses * steedScratch.size());
     // Several volleys per cell, plus one visual-only piercing trace per sniper.
     arrows.reserve(cells * 32);
     previousArrows.reserve(cells * 32);
 }
 
-void SceneRenderer::PrepareSnapshotVisuals(const Game& game) {
+void SceneRenderer::PrepareSnapshotVisuals(const Game& game, const BeatFrame& beat) {
     auto& visual = m_snapshotVisuals;
+    visual.motionCache.BeginFrame();
     game.CollectGoldenTileSnapshots(visual.m_goldenTileSnaps);
     game.CollectPhantomSteedSnapshots(visual.m_steedSnaps);
     game.CollectCasterDroneSnapshots(visual.m_droneSnaps);
+    visual.droneRoots.assign(visual.m_droneSnaps.size(), glm::mat4{1.0F});
+    visual.dronePrevRoots.assign(visual.m_droneSnaps.size(), glm::mat4{1.0F});
     visual.dronesDeployed = false;
     if (const auto* item = m_gallery.FindDroneItem()) {
+        const auto* casterItem = m_gallery.FindClassItem(td::TowerClass::Caster);
         const auto stride = visual.droneScratch.size();
         for (std::size_t i = 0; i < visual.m_droneSnaps.size(); ++i) {
             const auto& drone = visual.m_droneSnaps[i];
             if (!drone.deployed || stride == 0) continue;
+            glm::vec3 anchorPos = drone.worldPos;
             const auto parent = m_m1TowerVisuals.find(drone.ownerId);
             if (parent != m_m1TowerVisuals.end()) {
                 parent->second.deployedDocks |= static_cast<std::uint8_t>(1U << drone.slotIndex);
+                // Blend smoothly from the real Socket_Drone_Dock_1..3 world position so undock/dock has zero jump/ghosting.
+                if (casterItem && drone.slotIndex < casterItem->sockets.droneDocks.size()) {
+                    const auto ownerIt = std::find_if(game.Towers().begin(), game.Towers().end(),
+                        [&drone](const auto& t) { return t.m1Combat && t.combat.id == drone.ownerId; });
+                    if (ownerIt != game.Towers().end()) {
+                        const glm::mat4 ownerRoot = PlacedTowerFrame(game, *ownerIt, beat);
+                        if (const auto dockWorld = WorldSocket(ownerRoot, parent->second.world,
+                                                               casterItem->sockets.droneDocks[drone.slotIndex])) {
+                            anchorPos = glm::mix(*dockWorld, drone.worldPos, drone.flightRatio);
+                        }
+                    }
+                }
             }
+            glm::mat4 currRoot = glm::translate(glm::mat4{1.0F}, anchorPos);
+            currRoot = glm::rotate(currRoot, drone.yawRad, glm::vec3{0.0F, 1.0F, 0.0F});
+            currRoot = glm::rotate(currRoot, drone.pitchRad, glm::vec3{1.0F, 0.0F, 0.0F});
+            currRoot = glm::rotate(currRoot, drone.bankRad, glm::vec3{0.0F, 0.0F, 1.0F});
+            const std::uint64_t motionKey = (1ULL << 60U) |
+                                            (static_cast<std::uint64_t>(drone.ownerId) << 8U) |
+                                            static_cast<std::uint64_t>(drone.slotIndex);
+            visual.droneRoots[i] = currRoot;
+            visual.dronePrevRoots[i] = visual.motionCache.Step(motionKey, currRoot, true);
+
             const int clip = drone.attacking && item->attackClip >= 0 ? item->attackClip : item->idleClip;
             item->rig.SampleWorld(clip, drone.animTimeSec, clip == item->idleClip,
                                   visual.droneWorld.data() + i * stride, visual.droneScratch);
             visual.dronesDeployed = true;
         }
     }
+    // #05 Vanguard phantom steeds: reuse MotionSlotCache for TAA prevModel split + live gallop pose sampling.
+    const float steedNow = game.GetEnvironment().AnimationTime();
+    const std::size_t steedCount = std::min(visual.m_steedSnaps.size(), visual.steedRoots.capacity());
+    visual.steedRoots.assign(steedCount, glm::mat4{1.0F});
+    visual.steedPrevRoots.assign(steedCount, glm::mat4{1.0F});
+    if (const auto* vanguard = m_gallery.FindClassItem(td::TowerClass::Vanguard)) {
+        const auto stride = visual.steedScratch.size();
+        const int gallopClip = vanguard->attackClip >= 0 ? vanguard->attackClip : vanguard->idleClip;
+        for (std::size_t i = 0; i < steedCount; ++i) {
+            const auto& steed = visual.m_steedSnaps[i];
+            const float laneOffset = steed.isSkillSteed
+                ? (static_cast<float>(steed.horseIndex) - 1.5F) * 0.13F : 0.0F;
+            const glm::vec3 rightVec{std::cos(steed.yawRad), 0.0F, -std::sin(steed.yawRad)};
+            const float rise = 0.22F + (steed.isSkillSteed ? 0.04F * static_cast<float>(steed.horseIndex % 2) : 0.0F) +
+                               0.075F * std::sin(steedNow * 9.0F + 1.57F * static_cast<float>(steed.horseIndex) +
+                                                 5.0F * steed.lifeRatio);
+            glm::mat4 currRoot = glm::translate(glm::mat4{1.0F},
+                steed.worldPos + rightVec * laneOffset + glm::vec3{0.0F, rise, 0.0F});
+            currRoot = glm::rotate(currRoot, steed.yawRad, glm::vec3{0.0F, 1.0F, 0.0F});
+            currRoot = glm::rotate(currRoot, 0.16F * (1.0F - steed.lifeRatio), glm::vec3{1.0F, 0.0F, 0.0F});
+            currRoot = glm::scale(currRoot, glm::vec3{steed.isSkillSteed ? (0.86F - 0.03F * static_cast<float>(steed.horseIndex)) : 0.64F});
+            const std::uint64_t steedKey = (2ULL << 60U) | (steed.steedKey != 0 ? steed.steedKey : static_cast<std::uint64_t>(i));
+            visual.steedRoots[i] = currRoot;
+            visual.steedPrevRoots[i] = visual.motionCache.Step(steedKey, currRoot, true);
+            if (stride > 0 && (i + 1) * stride <= visual.steedWorld.size()) {
+                vanguard->rig.SampleWorld(gallopClip, steed.animTimeSec, true,
+                                          visual.steedWorld.data() + i * stride, visual.steedScratch);
+            }
+        }
+    }
+    visual.motionCache.Prune();
 
     visual.arrows.swap(visual.previousArrows);
     visual.arrows.clear();
@@ -1139,7 +1777,7 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     }
     const float simDt = m_hasPrevFrame && !game.IsPaused() ? std::max(0.0F, game.SimTime() - m_prevAnimTime) : 0.0F;
     PrepareTowerPoses(game, simDt);
-    PrepareSnapshotVisuals(game);
+    PrepareSnapshotVisuals(game, beat);
     PrepareSocketEffects(game, camera, beat, simDt);
     m_shadowMap.SetLight(settings.shadows, view, unjitteredProjection);
     m_pbr.Update(visualState, deltaSeconds, game.IsPaused());
@@ -2932,20 +3570,29 @@ void SceneRenderer::DrawTransparent(const Game& game, const Camera& camera, cons
         [](const auto& enemy) { return enemy.health > 0 && !enemy.inStasis && enemy.freezeRemaining > 0.0F; });
     const bool markedEnemy = showCombat && std::any_of(game.Enemies().begin(), game.Enemies().end(),
         [](const auto& enemy) {
-            return enemy.health > 0 && !enemy.inStasis && (enemy.HasBounty() || enemy.prayer.remainingTime > 0.0F);
+            return enemy.health > 0 && !enemy.inStasis &&
+                   (enemy.HasBounty() || enemy.prayer.remainingTime > 0.0F || enemy.stunnedRemaining > 0.0F);
         });
     const bool towerGlass = showCombat && std::any_of(m_m1TowerVisuals.begin(), m_m1TowerVisuals.end(),
         [](const auto& entry) { return entry.second.translucent; });
     const bool socketDraws = showCombat && m_vfx.HasSocketDraws();
     const bool socketRings = showCombat &&
         (std::any_of(game.Towers().begin(), game.Towers().end(), [](const auto& tower) {
-            return tower.combat.emeraldVeilSec > 0.0F ||
-                   (tower.m1Combat && tower.cls == td::TowerClass::Specialist &&
-                    tower.combat.state == td::TowerState::SkillStart && tower.combat.animTimeSec < td::FrameToSec(9));
+            if (tower.combat.emeraldVeilSec > 0.0F) return true;
+            if (!tower.m1Combat) return false;
+            if (tower.combat.state == td::TowerState::Morphing || td::CanActivateSkill(tower.combat)) return true;
+            if (tower.combat.skillActive &&
+                (tower.cls == td::TowerClass::Sniper || tower.cls == td::TowerClass::Caster ||
+                 tower.cls == td::TowerClass::Guard)) return true;
+            return tower.cls == td::TowerClass::Specialist &&
+                   tower.combat.state == td::TowerState::SkillStart && tower.combat.animTimeSec < td::FrameToSec(9);
         }) || std::any_of(game.GetCombatVisualEvents().begin(), game.GetCombatVisualEvents().end(),
             [&game](const auto& event) {
                 return event.kind != td::CombatVfxKind::MedicHealBeam &&
-                       event.kind != td::CombatVfxKind::CasterSkillBeam && VisualEventActive(event, game.SimTime());
+                       event.kind != td::CombatVfxKind::CasterSkillBeam &&
+                       event.kind != td::CombatVfxKind::SniperPierceBeam &&
+                       event.kind != td::CombatVfxKind::GuardSwordWave &&
+                       VisualEventActive(event, game.SimTime());
             }));
     const bool snapshotGlass = showCombat && (markedEnemy || m_snapshotVisuals.dronesDeployed ||
         !m_snapshotVisuals.m_goldenTileSnaps.empty() || !m_snapshotVisuals.m_steedSnaps.empty() || socketRings);
@@ -3071,7 +3718,9 @@ void SceneRenderer::DrawTransparent(const Game& game, const Camera& camera, cons
     auto snowParticles = settings.particles;
     snowParticles.mode = ParticleMode::GpuCompute;
     snowParticles.count = std::min(snowParticles.count, 2400);
-    snowParticles.size *= 0.62F;
+    // 2.5K snow legibility: refine flake size, opacity & cool-ice contrast without raising particle count.
+    snowParticles.size *= 0.88F;
+    snowParticles.emissiveBoost = 1.18F;
     if (!settings.ssr.Inspect()) {
         m_particles.Simulate(environment, game.Grid(), particles, weather);
         m_prayerSnow.Simulate(environment, game.Grid(), snowParticles, snowWeather);
@@ -3087,7 +3736,7 @@ void SceneRenderer::DrawTransparent(const Game& game, const Camera& camera, cons
         m_particles.Draw(environment, game.Grid(), camera, projection, viewProjection,
                          framebufferHeight, sceneDepthCopy, particles, weather);
         m_prayerSnow.Draw(environment, game.Grid(), camera, projection, viewProjection,
-                           framebufferHeight, sceneDepthCopy, snowParticles, snowWeather, 0.8F * snowWeight);
+                           framebufferHeight, sceneDepthCopy, snowParticles, snowWeather, 0.94F * snowWeight);
         m_pipeline.SetReactiveOutput(false);
     }
     timer.Mark(GpuTimer::ParticleDrawEnd);
@@ -3130,7 +3779,7 @@ void SceneRenderer::DrawTranslucentTowers(const Game& game, const BeatFrame& bea
         if (pose == m_m1TowerVisuals.end() || !pose->second.translucent) continue;
         const auto* item = m_gallery.FindClassItem(tower.cls);
         const auto& world = pose->second.world;
-        const auto tint = SocketMaterialTint(tower, pose->second.modeBlend);
+        const auto tint = SocketMaterialTint(tower, pose->second.modeBlend, game.SimTime());
         const auto& parts = item->rig.Geometry().Parts();
         const int partCount = std::min(item->mesh->PartCount(), static_cast<int>(parts.size()));
         const glm::mat4 base = PlacedTowerFrame(game, tower, beat);
@@ -3181,22 +3830,26 @@ void SceneRenderer::DrawDrones(const Shader* depth, bool pbr, bool glass) const 
     const auto& nodes = item->rig.PartNodes();
     for (std::size_t i = 0; i < visuals.m_droneSnaps.size(); ++i) {
         const auto& snap = visuals.m_droneSnaps[i];
-        if (!snap.deployed) continue;
-        const auto base = glm::rotate(glm::translate(glm::mat4{1.0F}, snap.worldPos),
-                                      snap.yawRad, glm::vec3{0, 1, 0});
+        if (!snap.deployed || i >= visuals.droneRoots.size()) continue;
+        const glm::mat4& base = visuals.droneRoots[i];
+        const glm::mat4& prevBase = i < visuals.dronePrevRoots.size() ? visuals.dronePrevRoots[i] : base;
         const auto* world = visuals.droneWorld.data() + i * stride;
         if (!depth) {
             const float stacks = static_cast<float>(snap.rampStacks) / 5.0F;
-            shader.SetVec3("uCombatEmission", stacks * (glass ? glm::vec3{0.62F, 0.16F, 1.55F}
-                                                              : glm::vec3{0.28F, 0.07F, 0.64F}));
+            const float skillBoost = snap.skillActive ? 0.55F : 0.0F;
+            const glm::vec3 glowCol = snap.focusMode
+                ? (glass ? glm::vec3{0.68F, 0.18F, 1.65F} : glm::vec3{0.32F, 0.08F, 0.72F})
+                : (glass ? glm::vec3{0.28F, 0.78F, 1.55F} : glm::vec3{0.14F, 0.36F, 0.72F});
+            shader.SetVec3("uCombatEmission", (stacks + skillBoost) * glowCol);
         }
         for (int part = 0; part < item->mesh->PartCount(); ++part) {
             const auto index = static_cast<std::size_t>(part);
             if (item->droneGlassParts[index] != glass) continue;
-            const auto model = base * world[static_cast<std::size_t>(nodes[index])];
+            const auto& nodeLocal = world[static_cast<std::size_t>(nodes[index])];
+            const auto model = base * nodeLocal;
             shader.SetMat4("uModel", model);
             if (!depth) {
-                shader.SetMat4("uPrevModel", model);
+                shader.SetMat4("uPrevModel", prevBase * nodeLocal);
                 shader.SetMat3("uNormalMatrix", glm::inverseTranspose(glm::mat3(model)));
             }
             item->mesh->DrawSubPart(part, shader, m_pbr.Materials(), pbr);
@@ -3254,31 +3907,45 @@ void SceneRenderer::DrawSnapshotTransparency(const Game& game, const BeatFrame& 
         DrawMesh(m_goldenHex, model, {1.0F, 0.59F, 0.14F, 0.53F * fade});
     }
     if (const auto* item = m_gallery.FindClassItem(td::TowerClass::Vanguard)) {
-        for (const auto& steed : m_snapshotVisuals.m_steedSnaps) {
+        // Holographic Fresnel mode (uCombatFlat = 2) separates overlapping steeds into crisp silhouettes.
+        m_shader.SetInt("uCombatFlat", 2);
+        const std::size_t steedStride = m_snapshotVisuals.steedScratch.size();
+        const std::size_t count = std::min(m_snapshotVisuals.m_steedSnaps.size(), m_snapshotVisuals.steedRoots.size());
+        for (std::size_t s = 0; s < count; ++s) {
+            const auto& steed = m_snapshotVisuals.m_steedSnaps[s];
             const float fade = glm::smoothstep(0.0F, 0.25F, steed.lifeRatio);
-            const float rise = 0.25F + 0.08F * std::sin(now * 9.0F + 5.0F * steed.lifeRatio);
-            auto base = glm::rotate(glm::translate(glm::mat4{1.0F}, steed.worldPos + glm::vec3{0, rise, 0}),
-                                    steed.yawRad, glm::vec3{0, 1, 0});
-            base = glm::rotate(base, 0.18F * (1.0F - steed.lifeRatio), glm::vec3{1, 0, 0});
-            base = glm::scale(base, glm::vec3{steed.isSkillSteed ? 0.88F : 0.64F});
-            m_shader.SetVec4("uTint", {0.36F, 0.77F, 1.0F, 0.51F * fade});
-            m_shader.SetVec3("uCombatEmission", glm::vec3{0.14F, 0.62F, 1.35F} * fade);
+            const glm::mat4& base = m_snapshotVisuals.steedRoots[s];
+            const glm::mat4& prevBase = s < m_snapshotVisuals.steedPrevRoots.size() ? m_snapshotVisuals.steedPrevRoots[s] : base;
+            // Stratified lead-to-tail palette prevents 4 horses stacking into a single white bloom mass.
+            const float tier = steed.isSkillSteed ? static_cast<float>(steed.horseIndex) / 3.0F : 0.0F;
+            const glm::vec3 coreCol = glm::mix(glm::vec3{0.18F, 0.62F, 0.98F}, glm::vec3{0.08F, 0.28F, 0.78F}, tier);
+            const glm::vec3 rimCol = glm::mix(glm::vec3{0.34F, 0.92F, 1.32F}, glm::vec3{0.16F, 0.58F, 1.05F}, tier);
+            const float alpha = glm::mix(0.56F, 0.40F, tier) * fade;
+            m_shader.SetVec4("uTint", {coreCol, alpha});
+            m_shader.SetVec3("uCombatEmission", rimCol * fade);
+            const bool hasAnimatedPose = steedStride > 0 && (s + 1) * steedStride <= m_snapshotVisuals.steedWorld.size();
+            const glm::mat4* poseWorld = hasAnimatedPose
+                ? (m_snapshotVisuals.steedWorld.data() + s * steedStride) : nullptr;
             for (int part = 0; part < item->mesh->PartCount(); ++part) {
                 const auto index = static_cast<std::size_t>(part);
                 if (item->steedBaseParts[index]) continue;
                 const int node = item->rig.PartNodes()[index];
-                const auto model = base * item->restWorld[static_cast<std::size_t>(node)];
+                const glm::mat4& nodeLocal = (poseWorld && node >= 0 && static_cast<std::size_t>(node) < steedStride)
+                    ? poseWorld[static_cast<std::size_t>(node)]
+                    : item->restWorld[static_cast<std::size_t>(node)];
+                const auto model = base * nodeLocal;
                 m_shader.SetMat4("uModel", model);
-                m_shader.SetMat4("uPrevModel", model);
+                m_shader.SetMat4("uPrevModel", prevBase * nodeLocal);
                 m_shader.SetMat3("uNormalMatrix", glm::inverseTranspose(glm::mat3(model)));
                 item->mesh->DrawSubPart(part, m_shader, m_pbr.Materials(), false);
             }
         }
+        m_shader.SetInt("uCombatFlat", 1);
     }
     const glm::vec3 right{view[0][0], 0.0F, view[2][0]};
     for (const auto& enemy : game.Enemies()) {
         if (enemy.health <= 0 || enemy.inStasis ||
-            (!enemy.HasBounty() && enemy.prayer.remainingTime <= 0.0F)) continue;
+            (!enemy.HasBounty() && enemy.prayer.remainingTime <= 0.0F && enemy.stunnedRemaining <= 0.0F)) continue;
         const auto feet = glm::vec3(EnemyFrame(game, enemy, beat, HasSkinnedEnemy())[3]) +
                           glm::vec3{0.0F, LightenLift(game, enemy), 0.0F};
         const float scale = enemy.visualScale;
@@ -3289,6 +3956,26 @@ void SceneRenderer::DrawSnapshotTransparency(const Game& game, const BeatFrame& 
             m_shader.SetVec3("uCombatEmission", color * 0.78F);
             DrawMesh(m_hollowGateCore, model, glm::vec4{color, 0.93F});
         };
+        if (enemy.stunnedRemaining > 0.0F) {
+            // #08 Specialist / stun overhead rotating amber-gold halo + 3 orbiting spark diamonds.
+            const float stunFade = glm::smoothstep(0.0F, 0.16F, enemy.stunnedRemaining);
+            const glm::vec3 headPos = feet + glm::vec3{0.0F, 0.98F * scale + 0.14F, 0.0F};
+            const float haloR = 0.24F * scale;
+            const auto haloMat = glm::scale(
+                glm::rotate(glm::translate(glm::mat4{1.0F}, headPos), now * 3.6F, glm::vec3{0, 1, 0}),
+                glm::vec3{haloR});
+            m_shader.SetVec3("uCombatEmission", glm::vec3{1.15F, 0.80F, 0.18F} * stunFade);
+            DrawMesh(m_socketRing, haloMat, {1.00F, 0.84F, 0.24F, 0.90F * stunFade});
+            for (int k = 0; k < 3; ++k) {
+                const float ang = now * 4.8F + static_cast<float>(k) * 2.0944F;
+                const glm::vec3 starPos = headPos + glm::vec3{std::cos(ang) * haloR, 0.03F * std::sin(ang * 2.0F), std::sin(ang) * haloR};
+                const auto starMat = glm::scale(
+                    glm::rotate(glm::translate(glm::mat4{1.0F}, starPos), -ang, glm::vec3{0, 1, 0}),
+                    glm::vec3{0.34F * scale, 0.44F * scale, 0.34F * scale});
+                m_shader.SetVec3("uCombatEmission", glm::vec3{1.45F, 1.15F, 0.42F} * stunFade);
+                DrawMesh(m_hollowGateCore, starMat, {1.00F, 0.94F, 0.56F, 0.94F * stunFade});
+            }
+        }
         if (enemy.HasBounty()) {
             marker(feet + glm::vec3{0, 1.24F * scale + 0.08F, 0}, 0.98F, {0.055F, 0.50F, 0.95F});
         }
@@ -3311,52 +3998,330 @@ void SceneRenderer::DrawSnapshotTransparency(const Game& game, const BeatFrame& 
 
 void SceneRenderer::DrawSocketRings(const Game& game, const BeatFrame& beat) const {
     const float now = game.SimTime();
-    const auto flatRing = [&](const Mesh& mesh, glm::vec3 point, float radius, glm::vec3 color, float alpha) {
-        const auto model = glm::scale(glm::translate(glm::mat4{1.0F}, point), glm::vec3{radius});
+    const auto flatRing = [&](const Mesh& mesh, glm::vec3 point, float radius, glm::vec3 color, float alpha, float yaw = 0.0F) {
+        auto model = glm::translate(glm::mat4{1.0F}, point);
+        if (std::abs(yaw) > 1.0e-4F) {
+            model = glm::rotate(model, yaw, glm::vec3{0, 1, 0});
+        }
+        model = glm::scale(model, glm::vec3{radius});
         m_shader.SetVec3("uCombatEmission", color * (0.50F + 0.50F * alpha));
         DrawMesh(mesh, model, {color, alpha});
     };
     for (const auto& tower : game.Towers()) {
+        const glm::vec3 towerBase = game.TowerBase(tower.placement.cell);
         if (tower.combat.emeraldVeilSec > 0.0F) {
             const float fade = glm::smoothstep(0.0F, 0.30F, tower.combat.emeraldVeilSec);
-            const auto foot = game.TowerBase(tower.placement.cell) + glm::vec3{0, 0.046F, 0};
-            flatRing(m_socketRing, foot, 0.53F, {0.08F, 1.0F, 0.47F}, fade * 0.75F);
+            flatRing(m_socketRing, towerBase + glm::vec3{0, 0.046F, 0}, 0.53F, {0.08F, 1.0F, 0.47F}, fade * 0.75F);
         }
-        if (!tower.m1Combat || tower.cls != td::TowerClass::Specialist ||
-            tower.combat.state != td::TowerState::SkillStart || tower.combat.animTimeSec >= td::FrameToSec(9)) continue;
+        if (!tower.m1Combat) continue;
         const auto visual = m_m1TowerVisuals.find(tower.combat.id);
         const auto* item = m_gallery.FindClassItem(tower.cls);
+        const auto root = PlacedTowerFrame(game, tower, beat);
+        const auto socketAt = [&](int node, glm::vec3 fallback) {
+            if (!item || visual == m_m1TowerVisuals.end()) return fallback;
+            return WorldSocket(root, visual->second.world, node).value_or(fallback);
+        };
+        const glm::vec3 vfxBasePos = item
+            ? socketAt(item->sockets.vfxBase, towerBase) + glm::vec3{0, 0.052F, 0}
+            : towerBase + glm::vec3{0, 0.052F, 0};
+        const glm::vec3 vfxCorePos = item
+            ? socketAt(item->sockets.core, towerBase + glm::vec3{0, 0.92F, 0})
+            : towerBase + glm::vec3{0, 0.92F, 0};
+
+        // 1. Global Morphing (0.50s / 0.60s) contracting + expanding dual hex pulse.
+        if (const float morphP = MorphProgress(tower.combat); morphP >= 0.0F) {
+            const float env = std::sin(morphP * kPi);
+            const glm::vec3 accent = TowerModeAccentColor(tower.cls, tower.combat.mode);
+            flatRing(m_socketRing, vfxBasePos, glm::mix(0.66F, 0.24F, morphP), accent, 0.85F * env, morphP * 1.57F);
+            flatRing(m_socketRing, vfxBasePos + glm::vec3{0, 0.014F, 0},
+                     glm::mix(0.22F, 0.68F, morphP), glm::mix(accent, glm::vec3{1.0F}, 0.30F),
+                     0.78F * env, -morphP * 1.57F);
+        }
+
+        // 2. Global SP / Sword-Intent ready cue (AnimationTime-bound breathing ring + floating glint).
+        if (td::CanActivateSkill(tower.combat)) {
+            const float phase = now * 4.4F + static_cast<float>(tower.placement.cell.x * 3 + tower.placement.cell.z * 5);
+            const float pulse = 0.5F + 0.5F * std::sin(phase);
+            if (tower.cls == td::TowerClass::Guard) {
+                const float ratio = tower.combat.maxSp > 0.0F ? tower.combat.sp / tower.combat.maxSp : 0.0F;
+                const bool fullIntent = ratio >= 0.995F;
+                const glm::vec3 guardCol = fullIntent ? glm::vec3{1.00F, 0.64F, 0.16F}
+                                                      : glm::vec3{1.00F, 0.42F, 0.08F};
+                flatRing(m_socketRing, vfxBasePos, 0.46F + 0.05F * pulse, guardCol, 0.56F + 0.26F * pulse, now * 0.7F);
+                if (fullIntent) {
+                    flatRing(m_socketRing, vfxBasePos + glm::vec3{0, 0.012F, 0},
+                             0.58F + 0.06F * (1.0F - pulse), {1.00F, 0.84F, 0.34F}, 0.66F + 0.22F * pulse, -now * 0.9F);
+                    const auto glint = glm::scale(
+                        glm::rotate(glm::translate(glm::mat4{1.0F}, vfxCorePos + glm::vec3{0, 0.28F + 0.05F * pulse, 0}),
+                                    now * 2.6F, glm::vec3{0, 1, 0}),
+                        glm::vec3{0.72F, 1.05F, 0.72F});
+                    m_shader.SetVec3("uCombatEmission", {1.45F, 0.78F, 0.16F});
+                    DrawMesh(m_hollowGateCore, glint, {1.00F, 0.76F, 0.24F, 0.88F});
+                }
+            } else {
+                const glm::vec3 readyCol{1.00F, 0.74F, 0.20F};
+                flatRing(m_socketRing, vfxBasePos, 0.45F + 0.045F * pulse, readyCol, 0.50F + 0.26F * pulse, now * 0.55F);
+                const auto glint = glm::scale(
+                    glm::rotate(glm::translate(glm::mat4{1.0F}, towerBase + glm::vec3{0, 1.24F + 0.05F * pulse, 0}),
+                                now * 2.1F, glm::vec3{0, 1, 0}),
+                    glm::vec3{0.58F, 0.86F, 0.58F});
+                m_shader.SetVec3("uCombatEmission", {1.25F, 0.86F, 0.22F});
+                DrawMesh(m_hollowGateCore, glint, {1.00F, 0.82F, 0.28F, 0.84F});
+            }
+        }
+
+        // 3. Class-specific persistent skill auras (#01 Sniper / #02 Caster / #03 Guard).
+        if (tower.combat.skillActive) {
+            const float pulse = 0.5F + 0.5F * std::sin(now * 6.5F);
+            if (tower.cls == td::TowerClass::Sniper) {
+                const auto mode = td::EffectiveTowerMode(tower.cls, tower.combat.activeSkillMode);
+                const glm::vec3 col = TowerModeAccentColor(tower.cls, mode);
+                flatRing(m_socketRing, vfxBasePos, 0.54F + 0.05F * pulse, col, 0.62F + 0.22F * pulse, now * 1.1F);
+                if (mode == td::TowerMode::Sniper_Pierce && item) {
+                    const glm::vec3 muzzle = socketAt(item->sockets.muzzle, vfxCorePos);
+                    const auto halo = glm::scale(
+                        glm::rotate(glm::translate(glm::mat4{1.0F}, muzzle), now * 3.8F, glm::vec3{0, 1, 0}),
+                        glm::vec3{0.20F + 0.03F * pulse});
+                    m_shader.SetVec3("uCombatEmission", {0.72F, 1.15F, 1.35F});
+                    DrawMesh(m_socketRing, halo, {0.82F, 0.96F, 1.00F, 0.84F});
+                }
+            } else if (tower.cls == td::TowerClass::Caster) {
+                // 6.0s Mother-tower combat orb + Focus vs Disperse variant rings at Socket_VFX_Core.
+                const auto mode = td::EffectiveTowerMode(tower.cls, tower.combat.activeSkillMode);
+                const bool focus = mode == td::TowerMode::Caster_Focus;
+                const glm::vec3 orbPos = vfxCorePos + glm::vec3{0.0F, 0.16F + 0.04F * std::sin(now * 4.2F), 0.0F};
+                const glm::vec3 mainCol = focus ? glm::vec3{0.72F, 0.22F, 1.00F}
+                                                : glm::vec3{0.28F, 0.78F, 1.00F};
+                const glm::vec3 subCol = focus ? glm::vec3{1.00F, 0.52F, 0.96F}
+                                               : glm::vec3{0.62F, 0.34F, 1.00F};
+                const auto coreMat = glm::scale(
+                    glm::rotate(glm::translate(glm::mat4{1.0F}, orbPos), now * (focus ? 3.2F : -2.4F), glm::vec3{0, 1, 0}),
+                    glm::vec3{focus ? (1.28F + 0.14F * pulse) : (1.08F + 0.12F * pulse)});
+                m_shader.SetVec3("uCombatEmission", mainCol * 1.45F);
+                DrawMesh(m_hollowGateCore, coreMat, {subCol, 0.92F});
+                auto ringA = glm::translate(glm::mat4{1.0F}, orbPos);
+                ringA = glm::rotate(ringA, now * 2.2F, glm::vec3{0, 1, 0});
+                ringA = glm::rotate(ringA, focus ? 0.55F : 0.95F, glm::vec3{1, 0, 0});
+                m_shader.SetVec3("uCombatEmission", mainCol * 1.15F);
+                DrawMesh(m_socketRing, glm::scale(ringA, glm::vec3{focus ? 0.30F : 0.38F}), {mainCol, 0.84F});
+                if (!focus) {
+                    auto ringB = glm::translate(glm::mat4{1.0F}, orbPos);
+                    ringB = glm::rotate(ringB, -now * 2.6F, glm::vec3{0, 1, 0});
+                    ringB = glm::rotate(ringB, -0.85F, glm::vec3{0, 0, 1});
+                    m_shader.SetVec3("uCombatEmission", subCol * 1.10F);
+                    DrawMesh(m_socketRing, glm::scale(ringB, glm::vec3{0.34F}), {subCol, 0.76F});
+                }
+                flatRing(m_socketRing, vfxBasePos, 0.52F + 0.04F * pulse, mainCol, 0.56F + 0.18F * pulse, -now * 0.8F);
+            } else if (tower.cls == td::TowerClass::Guard) {
+                // 10s Guard liberation persistent ember aura at base.
+                flatRing(m_socketRing, vfxBasePos, 0.56F + 0.06F * pulse, {1.00F, 0.44F, 0.08F},
+                         0.72F + 0.20F * pulse, now * 1.35F);
+                flatRing(m_socketRing, vfxBasePos + glm::vec3{0, 0.014F, 0},
+                         0.40F + 0.04F * (1.0F - pulse), {1.00F, 0.78F, 0.24F}, 0.62F, -now * 1.6F);
+            }
+        }
+
+        if (tower.cls != td::TowerClass::Specialist ||
+            tower.combat.state != td::TowerState::SkillStart || tower.combat.animTimeSec >= td::FrameToSec(9)) continue;
         if (!item || visual == m_m1TowerVisuals.end()) continue;
-        const auto center = WorldSocket(PlacedTowerFrame(game, tower, beat),
-                                        visual->second.world, item->sockets.core);
+        const auto center = WorldSocket(root, visual->second.world, item->sockets.core);
         if (!center) continue;
         const float progress = tower.combat.animTimeSec / td::FrameToSec(9);
         const float radius = glm::mix(1.12F, 0.31F, progress);
         m_shader.SetVec3("uCombatEmission", {1.60F, 0.07F, 0.18F});
-        const auto root = glm::translate(glm::mat4{1.0F}, *center);
+        const auto coreRoot = glm::translate(glm::mat4{1.0F}, *center);
         for (int axis = 0; axis < 3; ++axis) {
             glm::vec3 scale{0.26F * radius};
             scale[axis] = radius;
-            DrawMesh(m_hollowGateCore, glm::scale(root, scale), {1.0F, 0.09F, 0.22F, 0.90F});
+            DrawMesh(m_hollowGateCore, glm::scale(coreRoot, scale), {1.0F, 0.09F, 0.22F, 0.90F});
         }
     }
     for (const auto& event : game.GetCombatVisualEvents()) {
         if (!VisualEventActive(event, now)) continue;
-        const float age = (now - event.spawnSimTime) / event.durationSec;
-        const float alpha = (1.0F - glm::smoothstep(0.06F, 1.0F, age)) * 0.79F;
+        const float age = std::clamp((now - event.spawnSimTime) / event.durationSec, 0.0F, 1.0F);
+        const float alpha = (1.0F - glm::smoothstep(0.06F, 1.0F, age)) * 0.84F;
         if (event.kind == td::CombatVfxKind::DefenderRecall) {
-            const glm::vec3 gold{1.0F, 0.61F, 0.15F};
+            // 2B-2 high-contrast Jade-Cyan + White-Platinum dual rings (distinct from warm amber Golden Tile).
+            const glm::vec3 jade{0.26F, 0.96F, 0.86F};
+            const glm::vec3 platinum{0.92F, 0.99F, 1.00F};
             for (const auto point : {event.startPos, event.endPos}) {
-                flatRing(m_socketRing, point + glm::vec3{0, 0.045F, 0}, 0.22F + 0.64F * age, gold, alpha);
-                flatRing(m_socketRing, point + glm::vec3{0, 0.051F, 0}, 0.10F + 0.43F * age, gold, alpha * 0.62F);
+                flatRing(m_socketRing, point + glm::vec3{0, 0.052F, 0}, 0.22F + 0.66F * age, jade, alpha, age * 1.2F);
+                flatRing(m_socketRing, point + glm::vec3{0, 0.060F, 0}, 0.12F + 0.44F * age, platinum, alpha * 0.86F, -age * 1.4F);
+            }
+        } else if (event.kind == td::CombatVfxKind::DefenderSkillWave) {
+            // #04 Defender 16f shield slam + 3x3 AoE heal wave from Socket_VFX_Shockwave.
+            glm::vec3 origin = event.startPos + glm::vec3{0, 0.062F, 0};
+            if (const auto vis = m_m1TowerVisuals.find(event.sourceId); vis != m_m1TowerVisuals.end()) {
+                const auto src = std::find_if(game.Towers().begin(), game.Towers().end(),
+                    [&event](const auto& t) { return t.m1Combat && t.combat.id == event.sourceId; });
+                if (src != game.Towers().end()) {
+                    if (const auto* item = m_gallery.FindClassItem(td::TowerClass::Defender)) {
+                        origin = WorldSocket(PlacedTowerFrame(game, *src, beat),
+                                             vis->second.world, item->sockets.shockwave).value_or(event.startPos);
+                        origin.y = std::max(origin.y, event.startPos.y + 0.062F);
+                    }
+                }
+            }
+            const float spread = glm::smoothstep(0.0F, 1.0F, age);
+            flatRing(m_socketRing, origin, glm::mix(0.36F, 1.78F, spread),
+                     {0.24F, 0.96F, 0.62F}, alpha * 0.94F, age * 0.65F);
+            flatRing(m_socketRing, origin + glm::vec3{0, 0.015F, 0}, glm::mix(0.24F, 1.38F, spread),
+                     {1.00F, 0.80F, 0.28F}, alpha * 0.84F, -age * 0.85F);
+        } else if (event.kind == td::CombatVfxKind::DefenderHealPulse) {
+            // Rising emerald-gold healing ring on each friendly tower healed in Defender's 3x3 wave.
+            const glm::vec3 pos = event.endPos + glm::vec3{0.0F, 0.08F + 0.68F * age, 0.0F};
+            flatRing(m_socketRing, pos, 0.42F + 0.14F * std::sin(age * kPi),
+                     {0.34F, 1.00F, 0.64F}, alpha * 0.88F, age * 1.4F);
+        } else if (event.kind == td::CombatVfxKind::SniperPierceHit) {
+            // Along-path pierce puncture impact ring on each enemy hit by Sniper_Pierce.
+            const bool overload = (event.flags & td::CombatVisualEvent::kSkill) != 0;
+            const glm::vec3 col = overload ? glm::vec3{0.80F, 0.96F, 1.00F} : glm::vec3{0.34F, 0.88F, 1.00F};
+            flatRing(m_socketRing, event.startPos, 0.16F + 0.46F * age, col, alpha * 0.92F, age * 1.6F);
+        } else if (event.kind == td::CombatVfxKind::GuardSkillBurst) {
+            // #03 Guard 10f unsheathe shockwave ring at base.
+            const bool full = (event.flags & td::CombatVisualEvent::kCritical) != 0;
+            const glm::vec3 floorPos{event.startPos.x, event.startPos.y - 0.52F, event.startPos.z};
+            flatRing(m_socketRing, floorPos, glm::mix(0.32F, full ? 1.62F : 1.28F, age),
+                     {1.00F, 0.50F, 0.10F}, alpha * 0.95F, age * 1.2F);
+            if (full) {
+                flatRing(m_socketRing, floorPos + glm::vec3{0, 0.018F, 0}, glm::mix(0.20F, 1.15F, age),
+                         {1.00F, 0.86F, 0.36F}, alpha * 0.86F, -age * 1.5F);
             }
         } else if (event.kind == td::CombatVfxKind::SpecialistWallSlam) {
+            // 2B-2 high-contrast dual-layer wall slam arc: deep saturated cyan outer rim + amber-red/white inner core.
             const glm::vec3 normal = event.normal;
             const glm::vec3 side{-normal.z, 0.0F, normal.x};
             const auto root = glm::mat4{glm::vec4{side, 0}, glm::vec4{normal, 0}, glm::vec4{0, 1, 0, 0},
                                         glm::vec4{event.startPos + normal * 0.025F, 1}};
-            m_shader.SetVec3("uCombatEmission", {0.18F, 0.84F, 1.2F});
-            DrawMesh(m_wallArc, glm::scale(root, glm::vec3{0.15F + 0.50F * age}), {0.37F, 0.90F, 1.0F, alpha});
+            const float radius = 0.16F + 0.54F * age;
+            m_shader.SetVec3("uCombatEmission", {0.04F, 0.24F, 0.48F});
+            DrawMesh(m_wallArc, glm::scale(root, glm::vec3{radius * 1.10F}), {0.06F, 0.34F, 0.62F, alpha * 0.98F});
+            const auto innerRoot = glm::mat4{glm::vec4{side, 0}, glm::vec4{normal, 0}, glm::vec4{0, 1, 0, 0},
+                                             glm::vec4{event.startPos + normal * 0.045F, 1}};
+            m_shader.SetVec3("uCombatEmission", {1.35F, 0.40F, 0.12F});
+            DrawMesh(m_wallArc, glm::scale(innerRoot, glm::vec3{radius * 0.84F}), {1.00F, 0.86F, 0.64F, alpha * 0.95F});
+        } else if (event.kind == td::CombatVfxKind::VanguardSlamWave) {
+            // #05 Vanguard 18f leaping steed slam shockwave ring from Socket_VFX_Impact.
+            glm::vec3 impactPos = event.startPos + glm::vec3{0.0F, 0.055F, 0.0F};
+            if (const auto vis = m_m1TowerVisuals.find(event.sourceId); vis != m_m1TowerVisuals.end()) {
+                const auto src = std::find_if(game.Towers().begin(), game.Towers().end(),
+                    [&event](const auto& t) { return t.m1Combat && t.combat.id == event.sourceId; });
+                if (src != game.Towers().end()) {
+                    if (const auto* item = m_gallery.FindClassItem(td::TowerClass::Vanguard)) {
+                        impactPos = WorldSocket(PlacedTowerFrame(game, *src, beat),
+                                                vis->second.world, item->sockets.impact).value_or(impactPos);
+                        impactPos.y = std::max(impactPos.y, event.startPos.y + 0.055F);
+                    }
+                }
+            }
+            const float spread = glm::smoothstep(0.0F, 1.0F, age);
+            flatRing(m_socketRing, impactPos, glm::mix(0.22F, 1.12F, spread),
+                     {0.24F, 0.82F, 1.00F}, alpha * 0.94F, age * 1.1F);
+            flatRing(m_socketRing, impactPos + glm::vec3{0, 0.012F, 0}, glm::mix(0.14F, 0.78F, spread),
+                     {0.84F, 0.96F, 1.00F}, alpha * 0.82F, -age * 1.4F);
+        } else if (event.kind == td::CombatVfxKind::VanguardSkillCall) {
+            // #05 Vanguard 24f stampede summon circle + golden +3 cost crest at tower top.
+            const glm::vec3 basePos = event.startPos + glm::vec3{0.0F, 0.058F, 0.0F};
+            const float spread = glm::smoothstep(0.0F, 0.88F, age);
+            flatRing(m_socketRing, basePos, glm::mix(0.42F, 1.58F, spread),
+                     {1.00F, 0.76F, 0.22F}, alpha * 0.96F, age * 0.95F);
+            flatRing(m_socketRing, basePos + glm::vec3{0, 0.014F, 0}, glm::mix(0.28F, 1.18F, spread),
+                     {0.28F, 0.86F, 1.00F}, alpha * 0.88F, -age * 1.25F);
+            const glm::vec3 crestPos = event.endPos + glm::vec3{0.0F, 0.34F * age, 0.0F};
+            const auto crestMat = glm::scale(
+                glm::rotate(glm::translate(glm::mat4{1.0F}, crestPos), age * 4.2F, glm::vec3{0, 1, 0}),
+                glm::vec3{0.92F * (0.55F + 0.45F * (1.0F - age)), 1.38F, 0.92F * (0.55F + 0.45F * (1.0F - age))});
+            m_shader.SetVec3("uCombatEmission", {1.55F, 1.12F, 0.28F});
+            DrawMesh(m_hollowGateCore, crestMat, {1.00F, 0.86F, 0.34F, alpha * 0.96F});
+        } else if (event.kind == td::CombatVfxKind::MedicSkillBurst) {
+            // #06 Medic 12f emerald AoE burst pulse + rising crystal diamond.
+            const glm::vec3 basePos = event.startPos + glm::vec3{0.0F, 0.060F, 0.0F};
+            const float spread = glm::smoothstep(0.0F, 1.0F, age);
+            flatRing(m_socketRing, basePos, glm::mix(0.36F, 1.88F, spread),
+                     {0.08F, 1.00F, 0.62F}, alpha * 0.96F, age * 0.85F);
+            flatRing(m_socketRing, basePos + glm::vec3{0, 0.014F, 0}, glm::mix(0.22F, 1.32F, spread),
+                     {0.72F, 1.00F, 0.88F}, alpha * 0.88F, -age * 1.2F);
+            const glm::vec3 gemPos = event.startPos + glm::vec3{0.0F, 0.96F + 0.42F * age, 0.0F};
+            const auto gemMat = glm::scale(
+                glm::rotate(glm::translate(glm::mat4{1.0F}, gemPos), age * 3.8F, glm::vec3{0, 1, 0}),
+                glm::vec3{0.72F, 1.18F, 0.72F} * (1.0F - 0.35F * age));
+            m_shader.SetVec3("uCombatEmission", {0.22F, 1.65F, 0.92F});
+            DrawMesh(m_hollowGateCore, gemMat, {0.42F, 1.00F, 0.78F, alpha * 0.94F});
+        } else if (event.kind == td::CombatVfxKind::MedicCleanse) {
+            // #06 Medic cleanse burst (injured cleanse + full-HP pure-cleanse): crisp ascending white-mint halo.
+            const glm::vec3 pos = event.endPos + glm::vec3{0.0F, 0.12F + 0.78F * age, 0.0F};
+            flatRing(m_socketRing, pos, glm::mix(0.28F, 0.64F, age),
+                     {0.84F, 1.00F, 0.94F}, alpha * 0.96F, age * 2.1F);
+            flatRing(m_socketRing, pos - glm::vec3{0, 0.10F, 0}, glm::mix(0.22F, 0.50F, age),
+                     {0.24F, 1.00F, 0.74F}, alpha * 0.86F, -age * 1.8F);
+            for (int k = 0; k < 3; ++k) {
+                const float ang = age * 4.4F + static_cast<float>(k) * 2.0944F;
+                const glm::vec3 starPos = pos + glm::vec3{std::cos(ang) * 0.38F, 0.08F, std::sin(ang) * 0.38F};
+                const auto starMat = glm::scale(
+                    glm::rotate(glm::translate(glm::mat4{1.0F}, starPos), ang, glm::vec3{0, 1, 0}),
+                    glm::vec3{0.34F, 0.56F, 0.34F});
+                m_shader.SetVec3("uCombatEmission", {0.92F, 1.48F, 1.24F});
+                DrawMesh(m_hollowGateCore, starMat, {0.92F, 1.00F, 0.96F, alpha * 0.92F});
+            }
+        } else if (event.kind == td::CombatVfxKind::SupporterAttackRipple) {
+            // #07 Supporter 14f bell-origin ripple + target hit ripple (Silence violet / Weightless gold).
+            const bool weightless = (event.flags & td::CombatVisualEvent::kVariant) != 0;
+            const glm::vec3 col = weightless ? glm::vec3{1.00F, 0.74F, 0.22F} : glm::vec3{0.76F, 0.32F, 1.00F};
+            const float spread = glm::smoothstep(0.0F, 1.0F, age);
+            flatRing(m_socketRing, event.startPos + glm::vec3{0.0F, 0.74F, 0.0F},
+                     glm::mix(0.20F, 0.86F, spread), col, alpha * 0.88F, age * 1.4F);
+            flatRing(m_socketRing, event.endPos + glm::vec3{0.0F, 0.055F, 0.0F},
+                     glm::mix(0.16F, 0.68F, spread), glm::mix(col, glm::vec3{0.42F, 0.90F, 1.00F}, 0.35F),
+                     alpha * 0.92F, -age * 1.6F);
+        } else if (event.kind == td::CombatVfxKind::SupporterSkillWave) {
+            // #07 Supporter 16f / 38f double-chime sonic shockwaves (Silence ice-violet / Weightless gold-cyan).
+            const bool weightless = (event.flags & td::CombatVisualEvent::kVariant) != 0;
+            const bool secondChime = event.slotIndex != 0;
+            const glm::vec3 outerCol = weightless ? glm::vec3{1.00F, 0.78F, 0.24F} : glm::vec3{0.58F, 0.44F, 1.00F};
+            const glm::vec3 innerCol = weightless ? glm::vec3{0.28F, 0.94F, 1.00F} : glm::vec3{0.44F, 0.86F, 1.00F};
+            glm::vec3 origin = event.startPos + glm::vec3{0.0F, 0.72F, 0.0F};
+            if (const auto vis = m_m1TowerVisuals.find(event.sourceId); vis != m_m1TowerVisuals.end()) {
+                const auto src = std::find_if(game.Towers().begin(), game.Towers().end(),
+                    [&event](const auto& t) { return t.m1Combat && t.combat.id == event.sourceId; });
+                if (src != game.Towers().end()) {
+                    if (const auto* item = m_gallery.FindClassItem(td::TowerClass::Supporter)) {
+                        origin = WorldSocket(PlacedTowerFrame(game, *src, beat),
+                                             vis->second.world, item->sockets.aura).value_or(origin);
+                    }
+                }
+            }
+            const float spread = glm::smoothstep(0.0F, 1.0F, age);
+            const float maxR = secondChime ? 2.85F : 2.15F;
+            flatRing(m_socketRing, origin, glm::mix(0.34F, maxR, spread), outerCol, alpha * 0.96F, age * 0.9F);
+            flatRing(m_socketRing, {origin.x, event.startPos.y + 0.062F, origin.z},
+                     glm::mix(0.28F, maxR * 0.88F, spread), innerCol, alpha * 0.90F, -age * 1.1F);
+            if (secondChime) {
+                flatRing(m_socketRing, origin + glm::vec3{0.0F, 0.06F, 0.0F},
+                         glm::mix(0.22F, maxR * 0.64F, spread), {0.88F, 0.96F, 1.00F}, alpha * 0.82F, age * 1.5F);
+            }
+        } else if (event.kind == td::CombatVfxKind::SpecialistWindWave) {
+            // #08 Specialist wind wave / strong-pull gather vortex ring at target/anchor.
+            const bool skill = (event.flags & td::CombatVisualEvent::kSkill) != 0;
+            const bool pull = (event.flags & td::CombatVisualEvent::kVariant) != 0;
+            const float spread = glm::smoothstep(0.0F, 1.0F, age);
+            if (pull) {
+                const glm::vec3 anchor = event.endPos + glm::vec3{0.0F, 0.062F, 0.0F};
+                flatRing(m_socketRing, anchor, glm::mix(skill ? 1.52F : 0.96F, 0.24F, spread),
+                         {0.70F, 0.44F, 1.00F}, alpha * 0.94F, age * 3.2F);
+                flatRing(m_socketRing, anchor + glm::vec3{0, 0.014F, 0}, glm::mix(skill ? 1.10F : 0.68F, 0.14F, spread),
+                         {0.34F, 0.92F, 1.00F}, alpha * 0.88F, -age * 3.8F);
+            } else {
+                const glm::vec3 floorPos = event.startPos + glm::vec3{0.0F, 0.058F, 0.0F};
+                flatRing(m_socketRing, floorPos, glm::mix(0.30F, skill ? 1.65F : 1.05F, spread),
+                         {0.24F, 0.90F, 1.00F}, alpha * 0.90F, age * 1.2F);
+            }
+        } else if (event.kind == td::CombatVfxKind::SpecialistPitVortex) {
+            // #08 Specialist push/pull into Pit/Void swirling funnel rings.
+            const glm::vec3 pitCenter = event.endPos + glm::vec3{0.0F, 0.12F - 0.28F * age, 0.0F};
+            flatRing(m_socketRing, pitCenter, glm::mix(0.76F, 0.14F, age),
+                     {0.24F, 0.86F, 1.00F}, alpha * 0.96F, age * 5.2F);
+            flatRing(m_socketRing, pitCenter + glm::vec3{0.0F, 0.14F, 0.0F}, glm::mix(0.56F, 0.08F, age),
+                     {0.62F, 0.38F, 1.00F}, alpha * 0.88F, -age * 6.0F);
         } else if (event.kind == td::CombatVfxKind::SteedImpact) {
             const glm::vec3 ice{0.31F, 0.73F, 1.0F};
             const auto point = event.startPos + glm::vec3{0, 0.04F, 0};
@@ -3790,7 +4755,7 @@ void SceneRenderer::DrawStructures(const Game& game, const BeatFrame& beat, cons
             const auto pose = m_m1TowerVisuals.find(tower.combat.id);
             if (pose == m_m1TowerVisuals.end()) continue;
             const auto& vis = pose->second;
-            const auto tint = SocketMaterialTint(tower, vis.modeBlend);
+            const auto tint = SocketMaterialTint(tower, vis.modeBlend, game.SimTime());
             const glm::mat4 base = PlacedTowerFrame(game, tower, beat);
             const auto prevBaseIt = m_towerPrevModels.find(CellKey(tower.placement.cell));
             const glm::mat4& prevBase = prevBaseIt == m_towerPrevModels.end() ? base : prevBaseIt->second;

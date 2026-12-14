@@ -2361,6 +2361,8 @@ void Game::Reset() {
     m_nextStampedeId = 1;
     m_combatVisualEvents.fill({});
     m_nextCombatVisualEvent = 0;
+    m_vanguardCostPulseSeq = 0;
+    m_vanguardCostPulseSimTime = -10.0F;
     m_snowSkillWeight = 0.0F;
     m_paused = false;
     m_demoLightening = false;

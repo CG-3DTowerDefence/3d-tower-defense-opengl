@@ -25,7 +25,17 @@ public:
             int bladeBase = -1;
             int bladeTip = -1;
             int core = -1;
+            int vfxBase = -1;
+            int hitCenter = -1;
+            int shockwave = -1;
+            int impact = -1;
+            int aura = -1;
+            int sideBladeL = -1;
+            int sideBladeR = -1;
             int crystal = -1;
+            int droneMuzzle = -1;
+            int droneHalo = -1;
+            std::array<int, 3> droneDocks{{-1, -1, -1}};
             std::array<int, 4> crown{{-1, -1, -1, -1}};
             std::array<int, 6> clothTop{{-1, -1, -1, -1, -1, -1}};
             std::array<int, 6> clothBottom{{-1, -1, -1, -1, -1, -1}};

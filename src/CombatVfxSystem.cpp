@@ -83,12 +83,13 @@ void CombatVfxSystem::BeginSocketFrame() {
 }
 
 void CombatVfxSystem::QueueSocketBeam(glm::vec3 from, glm::vec3 to, glm::vec3 eye, float width,
-                                      glm::vec4 startTint, glm::vec4 endTint) {
+                                      glm::vec4 startTint, glm::vec4 endTint, bool highContrast) {
     const auto delta = to - from;
     if (glm::dot(delta, delta) <= 1.0e-7F || m_socketStrips.size() == kMaxSocketStrips) return;
     const auto side = width * Unit(glm::cross(delta, eye - (from + to) * 0.5F),
                                   Unit(glm::cross(delta, glm::vec3{1, 0, 0}), {0, 1, 0}));
-    m_socketStrips.push_back({{from - side, 0}, {from + side, 0}, {to - side, 0}, {to + side, 0},
+    const float style = highContrast ? 2.0F : 0.0F;
+    m_socketStrips.push_back({{from - side, style}, {from + side, 0}, {to - side, 0}, {to + side, 0},
                               startTint, endTint});
 }
 
@@ -99,7 +100,7 @@ void CombatVfxSystem::QueueBladeStrip(glm::vec3 baseA, glm::vec3 tipA, glm::vec3
 }
 
 bool CombatVfxSystem::QueueRibbon(std::size_t slot, td::EntityId owner, glm::vec3 top, glm::vec3 bottom,
-                                   glm::vec3 tint) {
+                                   glm::vec3 tint, glm::vec4 collider) {
     if (slot >= m_ribbonSlots.size() || m_ribbonCommands.size() >= kMaxRibbons) return false;
     if (glm::distance(top, bottom) < 0.025F) return false;
     auto& previous = m_ribbonSlots[slot];
@@ -107,7 +108,7 @@ bool CombatVfxSystem::QueueRibbon(std::size_t slot, td::EntityId owner, glm::vec
                        previous.frame != m_ribbonDrawFrame;
     previous = {owner, m_ribbonFrame};
     m_hasNewRibbon |= reset;
-    m_ribbonCommands.push_back({{top, 0}, {bottom, 0}, {tint, 1},
+    m_ribbonCommands.push_back({{top, 0}, {bottom, 0}, {tint, 1}, collider,
                                 {static_cast<glm::uint>(slot), reset ? 1U : 0U, 0U, 0U}});
     return true;
 }
@@ -115,6 +116,7 @@ bool CombatVfxSystem::QueueRibbon(std::size_t slot, td::EntityId owner, glm::vec
 void CombatVfxSystem::Reset() {
     m_prevTime = -1.0F;
     m_time = 0.0F;
+    m_lastEventSimTime = -1.0F;
     m_cursor = m_count = 0;
     m_expires.fill(0);
     m_bursts.clear();
@@ -153,25 +155,30 @@ void CombatVfxSystem::Observe(const Game& game, float dt) {
     std::vector<bool> matched(m_projectiles.size(), false);
     m_nextProjectiles.clear();
     for (const auto& p : game.Projectiles()) {
-        if (p.arrowVisualId != 0) continue;
         std::size_t best = m_projectiles.size();
         float closest = 2.25F;
         for (std::size_t i = 0; i < m_projectiles.size(); ++i) {
             const auto& old = m_projectiles[i].projectile;
-            if (matched[i] || p.damageOwnerId != old.damageOwnerId || p.targetGeneration != old.targetGeneration ||
+            if (matched[i] || p.arrowVisualId != old.arrowVisualId) continue;
+            if (p.arrowVisualId != 0) {
+                best = i;
+                break;
+            }
+            if (p.damageOwnerId != old.damageOwnerId || p.targetGeneration != old.targetGeneration ||
                 p.targetId != old.targetId || p.pillar != old.pillar) continue;
             const float d = glm::dot(p.position - old.position, p.position - old.position);
             if (d < closest) { closest = d; best = i; }
         }
         const auto forward = ForwardStep(p.source.facing);
         const glm::vec3 facing{forward.x, 0, forward.z};
-        glm::vec3 tail = p.position - facing * 0.24F;
+        const float maxTrail = p.arrowVisualId != 0 ? (p.arrowKind == td::SniperArrowKind::Charged ? 1.15F : 0.92F) : 0.78F;
+        glm::vec3 tail = p.position - facing * (p.arrowVisualId != 0 ? 0.36F : 0.24F);
         if (best < m_projectiles.size()) {
             matched[best] = true;
             const auto& old = m_projectiles[best];
             const glm::vec3 delta = p.position - old.projectile.position;
-            tail = glm::mix(old.trail, p.position, 0.20F);
-            if (glm::length(p.position - tail) > 0.78F) tail = p.position - Unit(delta, facing) * 0.78F;
+            tail = glm::mix(old.trail, p.position, p.arrowVisualId != 0 ? 0.30F : 0.20F);
+            if (glm::length(p.position - tail) > maxTrail) tail = p.position - Unit(delta, facing) * maxTrail;
         }
         m_nextProjectiles.push_back({p, tail});
     }
@@ -181,9 +188,16 @@ void CombatVfxSystem::Observe(const Game& game, float dt) {
         const auto enemy = std::find_if(game.Enemies().begin(), game.Enemies().end(),
             [&](const auto& e) { return e.id == p.targetId; });
         const glm::vec3 point = enemy != game.Enemies().end() ? game.EnemyDisplayPosition(*enemy) + glm::vec3{0,0.42F,0} : p.position;
-        if (glm::distance(point, p.position) < 0.85F) {
-            const bool frost = p.source.preset == TowerPreset::Slow;
-            BurstAt(point, {0,0.68F,0}, Color(p.source.preset), frost ? 1 : 0, frost ? 28 : 19, 0.55F);
+        if (glm::distance(point, p.position) < 0.95F) {
+            if (p.arrowVisualId != 0) {
+                const glm::vec3 arrowColor = p.arrowKind == td::SniperArrowKind::Triple
+                    ? glm::vec3{0.66F, 0.44F, 1.0F}
+                    : (p.skillShot ? glm::vec3{0.62F, 0.95F, 1.0F} : glm::vec3{0.28F, 0.86F, 1.0F});
+                BurstAt(point, {0, 0.72F, 0}, arrowColor, 0, p.skillShot ? 20 : 12, 0.42F);
+            } else {
+                const bool frost = p.source.preset == TowerPreset::Slow;
+                BurstAt(point, {0,0.68F,0}, Color(p.source.preset), frost ? 1 : 0, frost ? 28 : 19, 0.55F);
+            }
         }
     }
     m_projectiles.swap(m_nextProjectiles);
@@ -277,6 +291,105 @@ void CombatVfxSystem::Observe(const Game& game, float dt) {
             BurstAt(center + direction * d, direction * 1.8F, {1.0F,0.56F,0.27F}, 0, 14, 0.69F);
         }
     }
+    // Phase 2D-1a: Observe newly published M1 tower visual events for GPU spark bursts (read-only).
+    const float simNow = game.SimTime();
+    if (m_lastEventSimTime < 0.0F) {
+        m_lastEventSimTime = simNow;
+    } else if (dt > 0.0F) {
+        for (const auto& ev : game.GetCombatVisualEvents()) {
+            if (ev.durationSec <= 0.0F) continue;
+            if (ev.spawnSimTime <= m_lastEventSimTime || ev.spawnSimTime > simNow) continue;
+            const bool skill = (ev.flags & td::CombatVisualEvent::kSkill) != 0;
+            switch (ev.kind) {
+                case td::CombatVfxKind::SniperPierceHit:
+                    BurstAt(ev.startPos, ev.normal * 2.2F + glm::vec3{0, 0.55F, 0},
+                            skill ? glm::vec3{0.72F, 0.94F, 1.0F} : glm::vec3{0.34F, 0.88F, 1.0F},
+                            0, skill ? 22 : 14, 0.42F);
+                    break;
+                case td::CombatVfxKind::GuardSkillBurst: {
+                    const bool fullCharge = (ev.flags & td::CombatVisualEvent::kCritical) != 0;
+                    const glm::vec3 dir = Unit({ev.normal.x, 0.0F, ev.normal.z}, {0, 0, 1});
+                    BurstAt(ev.startPos, dir * 2.4F + glm::vec3{0, 1.35F, 0},
+                            fullCharge ? glm::vec3{1.0F, 0.62F, 0.14F} : glm::vec3{1.0F, 0.42F, 0.08F},
+                            0, fullCharge ? 36 : 24, 0.58F);
+                    break;
+                }
+                case td::CombatVfxKind::GuardSwordWave:
+                    BurstAt(ev.startPos, ev.normal * 3.1F + glm::vec3{0, 0.45F, 0},
+                            {1.0F, 0.52F, 0.12F}, 0, 14, 0.36F);
+                    break;
+                case td::CombatVfxKind::DefenderSkillWave:
+                    BurstAt(ev.startPos + glm::vec3{0, 0.25F, 0}, {0, 1.05F, 0},
+                            {0.42F, 0.96F, 0.62F}, 3, 28, 0.72F);
+                    break;
+                case td::CombatVfxKind::DefenderRecall:
+                    BurstAt(ev.startPos + glm::vec3{0, 0.45F, 0}, {0, 1.0F, 0},
+                            {0.32F, 0.96F, 0.88F}, 3, 18, 0.52F);
+                    BurstAt(ev.endPos + glm::vec3{0, 0.45F, 0}, {0, 1.15F, 0},
+                            {0.84F, 0.99F, 1.0F}, 3, 22, 0.56F);
+                    break;
+                case td::CombatVfxKind::VanguardSlamWave:
+                    BurstAt(ev.startPos + glm::vec3{0, 0.14F, 0}, ev.normal * 1.9F + glm::vec3{0, 0.95F, 0},
+                            {0.34F, 0.84F, 1.0F}, 0, 18, 0.44F);
+                    break;
+                case td::CombatVfxKind::VanguardSkillCall:
+                    BurstAt(ev.startPos + glm::vec3{0, 0.25F, 0}, {0, 1.45F, 0},
+                            {1.00F, 0.78F, 0.24F}, 3, 28, 0.68F);
+                    BurstAt(ev.endPos, {0, 1.85F, 0}, {1.00F, 0.92F, 0.46F}, 0, 18, 0.54F);
+                    break;
+                case td::CombatVfxKind::MedicSkillBurst:
+                    BurstAt(ev.startPos + glm::vec3{0, 0.35F, 0}, {0, 1.15F, 0},
+                            {0.16F, 1.00F, 0.66F}, 3, 30, 0.68F);
+                    break;
+                case td::CombatVfxKind::MedicCleanse:
+                    BurstAt(ev.endPos + glm::vec3{0, 0.42F, 0}, {0, 1.35F, 0},
+                            {0.78F, 1.00F, 0.92F}, 3, 20, 0.52F);
+                    break;
+                case td::CombatVfxKind::SupporterSkillWave: {
+                    const bool weightless = (ev.flags & td::CombatVisualEvent::kVariant) != 0;
+                    const glm::vec3 col = weightless ? glm::vec3{0.98F, 0.82F, 0.34F}
+                                                     : glm::vec3{0.64F, 0.52F, 1.00F};
+                    BurstAt(ev.startPos + glm::vec3{0, 0.62F, 0}, {0, 1.10F, 0},
+                            col, 3, ev.slotIndex == 1 ? 26 : 18, 0.62F);
+                    break;
+                }
+                case td::CombatVfxKind::SpecialistWindWave: {
+                    const bool pull = (ev.flags & td::CombatVisualEvent::kVariant) != 0;
+                    const glm::vec3 dir = Unit(ev.normal, {0, 0, 1});
+                    const glm::vec3 col = pull ? glm::vec3{0.66F, 0.48F, 1.00F}
+                                               : glm::vec3{0.28F, 0.92F, 1.00F};
+                    BurstAt(pull ? ev.endPos + glm::vec3{0, 0.35F, 0} : ev.startPos + glm::vec3{0, 0.42F, 0},
+                            dir * (pull ? -2.2F : 3.2F) + glm::vec3{0, 0.48F, 0},
+                            col, 4, skill ? 28 : 16, skill ? 0.48F : 0.38F);
+                    break;
+                }
+                case td::CombatVfxKind::SpecialistWallSlam:
+                    BurstAt(ev.startPos, ev.normal * 2.4F + glm::vec3{0, 1.25F, 0},
+                            {1.00F, 0.48F, 0.16F}, 0, 26, 0.48F);
+                    BurstAt(ev.startPos, ev.normal * 1.4F + glm::vec3{0, 0.70F, 0},
+                            {0.24F, 0.84F, 1.00F}, 0, 12, 0.36F);
+                    break;
+                case td::CombatVfxKind::SpecialistPitVortex:
+                    BurstAt(ev.endPos + glm::vec3{0, 0.15F, 0}, {0, 1.25F, 0},
+                            {0.44F, 0.86F, 1.00F}, 3, 22, 0.56F);
+                    break;
+                default:
+                    break;
+            }
+        }
+        // Guard 10s liberation ambient ember sparks (deterministic AnimationTime ticks, zero drift on pause).
+        const int prevEmberTick = static_cast<int>(std::floor((simNow - dt) * 10.0F));
+        const int currEmberTick = static_cast<int>(std::floor(simNow * 10.0F));
+        if (currEmberTick > prevEmberTick) {
+            for (const auto& tower : game.Towers()) {
+                if (!tower.m1Combat || tower.cls != td::TowerClass::Guard || !tower.combat.skillActive) continue;
+                const glm::vec3 base = game.TowerBase(tower.placement.cell) + glm::vec3{0.0F, 0.58F, 0.0F};
+                BurstAt(base, {0.0F, 0.95F, 0.0F}, {1.0F, 0.46F, 0.10F}, 3, 2, 0.62F);
+            }
+        }
+        m_lastEventSimTime = simNow;
+    }
+
     if (!game.Level().fungiProps.empty() && dt > 0.0F) {
         const auto& props = game.Level().fungiProps;
         const int prevTick = static_cast<int>(std::floor((m_time - dt) * 14.0F));
@@ -313,6 +426,19 @@ void CombatVfxSystem::Update(const Game& game, bool enabled, GLuint terrain, glm
     m_beams.clear();
     for (const auto& shot : m_projectiles) {
         if (m_beams.size() == kMaxBeams) break;
+        if (shot.projectile.arrowVisualId != 0) {
+            const auto kind = shot.projectile.arrowKind;
+            const glm::vec3 tint = kind == td::SniperArrowKind::Triple
+                ? glm::vec3{0.66F, 0.44F, 1.0F}
+                : (kind == td::SniperArrowKind::Charged
+                    ? glm::vec3{0.76F, 0.96F, 1.0F}
+                    : (shot.projectile.skillShot ? glm::vec3{0.58F, 0.95F, 1.0F}
+                                                 : glm::vec3{0.28F, 0.86F, 1.0F}));
+            const float width = kind == td::SniperArrowKind::Charged ? 0.095F
+                : (shot.projectile.skillShot ? 0.072F : 0.056F);
+            m_beams.push_back({{shot.trail, 0}, {shot.projectile.position, 0}, {tint, width}});
+            continue;
+        }
         const auto type = shot.projectile.source.preset;
         m_beams.push_back({{shot.trail, 0}, {shot.projectile.position, 0},
                            {Color(type), type == TowerPreset::Slow ? 0.105F : 0.084F}});

@@ -557,13 +557,26 @@ BattleHudActions BattleHud::Draw(const Game& game, const Deployment& deployment,
         ImFont* font = ImGui::GetFont();
         const ImVec2 origin = ImGui::GetWindowPos();
 
-        // 顶部状态与费用条
+        // 顶部状态与费用条（先锋 24f +3 费脉冲严格消费 Game 只读广播，绝不猜 Cost 差值）
         const float headerY = origin.y + padY;
         const float costFontPx = std::clamp(14.5F * s, 12.5F, 20.0F);
         const float hintFontPx = std::clamp(12.5F * s, 11.0F, 17.5F);
+        const float costPulseAge = (game.VanguardCostPulseSeq() > 0 &&
+                                    game.SimTime() >= game.VanguardCostPulseSimTime())
+            ? (game.SimTime() - game.VanguardCostPulseSimTime()) : 10.0F;
+        constexpr float kCostPulseDur = 0.78F;
+        const float costPulse = costPulseAge < kCostPulseDur
+            ? (1.0F - costPulseAge / kCostPulseDur) : 0.0F;
         char costText[48];
         std::snprintf(costText, sizeof(costText), "部署费用  %d / %d", game.Cost(), Game::kMaxCost);
-        dl->AddText(font, costFontPx, {origin.x + padX, headerY}, ToU32(UiTheme::kAccentAmber), costText);
+        const ImVec4 costTextCol = costPulse > 0.0F
+            ? ImVec4{
+                UiTheme::kAccentAmber.x + (1.0F - UiTheme::kAccentAmber.x) * (0.55F * costPulse),
+                UiTheme::kAccentAmber.y + (0.97F - UiTheme::kAccentAmber.y) * (0.65F * costPulse),
+                UiTheme::kAccentAmber.z + (0.72F - UiTheme::kAccentAmber.z) * (0.55F * costPulse),
+                1.0F}
+            : UiTheme::kAccentAmber;
+        dl->AddText(font, costFontPx, {origin.x + padX, headerY}, ToU32(costTextCol), costText);
 
         const float costTextW = font->CalcTextSizeA(costFontPx, 400.0F, 0.0F, costText).x;
         const float barX = origin.x + padX + costTextW + 10.0F * s;
@@ -574,7 +587,21 @@ BattleHudActions BattleHud::Draw(const Game& game, const Deployment& deployment,
         const float costFill = std::clamp(
             static_cast<float>(game.Cost()) / static_cast<float>(Game::kMaxCost), 0.0F, 1.0F);
         dl->AddRectFilled({barX, barY}, {barX + barW * costFill, barY + barH},
-                          ToU32(UiTheme::kAccentAmber), 3.0F);
+                          ToU32(costTextCol), 3.0F);
+        if (costPulse > 0.01F) {
+            const float expand = (1.0F + 2.5F * (1.0F - costPulse)) * s;
+            dl->AddRect({barX - expand, barY - expand}, {barX + barW + expand, barY + barH + expand},
+                        IM_COL32(255, 224, 112, static_cast<int>(220.0F * costPulse)), 4.0F, 0, 1.8F * s);
+            const char* plusBadge = "+3";
+            const float badgePx = std::clamp(13.0F * s, 11.0F, 18.0F);
+            const ImVec2 badgeSz = font->CalcTextSizeA(badgePx, 60.0F, 0.0F, plusBadge);
+            const float bx = barX + barW + 6.0F * s;
+            const float by = headerY - 2.0F * s - (1.0F - costPulse) * 4.5F * s;
+            dl->AddRectFilled({bx - 3.0F * s, by}, {bx + badgeSz.x + 5.0F * s, by + badgeSz.y + 2.0F * s},
+                              IM_COL32(248, 178, 44, static_cast<int>(215.0F * costPulse)), 3.0F);
+            dl->AddText(font, badgePx, {bx + 1.0F * s, by + 1.0F * s},
+                        IM_COL32(20, 26, 36, static_cast<int>(255.0F * costPulse)), plusBadge);
+        }
 
         const std::string hint = PhaseHintZh(game, deployment);
         const ImVec2 hintSize = font->CalcTextSizeA(hintFontPx, 800.0F, 0.0F, hint.c_str());

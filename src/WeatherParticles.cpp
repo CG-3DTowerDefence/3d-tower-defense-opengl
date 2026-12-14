@@ -134,7 +134,8 @@ void WeatherParticles::Simulate(const Environment& environment, const MapGrid& g
     m_computeShader.SetInt("uStorm", storm);
     m_computeShader.SetInt("uWeather", static_cast<int>(weather));
     m_computeShader.SetInt("uReset", needInit);
-    glUniform1ui(glGetUniformLocation(m_computeShader.Id(), "uFrameSeed"), m_frameCounter++);
+    const std::uint32_t frameSeed = (delta > 0.0F || needInit) ? m_frameCounter++ : m_frameCounter;
+    glUniform1ui(glGetUniformLocation(m_computeShader.Id(), "uFrameSeed"), frameSeed);
     glDispatchCompute(groups, 1, 1);
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, 0);

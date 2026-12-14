@@ -684,9 +684,278 @@ void TestTimestampedCasterVisualRing() {
     Expect(pulses() == 0, "[M3] resetting a level clears the render event ring");
 }
 
+// ---------------------------------------------------------------------------
+// 8. Phase 2D-1a: 前 4 职业只读 VFX 事件与独立猫 10f 施法快照回归
+// ---------------------------------------------------------------------------
+void TestPhase2D1aHeadlessVisualEvents() {
+    // a) Sniper Pierce: publishes SniperPierceBeam + SniperPierceHit along path
+    {
+        auto level = MakeCorridorLevel(14);
+        level.config.enemyTemplates = {MakeDummy(500.0F, 0.25F)};
+        level.config.waves = {MakeWave(0, 2, 0.2F, 1000.0F)};
+        Game game(60);
+        game.SetLevel(std::move(level));
+        Expect(game.PlaceTowerM1({0, 3}, td::TowerClass::Sniper, Facing::North) == Game::Placement::Allowed,
+               "[2D-1a] sniper deploys for pierce beam check");
+        Expect(game.SwitchTowerModeM1({0, 3}, td::TowerMode::Sniper_Pierce), "[2D-1a] sniper switches to pierce");
+        game.StartWave();
+        StepSeconds(game, 3.0F);
+        const auto& evs = game.GetCombatVisualEvents();
+        Expect(std::any_of(evs.begin(), evs.end(), [](const auto& e) {
+                   return e.durationSec > 0.0F && e.kind == td::CombatVfxKind::SniperPierceBeam;
+               }), "[2D-1a] sniper pierce publishes SniperPierceBeam");
+        Expect(std::any_of(evs.begin(), evs.end(), [](const auto& e) {
+                   return e.durationSec > 0.0F && e.kind == td::CombatVfxKind::SniperPierceHit;
+               }), "[2D-1a] sniper pierce publishes SniperPierceHit");
+    }
+
+    // b) Guard: 10f unsheathe burst + 14f sword wave
+    {
+        auto level = MakeCorridorLevel(14);
+        level.config.enemyTemplates = {MakeDummy(500.0F, 0.25F)};
+        level.config.waves = {MakeWave(0, 1, 0.2F, 1000.0F)};
+        Game game(60);
+        game.SetLevel(std::move(level));
+        Expect(game.PlaceTowerM1({1, 2}, td::TowerClass::Guard, Facing::West) == Game::Placement::Allowed,
+               "[2D-1a] guard deploys for burst and sword wave check");
+        game.StartWave();
+        StepSeconds(game, 0.2F);
+        game.SetTowerSp({1, 2}, 100.0F);
+        Expect(game.ActivateTowerSkillM1({1, 2}), "[2D-1a] guard activates liberation");
+        StepSeconds(game, 1.5F);
+        const auto& evs = game.GetCombatVisualEvents();
+        Expect(std::any_of(evs.begin(), evs.end(), [](const auto& e) {
+                   return e.durationSec > 0.0F && e.kind == td::CombatVfxKind::GuardSkillBurst &&
+                          (e.flags & td::CombatVisualEvent::kCritical);
+               }), "[2D-1a] guard 10f publishes full-charge GuardSkillBurst");
+        Expect(std::any_of(evs.begin(), evs.end(), [](const auto& e) {
+                   return e.durationSec > 0.0F && e.kind == td::CombatVfxKind::GuardSwordWave;
+               }), "[2D-1a] guard liberation cleave publishes GuardSwordWave");
+    }
+
+    // c) Defender: 16f shield wave + 3x3 ally heal pulses
+    {
+        auto level = MakeCorridorLevel(14);
+        level.config.enemyTemplates = {MakeDummy(500.0F, 0.25F)};
+        level.config.waves = {MakeWave(0, 1, 0.2F, 1000.0F)};
+        Game game(60);
+        game.SetLevel(std::move(level));
+        Expect(game.PlaceTowerM1({2, 2}, td::TowerClass::Defender, Facing::West) == Game::Placement::Allowed,
+               "[2D-1a] defender deploys for 3x3 heal wave check");
+        Expect(game.PlaceTowerM1({2, 1}, td::TowerClass::Vanguard, Facing::West) == Game::Placement::Allowed,
+               "[2D-1a] ally deploys adjacent to defender");
+        game.SetTowerHealth({2, 1}, 5);
+        game.StartWave();
+        game.SetTowerSp({2, 2}, 100.0F);
+        Expect(game.ActivateTowerSkillM1({2, 2}), "[2D-1a] defender activates skill");
+        StepSeconds(game, 0.7F);
+        const auto& evs = game.GetCombatVisualEvents();
+        Expect(std::any_of(evs.begin(), evs.end(), [](const auto& e) {
+                   return e.durationSec > 0.0F && e.kind == td::CombatVfxKind::DefenderSkillWave;
+               }), "[2D-1a] defender 16f publishes DefenderSkillWave");
+        Expect(std::any_of(evs.begin(), evs.end(), [&](const auto& e) {
+                   return e.durationSec > 0.0F && e.kind == td::CombatVfxKind::DefenderHealPulse &&
+                          e.targetId == game.FindTower({2, 1})->combat.id;
+               }), "[2D-1a] defender 16f publishes DefenderHealPulse for healed allies");
+    }
+
+    // d) Caster independent drone: 24f timeline, smooth flight/pitch, and 10f cast beam snapshot
+    {
+        auto level = MakeCorridorLevel(14);
+        level.config.enemyTemplates = {MakeDummy(5000.0F, 0.25F)};
+        level.config.waves = {MakeWave(0, 1, 0.2F, 1000.0F)};
+        Game game(60);
+        game.SetLevel(std::move(level));
+        Expect(game.PlaceTowerM1({2, 3}, td::TowerClass::Caster, Facing::West) == Game::Placement::Allowed,
+               "[2D-1a] caster deploys for drone snapshot check");
+        game.StartWave();
+        std::vector<td::CasterDroneSnapshot> drones;
+        bool sawBeam = false;
+        bool sawPitch = false;
+        for (int i = 0; i < 120; ++i) {
+            game.Update(1.0F / 60.0F);
+            game.CollectCasterDroneSnapshots(drones);
+            for (const auto& d : drones) {
+                if (d.deployed && std::abs(d.pitchRad) > 0.01F) sawPitch = true;
+                if (d.hasBeam) sawBeam = true;
+            }
+        }
+        Expect(sawPitch, "[2D-1a] caster drone snapshot produces velocity-driven pitch");
+        Expect(sawBeam, "[2D-1a] caster drone snapshot activates 10f cast beam window");
+    }
+}
+
+void TestPhase2D1bHeadlessVisualEvents() {
+    // a) #05 Vanguard: 18f slam wave, 24f skill summon + monotonic +3 cost broadcast (even at cost cap), unique steed keys
+    {
+        auto level = MakeCorridorLevel(12);
+        level.config.enemyTemplates = {MakeDummy(5000.0F, 1.2F)};
+        level.config.waves = {MakeWave(0, 2, 3.0F, 0.0F)};
+        Game game(99); // Test at kMaxCost to prove broadcast never relies on Cost() delta
+        game.SetLevel(std::move(level));
+        Expect(game.PlaceTowerM1({2, 2}, td::TowerClass::Vanguard, Facing::West) == Game::Placement::Allowed,
+               "[2D-1b] vanguard deploys");
+        game.StartWave();
+        StepSeconds(game, 2.5F);
+        {
+            const auto& evs = game.GetCombatVisualEvents();
+            Expect(std::any_of(evs.begin(), evs.end(), [](const auto& e) {
+                       return e.durationSec > 0.0F && e.kind == td::CombatVfxKind::VanguardSlamWave;
+                   }), "[2D-1b] vanguard 18f publishes VanguardSlamWave");
+        }
+        const std::uint32_t seqBefore = game.VanguardCostPulseSeq();
+        game.SetTowerSp({2, 2}, 100.0F);
+        Expect(game.ActivateTowerSkillM1({2, 2}), "[2D-1b] vanguard activates skill");
+        std::vector<td::PhantomSteedSnapshot> steeds;
+        std::uint8_t seenHorseBits = 0;
+        bool uniqueNonZeroKeys = true;
+        for (int i = 0; i < 140; ++i) {
+            game.Update(1.0F / 60.0F);
+            game.CollectPhantomSteedSnapshots(steeds);
+            for (std::size_t a = 0; a < steeds.size(); ++a) {
+                if (steeds[a].isSkillSteed) {
+                    seenHorseBits |= static_cast<std::uint8_t>(1U << steeds[a].horseIndex);
+                    if (steeds[a].steedKey == 0) uniqueNonZeroKeys = false;
+                    for (std::size_t b = a + 1; b < steeds.size(); ++b) {
+                        if (steeds[a].steedKey == steeds[b].steedKey) uniqueNonZeroKeys = false;
+                    }
+                }
+            }
+        }
+        Expect(game.VanguardCostPulseSeq() == seqBefore + 1,
+               "[2D-1b] vanguard 24f increments read-only VanguardCostPulseSeq even at cost cap");
+        Expect(game.VanguardCostPulseSimTime() > 0.0F,
+               "[2D-1b] vanguard 24f records VanguardCostPulseSimTime");
+        const auto& evs = game.GetCombatVisualEvents();
+        Expect(std::any_of(evs.begin(), evs.end(), [](const auto& e) {
+                   return e.durationSec > 0.0F && e.kind == td::CombatVfxKind::VanguardSkillCall &&
+                          (e.flags & td::CombatVisualEvent::kSkill) != 0;
+               }), "[2D-1b] vanguard 24f publishes VanguardSkillCall");
+        Expect(seenHorseBits == 0x0FU && uniqueNonZeroKeys,
+               "[2D-1b] stampede snapshots expose 4 horses with unique non-zero steedKeys");
+    }
+
+    // b) #06 Medic: full-HP pure-cleanse beam + cleanse flash, plus 12f skill emerald burst + cleanse
+    {
+        auto level = MakeCorridorLevel(10);
+        level.config.enemyTemplates = {MakeDummy(5000.0F, 0.25F)};
+        level.config.waves = {MakeWave(0, 1, 0.2F, 1000.0F)};
+        Game game(60);
+        game.SetLevel(std::move(level));
+        Expect(game.PlaceTowerM1({3, 3}, td::TowerClass::Medic, Facing::North) == Game::Placement::Allowed,
+               "[2D-1b] medic deploys");
+        Expect(game.PlaceTowerM1({3, 2}, td::TowerClass::Defender, Facing::West) == Game::Placement::Allowed,
+               "[2D-1b] full-HP ally deploys in medic range");
+        game.StartWave();
+        Expect(game.SetTowerBurn({3, 2}, 0.2F, 6.0F), "[2D-1b] ignite full-HP ally");
+        StepSeconds(game, 2.0F);
+        {
+            const auto& evs = game.GetCombatVisualEvents();
+            Expect(std::any_of(evs.begin(), evs.end(), [](const auto& e) {
+                       return e.durationSec > 0.0F && e.kind == td::CombatVfxKind::MedicHealBeam &&
+                              (e.flags & td::CombatVisualEvent::kVariant) != 0;
+                   }), "[2D-1b] medic full-HP pure cleanse publishes MedicHealBeam(kVariant)");
+            Expect(std::any_of(evs.begin(), evs.end(), [](const auto& e) {
+                       return e.durationSec > 0.0F && e.kind == td::CombatVfxKind::MedicCleanse &&
+                              (e.flags & td::CombatVisualEvent::kVariant) != 0;
+                   }), "[2D-1b] medic full-HP pure cleanse publishes MedicCleanse(kVariant)");
+        }
+        Expect(game.SetTowerBurn({3, 2}, 0.2F, 6.0F), "[2D-1b] re-ignite ally for skill cleanse");
+        game.SetTowerSp({3, 3}, 100.0F);
+        Expect(game.ActivateTowerSkillM1({3, 3}), "[2D-1b] medic activates skill");
+        StepSeconds(game, 0.7F);
+        const auto& evs = game.GetCombatVisualEvents();
+        Expect(std::any_of(evs.begin(), evs.end(), [](const auto& e) {
+                   return e.durationSec > 0.0F && e.kind == td::CombatVfxKind::MedicSkillBurst &&
+                          (e.flags & td::CombatVisualEvent::kSkill) != 0;
+               }), "[2D-1b] medic 12f publishes MedicSkillBurst");
+        Expect(std::any_of(evs.begin(), evs.end(), [](const auto& e) {
+                   return e.durationSec > 0.0F && e.kind == td::CombatVfxKind::MedicCleanse &&
+                          (e.flags & td::CombatVisualEvent::kSkill) != 0;
+               }), "[2D-1b] medic 12f publishes MedicCleanse(kSkill)");
+    }
+
+    // c) #07 Supporter: 14f attack ripple + 16f/38f double-chime sonic waves in both Silence and Weightless modes
+    {
+        auto level = MakeCorridorLevel(12);
+        level.config.enemyTemplates = {MakeDummy(5000.0F, 1.2F)};
+        level.config.waves = {MakeWave(0, 1, 0.2F, 1000.0F)};
+        Game game(60);
+        game.SetLevel(std::move(level));
+        Expect(game.PlaceTowerM1({1, 3}, td::TowerClass::Supporter, Facing::North) == Game::Placement::Allowed,
+               "[2D-1b] supporter A (Silence) deploys");
+        Expect(game.PlaceTowerM1({3, 3}, td::TowerClass::Supporter, Facing::North) == Game::Placement::Allowed,
+               "[2D-1b] supporter B (Weightless) deploys");
+        Expect(game.SwitchTowerModeM1({3, 3}, td::TowerMode::Supporter_Weightless),
+               "[2D-1b] supporter B switches to Weightless");
+        game.StartWave();
+        StepSeconds(game, 2.2F);
+        {
+            const auto& evs = game.GetCombatVisualEvents();
+            Expect(std::any_of(evs.begin(), evs.end(), [](const auto& e) {
+                       return e.durationSec > 0.0F && e.kind == td::CombatVfxKind::SupporterAttackRipple;
+                   }), "[2D-1b] supporter 14f publishes SupporterAttackRipple");
+        }
+        game.SetTowerSp({1, 3}, 100.0F);
+        game.SetTowerSp({3, 3}, 100.0F);
+        Expect(game.ActivateTowerSkillM1({1, 3}), "[2D-1b] Silence supporter activates skill");
+        Expect(game.ActivateTowerSkillM1({3, 3}), "[2D-1b] Weightless supporter activates skill");
+        StepSeconds(game, 1.8F);
+        const auto& evs = game.GetCombatVisualEvents();
+        const auto hasWave = [&](bool weightless, std::uint8_t slot) {
+            return std::any_of(evs.begin(), evs.end(), [&](const auto& e) {
+                return e.durationSec > 0.0F && e.kind == td::CombatVfxKind::SupporterSkillWave &&
+                       e.slotIndex == slot &&
+                       (((e.flags & td::CombatVisualEvent::kVariant) != 0) == weightless);
+            });
+        };
+        Expect(hasWave(false, 0) && hasWave(false, 1),
+               "[2D-1b] Silence supporter publishes both 16f and 38f SupporterSkillWave");
+        Expect(hasWave(true, 0) && hasWave(true, 1),
+               "[2D-1b] Weightless supporter publishes both 16f and 38f SupporterSkillWave");
+    }
+
+    // d) #08 Specialist: 8f push wind wave, 10f 3x3 pull wind wave, and pit/void fall vortex
+    {
+        auto level = MakeCorridorLevel(12);
+        level.grid.SetTile({1, 3}, Tile{TileKind::Pit, -0.5F});
+        level.config.enemyTemplates = {MakeDummy(5000.0F, 1.2F)};
+        level.config.waves = {MakeWave(0, 2, 3.0F, 0.0F)};
+        Game game(60);
+        game.SetLevel(std::move(level));
+        Expect(game.PlaceTowerM1({1, 1}, td::TowerClass::Specialist, Facing::South) == Game::Placement::Allowed,
+               "[2D-1b] specialist deploys facing Pit");
+        game.StartWave();
+        StepSeconds(game, 2.5F);
+        {
+            const auto& evs = game.GetCombatVisualEvents();
+            Expect(std::any_of(evs.begin(), evs.end(), [](const auto& e) {
+                       return e.durationSec > 0.0F && e.kind == td::CombatVfxKind::SpecialistWindWave &&
+                              (e.flags & td::CombatVisualEvent::kSkill) == 0 &&
+                              (e.flags & td::CombatVisualEvent::kVariant) == 0;
+                   }), "[2D-1b] specialist 8f push publishes SpecialistWindWave");
+            Expect(std::any_of(evs.begin(), evs.end(), [](const auto& e) {
+                       return e.durationSec > 0.0F && e.kind == td::CombatVfxKind::SpecialistPitVortex;
+                   }), "[2D-1b] specialist push into Pit publishes SpecialistPitVortex");
+        }
+        Expect(game.SwitchTowerModeM1({1, 1}, td::TowerMode::Specialist_Pull),
+               "[2D-1b] specialist switches to Pull");
+        StepSeconds(game, 2.0F);
+        game.SetTowerSp({1, 1}, 100.0F);
+        Expect(game.ActivateTowerSkillM1({1, 1}), "[2D-1b] specialist activates 3x3 pull skill");
+        StepSeconds(game, 0.7F);
+        const auto& evs = game.GetCombatVisualEvents();
+        Expect(std::any_of(evs.begin(), evs.end(), [](const auto& e) {
+                   return e.durationSec > 0.0F && e.kind == td::CombatVfxKind::SpecialistWindWave &&
+                          (e.flags & td::CombatVisualEvent::kSkill) != 0 &&
+                          (e.flags & td::CombatVisualEvent::kVariant) != 0;
+               }), "[2D-1b] specialist 10f pull publishes SpecialistWindWave(kSkill|kVariant)");
+    }
+}
+
 } // namespace
 
-int main() {
+int main() try {
     TestDefenderRecallAndLimiter();
     TestSupporterWinterAggregationAndFreezeCap();
     TestMedicInterruptVeilAndPureCleanse();
@@ -694,10 +963,15 @@ int main() {
     TestSpecialistCancelComboAndPullStun();
     TestSniperThreeModeSkills();
     TestTimestampedCasterVisualRing();
+    TestPhase2D1aHeadlessVisualEvents();
+    TestPhase2D1bHeadlessVisualEvents();
 
     if (failures == 0) {
-        std::cout << "tower_m3_skills_test: 6 M3 skill chains passed.\n";
+        std::cout << "tower_m3_skills_test: 7 M3 skill chains + 2D-1a/2D-1b VFX events passed.\n";
         return 0;
     }
+    return 1;
+} catch (const std::exception& ex) {
+    std::cerr << "UNCAUGHT EXCEPTION: " << ex.what() << '\n';
     return 1;
 }

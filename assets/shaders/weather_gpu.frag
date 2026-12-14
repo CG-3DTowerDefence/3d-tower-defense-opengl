@@ -58,6 +58,10 @@ void main() {
     if (uStorm != 0) {
         // HDR boost triggers soft Step 5A Bloom on Originium Storm dust.
         color *= max(uEmissiveBoost, 0.1) * (0.75 + 0.55 * shape);
+    } else if (uWeather == 1 && uEmissiveBoost > 1.01) {
+        // Supporter global winter snow: crisp cool-ice core contrast for 2.5K legibility without inflating particle count.
+        color = mix(color * vec3(0.72, 0.88, 1.06), vec3(0.92, 0.98, 1.12) * uEmissiveBoost,
+                    smoothstep(0.16, 0.80, shape));
     }
     Reactive = mix(0.10, 0.55, smoothstep(0.7, 9.0, vSpeed)) * smoothstep(0.01, 0.35, alpha);
     FragColor = vec4(color, alpha);
