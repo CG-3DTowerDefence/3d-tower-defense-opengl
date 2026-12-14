@@ -260,7 +260,17 @@ void CombatVfxSystem::Observe(const Game& game, float dt) {
             BurstAt(impact, {0.0F, 1.35F, 0.0F}, {0.66F, 0.54F, 0.40F}, 2, 42, 1.35F);
             BurstAt(impact, {0.0F, 1.95F, 0.0F}, {1.00F, 0.62F, 0.24F}, 0, 24, 0.65F);
         }
-        if (e.hitFlashRemaining > old->hitFlashRemaining + 1e-4F || e.health < old->health) {
+        if (old->freezeRemaining <= 0.0F && e.freezeRemaining > 0.0F) {
+            BurstAt(p, {0.0F, 0.62F, 0.0F}, {0.48F, 0.92F, 1.00F}, 1, 20, 0.58F);
+        }
+        if (old->IsStealthed() && !e.IsStealthed()) {
+            BurstAt(p, {0.0F, 0.85F, 0.0F}, {0.48F, 0.36F, 1.00F}, 3, 16, 0.45F);
+            BurstAt(p, {0.0F, 0.65F, 0.0F}, {0.36F, 0.90F, 1.00F}, 0, 10, 0.36F);
+        }
+        if (e.HasHitCountHp() && e.remainingHits < old->remainingHits) {
+            BurstAt(p, {0.0F, 0.72F, 0.0F}, {0.44F, 0.96F, 1.00F}, 1, 14, 0.38F);
+            BurstAt(p, {0.0F, 0.55F, 0.0F}, {1.00F, 0.88F, 0.42F}, 0, 8, 0.30F);
+        } else if (e.hitFlashRemaining > old->hitFlashRemaining + 1e-4F || e.health < old->health) {
             BurstAt(p, {0,0.5F,0}, e.slowedRemaining > old->slowedRemaining ? Color(TowerPreset::Slow) : glm::vec3{0.20F,0.70F,1.0F},
                     e.slowedRemaining > old->slowedRemaining ? 1 : 0, 12, 0.44F);
         }
@@ -270,14 +280,30 @@ void CombatVfxSystem::Observe(const Game& game, float dt) {
             BurstAt(p, velocity * std::clamp(speed, 1.8F, 5.2F), {0.43F,0.85F,1.0F}, 4, 22, 0.42F);
         }
     }
+    const float simNow = game.SimTime();
+    const auto hasDeathEvent = [&](std::uint32_t enemyId) {
+        if (m_lastEventSimTime < 0.0F || dt <= 0.0F) return false;
+        for (const auto& ev : game.GetCombatVisualEvents()) {
+            if (ev.kind == td::CombatVfxKind::EnemyDeath &&
+                ev.sourceId == static_cast<td::EntityId>(enemyId) &&
+                ev.spawnSimTime > m_lastEventSimTime && ev.spawnSimTime <= simNow) {
+                return true;
+            }
+        }
+        return false;
+    };
     const auto goals = game.Goals();
     for (const auto& e : m_enemies) {
         const bool nearAnyGoal = std::any_of(goals.begin(), goals.end(), [&](TileCoord g) {
             return glm::distance(e.position, game.Grid().CellCenter(g)) <= 0.62F;
         });
         if (std::none_of(game.Enemies().begin(), game.Enemies().end(), [&](const auto& a) { return a.id == e.id; }) &&
-            !nearAnyGoal) {
-            BurstAt(e.position + glm::vec3{0,0.50F,0}, {0,0.95F,0}, {0.89F,0.39F,1.0F}, 3, 34, 0.83F);
+            !nearAnyGoal && !hasDeathEvent(e.id)) {
+            if (e.IsFrozen()) {
+                BurstAt(e.position + glm::vec3{0, 0.48F, 0}, {0, 1.45F, 0}, {0.56F, 0.94F, 1.00F}, 1, 30, 0.72F);
+            } else {
+                BurstAt(e.position + glm::vec3{0, 0.50F, 0}, {0, 0.95F, 0}, {0.89F, 0.39F, 1.0F}, 3, 28, 0.72F);
+            }
         }
     }
     for (const auto& pillar : game.Pillars()) {
@@ -291,8 +317,7 @@ void CombatVfxSystem::Observe(const Game& game, float dt) {
             BurstAt(center + direction * d, direction * 1.8F, {1.0F,0.56F,0.27F}, 0, 14, 0.69F);
         }
     }
-    // Phase 2D-1a: Observe newly published M1 tower visual events for GPU spark bursts (read-only).
-    const float simNow = game.SimTime();
+    // Phase 2D-1a / 2D-2: Observe newly published read-only combat visual events for GPU bursts.
     if (m_lastEventSimTime < 0.0F) {
         m_lastEventSimTime = simNow;
     } else if (dt > 0.0F) {
@@ -300,6 +325,8 @@ void CombatVfxSystem::Observe(const Game& game, float dt) {
             if (ev.durationSec <= 0.0F) continue;
             if (ev.spawnSimTime <= m_lastEventSimTime || ev.spawnSimTime > simNow) continue;
             const bool skill = (ev.flags & td::CombatVisualEvent::kSkill) != 0;
+            const bool crit = (ev.flags & td::CombatVisualEvent::kCritical) != 0;
+            const bool variant = (ev.flags & td::CombatVisualEvent::kVariant) != 0;
             switch (ev.kind) {
                 case td::CombatVfxKind::SniperPierceHit:
                     BurstAt(ev.startPos, ev.normal * 2.2F + glm::vec3{0, 0.55F, 0},
@@ -307,11 +334,10 @@ void CombatVfxSystem::Observe(const Game& game, float dt) {
                             0, skill ? 22 : 14, 0.42F);
                     break;
                 case td::CombatVfxKind::GuardSkillBurst: {
-                    const bool fullCharge = (ev.flags & td::CombatVisualEvent::kCritical) != 0;
                     const glm::vec3 dir = Unit({ev.normal.x, 0.0F, ev.normal.z}, {0, 0, 1});
                     BurstAt(ev.startPos, dir * 2.4F + glm::vec3{0, 1.35F, 0},
-                            fullCharge ? glm::vec3{1.0F, 0.62F, 0.14F} : glm::vec3{1.0F, 0.42F, 0.08F},
-                            0, fullCharge ? 36 : 24, 0.58F);
+                            crit ? glm::vec3{1.0F, 0.62F, 0.14F} : glm::vec3{1.0F, 0.42F, 0.08F},
+                            0, crit ? 36 : 24, 0.58F);
                     break;
                 }
                 case td::CombatVfxKind::GuardSwordWave:
@@ -346,20 +372,18 @@ void CombatVfxSystem::Observe(const Game& game, float dt) {
                             {0.78F, 1.00F, 0.92F}, 3, 20, 0.52F);
                     break;
                 case td::CombatVfxKind::SupporterSkillWave: {
-                    const bool weightless = (ev.flags & td::CombatVisualEvent::kVariant) != 0;
-                    const glm::vec3 col = weightless ? glm::vec3{0.98F, 0.82F, 0.34F}
-                                                     : glm::vec3{0.64F, 0.52F, 1.00F};
+                    const glm::vec3 col = variant ? glm::vec3{0.98F, 0.82F, 0.34F}
+                                                  : glm::vec3{0.64F, 0.52F, 1.00F};
                     BurstAt(ev.startPos + glm::vec3{0, 0.62F, 0}, {0, 1.10F, 0},
                             col, 3, ev.slotIndex == 1 ? 26 : 18, 0.62F);
                     break;
                 }
                 case td::CombatVfxKind::SpecialistWindWave: {
-                    const bool pull = (ev.flags & td::CombatVisualEvent::kVariant) != 0;
                     const glm::vec3 dir = Unit(ev.normal, {0, 0, 1});
-                    const glm::vec3 col = pull ? glm::vec3{0.66F, 0.48F, 1.00F}
-                                               : glm::vec3{0.28F, 0.92F, 1.00F};
-                    BurstAt(pull ? ev.endPos + glm::vec3{0, 0.35F, 0} : ev.startPos + glm::vec3{0, 0.42F, 0},
-                            dir * (pull ? -2.2F : 3.2F) + glm::vec3{0, 0.48F, 0},
+                    const glm::vec3 col = variant ? glm::vec3{0.66F, 0.48F, 1.00F}
+                                                  : glm::vec3{0.28F, 0.92F, 1.00F};
+                    BurstAt(variant ? ev.endPos + glm::vec3{0, 0.35F, 0} : ev.startPos + glm::vec3{0, 0.42F, 0},
+                            dir * (variant ? -2.2F : 3.2F) + glm::vec3{0, 0.48F, 0},
                             col, 4, skill ? 28 : 16, skill ? 0.48F : 0.38F);
                     break;
                 }
@@ -373,18 +397,240 @@ void CombatVfxSystem::Observe(const Game& game, float dt) {
                     BurstAt(ev.endPos + glm::vec3{0, 0.15F, 0}, {0, 1.25F, 0},
                             {0.44F, 0.86F, 1.00F}, 3, 22, 0.56F);
                     break;
+                // Phase 2D-2: Enemy death differentiation (Normal / FrozenShatter / VoidSwallow / PillarCrush)
+                case td::CombatVfxKind::EnemyDeath: {
+                    const glm::vec3 center = ev.startPos + glm::vec3{0.0F, 0.46F, 0.0F};
+                    if (ev.slotIndex == 1) {
+                        // Frozen shatter kill: high-velocity ice shards + frost flash
+                        BurstAt(center, {0.0F, 1.65F, 0.0F}, {0.56F, 0.94F, 1.00F}, 1, 34, 0.72F);
+                        BurstAt(center, {0.0F, 1.15F, 0.0F}, {0.88F, 0.98F, 1.00F}, 3, 18, 0.54F);
+                        Flash(center, center + glm::vec3{0.0F, 0.45F, 0.0F}, {0.56F, 0.92F, 1.00F}, 2, 0.62F, 0.36F);
+                    } else if (ev.slotIndex == 2) {
+                        // Pit / Void swallow: abyssal indigo-violet downward vortex + cyan rim sparks
+                        BurstAt(center, {0.0F, -0.75F, 0.0F}, {0.26F, 0.12F, 0.76F}, 3, 28, 0.74F);
+                        BurstAt(center, {0.0F, 0.45F, 0.0F}, {0.20F, 0.82F, 1.00F}, 0, 14, 0.48F);
+                    } else if (ev.slotIndex == 3) {
+                        // Pillar crush: stone dust + warm impact sparks
+                        BurstAt(center, {0.0F, 0.95F, 0.0F}, {0.58F, 0.46F, 0.35F}, 2, 24, 1.05F);
+                        BurstAt(center, {0.0F, 1.40F, 0.0F}, {1.00F, 0.54F, 0.18F}, 0, 16, 0.52F);
+                    } else {
+                        // Normal kill: crisp crimson-violet dissipation + golden micro-sparks
+                        BurstAt(center, {0.0F, 0.95F, 0.0F}, {0.92F, 0.28F, 0.58F}, 3, crit ? 38 : 22, 0.68F);
+                        BurstAt(center, {0.0F, 1.35F, 0.0F}, {1.00F, 0.72F, 0.32F}, 0, crit ? 24 : 14, 0.46F);
+                    }
+                    break;
+                }
+                case td::CombatVfxKind::EnemyOriginiumTick: {
+                    // Dark crimson-obsidian crystal corrosion specks (distinct from orange Burn)
+                    const glm::vec3 base = ev.startPos + glm::vec3{0.0F, 0.24F, 0.0F};
+                    BurstAt(base, {0.0F, 0.82F, 0.0F}, {0.66F, 0.06F, 0.14F}, 0, 10, 0.44F);
+                    BurstAt(base + glm::vec3{0.0F, 0.12F, 0.0F}, {0.0F, 0.60F, 0.0F}, {0.26F, 0.04F, 0.09F}, 3, 8, 0.52F);
+                    break;
+                }
+                case td::CombatVfxKind::TowerBurnTick: {
+                    // Blazing orange-amber flame burst wrapped cleanly outside ice shell radius
+                    for (int k = 0; k < 4; ++k) {
+                        const float ang = static_cast<float>(k) * 1.5708F + simNow * 1.7F;
+                        const glm::vec3 rim = ev.startPos + glm::vec3{std::cos(ang) * 0.38F, 0.28F, std::sin(ang) * 0.38F};
+                        BurstAt(rim, {std::cos(ang) * 0.35F, 1.45F, std::sin(ang) * 0.35F},
+                                (k & 1) ? glm::vec3{1.00F, 0.76F, 0.18F} : glm::vec3{1.00F, 0.40F, 0.06F}, 0, 5, 0.46F);
+                    }
+                    break;
+                }
+                case td::CombatVfxKind::EnemyRangedShot: {
+                    const glm::vec3 dir = Unit(ev.endPos - ev.startPos, {0.0F, 0.0F, 1.0F});
+                    const glm::vec3 col = variant ? glm::vec3{1.00F, 0.28F, 0.14F} : glm::vec3{1.00F, 0.52F, 0.18F};
+                    BurstAt(ev.startPos, dir * 1.8F + glm::vec3{0.0F, 0.35F, 0.0F}, col, 0, variant ? 14 : 8, 0.32F);
+                    BurstAt(ev.endPos, -dir * 1.4F + glm::vec3{0.0F, 0.75F, 0.0F}, col, 0, variant ? 18 : 11, 0.38F);
+                    break;
+                }
+                case td::CombatVfxKind::EnemySplitBurst: {
+                    const glm::vec3 p = ev.startPos + glm::vec3{0.0F, 0.36F, 0.0F};
+                    BurstAt(p, {0.0F, 1.25F, 0.0F}, {0.92F, 0.24F, 0.98F}, 3, 26, 0.68F);
+                    BurstAt(p, {0.0F, 1.55F, 0.0F}, {1.00F, 0.64F, 1.00F}, 0, 16, 0.48F);
+                    break;
+                }
+                case td::CombatVfxKind::EnemyExplodeBurst: {
+                    const glm::vec3 p = ev.startPos + glm::vec3{0.0F, 0.34F, 0.0F};
+                    const float radius = std::clamp(ev.normal.x, 0.8F, 4.5F);
+                    Flash(p, p + glm::vec3{0.0F, 0.35F, 0.0F}, {1.00F, 0.42F, 0.08F}, 2, radius * 0.72F, 0.50F);
+                    BurstAt(p, {0.0F, 2.25F, 0.0F}, {1.00F, 0.38F, 0.06F}, 0, 40, 0.64F);
+                    BurstAt(p, {0.0F, 1.75F, 0.0F}, {1.00F, 0.80F, 0.22F}, 3, 24, 0.72F);
+                    BurstAt(p, {0.0F, 1.10F, 0.0F}, {0.42F, 0.26F, 0.20F}, 2, 22, 1.25F);
+                    break;
+                }
+                case td::CombatVfxKind::EnemyOpeningStrike:
+                    BurstAt(ev.endPos + glm::vec3{0.0F, 0.55F, 0.0F}, {0.0F, 1.45F, 0.0F},
+                            {1.00F, 0.16F, 0.40F}, 0, 24, 0.46F);
+                    BurstAt(ev.endPos + glm::vec3{0.0F, 0.55F, 0.0F}, {0.0F, 1.10F, 0.0F},
+                            {1.00F, 0.82F, 0.28F}, 3, 12, 0.42F);
+                    break;
+                case td::CombatVfxKind::EnemyExecuteStrike:
+                    BurstAt(ev.endPos + glm::vec3{0.0F, 0.55F, 0.0F}, {0.0F, 2.20F, 0.0F},
+                            {1.00F, 0.14F, 0.34F}, 0, 38, 0.62F);
+                    BurstAt(ev.endPos + glm::vec3{0.0F, 0.85F, 0.0F}, {0.0F, 1.50F, 0.0F},
+                            {1.00F, 0.84F, 0.88F}, 3, 20, 0.56F);
+                    Flash(ev.endPos + glm::vec3{0.0F, 0.22F, 0.0F}, ev.endPos + glm::vec3{0.0F, 0.70F, 0.0F},
+                          {1.00F, 0.20F, 0.42F}, 2, 0.92F, 0.46F);
+                    break;
+                case td::CombatVfxKind::EnemyExecuteInterrupt:
+                    BurstAt(ev.startPos + glm::vec3{0.0F, 0.58F, 0.0F}, {0.0F, 1.20F, 0.0F},
+                            {0.34F, 0.92F, 1.00F}, 1, 16, 0.46F);
+                    BurstAt(ev.startPos + glm::vec3{0.0F, 0.58F, 0.0F}, {0.0F, 0.95F, 0.0F},
+                            {0.96F, 0.24F, 0.42F}, 0, 12, 0.38F);
+                    break;
+                case td::CombatVfxKind::EnemyRefractionShatter:
+                    BurstAt(ev.startPos + glm::vec3{0.0F, 0.48F, 0.0F}, {0.0F, 1.45F, 0.0F},
+                            {0.42F, 0.94F, 1.00F}, 1, 24, 0.62F);
+                    BurstAt(ev.startPos + glm::vec3{0.0F, 0.48F, 0.0F}, {0.0F, 1.25F, 0.0F},
+                            {0.76F, 0.38F, 1.00F}, 1, 20, 0.58F);
+                    break;
+                case td::CombatVfxKind::EnemyMeleeSplash: {
+                    const glm::vec3 p = ev.startPos + glm::vec3{0.0F, 0.20F, 0.0F};
+                    for (const glm::vec3 arm : {glm::vec3{1, 0, 0}, glm::vec3{-1, 0, 0},
+                                                glm::vec3{0, 0, 1}, glm::vec3{0, 0, -1}}) {
+                        BurstAt(p + arm * 0.45F, arm * 2.2F + glm::vec3{0.0F, 0.75F, 0.0F},
+                                {1.00F, 0.48F, 0.14F}, 0, 8, 0.40F);
+                    }
+                    break;
+                }
+                case td::CombatVfxKind::EnemyOverloadBurst: {
+                    const glm::vec3 p = ev.startPos + glm::vec3{0.0F, 0.46F, 0.0F};
+                    Flash(p, p + glm::vec3{0.0F, 0.40F, 0.0F}, {1.00F, 0.36F, 0.08F}, 2, 0.82F, 0.44F);
+                    BurstAt(p, {0.0F, 1.75F, 0.0F}, {1.00F, 0.36F, 0.06F}, 0, 30, 0.58F);
+                    BurstAt(p, {0.0F, 1.25F, 0.0F}, {1.00F, 0.80F, 0.22F}, 3, 18, 0.62F);
+                    break;
+                }
+                case td::CombatVfxKind::EnemyCarrierUnload: {
+                    const glm::vec3 p = ev.endPos + glm::vec3{0.0F, 0.22F, 0.0F};
+                    BurstAt(p, {0.0F, 1.05F, 0.0F}, {0.18F, 0.92F, 0.88F}, 3, 22, 0.56F);
+                    BurstAt(p, {0.0F, 1.35F, 0.0F}, {0.72F, 0.98F, 1.00F}, 0, 14, 0.42F);
+                    break;
+                }
+                case td::CombatVfxKind::EnemyDeflectTrigger: {
+                    const glm::vec3 dir = Unit(ev.normal, {0.0F, 1.0F, 0.0F});
+                    const glm::vec3 p = ev.startPos + glm::vec3{0.0F, 0.48F, 0.0F} + dir * 0.26F;
+                    BurstAt(p, dir * 2.4F + glm::vec3{0.0F, 0.55F, 0.0F}, {1.00F, 0.82F, 0.24F}, 0, 18, 0.38F);
+                    BurstAt(p, dir * 1.6F + glm::vec3{0.0F, 0.40F, 0.0F}, {0.30F, 0.92F, 1.00F}, 1, 10, 0.34F);
+                    break;
+                }
+                case td::CombatVfxKind::ObstacleHit: {
+                    const glm::vec3 dir = Unit({ev.normal.x, 0.0F, ev.normal.z}, {0.0F, 0.0F, 1.0F});
+                    const float h = ev.slotIndex == 0 ? 0.85F : 0.42F;
+                    const glm::vec3 p = ev.startPos + glm::vec3{0.0F, h, 0.0F} - dir * 0.24F;
+                    BurstAt(p, -dir * 1.4F + glm::vec3{0.0F, 1.15F, 0.0F}, {0.56F, 0.46F, 0.38F}, 0, 14, 0.48F);
+                    BurstAt(p, {0.0F, 0.65F, 0.0F}, {0.62F, 0.52F, 0.42F}, 2, 12, 0.92F);
+                    if (crit) {
+                        BurstAt(p, -dir * 1.8F + glm::vec3{0.0F, 1.35F, 0.0F}, {1.00F, 0.56F, 0.14F}, 0, 16, 0.46F);
+                    }
+                    break;
+                }
+                case td::CombatVfxKind::ObstacleBreak: {
+                    const glm::vec3 dir = Unit({ev.normal.x, 0.0F, ev.normal.z}, {0.0F, 0.0F, 1.0F});
+                    const glm::vec3 center = ev.startPos + glm::vec3{0.0F, 0.28F, 0.0F};
+                    if (ev.slotIndex == 1) {
+                        // BreachableRock smash: directional dust blast + flying basalt shards + fissure burst
+                        Flash(center, center + dir * 0.45F, {1.00F, 0.58F, 0.18F}, 2, 1.08F, 0.46F);
+                        BurstAt(center, dir * 1.65F + glm::vec3{0.0F, 1.15F, 0.0F}, {0.58F, 0.48F, 0.38F}, 2, 42, 1.55F);
+                        BurstAt(center, dir * 2.95F + glm::vec3{0.0F, 1.85F, 0.0F}, {0.48F, 0.40F, 0.32F}, 0, 32, 0.82F);
+                        BurstAt(center, dir * 2.20F + glm::vec3{0.0F, 1.45F, 0.0F}, {1.00F, 0.58F, 0.16F}, 0, 22, 0.58F);
+                    } else if (ev.slotIndex == 2) {
+                        // Barricade box break
+                        BurstAt(center, dir * 2.1F + glm::vec3{0.0F, 1.45F, 0.0F}, {0.72F, 0.52F, 0.28F}, 0, 26, 0.68F);
+                        BurstAt(center, dir * 1.1F + glm::vec3{0.0F, 0.85F, 0.0F}, {0.58F, 0.49F, 0.38F}, 2, 24, 1.25F);
+                    } else {
+                        // Pillar directional collapse shock flash (dust/sparks also emitted along sweep)
+                        Flash(center + dir * 0.85F, center + dir * 1.35F, {1.00F, 0.58F, 0.22F}, 2, 1.25F, 0.52F);
+                    }
+                    break;
+                }
                 default:
                     break;
             }
         }
-        // Guard 10s liberation ambient ember sparks (deterministic AnimationTime ticks, zero drift on pause).
+        // Deterministic AnimationTime ambient ticks (zero drift on Space pause):
+        // Guard liberation embers + Burn flames + Originium corrosion + Status/Archetype ambient cues.
         const int prevEmberTick = static_cast<int>(std::floor((simNow - dt) * 10.0F));
         const int currEmberTick = static_cast<int>(std::floor(simNow * 10.0F));
         if (currEmberTick > prevEmberTick) {
             for (const auto& tower : game.Towers()) {
-                if (!tower.m1Combat || tower.cls != td::TowerClass::Guard || !tower.combat.skillActive) continue;
-                const glm::vec3 base = game.TowerBase(tower.placement.cell) + glm::vec3{0.0F, 0.58F, 0.0F};
-                BurstAt(base, {0.0F, 0.95F, 0.0F}, {1.0F, 0.46F, 0.10F}, 3, 2, 0.62F);
+                const glm::vec3 base = game.TowerBase(tower.placement.cell);
+                if (tower.m1Combat && tower.cls == td::TowerClass::Guard && tower.combat.skillActive) {
+                    BurstAt(base + glm::vec3{0.0F, 0.58F, 0.0F}, {0.0F, 0.95F, 0.0F},
+                            {1.0F, 0.46F, 0.10F}, 3, 2, 0.62F);
+                }
+                if (tower.IsBurning()) {
+                    // Spawn flames on outer perimeter so Burn + Frozen WBOIT ice shell never swallow each other
+                    const float ang = static_cast<float>((currEmberTick * 47 + tower.placement.cell.x * 19 +
+                                                          tower.placement.cell.z * 31) % 360) * 0.01745329F;
+                    const float rimR = tower.IsFrozen() ? 0.42F : 0.28F;
+                    const glm::vec3 flamePos = base + glm::vec3{std::cos(ang) * rimR, 0.24F, std::sin(ang) * rimR};
+                    BurstAt(flamePos, {0.0F, 1.35F, 0.0F},
+                            (currEmberTick & 1) ? glm::vec3{1.00F, 0.46F, 0.08F} : glm::vec3{1.00F, 0.78F, 0.20F},
+                            3, 2, 0.54F);
+                }
+                if (game.TowerFloor(tower) == TileEffect::Originium && (currEmberTick % 2 == 0)) {
+                    const float ang = static_cast<float>((currEmberTick * 61 + tower.placement.cell.x * 13) % 360) * 0.01745329F;
+                    BurstAt(base + glm::vec3{std::cos(ang) * 0.34F, 0.10F, std::sin(ang) * 0.34F},
+                            {0.0F, 0.58F, 0.0F}, {0.58F, 0.06F, 0.14F}, 3, 1, 0.56F);
+                }
+            }
+            for (const auto& enemy : game.Enemies()) {
+                if (enemy.health <= 0 || enemy.inStasis) continue;
+                const glm::vec3 pos = game.EnemyDisplayPosition(enemy);
+                const float scale = enemy.visualScale;
+                const float ang = static_cast<float>((currEmberTick * 53 + static_cast<int>(enemy.id) * 29) % 360) * 0.01745329F;
+                if (enemy.IsAirdropping()) {
+                    BurstAt(pos + glm::vec3{0.0F, 0.25F, 0.0F}, {0.0F, 1.25F, 0.0F},
+                            {1.00F, 0.56F, 0.20F}, 3, 2, 0.36F);
+                    continue;
+                }
+                if (enemy.originiumTickRemaining >= 0.0F && (currEmberTick % 2 == 0)) {
+                    // Dark crimson-black Originium permanent DoT corrosion flecks outside ice shell footprint
+                    const float rim = (enemy.IsFrozen() ? 0.44F : 0.28F) * scale;
+                    BurstAt(pos + glm::vec3{std::cos(ang) * rim, 0.14F, std::sin(ang) * rim},
+                            {0.0F, 0.62F, 0.0F},
+                            (currEmberTick % 4 == 0) ? glm::vec3{0.66F, 0.07F, 0.15F} : glm::vec3{0.28F, 0.04F, 0.09F},
+                            3, 1, 0.54F);
+                }
+                if (enemy.slowedRemaining > 0.0F && (currEmberTick % 3 == 0)) {
+                    BurstAt(pos + glm::vec3{std::cos(ang + 1.2F) * 0.28F * scale, 0.22F, std::sin(ang + 1.2F) * 0.28F * scale},
+                            {0.0F, 0.36F, 0.0F}, {0.22F, 0.84F, 1.00F}, 1, 1, 0.48F);
+                }
+                if (enemy.selfBleedPctPerSec > 0.0F && (currEmberTick % 2 == 0)) {
+                    // E2 berserker crimson mist
+                    BurstAt(pos + glm::vec3{std::cos(ang) * 0.20F * scale, 0.42F * scale, std::sin(ang) * 0.20F * scale},
+                            {0.0F, 0.78F, 0.0F}, {0.90F, 0.10F, 0.18F}, 3, 1, 0.48F);
+                }
+                if (enemy.IsStealthed() && (currEmberTick % 3 == 0)) {
+                    // E4 / E11_Stealth shadowy cloak wisps
+                    BurstAt(pos + glm::vec3{std::cos(ang) * 0.26F * scale, 0.28F * scale, std::sin(ang) * 0.26F * scale},
+                            {0.0F, 0.45F, 0.0F}, {0.26F, 0.18F, 0.64F}, 3, 1, 0.52F);
+                }
+                if (enemy.overloadState == Game::Enemy::OverloadState::WarmingUp) {
+                    BurstAt(pos + glm::vec3{std::cos(ang) * 0.22F * scale, 0.36F * scale, std::sin(ang) * 0.22F * scale},
+                            {0.0F, 1.20F, 0.0F}, {1.00F, 0.62F, 0.16F}, 0, 2, 0.34F);
+                } else if (enemy.IsOverloaded() && (currEmberTick % 2 == 0)) {
+                    BurstAt(pos + glm::vec3{std::cos(ang) * 0.24F * scale, 0.42F * scale, std::sin(ang) * 0.24F * scale},
+                            {0.0F, 1.15F, 0.0F}, {1.00F, 0.34F, 0.06F}, 3, 2, 0.46F);
+                }
+                if (enemy.executeTargetCell.has_value() && (currEmberTick % 2 == 0)) {
+                    BurstAt(pos + glm::vec3{0.0F, 0.85F * scale, 0.0F}, {0.0F, 0.85F, 0.0F},
+                            {1.00F, 0.18F, 0.46F}, 0, 2, 0.36F);
+                }
+            }
+            // Unstable pillars & critically damaged breachable rocks shed intermittent dust/amber sparks
+            if (currEmberTick % 3 == 0) {
+                for (const auto& pillar : game.Pillars()) {
+                    if (pillar.collapsed || pillar.health > 0) continue;
+                    const glm::vec3 base = game.Grid().CellCenter(pillar.cell) + glm::vec3{0.0F, 0.95F, 0.0F};
+                    BurstAt(base, {0.0F, 0.55F, 0.0F}, {1.00F, 0.56F, 0.16F}, 0, 2, 0.45F);
+                }
+                for (const auto& rock : game.BreachableRocks()) {
+                    if (rock.health <= 0 || rock.maxHealth <= 0 || rock.health * 3 > rock.maxHealth) continue;
+                    const glm::vec3 base = game.Grid().CellCenter(rock.cell) + glm::vec3{0.0F, 0.45F, 0.0F};
+                    BurstAt(base, {0.0F, 0.58F, 0.0F}, {1.00F, 0.52F, 0.14F}, 0, 2, 0.45F);
+                }
             }
         }
         m_lastEventSimTime = simNow;

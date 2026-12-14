@@ -1,6 +1,6 @@
 # 3D Tower Defense · 工程基线与协作契约
 
-> 当前基线：**Phase 2D-1 封版**（已合入 Phase 1 F3、Phase 2A 水体、Phase 2B 朝向格阵、Phase 2C 部署虚影/中文 HUD、Phase 2D-1 八职业塔侧全量 VFX 与 31 条 NLA 轨道），C++17 + 纯 OpenGL 4.5 Core，Debug / Release 双配置 `/W4` 0 警告、**30/30 CTest** 全绿。
+> 当前基线：**Phase 2D-2 封版**（已合入 Phase 1 F3、Phase 2A 水体、Phase 2B 朝向格阵、Phase 2C 部署虚影/中文 HUD、Phase 2D-1 八职业塔侧全量 VFX 与 31 条 NLA 轨道、Phase 2D-2 敌人程序化特效/异常状态视觉与破障石正式表现），C++17 + 纯 OpenGL 4.5 Core，Debug / Release 双配置 `/W4` 0 警告、**30/30 CTest** 全绿。
 
 ## 1. 精确构建、测试与依赖抽检命令（Windows x64）
 

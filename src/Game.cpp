@@ -870,6 +870,10 @@ void Game::UpdateTowerEffects(float deltaSeconds) {
                     tower.burnDamageAccum -= static_cast<float>(whole);
                     tower.health = std::max(0, tower.health - whole);
                     tower.hitFlashRemaining = kHitFlashSeconds;
+                    const glm::vec3 base = TowerBase(tower.placement.cell);
+                    PushCombatVisualEvent({td::CombatVfxKind::TowerBurnTick, td::kInvalidEntity, tower.combat.id,
+                                           base, base + glm::vec3{0.0F, 0.72F, 0.0F}, {0.0F, 1.0F, 0.0F},
+                                           0.0F, 0.45F, 0, tower.IsFrozen() ? td::CombatVisualEvent::kVariant : std::uint8_t{0}});
                 }
             }
             if (tower.burnRemaining <= 0.0F) {
@@ -1116,6 +1120,9 @@ void Game::QueueDeathBurst(Enemy& enemy) {
 
     if (legacySheep) {
         CheckedPush(m_pendingBursts, {enemy.position, enemy.waveIndex});
+        PushCombatVisualEvent({td::CombatVfxKind::EnemySplitBurst, static_cast<td::EntityId>(enemy.id),
+                               td::kInvalidEntity, enemy.position, enemy.position, {0.0F, 1.0F, 0.0F},
+                               0.0F, 0.56F, static_cast<std::uint8_t>(kLambBurstCount), 0});
         return;
     }
 
@@ -1126,6 +1133,9 @@ void Game::QueueDeathBurst(Enemy& enemy) {
         split.count = enemy.splitCount > 0 ? enemy.splitCount : kLambBurstCount;
         split.templateIndex = enemy.splitTemplateIndex;
         CheckedPush(m_pendingSplits, split);
+        PushCombatVisualEvent({td::CombatVfxKind::EnemySplitBurst, static_cast<td::EntityId>(enemy.id),
+                               td::kInvalidEntity, enemy.position, enemy.position, {0.0F, 1.0F, 0.0F},
+                               0.0F, 0.56F, static_cast<std::uint8_t>(std::clamp(split.count, 1, 16)), 0});
         return;
     }
 
@@ -1133,6 +1143,11 @@ void Game::QueueDeathBurst(Enemy& enemy) {
         if (enemy.explodeDamage <= 0 && enemy.burnDps <= 0.0F) {
             return;
         }
+        const std::uint8_t burnFlag = (enemy.burnDuration > 0.0F && enemy.burnDps > 0.0F)
+            ? td::CombatVisualEvent::kVariant : 0;
+        PushCombatVisualEvent({td::CombatVfxKind::EnemyExplodeBurst, static_cast<td::EntityId>(enemy.id),
+                               td::kInvalidEntity, enemy.position, enemy.position,
+                               {enemy.explodeRadius, 1.0F, 0.0F}, 0.0F, 0.65F, 0, burnFlag});
         m_destroyed.clear();
         auto& destroyed = m_destroyed;
         const float radiusSquared = enemy.explodeRadius * enemy.explodeRadius;
@@ -1341,6 +1356,11 @@ void Game::MoveEnemies(float deltaSeconds) {
                 }
                 if (best != nullptr) {
                     const TileCoord cell = best->placement.cell;
+                    const glm::vec3 from = EnemyDisplayPosition(enemy) + glm::vec3{0.0F, 0.48F, 0.0F};
+                    const glm::vec3 to = TowerBase(cell) + glm::vec3{0.0F, 0.52F, 0.0F};
+                    const std::uint8_t heavy = enemy.attackInterval >= 2.5F ? td::CombatVisualEvent::kVariant : 0;
+                    PushCombatVisualEvent({td::CombatVfxKind::EnemyRangedShot, static_cast<td::EntityId>(enemy.id),
+                                           best->combat.id, from, to, {0.0F, 1.0F, 0.0F}, 0.0F, 0.34F, 0, heavy});
                     best->hitFlashRemaining = kHitFlashSeconds;
                     best->health = std::max(0, best->health - EnemyAttack(enemy));
                     const bool destroyed = best->health == 0;
@@ -1557,6 +1577,11 @@ void Game::MoveEnemies(float deltaSeconds) {
             if (enemy.lastDeathCause == DamageCause::VoidKill) continue;
             ++m_kills;
             RecordDeath(enemy);
+            const std::uint8_t deathStyle = enemy.IsFrozen() ? 1 : 0;
+            PushCombatVisualEvent({td::CombatVfxKind::EnemyDeath, static_cast<td::EntityId>(enemy.id),
+                                   enemy.killingOwnerId, EnemyDisplayPosition(enemy), enemy.position,
+                                   enemy.colorTint, 0.0F, 0.55F, deathStyle,
+                                   enemy.isBossOrUnstoppable ? td::CombatVisualEvent::kCritical : std::uint8_t{0}});
             AwardTowerBounty(enemy);
             QueueDeathBurst(enemy);
         } else if (reachedGoal) {
@@ -1588,6 +1613,9 @@ void Game::MoveEnemies(float deltaSeconds) {
         if (enemy.health != 0 || enemy.lastDeathCause != DamageCause::VoidKill) continue;
         ++m_kills;
         RecordDeath(enemy);
+        PushCombatVisualEvent({td::CombatVfxKind::EnemyDeath, static_cast<td::EntityId>(enemy.id),
+                               enemy.killingOwnerId, enemy.position, enemy.position,
+                               enemy.colorTint, 0.0F, 0.62F, 2, 0});
         AwardTowerBounty(enemy);
     }
 
@@ -1679,6 +1707,12 @@ bool Game::ApplyDamage(Enemy& enemy, const DamageEvent& event) {
         enemy.auraDeflectActive &&
         glm::distance(event.damageOriginPos, enemy.position) > enemy.auraDeflectDistance) {
         finalDamage *= 1.0F - std::clamp(enemy.auraDeflectReduction, 0.0F, 0.95F);
+        const glm::vec3 toOrigin = event.damageOriginPos - enemy.position;
+        const float len2 = glm::dot(toOrigin, toOrigin);
+        const glm::vec3 dir = len2 > 1.0e-6F ? toOrigin * (1.0F / std::sqrt(len2)) : glm::vec3{0.0F, 1.0F, 0.0F};
+        PushCombatVisualEvent({td::CombatVfxKind::EnemyDeflectTrigger, event.damageOwnerId,
+                               static_cast<td::EntityId>(enemy.id), EnemyDisplayPosition(enemy),
+                               event.damageOriginPos, dir, 0.0F, 0.38F, 0, 0});
     }
     const int applied = std::max(1, static_cast<int>(std::lround(finalDamage)));
     enemy.lastDamageOwnerId = event.damageOwnerId;
@@ -1708,8 +1742,11 @@ bool Game::SetEnemySilenced(std::uint32_t id, bool silenced) {
     found->silenced = silenced;
     if (silenced) {
         // Batch 2: silence both interrupts a charge (E5) and shatters refraction (E6).
-        if (found->refractionResistBonus > 0) {
+        if (found->refractionResistBonus > 0 && !found->refractionBroken) {
             found->refractionBroken = true;
+            PushCombatVisualEvent({td::CombatVfxKind::EnemyRefractionShatter, static_cast<td::EntityId>(found->id),
+                                   td::kInvalidEntity, EnemyDisplayPosition(*found), found->position,
+                                   {0.0F, 1.0F, 0.0F}, 0.0F, 0.52F, 0, 0});
         }
         InterruptExecute(*found);
     }
@@ -1730,7 +1767,12 @@ bool Game::SetEnemyFrozen(std::uint32_t id, float seconds) {
 
 void Game::ApplyEnemyFreeze(Enemy& enemy, float seconds) {
     enemy.freezeRemaining = std::max(enemy.freezeRemaining, seconds);
-    if (enemy.refractionResistBonus > 0) enemy.refractionBroken = true;
+    if (enemy.refractionResistBonus > 0 && !enemy.refractionBroken) {
+        enemy.refractionBroken = true;
+        PushCombatVisualEvent({td::CombatVfxKind::EnemyRefractionShatter, static_cast<td::EntityId>(enemy.id),
+                               td::kInvalidEntity, EnemyDisplayPosition(enemy), enemy.position,
+                               {0.0F, 1.0F, 0.0F}, 0.0F, 0.52F, 0, td::CombatVisualEvent::kVariant});
+    }
     InterruptExecute(enemy);
 }
 
@@ -1743,6 +1785,10 @@ void Game::InterruptExecute(Enemy& enemy) {
     if (!enemy.executeTargetCell) {
         return;
     }
+    const glm::vec3 targetPos = TowerBase(*enemy.executeTargetCell);
+    PushCombatVisualEvent({td::CombatVfxKind::EnemyExecuteInterrupt, static_cast<td::EntityId>(enemy.id),
+                           enemy.executeTargetId, EnemyDisplayPosition(enemy), targetPos,
+                           {0.0F, 1.0F, 0.0F}, 0.0F, 0.40F, 0, 0});
     enemy.executeTargetCell.reset();
     enemy.executeTargetId = 0;
     enemy.executeChargeElapsed = 0.0F;
@@ -1811,6 +1857,9 @@ void Game::UpdateEnemyAbilities(Enemy& enemy, float deltaSeconds) {
         enemy.overloadWarmupRemaining = std::max(0.0F, enemy.overloadWarmupRemaining - deltaSeconds);
         if (enemy.overloadWarmupRemaining <= 0.0F) {
             enemy.overloadState = Enemy::OverloadState::Active;
+            PushCombatVisualEvent({td::CombatVfxKind::EnemyOverloadBurst, static_cast<td::EntityId>(enemy.id),
+                                   td::kInvalidEntity, EnemyDisplayPosition(enemy), enemy.position,
+                                   {0.0F, 1.0F, 0.0F}, 0.0F, 0.60F, 0, 0});
         }
     }
 
@@ -1844,6 +1893,10 @@ void Game::UpdateEnemyAbilities(Enemy& enemy, float deltaSeconds) {
             return;
         }
         const TileCoord cell = tower->placement.cell;
+        const glm::vec3 towerPos = TowerBase(cell);
+        PushCombatVisualEvent({td::CombatVfxKind::EnemyExecuteStrike, static_cast<td::EntityId>(enemy.id),
+                               tower->combat.id, EnemyDisplayPosition(enemy), towerPos,
+                               {0.0F, 1.0F, 0.0F}, 0.0F, 0.58F, 0, td::CombatVisualEvent::kCritical});
         tower->hitFlashRemaining = kHitFlashSeconds;
         tower->health = std::max(0, tower->health - enemy.executeDamage);
         const bool destroyed = tower->health == 0;
@@ -1935,13 +1988,31 @@ bool Game::TryBreachObstacle(Enemy& enemy, float deltaSeconds) {
     if (enemy.breachProgress + 1e-6F < kEnemyMeleeInterval) return true;
     enemy.breachProgress = std::max(0.0F, enemy.breachProgress - kEnemyMeleeInterval);
     const auto index = CellIndex(target);
+    const glm::vec3 targetCenter = m_grid.CellCenter(target);
+    const glm::vec3 smashVec = targetCenter - enemy.position;
+    const float smashLen2 = smashVec.x * smashVec.x + smashVec.z * smashVec.z;
+    const glm::vec3 smashDir = smashLen2 > 1.0e-6F
+        ? glm::vec3{smashVec.x, 0.0F, smashVec.z} * (1.0F / std::sqrt(smashLen2))
+        : glm::vec3{0.0F, 0.0F, 1.0F};
     if (stone) {
         auto& rock = m_breachableRocks[static_cast<std::size_t>(m_stoneIndex[index])];
         rock.health = std::max(0, rock.health - std::max(1, EnemyAttack(enemy)));
-        if (rock.health > 0) return true;
+        if (rock.health > 0) {
+            const bool lowHp = rock.maxHealth > 0 && rock.health * 3 <= rock.maxHealth;
+            PushCombatVisualEvent({td::CombatVfxKind::ObstacleHit, static_cast<td::EntityId>(enemy.id),
+                                   td::kInvalidEntity, targetCenter, enemy.position, smashDir,
+                                   0.0F, 0.38F, 1, lowHp ? td::CombatVisualEvent::kCritical : std::uint8_t{0}});
+            return true;
+        }
         m_stoneIndex[index] = -1;
+        PushCombatVisualEvent({td::CombatVfxKind::ObstacleBreak, static_cast<td::EntityId>(enemy.id),
+                               td::kInvalidEntity, targetCenter, enemy.position, smashDir,
+                               0.0F, 0.72F, 1, td::CombatVisualEvent::kCritical});
     } else {
         m_boxes.erase(box);
+        PushCombatVisualEvent({td::CombatVfxKind::ObstacleBreak, static_cast<td::EntityId>(enemy.id),
+                               td::kInvalidEntity, targetCenter, enemy.position, smashDir,
+                               0.0F, 0.62F, 2, 0});
     }
     m_obstacleDestroyed[index] = 1;
     enemy.breachProgress = 0.0F;
@@ -1964,6 +2035,7 @@ void Game::MeleeSplashTowers(const Enemy& enemy, TileCoord centerCell, int damag
     }};
     m_splashDestroyed.clear();
     auto& destroyed = m_splashDestroyed;
+    bool splashedAny = false;
     for (const TileCoord cell : neighbours) {
         auto tower = std::find_if(m_towers.begin(), m_towers.end(),
             [cell](const Tower& candidate) { return candidate.placement.cell == cell; });
@@ -1973,11 +2045,17 @@ void Game::MeleeSplashTowers(const Enemy& enemy, TileCoord centerCell, int damag
         if (std::abs(TowerBase(cell).y - enemy.position.y) > enemy.meleeSplashMaxDeltaY) {
             continue;
         }
+        splashedAny = true;
         tower->hitFlashRemaining = kHitFlashSeconds;
         tower->health = std::max(0, tower->health - damage);
         if (tower->health == 0) {
             CheckedPush(destroyed, cell);
         }
+    }
+    if (splashedAny) {
+        PushCombatVisualEvent({td::CombatVfxKind::EnemyMeleeSplash, static_cast<td::EntityId>(enemy.id),
+                               td::kInvalidEntity, m_grid.CellCenter(centerCell), enemy.position,
+                               {0.0F, 1.0F, 0.0F}, 0.0F, 0.44F, 0, 0});
     }
     for (const auto cell : destroyed) {
         RemoveTowerAt(cell);
@@ -2073,6 +2151,11 @@ void Game::UnloadCarrierPassengers(Enemy& carrier) {
         return;
     }
     const auto dropCell = FindCarrierDropCell(carrier);
+    const int unloadedCount = carrier.passengerCount;
+    const glm::vec3 dropPos = dropCell ? m_grid.CellCenter(*dropCell) : carrier.position;
+    PushCombatVisualEvent({td::CombatVfxKind::EnemyCarrierUnload, static_cast<td::EntityId>(carrier.id),
+                           td::kInvalidEntity, carrier.position, dropPos, {0.0F, 1.0F, 0.0F},
+                           0.0F, 0.52F, static_cast<std::uint8_t>(std::clamp(unloadedCount, 1, 4)), 0});
     for (int i = 0; i < carrier.passengerCount; ++i) {
         const std::uint32_t pid = carrier.passengers[static_cast<std::size_t>(i)];
         auto found = std::find_if(m_enemies.begin(), m_enemies.end(),
@@ -2215,6 +2298,11 @@ void Game::MoveProjectiles(float deltaSeconds) {
     for (Enemy& enemy : m_enemies) {
         if (enemy.health == 0) {
             RecordDeath(enemy);
+            const std::uint8_t deathStyle = enemy.lastDeathCause == DamageCause::VoidKill ? 2 : (enemy.IsFrozen() ? 1 : 0);
+            PushCombatVisualEvent({td::CombatVfxKind::EnemyDeath, static_cast<td::EntityId>(enemy.id),
+                                   enemy.killingOwnerId, EnemyDisplayPosition(enemy), enemy.position,
+                                   enemy.colorTint, 0.0F, deathStyle == 2 ? 0.62F : 0.55F, deathStyle,
+                                   enemy.isBossOrUnstoppable ? td::CombatVisualEvent::kCritical : std::uint8_t{0}});
             AwardTowerBounty(enemy);
             QueueDeathBurst(enemy);
         }

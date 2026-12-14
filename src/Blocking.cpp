@@ -110,6 +110,9 @@ bool Game::AdvanceBlocking(Enemy& enemy, TileCoord cell, float seconds) {
         damagePerHit = std::max(1, static_cast<int>(std::lround(
             static_cast<float>(damagePerHit) * enemy.openingStrikeMultiplier)));
         enemy.openingStrikeAvailable = false; // once per lifetime, never refreshed
+        PushCombatVisualEvent({td::CombatVfxKind::EnemyOpeningStrike, static_cast<td::EntityId>(enemy.id),
+                               tower->combat.id, EnemyDisplayPosition(enemy), TowerBase(cell),
+                               {0.0F, 1.0F, 0.0F}, 0.0F, 0.42F, 0, td::CombatVisualEvent::kCritical});
     }
     tower->health -= static_cast<int>(std::min(static_cast<double>(tower->health),
                                               hits * damagePerHit));

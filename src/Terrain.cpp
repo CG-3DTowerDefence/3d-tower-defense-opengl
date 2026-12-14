@@ -62,7 +62,12 @@ void Game::AdvanceEnemyFloor(Enemy& enemy, TileEffect effect, float seconds) {
     remaining -= seconds;
     while (remaining <= 1e-6F && enemy.health > 0) {
         remaining = std::min(kOriginiumTickSeconds, remaining + kOriginiumTickSeconds);
-        ApplyDamage(enemy, {0, enemy.position, 1.0F, DamageType::True, DamageCause::DotTick, true});
+        if (ApplyDamage(enemy, {0, enemy.position, 1.0F, DamageType::True, DamageCause::DotTick, true})) {
+            PushCombatVisualEvent({td::CombatVfxKind::EnemyOriginiumTick, td::kInvalidEntity,
+                                   static_cast<td::EntityId>(enemy.id), EnemyDisplayPosition(enemy),
+                                   enemy.position, {0.0F, 1.0F, 0.0F}, 0.0F, 0.42F, 0,
+                                   enemy.IsFrozen() ? td::CombatVisualEvent::kVariant : std::uint8_t{0}});
+        }
     }
 }
 
@@ -287,9 +292,19 @@ void Game::HitPillar(TileCoord cell, const Projectile& shot) {
         return;
     }
     pillar->hitFlashRemaining = kHitFlashSeconds;
+    const glm::vec3 pillarCenter = m_grid.CellCenter(cell);
+    const glm::vec3 shotDelta = pillarCenter - shot.originPos;
+    const float shotLen2 = shotDelta.x * shotDelta.x + shotDelta.z * shotDelta.z;
+    const glm::vec3 hitDir = shotLen2 > 1.0e-6F
+        ? glm::vec3{shotDelta.x, 0.0F, shotDelta.z} * (1.0F / std::sqrt(shotLen2))
+        : glm::vec3{0.0F, 0.0F, 1.0F};
     if (pillar->health > 0) {
         pillar->health = std::max(0, pillar->health - shot.damage);
-        if (pillar->health == 0) {
+        const bool unstable = pillar->health == 0;
+        PushCombatVisualEvent({td::CombatVfxKind::ObstacleHit, shot.damageOwnerId, td::kInvalidEntity,
+                               pillarCenter, shot.originPos, hitDir, 0.0F, 0.38F, 0,
+                               unstable ? td::CombatVisualEvent::kCritical : std::uint8_t{0}});
+        if (unstable) {
             SetTerrainNotice("Pillar unstable | The next hit knocks it down");
         }
         return;
@@ -300,6 +315,10 @@ void Game::HitPillar(TileCoord cell, const Projectile& shot) {
     const bool alongX = std::abs(dx) > std::abs(dz) ||
                         (std::abs(dx) == std::abs(dz) && forward.x != 0);
     pillar->fallStep = alongX ? TileCoord{dx > 0 ? 1 : -1, 0} : TileCoord{0, dz > 0 ? 1 : -1};
+    PushCombatVisualEvent({td::CombatVfxKind::ObstacleHit, shot.damageOwnerId, td::kInvalidEntity,
+                           pillarCenter, shot.originPos,
+                           {static_cast<float>(pillar->fallStep->x), 0.0F, static_cast<float>(pillar->fallStep->z)},
+                           0.0F, 0.44F, 0, td::CombatVisualEvent::kCritical | td::CombatVisualEvent::kVariant});
 }
 
 void Game::UpdatePillars(float deltaSeconds) {
@@ -318,6 +337,13 @@ void Game::FinishCollapse(Pillar& pillar) {
     pillar.collapsed = true;
     const TileCoord near = PillarSweepCell(pillar, 1);
     const TileCoord landing = PillarSweepCell(pillar, 2);
+    const glm::vec3 fallDir = pillar.fallStep
+        ? glm::vec3{static_cast<float>(pillar.fallStep->x), 0.0F, static_cast<float>(pillar.fallStep->z)}
+        : glm::vec3{0.0F, 0.0F, 1.0F};
+    PushCombatVisualEvent({td::CombatVfxKind::ObstacleBreak, td::kInvalidEntity, td::kInvalidEntity,
+                           m_grid.CellCenter(pillar.cell),
+                           m_grid.Contains(landing) ? m_grid.CellCenter(landing) : m_grid.CellCenter(pillar.cell),
+                           fallDir, 0.0F, 0.78F, 0, td::CombatVisualEvent::kCritical});
     // Freeze membership before carrier unloading can move a passenger.
     m_crushed.clear();
     for (std::size_t i = 0; i < m_enemies.size(); ++i) {
@@ -329,6 +355,9 @@ void Game::FinishCollapse(Pillar& pillar) {
     const bool crushed = !m_crushed.empty();
     for (const auto i : m_crushed) {
         RecordDeath(m_enemies[i]);
+        PushCombatVisualEvent({td::CombatVfxKind::EnemyDeath, static_cast<td::EntityId>(m_enemies[i].id),
+                               td::kInvalidEntity, EnemyDisplayPosition(m_enemies[i]), m_enemies[i].position,
+                               m_enemies[i].colorTint, 0.0F, 0.55F, 3, 0});
         QueueDeathBurst(m_enemies[i]);
     }
     m_kills += static_cast<int>(m_crushed.size());
