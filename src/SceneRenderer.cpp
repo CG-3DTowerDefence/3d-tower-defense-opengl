@@ -2172,7 +2172,7 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     PrepareSnapshotVisuals(game, beat);
     PrepareSocketEffects(game, camera, beat, simDt);
     m_shadowMap.SetLight(settings.shadows, view, unjitteredProjection);
-    m_pbr.Update(visualState, deltaSeconds, game.IsPaused());
+    m_pbr.Update(visualState, deltaSeconds, game.IsPaused(), preset);
     if (settings.pbr.enabled) {
         UpdateGroundEffects(game);
         m_lights.Update(game, settings.lights);
@@ -2265,7 +2265,7 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
                 runClouds || settings.clouds.shadows, m_ltc.Count());
     if (settings.pbr.enabled) {
         m_pbr.UpdateAtmosphere(visualState, deltaSeconds, game.IsPaused(),
-                               m_shadowMap.LightDirection(), settings.atmosphere);
+                               m_shadowMap.LightDirection(), settings.atmosphere, preset);
     }
     timer.Mark(GpuTimer::AtmosphereEnd);
     if (!runClouds || settings.path != m_cloudPath) m_clouds.Invalidate();
@@ -2531,7 +2531,7 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
                 ambientFog = {0.28F, 0.12F, 0.24F};
                 break;
         }
-        if (preset == AtmospherePreset::DuskRuins) ambientFog = {0.32F, 0.17F, 0.075F};
+        if (preset == AtmospherePreset::DuskRuins) ambientFog = {0.165F, 0.208F, 0.262F};
         if (preset == AtmospherePreset::NeonRainNight) ambientFog = {0.008F, 0.015F, 0.036F};
         if (preset == AtmospherePreset::TidalDam) ambientFog = {0.038F, 0.072F, 0.105F};
         const float snowWeight = std::clamp(game.GetSnowSkillWeight(), 0.0F, 1.0F);
@@ -2572,7 +2572,13 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
             fp.shadowSettings = &settings.shadows;
             fp.spotShadows = &m_spotShadows;
             fp.spotSettings = &settings.spotShadows;
-            m_pipeline.DrawFroxelVolumetric(sceneDepthCopy, fp, settings.volumetric);
+            VolumetricSettings volSettings = settings.volumetric;
+            if (preset == AtmospherePreset::DuskRuins) {
+                // Keep ink-wash mist hovering cleanly across karst peak waists and pull subtle gilded Tyndall shafts.
+                volSettings.heightFalloff = std::min(volSettings.heightFalloff, 0.20F);
+                volSettings.anisotropy = std::max(volSettings.anisotropy, 0.68F);
+            }
+            m_pipeline.DrawFroxelVolumetric(sceneDepthCopy, fp, volSettings);
         } else {
             m_pipeline.ResetFroxelHistory();
         }
@@ -2639,6 +2645,10 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
             // Preserve true midnight contrast so neon signs stay saturated and puddles reflect cleanly.
             autoExp.evBias -= 0.45F;
             autoExp.maxExposure = std::min(autoExp.maxExposure, 1.15F);
+        } else if (preset == AtmospherePreset::DuskRuins) {
+            // Preserve ink-wash tonal range: crisp Xuan-paper scroll artwork, rich ink shadows, deep vermilion & matte gold.
+            autoExp.evBias -= 0.24F;
+            autoExp.maxExposure = std::min(autoExp.maxExposure, 1.32F);
         }
         m_pipeline.UpdateAutoExposure(adaptDt, resetAutoExp, autoExp);
         m_autoExposureInitialized = true;

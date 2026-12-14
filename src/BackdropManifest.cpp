@@ -394,6 +394,12 @@ BackdropSpotSweepMode ParseSpotSweepMode(std::string_view s) {
     throw std::runtime_error("Unknown backdrop spotLight sweepMode: " + std::string(s));
 }
 
+BackdropWaterStyle ParseWaterStyle(std::string_view s) {
+    if (s.empty() || s == "ocean") return BackdropWaterStyle::Ocean;
+    if (s == "terrace_mirror") return BackdropWaterStyle::TerraceMirror;
+    throw std::runtime_error("Unknown backdrop waterStyle: " + std::string(s));
+}
+
 bool IsSafeRelativeAssetPath(const std::string& raw) {
     if (raw.empty() || raw.size() > 260U) {
         return false;
@@ -506,6 +512,7 @@ bool ParseBackdropManifestJson(std::string_view text, BackdropManifest& out, std
                 spec.vxgiProxy = OptionalBool(item, "vxgiProxy", false);
                 spec.vxgiEmissive = std::clamp(OptionalFloat(item, "vxgiEmissive", 0.0F), 0.0F, 50.0F);
                 spec.waterSurface = OptionalBool(item, "waterSurface", false);
+                spec.waterStyle = ParseWaterStyle(OptionalString(item, "waterStyle", "ocean"));
                 parsed.instances.push_back(std::move(spec));
             }
         }

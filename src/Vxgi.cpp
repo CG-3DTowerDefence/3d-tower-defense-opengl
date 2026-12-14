@@ -88,6 +88,14 @@ void Vxgi::OnLevelRebuilt(const Game& game) {
         padNorth = 9.5F * m_tileSize;
         padSouth = 1.0F * m_tileSize;
         top = std::max(top, 7.5F);
+    } else if (game.Level().defaultAtmosphere.preset == AtmospherePreset::DuskRuins) {
+        // Expand voxel domain over Yan Shanshu plank railings, bronze censers, inner terrace stone dikes,
+        // arch bridge, flying-eave pavilions, and north "Shi" ritual screen / armillary archway for warm cinnabar-gold bounce.
+        padWest = 5.5F * m_tileSize;
+        padEast = 5.5F * m_tileSize;
+        padNorth = 13.0F * m_tileSize;
+        padSouth = 1.0F * m_tileSize;
+        top = std::max(top, 11.5F);
     }
     m_origin = {min.x - padWest, bottom, min.z - padNorth};
     m_extent = {(max.x - min.x) + padWest + padEast, top - bottom, (max.z - min.z) + padNorth + padSouth};

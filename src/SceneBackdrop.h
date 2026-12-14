@@ -41,6 +41,7 @@ public:
         bool vxgiProxy = false;
         float vxgiEmissive = 0.0F;
         bool waterSurface = false;
+        BackdropWaterStyle waterStyle = BackdropWaterStyle::Ocean;
         glm::vec3 vxgiAlbedo{0.18F, 0.20F, 0.24F};
         glm::vec3 vxgiEmissionBase{0.0F};
     };

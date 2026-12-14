@@ -52,7 +52,7 @@ void main() {
         float halfWidth = (uWeather == 3 ? 0.007 : 0.026) * size;
         worldOffset = axisAlong * (corner.x * halfLength) + axisAcross * (corner.y * halfWidth);
     } else {
-        float radius = (uWeather == 4 ? 0.023 : 0.042) * size;
+        float radius = (uWeather == 4 ? 0.018 : 0.042) * size;
         worldOffset = (uCameraRight * corner.x + uCameraUp * corner.y) * radius;
     }
 
@@ -63,6 +63,6 @@ void main() {
     vColor = p.colorSeed.rgb;
     vAlpha = fadeIn * fadeOut * (uStorm != 0 ? 0.86 : mix(0.50, 0.94, p.colorSeed.w));
     if (uWeather == 3) vAlpha *= 0.42;
-    if (uWeather == 4) vAlpha *= 0.30;
+    if (uWeather == 4) vAlpha *= 0.36;
     gl_Position = uViewProjection * vec4(center + worldOffset, 1.0);
 }

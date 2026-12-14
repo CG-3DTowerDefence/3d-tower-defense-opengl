@@ -160,6 +160,7 @@ void SceneBackdrop::ResolveForGrid(const MapGrid& grid) {
         inst.vxgiProxy = spec.vxgiProxy;
         inst.vxgiEmissive = spec.vxgiEmissive;
         inst.waterSurface = spec.waterSurface;
+        inst.waterStyle = spec.waterStyle;
         inst.vxgiAlbedo = asset.proxyAlbedo * inst.colorTint;
         if (inst.vxgiEmissive > 0.0F) {
             const glm::vec3 emColor = inst.hasEmissiveOverride ? inst.emissiveOverride : asset.proxyEmissiveColor;
@@ -415,6 +416,7 @@ void SceneBackdrop::DrawOcean(const glm::mat4& viewProjection, const glm::mat4& 
         }
         m_oceanShader.SetMat4("uModel", inst.model);
         m_oceanShader.SetVec4("uColorTint", glm::vec4{inst.colorTint, 1.0F});
+        m_oceanShader.SetInt("uWaterStyle", static_cast<int>(inst.waterStyle));
         if (asset.partCount > 0) {
             asset.mesh->DrawSubPartGeometry(0);
         } else {

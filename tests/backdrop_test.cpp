@@ -52,8 +52,12 @@ int main() {
            "NeonRainNight preset key matches filename");
     Expect(AtmospherePresetKey(AtmospherePreset::TidalDam) == "tidal_dam",
            "TidalDam preset key matches filename");
+    Expect(AtmospherePresetKey(AtmospherePreset::DuskRuins) == "dusk_ruins",
+           "DuskRuins preset key matches filename");
     Expect(BackdropManifestPath(assetDir, AtmospherePreset::NeonRainNight).filename() == "neon_rain_night.json",
            "BackdropManifestPath builds <preset>.json");
+    Expect(BackdropManifestPath(assetDir, AtmospherePreset::DuskRuins).filename() == "dusk_ruins.json",
+           "BackdropManifestPath builds dusk_ruins.json");
 
     // 2) Graceful fallback when manifest does not exist
     {
@@ -100,6 +104,12 @@ int main() {
         Expect(!ParseBackdropManifestJson(
             R"({"assets":{"a":"models/a.glb"},"instances":[{"asset":"a","waterSurface":"yes"}]})", bad, &err),
             "non-boolean waterSurface rejected");
+        Expect(!ParseBackdropManifestJson(
+            R"({"assets":{"a":"models/a.glb"},"instances":[{"asset":"a","waterStyle":"lava"}]})", bad, &err),
+            "unknown waterStyle rejected");
+        Expect(!ParseBackdropManifestJson(
+            R"({"assets":{"a":"models/a.glb"},"instances":[{"asset":"a","waterStyle":123}]})", bad, &err),
+            "non-string waterStyle rejected");
     }
 
     // 4) Full schema parsing, clamping, and coordinate transforms
@@ -177,21 +187,29 @@ int main() {
         Expect(m.instances[0].castShadow && m.instances[0].vxgiProxy && Near(m.instances[0].vxgiEmissive, 3.5F),
                "shadow and vxgi flags parsed");
         Expect(!m.instances[0].waterSurface, "waterSurface defaults to false when omitted");
+        Expect(m.instances[0].waterStyle == BackdropWaterStyle::Ocean,
+               "waterStyle defaults to Ocean when omitted");
 
-        // Explicit waterSurface boolean parsing (true and false)
+        // Explicit waterSurface boolean and waterStyle enum parsing (ocean default & terrace_mirror)
         {
             const char* waterJson = R"({
                 "assets": { "sea": "models/backdrops/iberia/dark_sea_expanse.glb" },
                 "instances": [
                     { "asset": "sea", "waterSurface": true, "castShadow": false },
-                    { "asset": "sea", "waterSurface": false }
+                    { "asset": "sea", "waterSurface": false, "waterStyle": "ocean" },
+                    { "asset": "sea", "waterSurface": true, "waterStyle": "terrace_mirror", "castShadow": false }
                 ]
             })";
             BackdropManifest wm;
             std::string wmErr;
-            Expect(ParseBackdropManifestJson(waterJson, wm, &wmErr), "waterSurface manifest parses");
-            Expect(wm.instances.size() == 2U && wm.instances[0].waterSurface && !wm.instances[1].waterSurface,
+            Expect(ParseBackdropManifestJson(waterJson, wm, &wmErr), "waterSurface/waterStyle manifest parses");
+            Expect(wm.instances.size() == 3U && wm.instances[0].waterSurface && !wm.instances[1].waterSurface &&
+                   wm.instances[2].waterSurface,
                    "waterSurface parses explicit true and false");
+            Expect(wm.instances[0].waterStyle == BackdropWaterStyle::Ocean &&
+                   wm.instances[1].waterStyle == BackdropWaterStyle::Ocean &&
+                   wm.instances[2].waterStyle == BackdropWaterStyle::TerraceMirror,
+                   "waterStyle defaults to Ocean and parses explicit ocean / terrace_mirror");
         }
         Expect(m.areaLights.size() == 1U && m.areaLights[0].twoSided && m.areaLights[0].priority == 7,
                "areaLight parsed");
@@ -610,12 +628,12 @@ int main() {
 
     for (const auto& inst : iberia.instances) {
         if (inst.asset == "dark_sea") {
-            if (inst.waterSurface && !inst.castShadow) {
+            if (inst.waterSurface && !inst.castShadow && inst.waterStyle == BackdropWaterStyle::Ocean) {
                 ++iberiaWaterSurfaceCount;
             } else {
                 iberiaWaterSurfaceConsistent = false;
             }
-        } else if (inst.waterSurface) {
+        } else if (inst.waterSurface || inst.waterStyle != BackdropWaterStyle::Ocean) {
             iberiaWaterSurfaceConsistent = false;
         }
         if (inst.castShadow) {
@@ -684,6 +702,214 @@ int main() {
     }
     Expect(iberiaAreaLightsFaceBoard, "all one-sided Iberia LTC areaLights face inward toward the board");
 
+    // 9) Validate live Yan Shanshu manifest (assets/backdrops/dusk_ruins.json) and all 14 GLB assets
+    BackdropManifest yan;
+    bool yanFound = false;
+    std::string yanErr;
+    const std::filesystem::path yanPath = BackdropManifestPath(assetDir, AtmospherePreset::DuskRuins);
+    if (!LoadBackdropManifestFile(yanPath, yan, &yanFound, &yanErr)) {
+        std::cerr << "FAIL: could not load " << yanPath.u8string() << ": " << yanErr << '\n';
+        return 1;
+    }
+    Expect(yanFound, "dusk_ruins.json exists");
+    Expect(yan.preset == "dusk_ruins", "dusk_ruins manifest preset matches key");
+    Expect(yan.assets.size() >= 11U, "Yan Shanshu manifest defines >= 11 modular assets");
+    Expect(yan.instances.size() >= 90U, "Yan Shanshu manifest populates near/mid/far rings");
+    Expect(yan.areaLights.size() >= 5U && yan.areaLights.size() <= 8U,
+           "Yan Shanshu manifest defines 5..8 LTC areaLights");
+    Expect(yan.spotLights.size() >= 1U && yan.spotLights.size() <= 2U,
+           "Yan Shanshu manifest defines 1..2 restrained ritual spotLights");
+    Expect(yan.pointLights.size() >= 6U, "Yan Shanshu manifest defines >= 6 perimeter/terrace pointLights");
+
+    std::vector<glm::vec3> yanAssetMin(yan.assets.size());
+    std::vector<glm::vec3> yanAssetMax(yan.assets.size());
+    std::size_t yanTotalVerts = 0;
+    std::size_t yanTotalImages = 0;
+
+    for (std::size_t i = 0; i < yan.assets.size(); ++i) {
+        const auto& entry = yan.assets[i];
+        const std::filesystem::path glbPath = assetDir / std::filesystem::u8path(entry.path);
+        StaticModel model;
+        std::string modelErr;
+        if (!model.Load(glbPath, modelErr)) {
+            std::cerr << "FAIL: failed to load Yan Shanshu backdrop asset " << entry.id << " ("
+                      << glbPath.u8string() << "): " << modelErr << '\n';
+            ++g_failures;
+            continue;
+        }
+        yanAssetMin[i] = model.BoundsMin();
+        yanAssetMax[i] = model.BoundsMax();
+        yanTotalVerts += model.Vertices().size();
+        yanTotalImages += model.Images().size();
+
+        Expect(!model.Vertices().empty() && !model.Indices().empty(), "Yan Shanshu GLB has mesh geometry");
+        Expect(model.Parts().size() >= 3U, "Yan Shanshu GLB has >= 3 PBR material parts");
+        Expect(std::abs(model.BoundsMin().y) < 1.0e-3F, "Yan Shanshu GLB grounded at Y = 0");
+        Expect(model.BoundsMax().y > 0.25F, "Yan Shanshu GLB has positive height");
+        Expect(HasValidTangents(model), "Yan Shanshu GLB has valid orthogonal tangents");
+
+        bool normalsOk = true;
+        bool uvsOk = true;
+        for (const auto& v : model.Vertices()) {
+            const float nLen = glm::length(v.normal);
+            if (!std::isfinite(nLen) || std::abs(nLen - 1.0F) > 1.0e-3F) {
+                normalsOk = false;
+            }
+            if (!std::isfinite(v.uv.x) || !std::isfinite(v.uv.y)) {
+                uvsOk = false;
+            }
+        }
+        Expect(normalsOk, "Yan Shanshu GLB normals are finite unit vectors");
+        Expect(uvsOk, "Yan Shanshu GLB UVs are finite");
+
+        bool partsHavePbr = true;
+        bool all256 = true;
+        bool baseOpaque = true;
+        for (const auto& part : model.Parts()) {
+            const int bc = part.textures[BaseColor].image;
+            const int nm = part.textures[NormalMap].image;
+            const int mr = part.textures[MetallicRoughness].image;
+            if (bc < 0 || nm < 0 || mr < 0) {
+                partsHavePbr = false;
+                continue;
+            }
+            for (const int imgIdx : {bc, nm, mr, part.textures[Emissive].image}) {
+                if (imgIdx < 0) {
+                    continue;
+                }
+                const auto decoded = DecodeMaterialImage(
+                    model.Images()[static_cast<std::size_t>(imgIdx)], glbPath.parent_path());
+                if (!decoded || decoded.width != 256 || decoded.height != 256) {
+                    all256 = false;
+                } else if (imgIdx == bc) {
+                    for (std::size_t px = 3U; px < decoded.rgba.size(); px += 4U) {
+                        if (decoded.rgba[px] != 255U) {
+                            baseOpaque = false;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        Expect(partsHavePbr, "every Yan Shanshu backdrop part binds BaseColor, Normal, and MetallicRoughness");
+        Expect(all256, "all Yan Shanshu backdrop embedded PBR PNGs are strictly 256x256");
+        Expect(baseOpaque, "all Yan Shanshu backdrop BaseColor textures are strictly opaque");
+
+        if (entry.id == "terrace_water") {
+            const auto& surfacePart = model.Parts()[0];
+            float surfMinY = 1e9F, surfMaxY = -1e9F;
+            for (std::size_t idx = surfacePart.firstIndex;
+                 idx < surfacePart.firstIndex + surfacePart.indexCount; ++idx) {
+                const auto& v = model.Vertices()[model.Indices()[idx]];
+                surfMinY = std::min(surfMinY, v.position.y);
+                surfMaxY = std::max(surfMaxY, v.position.y);
+            }
+            Expect(std::abs(surfMaxY - surfMinY) < 1.0e-5F,
+                   "terrace_water Part 0 is strictly flat (no baked static wave height)");
+            Expect(surfacePart.indexCount >= 24U * 10U * 6U,
+                   "terrace_water Part 0 is uniformly subdivided (>= 24x10 quads)");
+        }
+    }
+
+    // 10) Verify Yan Shanshu layout invariants on 13x8 board (custom_stage.json)
+    MapGrid stage1Grid(13, 8, 1.0F);
+    int yanShadowCasters = 0;
+    int yanFarPeaks = 0;
+    int yanCloudRibbons = 0;
+    int yanTerraceMirrorCount = 0;
+    bool yanFarShadowFree = true;
+    bool yanSouthClear = true;
+    bool yanTerraceWaterConsistent = true;
+    bool yanPortalsAndSpawnsClear = true;
+
+    // Perimeter portals & spawns of custom_stage.json that must never be blocked above ground:
+    const std::vector<TileCoord> protectedEdgeCells = {
+        {2, 0}, {3, 0}, {11, 0},
+        {2, 7}, {3, 7},
+        {0, 1}, {0, 6},
+        {12, 1}, {12, 3}, {12, 4}, {12, 6},
+    };
+
+    for (const auto& inst : yan.instances) {
+        if (inst.asset == "terrace_water") {
+            if (inst.waterSurface && !inst.castShadow && inst.waterStyle == BackdropWaterStyle::TerraceMirror) {
+                ++yanTerraceMirrorCount;
+            } else {
+                yanTerraceWaterConsistent = false;
+            }
+        } else if (inst.waterSurface || inst.waterStyle != BackdropWaterStyle::Ocean) {
+            yanTerraceWaterConsistent = false;
+        }
+        if (inst.castShadow) {
+            ++yanShadowCasters;
+        }
+        const bool isPeak = (inst.asset == "ink_peak_spire" || inst.asset == "ink_peak_ridge");
+        const bool isCloud = (inst.asset == "cloud_sea_ribbon");
+        if (isPeak) {
+            ++yanFarPeaks;
+            if (inst.castShadow) {
+                yanFarShadowFree = false;
+            }
+        }
+        if (isCloud) {
+            ++yanCloudRibbons;
+            if (inst.castShadow) {
+                yanFarShadowFree = false;
+            }
+        }
+        if (inst.assetIndex >= 0 && static_cast<std::size_t>(inst.assetIndex) < yanAssetMin.size()) {
+            const glm::mat4 m = BuildBackdropModelMatrix(stage1Grid, inst);
+            const glm::vec3 bMin = yanAssetMin[static_cast<std::size_t>(inst.assetIndex)];
+            const glm::vec3 bMax = yanAssetMax[static_cast<std::size_t>(inst.assetIndex)];
+            glm::vec3 wMin{1e9F};
+            glm::vec3 wMax{-1e9F};
+            for (int c = 0; c < 8; ++c) {
+                const glm::vec3 corner{
+                    (c & 1) ? bMax.x : bMin.x,
+                    (c & 2) ? bMax.y : bMin.y,
+                    (c & 4) ? bMax.z : bMin.z,
+                };
+                const glm::vec3 wp = glm::vec3(m * glm::vec4{corner, 1.0F});
+                wMin = glm::min(wMin, wp);
+                wMax = glm::max(wMax, wp);
+            }
+            if (inst.anchor == BackdropAnchor::BoardSouth && wMax.y > 0.0F) {
+                yanSouthClear = false;
+            }
+            if (wMax.y > 0.05F) {
+                for (const TileCoord cell : protectedEdgeCells) {
+                    const glm::vec3 cc = stage1Grid.CellCenter(cell);
+                    const bool overlapX = (wMin.x < cc.x + 0.45F) && (wMax.x > cc.x - 0.45F);
+                    const bool overlapZ = (wMin.z < cc.z + 0.45F) && (wMax.z > cc.z - 0.45F);
+                    if (overlapX && overlapZ) {
+                        yanPortalsAndSpawnsClear = false;
+                    }
+                }
+            }
+        }
+    }
+    Expect(yanShadowCasters >= 15 && yanShadowCasters <= 60,
+           "Yan Shanshu near/mid shadow caster count is well-tiered");
+    Expect(yanFarPeaks >= 30, "Yan Shanshu far ink mountain scroll has >= 30 karst peaks");
+    Expect(yanCloudRibbons >= 12, "Yan Shanshu layout has >= 12 low-altitude cloud sea ribbons");
+    Expect(yanFarShadowFree, "Yan Shanshu karst peaks and cloud sea ribbons skip shadow casting");
+    Expect(yanSouthClear, "Yan Shanshu South (+Z) foreground instances never rise above board ground height");
+    Expect(yanTerraceMirrorCount >= 6 && yanTerraceWaterConsistent,
+           "all Yan Shanshu terrace_water instances use waterSurface=true, waterStyle=terrace_mirror, castShadow=false");
+    Expect(yanPortalsAndSpawnsClear,
+           "Yan Shanshu above-ground backdrop instances keep all custom_stage portals and spawns clear");
+
+    bool yanAreaLightsFaceBoard = true;
+    for (const auto& al : yan.areaLights) {
+        const glm::vec3 center = ResolveBackdropPosition(stage1Grid, al.anchor, al.center);
+        const glm::vec3 normal = glm::cross(al.halfWidth, al.halfHeight);
+        const glm::vec3 toBoard = glm::vec3{0.0F, 0.0F, 0.0F} - center;
+        if (!al.twoSided && glm::dot(normal, toBoard) <= 0.0F) {
+            yanAreaLightsFaceBoard = false;
+        }
+    }
+    Expect(yanAreaLightsFaceBoard, "all one-sided Yan Shanshu LTC areaLights face inward toward the board");
+
     if (g_failures == 0) {
         std::cout << "backdrop_test: OK (Lungmen=" << lungmen.assets.size() << " assets/"
                   << lungmen.instances.size() << " insts/" << totalVerts << " verts/" << totalImages << " PNGs; "
@@ -692,7 +918,14 @@ int main() {
                   << "]/" << iberiaTotalVerts << " verts/" << iberiaTotalImages << " PNGs, "
                   << iberia.areaLights.size() << " areaLights, "
                   << iberia.spotLights.size() << " spotLights, "
-                  << iberia.pointLights.size() << " pointLights)\n";
+                  << iberia.pointLights.size() << " pointLights; "
+                  << "YanShanshu=" << yan.assets.size() << " assets/" << yan.instances.size()
+                  << " insts [shadow=" << yanShadowCasters << ", mirror=" << yanTerraceMirrorCount
+                  << ", peaks=" << yanFarPeaks << ", clouds=" << yanCloudRibbons
+                  << "]/" << yanTotalVerts << " verts/" << yanTotalImages << " PNGs, "
+                  << yan.areaLights.size() << " areaLights, "
+                  << yan.spotLights.size() << " spotLights, "
+                  << yan.pointLights.size() << " pointLights)\n";
         return 0;
     }
     std::cerr << "backdrop_test: " << g_failures << " failure(s)\n";

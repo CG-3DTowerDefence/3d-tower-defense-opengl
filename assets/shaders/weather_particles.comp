@@ -45,7 +45,12 @@ vec2 WindAt(vec2 worldXZ, float t) {
 
 vec3 BaseColor(float seed, int storm) {
     if (uWeather == 3) return mix(vec3(0.16, 0.24, 0.34), vec3(0.35, 0.46, 0.58), seed);
-    if (uWeather == 4) return mix(vec3(0.37, 0.15, 0.051), vec3(0.76, 0.36, 0.095), seed);
+    if (uWeather == 4) {
+        // Ethereal Yan Shanshu incense gold leaf & subtle cinnabar shimmer motes.
+        vec3 cinnabar = vec3(0.86, 0.22, 0.14);
+        vec3 paleGold = vec3(0.96, 0.82, 0.46);
+        return mix(cinnabar, paleGold, smoothstep(0.18, 0.72, seed));
+    }
     if (storm != 0) {
         vec3 violet = vec3(0.77, 0.37, 0.98);
         vec3 ember = vec3(1.00, 0.56, 0.27);
@@ -100,7 +105,11 @@ void Respawn(uint idx, inout uint rng, bool initialSpawn) {
                    0.17 + 0.22 * cos(uTime * 1.10 + seed * 9.0 + pos.x * 0.6));
     }
     if (uWeather == 3) vel = vec3(1.6, -7.5 - 2.5 * seed, 0.42);
-    if (uWeather == 4) vel = vec3(0.28 + seed * 0.24, 0.10 + 0.18 * seed, 0.18);
+    if (uWeather == 4) {
+        float driftX = 0.14 * sin(uTime * 0.72 + seed * 15.0 + pos.y * 0.6);
+        float driftZ = 0.11 * cos(uTime * 0.58 + seed * 11.0 + pos.x * 0.5);
+        vel = vec3(0.12 + driftX, 0.14 + 0.16 * seed, 0.08 + driftZ);
+    }
 
     float life = initialSpawn ? mix(0.15, 1.0, Rand01(rng)) : 1.0;
     float size = uStorm != 0 ? mix(0.70, 1.55, seed) : mix(0.60, 1.35, seed);
@@ -141,7 +150,11 @@ void main() {
         vel = vec3(0.32 + swayX, -0.65 - seed * 0.65, 0.17 + swayZ);
     }
     if (uWeather == 3) vel = vec3(1.6, -7.5 - 2.5 * seed, 0.42);
-    if (uWeather == 4) vel = vec3(0.28 + seed * 0.24, 0.10 + 0.18 * seed, 0.18);
+    if (uWeather == 4) {
+        float driftX = 0.14 * sin(uTime * 0.72 + seed * 15.0 + pos.y * 0.6);
+        float driftZ = 0.11 * cos(uTime * 0.58 + seed * 11.0 + pos.x * 0.5);
+        vel = vec3(0.12 + driftX, 0.14 + 0.16 * seed, 0.08 + driftZ);
+    }
 
     pos += vel * uDelta;
     float decay = uStorm != 0 ? mix(0.28, 0.52, seed) : mix(0.14, 0.28, seed);

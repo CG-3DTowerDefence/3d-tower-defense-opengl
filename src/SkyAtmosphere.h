@@ -32,10 +32,12 @@ public:
     // Updates environment-blended physical parameters and dispatches LUT compute passes only when dirty.
     // Returns true if Sky-View LUT was updated this frame (so Dynamic IBL can rebake on demand).
     bool Update(EnvironmentState state, float deltaSeconds, bool paused,
-                const glm::vec3& sunDirection, const AtmosphereSettings& settings);
+                const glm::vec3& sunDirection, const AtmosphereSettings& settings,
+                AtmospherePreset preset = AtmospherePreset::Legacy);
 
     // Computes physical atmospheric transmittance along sunDirection at viewer altitude (for sun disk & sun light tint).
-    glm::vec3 SunTransmittance(const glm::vec3& sunDirection, const AtmosphereSettings& settings) const;
+    glm::vec3 SunTransmittance(const glm::vec3& sunDirection, const AtmosphereSettings& settings,
+                               AtmospherePreset preset = AtmospherePreset::Legacy) const;
 
     GLuint TransmittanceTexture() const { return m_transmittance.Id(); }
     GLuint MultiScatTexture() const { return m_multiScat.Id(); }
@@ -51,7 +53,7 @@ private:
         glm::vec3 skyTint;
         glm::vec3 nightFloor;
     };
-    static EnvProfile ProfileFor(EnvironmentState state);
+    static EnvProfile ProfileFor(EnvironmentState state, AtmospherePreset preset = AtmospherePreset::Legacy);
 
     static constexpr int kTransW = 256;
     static constexpr int kTransH = 64;
@@ -67,7 +69,8 @@ private:
     Texture2D m_skyView{kSkyW, kSkyH, GL_RGBA16F, GL_LINEAR};
 
     EnvironmentState m_state = EnvironmentState::Normal;
-    EnvProfile m_profile = ProfileFor(EnvironmentState::Normal);
+    AtmospherePreset m_preset = AtmospherePreset::Legacy;
+    EnvProfile m_profile = ProfileFor(EnvironmentState::Normal, AtmospherePreset::Legacy);
 
     bool m_lutsInitialized = false;
     bool m_skyViewInitialized = false;

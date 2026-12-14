@@ -76,11 +76,12 @@ glm::vec3 GradeLutColor(glm::vec3 c, int envIndex) {
             out += highW * glm::vec3{0.052F, 0.018F, -0.032F};
             return AdjustSaturation(out, 1.14F);
         }
-        case 5: {
-            glm::vec3 out = ApplySCurve(c, 0.25F);
-            out += shadowW * glm::vec3{0.025F, 0.010F, 0.004F};
-            out += highW * glm::vec3{0.076F, 0.029F, -0.038F};
-            return AdjustSaturation(out, 0.94F);
+        case 5: { // DuskRuins (Yan Shanshu): ink-wash Xuan-paper silver-white negative space + deep vermilion & matte gold
+            glm::vec3 out = ApplySCurve(c, 0.22F);
+            out *= glm::vec3{0.97F, 0.99F, 1.03F};
+            out += shadowW * glm::vec3{-0.014F, -0.004F, 0.016F};
+            out += highW * glm::vec3{0.010F, 0.012F, 0.015F};
+            return AdjustSaturation(out, 1.04F);
         }
         default:
             return c;

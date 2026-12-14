@@ -14,9 +14,11 @@ struct LtcSettings;
 class PbrRenderer {
 public:
     PbrRenderer(const std::filesystem::path& shaderDir, const std::filesystem::path& hdrPath);
-    void Update(EnvironmentState state, float deltaSeconds, bool paused);
+    void Update(EnvironmentState state, float deltaSeconds, bool paused,
+                AtmospherePreset preset = AtmospherePreset::Legacy);
     void UpdateAtmosphere(EnvironmentState state, float deltaSeconds, bool paused,
-                          const glm::vec3& sunDirection, const AtmosphereSettings& settings);
+                          const glm::vec3& sunDirection, const AtmosphereSettings& settings,
+                          AtmospherePreset preset = AtmospherePreset::Legacy);
     void Configure(const Shader& shader, const PbrSettings& settings) const;
     void DrawSky(const glm::mat4& viewProjection, const glm::vec3& eye,
                  const AtmosphereSettings& atmosphere) const;
@@ -44,7 +46,7 @@ private:
         glm::vec3 ambient;
         glm::vec3 sky;
     };
-    static Profile ProfileFor(EnvironmentState state);
+    static Profile ProfileFor(EnvironmentState state, AtmospherePreset preset = AtmospherePreset::Legacy);
 
     struct CalibrationTarget {
         static constexpr int size = 512;
@@ -65,7 +67,8 @@ private:
     Mesh m_sphere;
     std::unique_ptr<CalibrationTarget> m_calibration;
     EnvironmentState m_state = EnvironmentState::Normal;
-    Profile m_profile = ProfileFor(EnvironmentState::Normal);
+    AtmospherePreset m_preset = AtmospherePreset::Legacy;
+    Profile m_profile = ProfileFor(EnvironmentState::Normal, AtmospherePreset::Legacy);
     glm::vec3 m_sunTransmittance{1.0F};
     glm::vec3 m_lastSunDir{0.0F, 1.0F, 0.0F};
     bool m_useDynamicIbl = false;

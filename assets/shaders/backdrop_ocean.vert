@@ -14,6 +14,7 @@ uniform float uAnimationTime = 0.0;
 uniform float uPrevAnimationTime = 0.0;
 uniform vec4 uBoardBoundsMinMax = vec4(-6.5, -4.0, 6.5, 4.0);
 uniform vec4 uColorTint = vec4(1.0);
+uniform int uWaterStyle = 0;
 
 out vec3 vWorldPosition;
 out vec2 vBaseWorldXZ;
@@ -26,6 +27,7 @@ out float vWaveCrest;
 
 const float kTwoPi = 6.28318530718;
 const float kMaxWaveAmp = 0.152;
+const float kMaxTerraceAmp = 0.008;
 
 float BoardBoxSdf(vec2 p, vec4 boundsMinMax) {
     vec2 bMin = boundsMinMax.xy;
@@ -79,19 +81,50 @@ void EvaluateGerstnerOcean(vec2 xz, float t, float ampScale,
     normal = nLen2 > 1e-10 ? (n * inversesqrt(nLen2)) : vec3(0.0, 1.0, 0.0);
 }
 
+void EvaluateTerraceMirror(vec2 xz, float t, out vec3 disp, out vec3 normal) {
+    // Ultra-calm mirror paddy ripples strictly bounded within +/-0.008m (sum A = 0.0050m).
+    const vec2 d0 = vec2( 0.819152,  0.573576);
+    const vec2 d1 = vec2(-0.469472,  0.882948);
+    const vec2 d2 = vec2( 0.927184, -0.374607);
+
+    float k0 = kTwoPi / 6.2;
+    float k1 = kTwoPi / 3.9;
+    float k2 = kTwoPi / 2.5;
+
+    float p0 = dot(d0, xz) * k0 - 0.36 * t;
+    float p1 = dot(d1, xz) * k1 - 0.48 * t;
+    float p2 = dot(d2, xz) * k2 - 0.62 * t;
+
+    float a0 = 0.0023;
+    float a1 = 0.0017;
+    float a2 = 0.0010;
+
+    float h = a0 * sin(p0) + a1 * sin(p1) + a2 * sin(p2);
+    vec2 grad = d0 * (k0 * a0 * cos(p0))
+              + d1 * (k1 * a1 * cos(p1))
+              + d2 * (k2 * a2 * cos(p2));
+
+    disp = vec3(0.0, h, 0.0);
+    normal = normalize(vec3(-grad.x, 1.0, -grad.y));
+}
+
 void main() {
     vec4 baseWorld = uModel * vec4(aPosition, 1.0);
-    float boardSdf = BoardBoxSdf(baseWorld.xz, uBoardBoundsMinMax);
-    // Gently damp wave amplitude near/under the board perimeter so crests never clip terrain underside (-0.39) or SWE water.
-    float ampScale = mix(0.32, 1.0, smoothstep(-0.8, 2.4, boardSdf));
-
     vec3 currDisp;
     vec3 currNormal;
-    EvaluateGerstnerOcean(baseWorld.xz, uAnimationTime, ampScale, currDisp, currNormal);
-
     vec3 prevDisp;
     vec3 unusedPrevNormal;
-    EvaluateGerstnerOcean(baseWorld.xz, uPrevAnimationTime, ampScale, prevDisp, unusedPrevNormal);
+
+    if (uWaterStyle == 1) {
+        EvaluateTerraceMirror(baseWorld.xz, uAnimationTime, currDisp, currNormal);
+        EvaluateTerraceMirror(baseWorld.xz, uPrevAnimationTime, prevDisp, unusedPrevNormal);
+    } else {
+        float boardSdf = BoardBoxSdf(baseWorld.xz, uBoardBoundsMinMax);
+        // Gently damp wave amplitude near/under the board perimeter so crests never clip terrain underside (-0.39) or SWE water.
+        float ampScale = mix(0.32, 1.0, smoothstep(-0.8, 2.4, boardSdf));
+        EvaluateGerstnerOcean(baseWorld.xz, uAnimationTime, ampScale, currDisp, currNormal);
+        EvaluateGerstnerOcean(baseWorld.xz, uPrevAnimationTime, ampScale, prevDisp, unusedPrevNormal);
+    }
 
     vec4 world = vec4(baseWorld.xyz + currDisp, 1.0);
     vec4 prevWorld = vec4(baseWorld.xyz + prevDisp, 1.0);
@@ -104,8 +137,13 @@ void main() {
     vNormal = currNormal;
     vColorTint = uColorTint;
 
-    float normHeight = clamp(currDisp.y / kMaxWaveAmp, -1.0, 1.0);
-    float slope = length(currNormal.xz);
-    vWaveHeight = normHeight;
-    vWaveCrest = clamp(smoothstep(0.16, 0.92, normHeight) * 0.68 + smoothstep(0.05, 0.22, slope) * 0.52, 0.0, 1.0);
+    if (uWaterStyle == 1) {
+        vWaveHeight = clamp(currDisp.y / kMaxTerraceAmp, -1.0, 1.0);
+        vWaveCrest = 0.0;
+    } else {
+        float normHeight = clamp(currDisp.y / kMaxWaveAmp, -1.0, 1.0);
+        float slope = length(currNormal.xz);
+        vWaveHeight = normHeight;
+        vWaveCrest = clamp(smoothstep(0.16, 0.92, normHeight) * 0.68 + smoothstep(0.05, 0.22, slope) * 0.52, 0.0, 1.0);
+    }
 }

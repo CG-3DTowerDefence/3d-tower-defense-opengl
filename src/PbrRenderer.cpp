@@ -15,7 +15,11 @@ PbrRenderer::PbrRenderer(const std::filesystem::path& shaderDir, const std::file
       m_calibrationOutput(shaderDir / "fullscreen.vert", shaderDir / "calibration.frag"),
       m_sphere(CreateCalibrationSphere()) {}
 
-PbrRenderer::Profile PbrRenderer::ProfileFor(EnvironmentState state) {
+PbrRenderer::Profile PbrRenderer::ProfileFor(EnvironmentState state, AtmospherePreset preset) {
+    if (preset == AtmospherePreset::DuskRuins) {
+        // Cool rice-paper ambient sky + restrained pale-gilded low sun rim light.
+        return {{0.94F, 0.85F, 0.68F}, {0.72F, 0.81F, 0.93F}, {0.86F, 0.92F, 1.00F}};
+    }
     switch (state) {
         case EnvironmentState::Tide:
             return {{0.48F, 0.56F, 0.66F}, {0.32F, 0.44F, 0.56F}, {0.28F, 0.40F, 0.52F}};
@@ -31,16 +35,18 @@ PbrRenderer::Profile PbrRenderer::ProfileFor(EnvironmentState state) {
     return ProfileFor(EnvironmentState::Normal);
 }
 
-void PbrRenderer::Update(EnvironmentState state, float deltaSeconds, bool paused) {
-    const auto target = ProfileFor(state);
+void PbrRenderer::Update(EnvironmentState state, float deltaSeconds, bool paused, AtmospherePreset preset) {
+    const auto target = ProfileFor(state, preset);
     if (paused) {
-        if (state != m_state) {
+        if (state != m_state || preset != m_preset) {
             m_profile = target;
         }
         m_state = state;
+        m_preset = preset;
         return;
     }
     m_state = state;
+    m_preset = preset;
     const float t = 1.0F - std::exp(-3.5F * deltaSeconds);
     m_profile.sun = glm::mix(m_profile.sun, target.sun, t);
     m_profile.ambient = glm::mix(m_profile.ambient, target.ambient, t);
@@ -48,12 +54,13 @@ void PbrRenderer::Update(EnvironmentState state, float deltaSeconds, bool paused
 }
 
 void PbrRenderer::UpdateAtmosphere(EnvironmentState state, float deltaSeconds, bool paused,
-                                   const glm::vec3& sunDirection, const AtmosphereSettings& settings) {
+                                   const glm::vec3& sunDirection, const AtmosphereSettings& settings,
+                                   AtmospherePreset preset) {
     m_lastSunDir = glm::normalize(sunDirection);
-    const bool skyUpdated = m_atmosphere.Update(state, deltaSeconds, paused, m_lastSunDir, settings);
+    const bool skyUpdated = m_atmosphere.Update(state, deltaSeconds, paused, m_lastSunDir, settings, preset);
     const bool physical = settings.mode == SkyMode::Hillaire2020;
     m_sunTransmittance = (physical && settings.sunTransmittance)
-        ? m_atmosphere.SunTransmittance(m_lastSunDir, settings)
+        ? m_atmosphere.SunTransmittance(m_lastSunDir, settings, preset)
         : glm::vec3{1.0F};
     m_useDynamicIbl = physical && settings.dynamicIbl;
     if (m_useDynamicIbl && (skyUpdated || !m_dynamicIblInitialized)) {
@@ -89,7 +96,7 @@ void PbrRenderer::DrawSky(const glm::mat4& viewProjection, const glm::vec3& eye,
     m_sky.SetInt("uUseAtmosphere", useAtmo ? 1 : 0);
     if (useAtmo) {
         m_sky.SetVec3("uSunDirection", m_lastSunDir);
-        m_sky.SetVec3("uSunDiskColor", m_atmosphere.SunTransmittance(m_lastSunDir, atmosphere));
+        m_sky.SetVec3("uSunDiskColor", m_atmosphere.SunTransmittance(m_lastSunDir, atmosphere, m_preset));
         m_sky.SetFloat("uSunDiskIntensity", atmosphere.sunDiskIntensity);
         glBindTextureUnit(5, m_atmosphere.SkyViewTexture());
     }

@@ -48,7 +48,12 @@ SkyAtmosphere::SkyAtmosphere(const std::filesystem::path& shaderDir)
     glTextureParameteri(m_skyView.Id(), GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 }
 
-SkyAtmosphere::EnvProfile SkyAtmosphere::ProfileFor(EnvironmentState state) {
+SkyAtmosphere::EnvProfile SkyAtmosphere::ProfileFor(EnvironmentState state, AtmospherePreset preset) {
+    if (preset == AtmospherePreset::DuskRuins) {
+        // Yan Shanshu ink-wash negative space: cool Xuan-paper silver-white sky & mist with restrained gilded twilight.
+        return {1.12F, 1.35F, 1.75F, 13.8F,
+                {0.80F, 0.90F, 1.04F}, {0.80F, 0.89F, 1.02F}, {0.030F, 0.042F, 0.060F}};
+    }
     switch (state) {
         case EnvironmentState::Tide:
             return {1.05F, 1.85F, 1.25F, 9.5F,
@@ -70,15 +75,18 @@ SkyAtmosphere::EnvProfile SkyAtmosphere::ProfileFor(EnvironmentState state) {
 }
 
 bool SkyAtmosphere::Update(EnvironmentState state, float deltaSeconds, bool paused,
-                           const glm::vec3& sunDirection, const AtmosphereSettings& settings) {
-    const EnvProfile target = ProfileFor(state);
+                           const glm::vec3& sunDirection, const AtmosphereSettings& settings,
+                           AtmospherePreset preset) {
+    const EnvProfile target = ProfileFor(state, preset);
     if (paused) {
-        if (state != m_state) {
+        if (state != m_state || preset != m_preset) {
             m_profile = target;
         }
         m_state = state;
+        m_preset = preset;
     } else {
         m_state = state;
+        m_preset = preset;
         const float t = 1.0F - std::exp(-3.5F * std::max(deltaSeconds, 0.0F));
         m_profile.rayleighMult = glm::mix(m_profile.rayleighMult, target.rayleighMult, t);
         m_profile.mieMult = glm::mix(m_profile.mieMult, target.mieMult, t);
@@ -175,7 +183,8 @@ bool SkyAtmosphere::Update(EnvironmentState state, float deltaSeconds, bool paus
 }
 
 glm::vec3 SkyAtmosphere::SunTransmittance(const glm::vec3& sunDirection,
-                                          const AtmosphereSettings& settings) const {
+                                          const AtmosphereSettings& settings,
+                                          AtmospherePreset preset) const {
     const glm::vec3 dir = glm::normalize(sunDirection);
     const float horizonFade = glm::smoothstep(-0.04F, 0.04F, dir.y);
     if (horizonFade <= 1e-4F) {
@@ -210,6 +219,12 @@ glm::vec3 SkyAtmosphere::SunTransmittance(const glm::vec3& sunDirection,
     }
     const glm::vec3 trans = glm::exp(-opticalDepth);
     // Normalize gently relative to zenith so noon stays near 1.0 while sunset shifts vividly to warm gold-orange.
-    const glm::vec3 normalized = glm::clamp(trans * 1.18F, glm::vec3{0.05F}, glm::vec3{1.25F});
+    glm::vec3 normalized = glm::clamp(trans * 1.18F, glm::vec3{0.05F}, glm::vec3{1.25F});
+    if (preset == AtmospherePreset::DuskRuins) {
+        // Refine grazing 7.5 deg sunset from scorched desert orange into pale matte-gilded ink-scroll rim light.
+        const float sunLuma = std::max(glm::dot(normalized, glm::vec3{0.2126F, 0.7152F, 0.0722F}), 0.42F);
+        const glm::vec3 paleGilded = glm::vec3{1.06F, 0.92F, 0.68F} * std::clamp(sunLuma * 1.18F, 0.55F, 1.08F);
+        normalized = glm::mix(normalized, paleGilded, 0.62F);
+    }
     return normalized * horizonFade;
 }

@@ -37,6 +37,11 @@ enum class BackdropSpotSweepMode : int {
     Static = 2,
 };
 
+enum class BackdropWaterStyle : int {
+    Ocean = 0,
+    TerraceMirror = 1,
+};
+
 struct BackdropAssetEntry {
     std::string id;
     std::string path; // Relative to assets/ root (e.g. "models/backdrops/lungmen/parapet.glb")
@@ -58,6 +63,7 @@ struct BackdropInstanceSpec {
     bool vxgiProxy = false;
     float vxgiEmissive = 0.0F;
     bool waterSurface = false;
+    BackdropWaterStyle waterStyle = BackdropWaterStyle::Ocean;
 };
 
 struct BackdropAreaLightSpec {
