@@ -40,6 +40,8 @@ uniform vec3 uEmissiveFactor;
 uniform bool uHasEmissiveTexture;
 uniform float uAlphaCutoff;
 uniform float uNormalStrength;
+uniform float uRainWetness = 0.0;
+uniform float uAnimationTime = 0.0;
 
 uniform bool uWriteGBuffer;
 uniform bool uTowerTransparency;
@@ -90,6 +92,41 @@ PbrSample SampleMaterial(vec3 geometricNormal) {
         float ice = smoothstep(0.1, 0.95, geometricNormal.y) * 0.52;
         material.base.rgb = mix(material.base.rgb, vec3(0.46, 0.65, 0.81), ice);
         material.roughness = mix(material.roughness, 0.27, ice);
+    }
+    if (uRainWetness > 0.01 && dot(material.emission, material.emission) < 0.02) {
+        // Keep already-glossy non-metallic water surfaces (e.g. outer sea expanse) untouched by land wetting.
+        float wetSurfaceMask = mix(smoothstep(0.20, 0.34, material.roughness), 1.0, smoothstep(0.15, 0.35, material.metallic));
+        float wet = clamp(uRainWetness, 0.0, 1.0) * wetSurfaceMask;
+        float rainDropMask = smoothstep(0.55, 0.68, wet);
+        float upward = smoothstep(0.55, 0.92, geometricNormal.y);
+        if (upward > 0.01 && wet > 0.01) {
+            vec2 p0 = vWorldPosition.xz * 0.46 + vec2(2.3, -1.7);
+            vec2 i0 = floor(p0);
+            vec2 f0 = fract(p0);
+            vec2 u0 = f0 * f0 * (3.0 - 2.0 * f0);
+            float h00 = fract(sin(dot(i0, vec2(127.1, 311.7))) * 43758.5453);
+            float h10 = fract(sin(dot(i0 + vec2(1.0, 0.0), vec2(127.1, 311.7))) * 43758.5453);
+            float h01 = fract(sin(dot(i0 + vec2(0.0, 1.0), vec2(127.1, 311.7))) * 43758.5453);
+            float h11 = fract(sin(dot(i0 + vec2(1.0, 1.0), vec2(127.1, 311.7))) * 43758.5453);
+            float n0 = mix(mix(h00, h10, u0.x), mix(h01, h11, u0.x), u0.y);
+            float puddle = smoothstep(0.42, 0.72, n0) * wet * upward;
+            material.base.rgb *= mix(1.0, 0.52, (0.38 * wet * upward + 0.62 * puddle) * (1.0 - material.metallic));
+            float dampR = min(material.roughness, mix(material.roughness, clamp(material.roughness, 0.52, 0.72), wet * upward));
+            material.roughness = mix(dampR, 0.070, puddle);
+            material.normal = SafeUnit(mix(material.normal, geometricNormal, 0.84 * puddle), geometricNormal);
+            if (puddle > 0.12 && rainDropMask > 0.01) {
+                vec2 cell = fract(vWorldPosition.xz * 2.5) - 0.5;
+                float r = length(cell);
+                float phase = uAnimationTime * 4.2 + fract(sin(dot(floor(vWorldPosition.xz * 2.5), vec2(127.1, 311.7))) * 43758.5453) * 6.28318;
+                float ripple = cos((r - fract(phase * 0.16) * 0.42) * 34.0) * exp(-r * r * 14.0) * 0.032 * puddle * rainDropMask;
+                material.normal = SafeUnit(material.normal + vec3(cell.x, 0.0, cell.y) * ripple, geometricNormal);
+            }
+        }
+        float wallWet = (1.0 - upward) * wet;
+        if (wallWet > 0.01) {
+            material.base.rgb *= mix(1.0, 0.68, wallWet * (1.0 - material.metallic));
+            material.roughness = mix(material.roughness, max(0.24, material.roughness * 0.64), wallWet * 0.75);
+        }
     }
     return material;
 }

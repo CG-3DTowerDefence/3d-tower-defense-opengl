@@ -1,5 +1,6 @@
 #include "StaticMesh.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <iostream>
 #include <map>
@@ -106,14 +107,39 @@ void StaticMesh::Draw() const {
     glBindVertexArray(0);
 }
 
-void StaticMesh::DrawMaterials(const Shader& shader, const MaterialLibrary& library, bool pbr) const {
+void StaticMesh::DrawSubPartGeometry(int partIndex) const {
+    if (partIndex < 0 || static_cast<std::size_t>(partIndex) >= m_parts.size()) {
+        return;
+    }
+    const auto& part = m_parts[static_cast<std::size_t>(partIndex)];
+    glBindVertexArray(m_vertexArray);
+    glDrawElements(GL_TRIANGLES, part.indexCount, GL_UNSIGNED_INT,
+                   reinterpret_cast<const void*>(part.firstIndex * sizeof(std::uint32_t)));
+    glBindVertexArray(0);
+}
+
+void StaticMesh::DrawMaterials(const Shader& shader, const MaterialLibrary& library, bool pbr,
+                               const glm::vec3* emissiveOverride, float emissiveScale) const {
     glBindVertexArray(m_vertexArray);
     for (const auto& part : m_parts) {
+        const auto& f = part.material.factors;
+        const float baseLum = std::max({f.emissiveColor.r, f.emissiveColor.g, f.emissiveColor.b});
         if (pbr) {
             library.Bind(shader, part.material);
+            if (baseLum > 0.001F) {
+                if (emissiveOverride != nullptr) {
+                    shader.SetVec3("uEmissiveFactor", (*emissiveOverride) * f.emissiveStrength * emissiveScale);
+                } else if (emissiveScale != 1.0F) {
+                    shader.SetVec3("uEmissiveFactor", f.emission * emissiveScale);
+                }
+            }
         } else {
-            shader.SetVec4("uBaseColorFactor", part.material.factors.baseColor);
-            shader.SetVec3("uEmissiveFactor", part.material.factors.emission);
+            shader.SetVec4("uBaseColorFactor", f.baseColor);
+            if (baseLum > 0.001F && emissiveOverride != nullptr) {
+                shader.SetVec3("uEmissiveFactor", (*emissiveOverride) * f.emissiveStrength * emissiveScale);
+            } else {
+                shader.SetVec3("uEmissiveFactor", f.emission * emissiveScale);
+            }
         }
         glDrawElements(GL_TRIANGLES, part.indexCount, GL_UNSIGNED_INT,
                        reinterpret_cast<const void*>(part.firstIndex * sizeof(std::uint32_t)));

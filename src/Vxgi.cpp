@@ -5,6 +5,7 @@
 #include "ShadowMap.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace {
 constexpr glm::ivec3 kSize{128, 32, 64};
@@ -58,6 +59,7 @@ void Vxgi::OnLevelRebuilt(const Game& game) {
     m_tileSize = grid.TileSize();
     const auto min = grid.Min();
     const auto max = grid.Max();
+    m_terrainOrigin = {min.x, min.z};
     float bottom = -1.0F;
     for (int z = 0; z < grid.CellsZ(); ++z) {
         for (int x = 0; x < grid.CellsX(); ++x) {
@@ -65,9 +67,34 @@ void Vxgi::OnLevelRebuilt(const Game& game) {
             if (tile.kind != TileKind::Void) bottom = std::min(bottom, tile.height - 0.1F);
         }
     }
-    const float top = std::max(bottom + 4.4F, max.y + 2.2F);
-    m_origin = {min.x, bottom, min.z};
-    m_extent = {max.x - min.x, top - bottom, max.z - min.z};
+    float top = std::max(bottom + 4.4F, max.y + 2.2F);
+    float padWest = 0.0F;
+    float padEast = 0.0F;
+    float padNorth = 0.0F;
+    float padSouth = 0.0F;
+    if (game.Level().defaultAtmosphere.preset == AtmospherePreset::NeonRainNight) {
+        // Expand voxel domain around the rooftop board so near-ring neon towers, skybridge arch,
+        // and tenement facades inject colored bounce light without diluting board voxel density.
+        padWest = 3.5F * m_tileSize;
+        padEast = 3.5F * m_tileSize;
+        padNorth = 4.5F * m_tileSize;
+        padSouth = 0.5F * m_tileSize;
+        top = std::max(top, 6.2F);
+    } else if (game.Level().defaultAtmosphere.preset == AtmospherePreset::TidalDam) {
+        // Expand voxel domain over Iberia coastal seawalls, sluice gates, bioluminescent reefs,
+        // viaduct arches, and the lighthouse foundation for warm-gold vs. cyan indirect bounce.
+        padWest = 4.5F * m_tileSize;
+        padEast = 4.5F * m_tileSize;
+        padNorth = 9.5F * m_tileSize;
+        padSouth = 1.0F * m_tileSize;
+        top = std::max(top, 7.5F);
+    }
+    m_origin = {min.x - padWest, bottom, min.z - padNorth};
+    m_extent = {(max.x - min.x) + padWest + padEast, top - bottom, (max.z - min.z) + padNorth + padSouth};
+    m_columnCells = {
+        std::max(1, static_cast<int>(std::ceil(m_extent.x / std::max(m_tileSize, 0.25F)))),
+        std::max(1, static_cast<int>(std::ceil(m_extent.z / std::max(m_tileSize, 0.25F)))),
+    };
     OnResetHistory();
     m_columns.clear();
     glMemoryBarrier(GL_TEXTURE_UPDATE_BARRIER_BIT);
@@ -86,20 +113,27 @@ void Vxgi::OnLevelRebuilt(const Game& game) {
 void Vxgi::Inject(GLuint height, GLuint effects, GLuint terrainLayers, GLuint terrainColor,
                   const glm::vec3& sun, const ShadowMap& shadows, const ShadowSettings& shadowSettings,
                   const DynamicLights& lights, const VxgiSettings& settings, bool preview) {
-    // One range per world XZ tile keeps the compute shader from scanning every proxy in empty columns.
-    const int cols = std::max(1, m_mapCells.x);
-    const int rows = std::max(1, m_mapCells.y);
+    // One range per XZ column keeps the compute shader from scanning every proxy in empty columns.
+    const int mapCols = std::max(1, m_mapCells.x);
+    const int mapRows = std::max(1, m_mapCells.y);
+    const int colCols = std::max(1, m_columnCells.x);
+    const int colRows = std::max(1, m_columnCells.y);
+    const glm::vec2 colStep{m_extent.x / static_cast<float>(colCols),
+                            m_extent.z / static_cast<float>(colRows)};
     const glm::vec3 halfVoxel = 0.5F * m_extent / glm::vec3(kSize);
-    m_columns.assign(static_cast<std::size_t>(cols * rows) * 2U, 0);
-    for (int z = 0; z < rows; ++z) {
-        for (int x = 0; x < cols; ++x) {
-            const auto offset = static_cast<std::size_t>((z * cols + x) * 2);
+    const float volMinY = m_origin.y - halfVoxel.y;
+    const float volMaxY = m_origin.y + m_extent.y + halfVoxel.y;
+    m_columns.assign(static_cast<std::size_t>(colCols * colRows) * 2U, 0);
+    for (int z = 0; z < colRows; ++z) {
+        for (int x = 0; x < colCols; ++x) {
+            const auto offset = static_cast<std::size_t>((z * colCols + x) * 2);
             m_columns[offset] = static_cast<GLuint>(m_columns.size());
-            const auto lo = m_origin + glm::vec3{static_cast<float>(x) * m_tileSize, 0.0F,
-                                               static_cast<float>(z) * m_tileSize};
+            const float loX = m_origin.x + static_cast<float>(x) * colStep.x;
+            const float loZ = m_origin.z + static_cast<float>(z) * colStep.y;
             for (const auto& proxy : m_proxies) {
-                if (proxy.max.x + halfVoxel.x >= lo.x && proxy.minAndShape.x - halfVoxel.x <= lo.x + m_tileSize &&
-                    proxy.max.z + halfVoxel.z >= lo.z && proxy.minAndShape.z - halfVoxel.z <= lo.z + m_tileSize) {
+                if (proxy.max.y >= volMinY && proxy.minAndShape.y <= volMaxY &&
+                    proxy.max.x + halfVoxel.x >= loX && proxy.minAndShape.x - halfVoxel.x <= loX + colStep.x &&
+                    proxy.max.z + halfVoxel.z >= loZ && proxy.minAndShape.z - halfVoxel.z <= loZ + colStep.y) {
                     m_columns.push_back(static_cast<GLuint>(&proxy - m_proxies.data()));
                 }
             }
@@ -113,7 +147,10 @@ void Vxgi::Inject(GLuint height, GLuint effects, GLuint terrainLayers, GLuint te
     m_inject.Use();
     m_inject.SetVec3("uVolumeMin", m_origin);
     m_inject.SetVec3("uVolumeExtent", m_extent);
-    glUniform2i(glGetUniformLocation(m_inject.Id(), "uMapCells"), cols, rows);
+    glUniform2f(glGetUniformLocation(m_inject.Id(), "uTerrainMin"), m_terrainOrigin.x, m_terrainOrigin.y);
+    m_inject.SetFloat("uTerrainCellSize", m_tileSize);
+    glUniform2i(glGetUniformLocation(m_inject.Id(), "uMapCells"), mapCols, mapRows);
+    glUniform2i(glGetUniformLocation(m_inject.Id(), "uColumnCells"), colCols, colRows);
     m_inject.SetVec3("uSun", sun);
     shadows.ConfigureLighting(m_inject, shadowSettings);
     lights.Configure(m_inject);

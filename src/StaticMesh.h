@@ -21,7 +21,9 @@ public:
     StaticMesh& operator=(StaticMesh&& other) noexcept;
 
     void Draw() const;
-    void DrawMaterials(const Shader& shader, const MaterialLibrary& library, bool pbr) const;
+    void DrawSubPartGeometry(int partIndex) const;
+    void DrawMaterials(const Shader& shader, const MaterialLibrary& library, bool pbr,
+                       const glm::vec3* emissiveOverride = nullptr, float emissiveScale = 1.0F) const;
     void DrawSubPart(int partIndex, const Shader& shader, const MaterialLibrary& library, bool pbr) const;
     void DrawSubPartTextured(int partIndex, GLuint fallbackWhite, GLuint fallbackNormal, GLuint fallbackBlack) const;
     int PartCount() const { return static_cast<int>(m_parts.size()); }

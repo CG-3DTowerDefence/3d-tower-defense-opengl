@@ -81,6 +81,8 @@ add_executable(tower_defense
     src/LevelEditorData.cpp
     src/RenderPipeline.cpp
     src/RenderTargets.cpp
+    src/BackdropManifest.cpp
+    src/SceneBackdrop.cpp
     src/SceneRenderer.cpp
     src/SceneEnvironment.cpp
     src/ScreenEffects.cpp
@@ -141,6 +143,7 @@ set(TD_RUNTIME_SHADER_FILES
     atmosphere_skyview.comp ibl_skyview.frag
     froxel_inject.comp froxel_integrate.comp froxel_apply.frag
     gpu_cull.comp mdi_mesh.vert mdi_mesh.frag mdi_shadow.vert
+    backdrop_ocean.vert backdrop_ocean.frag
     terrain.frag swe_wetness.comp
     hiz_build.comp hiz_preview.comp
     vxgi_inject.comp vxgi_mipmap.comp vxgi_aniso_mipmap.comp vxgi_preview.comp vxgi.glsl vxgi_trace.frag vxgi_upsample.frag
@@ -158,7 +161,7 @@ file(GLOB TD_BUILTIN_LEVEL_FILES CONFIGURE_DEPENDS "${TD_ASSETS}/levels/*.json")
 file(GLOB TD_RUNTIME_MODEL_FILES CONFIGURE_DEPENDS "${TD_ASSETS}/models/*.glb")
 add_custom_target(tower_defense_assets
     COMMAND ${CMAKE_COMMAND} -E make_directory
-        "${TD_RUNTIME_ASSETS}/shaders" "${TD_RUNTIME_ASSETS}/models" "${TD_RUNTIME_ASSETS}/audio" "${TD_RUNTIME_ASSETS}/levels"
+        "${TD_RUNTIME_ASSETS}/shaders" "${TD_RUNTIME_ASSETS}/models" "${TD_RUNTIME_ASSETS}/audio" "${TD_RUNTIME_ASSETS}/levels" "${TD_RUNTIME_ASSETS}/backdrops" "${TD_RUNTIME_ASSETS}/models/backdrops"
     COMMAND ${CMAKE_COMMAND} -E rm -f
         "${TD_RUNTIME_ASSETS}/levels/classic.json" "${TD_RUNTIME_ASSETS}/levels/fungi_dam.json"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${TD_BUILTIN_LEVEL_FILES} "${TD_RUNTIME_ASSETS}/levels"
@@ -166,6 +169,8 @@ add_custom_target(tower_defense_assets
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${TD_ASSETS}/LTC-LICENSE.txt" "${TD_RUNTIME_ASSETS}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${TD_RUNTIME_MODEL_FILES} "${TD_RUNTIME_ASSETS}/models"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${TD_ASSETS}/backdrops" "${TD_RUNTIME_ASSETS}/backdrops"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${TD_ASSETS}/models/backdrops" "${TD_RUNTIME_ASSETS}/models/backdrops"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${TD_ASSETS}/audio/party-dj.mp3" "${TD_ASSETS}/audio/party-beat.txt" "${TD_ASSETS}/audio/README.md"
         "${TD_RUNTIME_ASSETS}/audio"
@@ -355,6 +360,16 @@ target_compile_definitions(model_test PRIVATE
 target_link_libraries(model_test PRIVATE glm::glm)
 td_set_warnings(model_test)
 add_test(NAME model_test COMMAND model_test)
+
+add_executable(backdrop_test tests/backdrop_test.cpp src/BackdropManifest.cpp src/MapGrid.cpp src/SkinnedModel.cpp src/StaticModel.cpp src/ImageDecode.cpp)
+target_include_directories(backdrop_test PRIVATE src ${CGLTF_INCLUDE_DIR})
+target_include_directories(backdrop_test SYSTEM PRIVATE ${STB_INCLUDE_DIR})
+target_compile_definitions(backdrop_test PRIVATE
+    TD_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
+)
+target_link_libraries(backdrop_test PRIVATE glm::glm)
+td_set_warnings(backdrop_test)
+add_test(NAME backdrop_test COMMAND backdrop_test)
 
 # The same editor commands used by F3, without the window or drawing translation units.
 add_library(editor_test_core STATIC src/LevelEditorData.cpp ${TD_CORE_SOURCES})

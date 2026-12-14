@@ -370,6 +370,7 @@ SceneRenderer::SceneRenderer(const std::filesystem::path& shaderDir, const std::
       m_jellyShader(shaderDir / "mushroom_translucent.vert", shaderDir / "mushroom_jelly.frag"),
       m_glassShader(shaderDir / "mushroom_translucent.vert", shaderDir / "mushroom_glass.frag"),
       m_gpuDriven(shaderDir),
+      m_backdrop(shaderDir),
       m_hizPyramid(shaderDir),
       m_vxgi(shaderDir),
       m_clouds(shaderDir),
@@ -400,7 +401,7 @@ SceneRenderer::SceneRenderer(const std::filesystem::path& shaderDir, const std::
     m_fallbackNormal = CreateSolidTex1x1(128, 128, 255, 255);
     m_fallbackBlack = CreateSolidTex1x1(0, 0, 0, 255);
     m_modules = {&m_pipeline, &m_pipeline.EffectsLifecycle(), &m_fluidSim, &m_pbr.Atmosphere(),
-                 &m_portals, &m_vfx, &m_gpuDriven, &m_vxgi, &m_hizPyramid, &m_clouds, &m_particles,
+                 &m_portals, &m_vfx, &m_gpuDriven, &m_backdrop, &m_vxgi, &m_hizPyramid, &m_clouds, &m_particles,
                  &m_prayerSnow, &m_shadowMap, &m_spotShadows, &m_snapshotVisuals};
     m_enemyFeedback.reserve(512);
     m_obstacleFeedback.reserve(64);
@@ -2213,6 +2214,39 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
                 dynLights.push_back(l);
             }
         }
+        if (settings.lights.enabled && m_backdrop.Active()) {
+            auto& dynLights = m_lights.MutableLights();
+            const float animTime = game.GetEnvironment().AnimationTime();
+            int spotIndex = 0;
+            for (const auto& spot : m_backdrop.SpotLights()) {
+                const glm::vec3 dir = EvaluateBackdropSpotDirection(
+                    spot.direction, animTime, spotIndex, spot.sweepMode, spot.sweepSpeed, spot.sweepPhase);
+                glm::vec3 spotPos = spot.position;
+                if (spot.emitterOffset > 0.0F) {
+                    const glm::vec3 horiz{dir.x, 0.0F, dir.z};
+                    const float hLen = glm::length(horiz);
+                    spotPos += (hLen > 1e-4F ? (horiz / hLen) : dir) * spot.emitterOffset;
+                }
+                const float innerCos = std::cos(glm::radians(spot.innerConeDegrees));
+                const float outerCos = std::cos(glm::radians(spot.outerConeDegrees));
+                DynamicLights::Light l{};
+                l.positionRadius = {spotPos, spot.range};
+                l.colorIntensity = {spot.color, spot.intensity};
+                l.directionOuter = {dir, outerCos};
+                l.coneType = {innerCos, 1.0F, -1.0F, spot.castShadow ? 0.0F : 1.0F};
+                dynLights.push_back(l);
+                ++spotIndex;
+            }
+            for (const auto& pt : m_backdrop.PointLights()) {
+                const float pulse = EvaluateBackdropPulse(pt.pulseMode, animTime, pt.pulsePhase);
+                DynamicLights::Light l{};
+                l.positionRadius = {pt.position, pt.range};
+                l.colorIntensity = {pt.color, pt.intensity * pulse};
+                l.directionOuter = {0.0F, -1.0F, 0.0F, -1.0F};
+                l.coneType = {-1.0F, 0.0F, -1.0F, 0.0F};
+                dynLights.push_back(l);
+            }
+        }
         m_spotShadows.PrepareSlots(m_lights, settings.spotShadows);
     } else {
         LightSettings disabled;
@@ -2240,6 +2274,11 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     if (useMdi) {
         BuildStaticInstances(game, beat, settings);
         m_gpuDriven.UploadAndCullPass1(unjitteredViewProj, m_prevHiZViewProj, m_hizPyramid, settings.gpuDriven);
+        if (m_backdrop.MdiReady()) {
+            m_backdrop.PrepareMdiFrame(game.GetEnvironment().AnimationTime(),
+                                       unjitteredViewProj, m_prevHiZViewProj, m_hizPyramid,
+                                       settings.gpuDriven);
+        }
     }
     timer.Mark(GpuTimer::GpuCullEnd);
     if (settings.shadows.enabled) {
@@ -2295,20 +2334,35 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     DrawOpaque(game, camera, viewProjection, unjitteredViewProj, prevViewProj, beat, settings, useMdi);
     const auto renderSize = m_pipeline.Size();
     const bool retest = useMdi && m_gpuDriven.NeedsRetest();
+    const bool backdropRetest = useMdi && m_backdrop.NeedsMdiRetest();
+    const bool anyRetest = retest || backdropRetest;
     timer.Mark(GpuTimer::RetestHiZStart);
-    if (retest) {
+    if (anyRetest) {
         m_hizPyramid.Build(m_pipeline.GBufferDepth(), renderSize.x, renderSize.y);
     }
     timer.Mark(GpuTimer::RetestHiZEnd);
     if (retest) {
         m_gpuDriven.CullPass2(viewProjection, m_hizPyramid);
     }
+    if (backdropRetest) {
+        m_backdrop.CullMdiPass2(viewProjection, m_hizPyramid);
+    }
     timer.Mark(GpuTimer::RetestCullEnd);
     if (retest) {
         m_gpuDriven.DrawGeometryPass2(viewProjection, unjitteredViewProj, prevViewProj, settings.pbr.normalStrength);
     }
+    if (backdropRetest) {
+        const float backdropWet = preset == AtmospherePreset::NeonRainNight
+            ? 0.72F
+            : (preset == AtmospherePreset::TidalDam ? 0.44F : 0.0F);
+        m_backdrop.DrawMdiGeometryPass2(viewProjection, unjitteredViewProj, prevViewProj,
+                                        settings.pbr.normalStrength, backdropWet, env.AnimationTime());
+    }
     if (useMdi) {
         m_gpuDriven.CommitStatsReadback();
+        if (m_backdrop.MdiReady()) {
+            m_backdrop.CommitMdiStatsReadback();
+        }
     }
     timer.Mark(GpuTimer::OpaqueEnd);
     const bool resetDecalHistory = !m_hasPrevFrame || (env.AnimationTime() < m_prevAnimTime);
@@ -2318,7 +2372,7 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     const bool hierarchicalSsr = settings.ssr.opaqueEnabled || settings.ssr.waterEnabled || settings.ssr.Inspect();
     const bool needHiZ = deferred && ((useMdi && settings.gpuDriven.occlusionCulling) || hierarchicalSsr);
     if (needHiZ) {
-        const GLuint retestStats = retest ? m_gpuDriven.RetestStatsForRefresh() : 0;
+        const GLuint retestStats = (retest && !backdropRetest) ? m_gpuDriven.RetestStatsForRefresh() : 0;
         m_hizPyramid.Build(m_pipeline.GBufferDepth(), renderSize.x, renderSize.y, retestStats);
         m_prevHiZViewProj = viewProjection;
     } else {
@@ -2478,6 +2532,8 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
                 break;
         }
         if (preset == AtmospherePreset::DuskRuins) ambientFog = {0.32F, 0.17F, 0.075F};
+        if (preset == AtmospherePreset::NeonRainNight) ambientFog = {0.008F, 0.015F, 0.036F};
+        if (preset == AtmospherePreset::TidalDam) ambientFog = {0.038F, 0.072F, 0.105F};
         const float snowWeight = std::clamp(game.GetSnowSkillWeight(), 0.0F, 1.0F);
         ambientFog = glm::mix(ambientFog, glm::vec3{0.18F, 0.33F, 0.50F}, snowWeight * 0.65F);
         const float effectiveEnv = settings.volumetric.overrideEnvDensity
@@ -2486,7 +2542,8 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
         const float prayerFog = 0.42F * snowWeight * settings.volumetric.froxelDensityScale;
         const auto& props = game.Level().sceneProps;
         const bool searchlights = settings.lights.enabled && settings.volumetric.spotShadowBeams &&
-            std::any_of(props.begin(), props.end(), [](const auto& p) { return p.kind == ScenePropKind::Searchlight; });
+            (std::any_of(props.begin(), props.end(), [](const auto& p) { return p.kind == ScenePropKind::Searchlight; }) ||
+             !m_backdrop.SpotLights().empty());
         const float debugDensity = settings.volumetric.viewOnly ? 0.35F : 0.0F;
         const float baseSigmaT =
             (std::max({effectiveEnv, debugDensity, searchlights ? 0.18F : 0.0F}) + prayerFog) * 0.055F;
@@ -2577,7 +2634,13 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     if (runAutoExposure) {
         const bool resetAutoExp = !m_autoExposureInitialized || (env.AnimationTime() < m_prevAnimTime);
         const float adaptDt = game.IsPaused() ? 0.0F : deltaSeconds;
-        m_pipeline.UpdateAutoExposure(adaptDt, resetAutoExp, settings.autoExposure);
+        AutoExposureSettings autoExp = settings.autoExposure;
+        if (preset == AtmospherePreset::NeonRainNight) {
+            // Preserve true midnight contrast so neon signs stay saturated and puddles reflect cleanly.
+            autoExp.evBias -= 0.45F;
+            autoExp.maxExposure = std::min(autoExp.maxExposure, 1.15F);
+        }
+        m_pipeline.UpdateAutoExposure(adaptDt, resetAutoExp, autoExp);
         m_autoExposureInitialized = true;
     } else if (!settings.autoExposure.enabled) {
         m_autoExposureInitialized = false;
@@ -2956,7 +3019,22 @@ GpuDrivenStats SceneRenderer::GpuDrivenStatsNow(const RenderSettings& settings) 
     const bool useMdi = settings.path == RenderPath::DeferredPbr && settings.useStaticModels &&
                         settings.gpuDriven.enabled && m_gpuDriven.IsReady();
     if (useMdi) {
-        return m_gpuDriven.Stats();
+        GpuDrivenStats combined = m_gpuDriven.Stats();
+        if (m_backdrop.MdiReady()) {
+            const GpuDrivenStats& bd = m_backdrop.MdiStats();
+            combined.totalObjectInstances += bd.totalObjectInstances;
+            combined.totalSubmeshInstances += bd.totalSubmeshInstances;
+            combined.frustumCulledInstances += bd.frustumCulledInstances;
+            combined.occlusionCulledInstances += bd.occlusionCulledInstances;
+            combined.visibleSubmeshInstances += bd.visibleSubmeshInstances;
+            combined.pass2VisibleInstances += bd.pass2VisibleInstances;
+            combined.staticDrawCalls += bd.staticDrawCalls;
+            combined.cullRatioPercent = combined.totalSubmeshInstances > 0
+                ? 100.0F * static_cast<float>(combined.totalSubmeshInstances - combined.visibleSubmeshInstances) /
+                      static_cast<float>(combined.totalSubmeshInstances)
+                : 0.0F;
+        }
+        return combined;
     }
     GpuDrivenStats s;
     s.totalObjectInstances = m_lastCpuStaticObjects;
@@ -3106,6 +3184,16 @@ void SceneRenderer::UpdateLtcLights(const Game& game, const BeatFrame& beat, con
         const bool impaired = tower.IsFrozen() || tower.IsStunned();
         m_ltc.Add(center, axes * glm::vec3{0.20F, 0, 0}, axes * glm::vec3{0, 0.135F, 0.035F},
                   TowerEmissionColor(tower.placement.preset), impaired ? 2.2F : 7.2F, 2.45F, settings.twoSided);
+    }
+    // Fill remaining LTC area-light budget (strictly after gameplay lights) with priority-sorted backdrop neon signs.
+    if (m_backdrop.Active()) {
+        const float animTime = game.GetEnvironment().AnimationTime();
+        for (const auto& area : m_backdrop.AreaLights()) {
+            if (m_ltc.Count() >= LtcAreaLights::kMaxLights) break;
+            const float pulse = EvaluateBackdropPulse(area.pulseMode, animTime, area.pulsePhase);
+            m_ltc.Add(area.center, area.halfWidth, area.halfHeight, area.color,
+                      area.intensity * pulse, area.range, area.twoSided || settings.twoSided);
+        }
     }
     m_ltc.Upload();
 }
@@ -3293,6 +3381,16 @@ void SceneRenderer::InjectVoxels(const Game& game, const BeatFrame& beat, const 
                 {0.20F, 0.18F, 0.14F});
         }
     }
+    if (m_backdrop.Active()) {
+        const float animTime = game.GetEnvironment().AnimationTime();
+        for (const auto& inst : m_backdrop.Instances()) {
+            if (!inst.vxgiProxy) continue;
+            const float pulse = EvaluateBackdropPulse(inst.pulseMode, animTime, inst.pulsePhase);
+            m_vxgi.AddProxy(inst.worldCenter - inst.worldHalfExtent,
+                            inst.worldCenter + inst.worldHalfExtent,
+                            inst.vxgiAlbedo, inst.vxgiEmissionBase * pulse, false);
+        }
+    }
     m_vxgi.Inject(m_terrainTexture, m_groundEffects->Id(), m_terrainWeightTexture,
                   m_terrainMaterials.BaseColorArray(), m_pbr.SunRadiance(settings.pbr), m_shadowMap,
                   settings.shadows, m_lights, settings.vxgi, preview);
@@ -3448,11 +3546,17 @@ void SceneRenderer::DrawShadowCasters(const Game& game, const BeatFrame& beat, c
     DrawMesh(m_map, glm::mat4{1.0F}, glm::vec4{1.0F}, &depth);
     if (useMdi) {
         m_gpuDriven.DrawShadow(lightSpace);
+        if (m_backdrop.MdiReady()) {
+            m_backdrop.DrawMdiShadow(lightSpace);
+        }
         depth.Use();
         depth.SetMat4("uViewProjection", lightSpace);
         if (!m_m1TowerVisuals.empty()) DrawStructures(game, beat, &depth, false, true);
     } else {
         DrawStructures(game, beat, &depth);
+        if (m_backdrop.Active()) {
+            m_backdrop.DrawLegacyShadow(depth);
+        }
         if (settings.gpuDriven.stressInstances > 0) {
             DrawPeripheralStressCpu(game, settings.gpuDriven.stressInstances, &depth, false);
         }
@@ -3548,13 +3652,15 @@ void SceneRenderer::DrawOpaque(const Game& game, const Camera& camera, const glm
     m_terrainShader.SetFloat("uPomDepth", settings.pom.depth);
     m_terrainShader.SetInt("uPomMinLayers", std::min(settings.pom.minLayers, settings.pom.maxLayers));
     m_terrainShader.SetInt("uPomMaxLayers", settings.pom.maxLayers);
+    const float rainWetness = preset == AtmospherePreset::NeonRainNight ? 0.72F : 0.0F;
+    m_terrainShader.SetFloat("uAnimationTime", environment.AnimationTime());
     m_terrainShader.SetInt("uPortalResonance", false);
     m_terrainShader.SetInt("uTerrainPbrEnabled", settings.terrain.enabled ? 1 : 0);
     m_terrainShader.SetFloat("uHeightBlendDepth", settings.terrain.heightBlendDepth);
     m_terrainShader.SetFloat("uMarkerPreserve", settings.terrain.markerPreserve);
     m_terrainShader.SetInt("uDynamicWetness", settings.terrain.dynamicWetness ? 1 : 0);
     m_terrainShader.SetFloat("uWetDarken", settings.terrain.wetDarken);
-    m_terrainShader.SetFloat("uRainWetness", preset == AtmospherePreset::NeonRainNight ? 0.32F : 0.0F);
+    m_terrainShader.SetFloat("uRainWetness", rainWetness);
     m_terrainShader.SetFloat("uWetMinRoughness", settings.terrain.wetMinRoughness);
     m_terrainShader.SetInt("uViewWetness", settings.terrain.viewWetness ? 1 : 0);
     const glm::vec2 waterMin = m_fluidSim.GridMin();
@@ -3596,8 +3702,15 @@ void SceneRenderer::DrawOpaque(const Game& game, const Camera& camera, const glm
                                                        dark ? 0.82F : 1.0F, 1.0F});
     m_shader.SetInt("uLit", 1);
 
+    const float backdropWet = preset == AtmospherePreset::NeonRainNight
+        ? 0.72F
+        : (preset == AtmospherePreset::TidalDam ? 0.44F : 0.0F);
     if (useMdi) {
         m_gpuDriven.DrawGeometryPass1(viewProjection, unjitteredViewProj, prevViewProj, settings.pbr.normalStrength);
+        if (m_backdrop.MdiReady()) {
+            m_backdrop.DrawMdiGeometryPass1(viewProjection, unjitteredViewProj, prevViewProj,
+                                            settings.pbr.normalStrength, backdropWet, environment.AnimationTime());
+        }
         glBindTextureUnit(0, m_terrainTexture);
         glBindTextureUnit(1, m_groundEffects->Id());
         m_shader.Use();
@@ -3607,6 +3720,12 @@ void SceneRenderer::DrawOpaque(const Game& game, const Camera& camera, const glm
         m_lastCpuStaticObjects = 0;
         m_lastCpuStaticSubmeshes = 0;
         DrawStructures(game, beat, nullptr, settings.pbr.enabled);
+        if (m_backdrop.Active()) {
+            m_backdrop.DrawLegacyOpaque(m_shader, m_pbr.Materials(), settings.pbr.enabled,
+                                        environment.AnimationTime(),
+                                        m_lastCpuStaticObjects, m_lastCpuStaticSubmeshes, m_lastCpuStaticDrawCalls,
+                                        backdropWet);
+        }
         // Count static object submesh draws for CPU vs MDI live comparison in F1 panel.
         for (const auto& tower : game.Towers()) {
             ++m_lastCpuStaticObjects;
@@ -3644,6 +3763,15 @@ void SceneRenderer::DrawOpaque(const Game& game, const Camera& camera, const glm
         if (settings.gpuDriven.stressInstances > 0) {
             DrawPeripheralStressCpu(game, settings.gpuDriven.stressInstances, nullptr, settings.pbr.enabled);
         }
+    }
+    if (m_backdrop.HasOceanSurfaces()) {
+        m_backdrop.DrawOcean(viewProjection, unjitteredViewProj, prevViewProj,
+                             camera.Position(), m_shadowMap.LightDirection(),
+                             environment.AnimationTime(), settings.pbr.normalStrength,
+                             deferred, true,
+                             useMdi ? nullptr : &m_lastCpuStaticObjects,
+                             useMdi ? nullptr : &m_lastCpuStaticSubmeshes,
+                             useMdi ? nullptr : &m_lastCpuStaticDrawCalls);
     }
     if (m_gallery.Active()) {
         m_shader.Use();
@@ -6016,7 +6144,7 @@ void SceneRenderer::RenderPortals(const Game& game, const glm::mat4& mainView,
             m_terrainShader.SetFloat("uMarkerPreserve", settings.terrain.markerPreserve);
             m_terrainShader.SetInt("uDynamicWetness", settings.terrain.dynamicWetness ? 1 : 0);
             m_terrainShader.SetFloat("uWetDarken", settings.terrain.wetDarken);
-            m_terrainShader.SetFloat("uRainWetness", preset == AtmospherePreset::NeonRainNight ? 0.32F : 0.0F);
+            m_terrainShader.SetFloat("uRainWetness", preset == AtmospherePreset::NeonRainNight ? 0.72F : 0.0F);
             m_terrainShader.SetFloat("uWetMinRoughness", settings.terrain.wetMinRoughness);
             m_terrainShader.SetInt("uViewWetness", 0);
             const glm::vec2 wMin = m_fluidSim.GridMin();
@@ -6051,6 +6179,12 @@ void SceneRenderer::RenderPortals(const Game& game, const glm::mat4& mainView,
             m_shader.SetVec3("uEye", vc.eye);
             m_shader.SetInt("uLit", 1);
             DrawStructures(game, beat, nullptr, settings.pbr.enabled);
+            if (m_backdrop.HasOceanSurfaces()) {
+                m_backdrop.DrawOcean(portalVP, portalVP, portalVP,
+                                     vc.eye, m_shadowMap.LightDirection(),
+                                     environment.AnimationTime(), settings.pbr.normalStrength,
+                                     false, false);
+            }
             DrawDrones(nullptr, settings.pbr.enabled, false);
             // Hollow-cube spawn / goal gates must also appear inside portal views.
             DrawGateMarkers(game, nullptr);

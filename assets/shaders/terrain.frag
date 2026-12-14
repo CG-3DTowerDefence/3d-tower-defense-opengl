@@ -206,6 +206,68 @@ vec3 WetnessHeatmap(float w) {
     return mix(c2, c3, (w - 0.75) / 0.25);
 }
 
+float RainHash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+
+vec2 RainHash22(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+float RainValueNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = RainHash21(i);
+    float b = RainHash21(i + vec2(1.0, 0.0));
+    float c = RainHash21(i + vec2(0.0, 1.0));
+    float d = RainHash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float RainPuddleMask(vec2 worldXZ, float surfaceHeight, float rainWetness) {
+    float macro = RainValueNoise(worldXZ * 0.52 + vec2(1.7, -2.3));
+    float mid = RainValueNoise(worldXZ * 1.32 + vec2(-4.1, 3.6));
+    float fine = RainValueNoise(worldXZ * 2.85 + vec2(7.2, -1.4));
+    float field = macro * 0.58 + mid * 0.30 + fine * 0.12 - (surfaceHeight - 0.5) * 0.24;
+    float coverage = clamp(rainWetness * 1.32, 0.0, 1.0);
+    return smoothstep(0.41, 0.59, field) * coverage;
+}
+
+vec2 RainRippleLayer(vec2 worldXZ, float scale, float speed, float timeOffset, float animTime) {
+    vec2 uv = worldXZ * scale;
+    vec2 cell = floor(uv);
+    vec2 local = fract(uv);
+    vec2 grad = vec2(0.0);
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            vec2 nb = cell + vec2(float(dx), float(dy));
+            vec2 rnd = RainHash22(nb + vec2(timeOffset * 13.7, timeOffset * 7.3));
+            vec2 center = vec2(float(dx), float(dy)) + (0.20 + 0.60 * rnd);
+            vec2 delta = local - center;
+            float dist = length(delta);
+            if (dist > 0.58 || dist < 1e-4) continue;
+            float age = fract(animTime * speed + rnd.x * 3.7 + rnd.y * 5.3 + timeOffset);
+            float radius = age * 0.46;
+            float ringDist = dist - radius;
+            float env = exp(-ringDist * ringDist * 190.0) * (1.0 - age) * smoothstep(0.0, 0.08, age);
+            float wave = cos(ringDist * 42.0) * env;
+            grad += (delta / dist) * wave;
+        }
+    }
+    return grad;
+}
+
+vec2 RainRippleNormalOffset(vec2 worldXZ, float animTime) {
+    vec2 r0 = RainRippleLayer(worldXZ, 2.15, 0.92, 0.0, animTime);
+    vec2 r1 = RainRippleLayer(worldXZ + vec2(3.7, -2.1), 3.45, 1.18, 0.47, animTime);
+    return r0 * 0.62 + r1 * 0.38;
+}
+
 vec3 NoDeployFinish(vec3 albedo, float surface, vec2 cellUv, bool top, float footprint) {
     bool high = surface > 1.5;
     vec3 stone = high ? vec3(0.085, 0.105, 0.135) : vec3(0.065, 0.072, 0.078);
@@ -382,18 +444,44 @@ void main() {
         waterUv = clamp(waterUv, vec2(effectCell) / cells + halfTexel,
                         (vec2(effectCell) + 1.0) / cells - halfTexel);
         float rawWet = (uDynamicWetness || uViewWetness) ? clamp(texture(uWetnessMap, waterUv).r, 0.0, 1.0) : 0.0;
-        if (top) rawWet = max(rawWet, uRainWetness);
+        float rainPuddle = 0.0;
+        if (top && uRainWetness > 0.01) {
+            rainPuddle = RainPuddleMask(vWorldPosition.xz, blendedHeight, uRainWetness);
+            float rainBaseWet = mix(uRainWetness * 0.48, 1.0, rainPuddle);
+            rawWet = max(rawWet, rainBaseWet);
+        }
         if (!top) {
             // Keep lower cliff bases wet during/after tide, fading smoothly toward dry high-ground tops.
             rawWet *= 1.0 - smoothstep(0.14, 0.55, vWorldPosition.y);
+            if (uRainWetness > 0.01) {
+                rawWet = max(rawWet, uRainWetness * 0.32);
+            }
         }
         // Recessed grooves/pores hold moisture slightly longer while raised ridges dry first.
         float localWet = clamp(rawWet * 1.16 - blendedHeight * 0.20 * (1.0 - rawWet), 0.0, 1.0);
         if (uDynamicWetness && localWet > 0.001) {
-            m.base.rgb *= mix(1.0, 1.0 - uWetDarken, localWet * (1.0 - m.metallic));
-            float wetFilm = smoothstep(0.12, 0.85, localWet);
-            m.roughness = mix(m.roughness, uWetMinRoughness, wetFilm);
-            m.normal = SafeUnit(mix(m.normal, geometricNormal, 0.58 * wetFilm), geometricNormal);
+            if (top && uRainWetness > 0.01) {
+                // Distinct material contrast: tactile damp rough concrete (>= SSR cutoff) vs glossy mirror puddles.
+                float darken = mix(uWetDarken * 0.85, min(0.70, uWetDarken * 1.38), rainPuddle);
+                m.base.rgb *= mix(1.0, 1.0 - darken, localWet * (1.0 - m.metallic));
+                float dampRough = clamp(mix(m.roughness, 0.62, clamp(uRainWetness * 0.70, 0.0, 1.0)), 0.56, 0.82);
+                float puddleRough = min(uWetMinRoughness, 0.060);
+                float sweFilm = smoothstep(0.12, 0.85, clamp(texture(uWetnessMap, waterUv).r, 0.0, 1.0));
+                float rainRough = mix(dampRough, puddleRough, rainPuddle);
+                m.roughness = min(rainRough, mix(m.roughness, uWetMinRoughness, sweFilm));
+                float flatten = max(mix(0.18, 0.96, rainPuddle), 0.58 * sweFilm);
+                m.normal = SafeUnit(mix(m.normal, geometricNormal, flatten), geometricNormal);
+                if (rainPuddle > 0.06) {
+                    vec2 ripple = RainRippleNormalOffset(vWorldPosition.xz, uAnimationTime);
+                    m.normal = SafeUnit(m.normal + vec3(ripple.x, 0.0, ripple.y) * (0.055 * rainPuddle),
+                                        geometricNormal);
+                }
+            } else {
+                m.base.rgb *= mix(1.0, 1.0 - uWetDarken, localWet * (1.0 - m.metallic));
+                float wetFilm = smoothstep(0.12, 0.85, localWet);
+                m.roughness = mix(m.roughness, uWetMinRoughness, wetFilm);
+                m.normal = SafeUnit(mix(m.normal, geometricNormal, 0.58 * wetFilm), geometricNormal);
+            }
         }
 
         if (uViewWetness && uWriteGBuffer) {

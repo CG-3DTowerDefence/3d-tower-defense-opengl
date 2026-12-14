@@ -88,7 +88,9 @@ private:
     bool m_directionalReady = false;
     glm::vec3 m_origin{-8.0F, -1.0F, -4.0F};
     glm::vec3 m_extent{16.0F, 4.4F, 8.0F};
+    glm::vec2 m_terrainOrigin{-8.0F, -4.0F};
     glm::ivec2 m_mapCells{16, 8};
+    glm::ivec2 m_columnCells{16, 8};
     float m_tileSize = 1.0F;
     std::vector<Proxy> m_proxies;
     std::vector<GLuint> m_columns;

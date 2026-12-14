@@ -37,7 +37,7 @@ out vec3 vWorldPosition;
 out vec4 vCurrClip;
 out vec4 vPrevClip;
 out vec4 vColorTint;
-out vec3 vEmissiveOverride;
+out vec4 vEmissiveOverride;
 flat out uint vMaterialId;
 
 void main() {
@@ -56,7 +56,7 @@ void main() {
     vCurrClip = uUnjitteredViewProj * world;
     vPrevClip = uPrevViewProj * prevWorld;
     vColorTint = inst.colorTint;
-    vEmissiveOverride = inst.emissiveOverride.rgb;
+    vEmissiveOverride = inst.emissiveOverride;
     vMaterialId = inst.materialId;
 
     gl_Position = uViewProjection * world;

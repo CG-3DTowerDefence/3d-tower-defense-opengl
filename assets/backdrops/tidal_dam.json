@@ -1,0 +1,3147 @@
+{
+  "version": 1,
+  "preset": "tidal_dam",
+  "assets": {
+    "seawall": "models/backdrops/iberia/tidal_seawall_segment.glb",
+    "sluice_gate": "models/backdrops/iberia/sluice_gate_winch.glb",
+    "pier_steps": "models/backdrops/iberia/pier_bollard_steps.glb",
+    "seaborn_reef": "models/backdrops/iberia/reef_seaborn_cluster.glb",
+    "golden_lighthouse": "models/backdrops/iberia/iberia_golden_lighthouse.glb",
+    "arched_viaduct": "models/backdrops/iberia/iberia_arched_viaduct.glb",
+    "galleon_wreck": "models/backdrops/iberia/beached_galleon_wreck.glb",
+    "watchtower_lamp": "models/backdrops/iberia/tidal_watchtower_lamp.glb",
+    "dark_sea": "models/backdrops/iberia/dark_sea_expanse.glb",
+    "sea_arch": "models/backdrops/iberia/sea_arch_monolith.glb",
+    "sea_stack": "models/backdrops/iberia/jagged_sea_stack.glb",
+    "ruined_lighthouse": "models/backdrops/iberia/distant_ruined_lighthouse.glb"
+  },
+  "instances": [
+    {
+      "asset": "dark_sea",
+      "anchor": "board_center",
+      "position": [
+        -64.0,
+        -0.82,
+        -64.0
+      ],
+      "yawDegrees": 0.0,
+      "scale": 1.0,
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.62,
+        0.72,
+        0.82
+      ],
+      "waterSurface": true
+    },
+    {
+      "asset": "dark_sea",
+      "anchor": "board_center",
+      "position": [
+        -64.0,
+        -0.82,
+        -32.0
+      ],
+      "yawDegrees": 0.0,
+      "scale": 1.0,
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.62,
+        0.72,
+        0.82
+      ],
+      "waterSurface": true
+    },
+    {
+      "asset": "dark_sea",
+      "anchor": "board_center",
+      "position": [
+        -64.0,
+        -0.82,
+        0.0
+      ],
+      "yawDegrees": 0.0,
+      "scale": 1.0,
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.62,
+        0.72,
+        0.82
+      ],
+      "waterSurface": true
+    },
+    {
+      "asset": "dark_sea",
+      "anchor": "board_center",
+      "position": [
+        -64.0,
+        -0.82,
+        32.0
+      ],
+      "yawDegrees": 0.0,
+      "scale": 1.0,
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.62,
+        0.72,
+        0.82
+      ],
+      "waterSurface": true
+    },
+    {
+      "asset": "dark_sea",
+      "anchor": "board_center",
+      "position": [
+        -64.0,
+        -0.82,
+        64.0
+      ],
+      "yawDegrees": 0.0,
+      "scale": 1.0,
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.62,
+        0.72,
+        0.82
+      ],
+      "waterSurface": true
+    },
+    {
+      "asset": "dark_sea",
+      "anchor": "board_center",
+      "position": [
+        -32.0,
+        -0.82,
+        -64.0
+      ],
+      "yawDegrees": 0.0,
+      "scale": 1.0,
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.62,
+        0.72,
+        0.82
+      ],
+      "waterSurface": true
+    },
+    {
+      "asset": "dark_sea",
+      "anchor": "board_center",
+      "position": [
+        -32.0,
+        -0.82,
+        -32.0
+      ],
+      "yawDegrees": 0.0,
+      "scale": 1.0,
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.76,
+        0.84,
+        0.92
+      ],
+      "waterSurface": true
+    },
+    {
+      "asset": "dark_sea",
+      "anchor": "board_center",
+      "position": [
+        -32.0,
+        -0.82,
+        0.0
+      ],
+      "yawDegrees": 0.0,
+      "scale": 1.0,
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.76,
+        0.84,
+        0.92
+      ],
+      "waterSurface": true
+    },
+    {
+      "asset": "dark_sea",
+      "anchor": "board_center",
+      "position": [
+        -32.0,
+        -0.82,
+        32.0
+      ],
+      "yawDegrees": 0.0,
+      "scale": 1.0,
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.76,
+        0.84,
+        0.92
+      ],
+      "waterSurface": true
+    },
+    {
+      "asset": "dark_sea",
+      "anchor": "board_center",
+      "position": [
+        -32.0,
+        -0.82,
+        64.0
+      ],
+      "yawDegrees": 0.0,
+      "scale": 1.0,
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.62,
+        0.72,
+        0.82
+      ],
+      "waterSurface": true
+    },
+    {
+      "asset": "dark_sea",
+      "anchor": "board_center",
+      "position": [
+        0.0,
+        -0.82,
+        -64.0
+      ],
+      "yawDegrees": 0.0,
+      "scale": 1.0,
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.62,
+        0.72,
+        0.82
+      ],
+      "waterSurface": true
+    },
+    {
+      "asset": "dark_sea",
+      "anchor": "board_center",
+      "position": [
+        0.0,
+        -0.82,
+        -32.0
+      ],
+      "yawDegrees": 0.0,
+      "scale": 1.0,
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.76,
+        0.84,
+        0.92
+      ],
+      "waterSurface": true
+    },
+    {
+      "asset": "dark_sea",
+      "anchor": "board_center",
+      "position": [
+        0.0,
+        -0.82,
+        0.0
+      ],
+      "yawDegrees": 0.0,
+      "scale": 1.0,
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.76,
+        0.84,
+        0.92
+      ],
+      "waterSurface": true
+    },
+    {
+      "asset": "dark_sea",
+      "anchor": "board_center",
+      "position": [
+        0.0,
+        -0.82,
+        32.0
+      ],
+      "yawDegrees": 0.0,
+      "scale": 1.0,
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.76,
+        0.84,
+        0.92
+      ],
+      "waterSurface": true
+    },
+    {
+      "asset": "dark_sea",
+      "anchor": "board_center",
+      "position": [
+        0.0,
+        -0.82,
+        64.0
+      ],
+      "yawDegrees": 0.0,
+      "scale": 1.0,
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.62,
+        0.72,
+        0.82
+      ],
+      "waterSurface": true
+    },
+    {
+      "asset": "dark_sea",
+      "anchor": "board_center",
+      "position": [
+        32.0,
+        -0.82,
+        -64.0
+      ],
+      "yawDegrees": 0.0,
+      "scale": 1.0,
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.62,
+        0.72,
+        0.82
+      ],
+      "waterSurface": true
+    },
+    {
+      "asset": "dark_sea",
+      "anchor": "board_center",
+      "position": [
+        32.0,
+        -0.82,
+        -32.0
+      ],
+      "yawDegrees": 0.0,
+      "scale": 1.0,
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.76,
+        0.84,
+        0.92
+      ],
+      "waterSurface": true
+    },
+    {
+      "asset": "dark_sea",
+      "anchor": "board_center",
+      "position": [
+        32.0,
+        -0.82,
+        0.0
+      ],
+      "yawDegrees": 0.0,
+      "scale": 1.0,
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.76,
+        0.84,
+        0.92
+      ],
+      "waterSurface": true
+    },
+    {
+      "asset": "dark_sea",
+      "anchor": "board_center",
+      "position": [
+        32.0,
+        -0.82,
+        32.0
+      ],
+      "yawDegrees": 0.0,
+      "scale": 1.0,
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.76,
+        0.84,
+        0.92
+      ],
+      "waterSurface": true
+    },
+    {
+      "asset": "dark_sea",
+      "anchor": "board_center",
+      "position": [
+        32.0,
+        -0.82,
+        64.0
+      ],
+      "yawDegrees": 0.0,
+      "scale": 1.0,
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.62,
+        0.72,
+        0.82
+      ],
+      "waterSurface": true
+    },
+    {
+      "asset": "dark_sea",
+      "anchor": "board_center",
+      "position": [
+        64.0,
+        -0.82,
+        -64.0
+      ],
+      "yawDegrees": 0.0,
+      "scale": 1.0,
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.62,
+        0.72,
+        0.82
+      ],
+      "waterSurface": true
+    },
+    {
+      "asset": "dark_sea",
+      "anchor": "board_center",
+      "position": [
+        64.0,
+        -0.82,
+        -32.0
+      ],
+      "yawDegrees": 0.0,
+      "scale": 1.0,
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.62,
+        0.72,
+        0.82
+      ],
+      "waterSurface": true
+    },
+    {
+      "asset": "dark_sea",
+      "anchor": "board_center",
+      "position": [
+        64.0,
+        -0.82,
+        0.0
+      ],
+      "yawDegrees": 0.0,
+      "scale": 1.0,
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.62,
+        0.72,
+        0.82
+      ],
+      "waterSurface": true
+    },
+    {
+      "asset": "dark_sea",
+      "anchor": "board_center",
+      "position": [
+        64.0,
+        -0.82,
+        32.0
+      ],
+      "yawDegrees": 0.0,
+      "scale": 1.0,
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.62,
+        0.72,
+        0.82
+      ],
+      "waterSurface": true
+    },
+    {
+      "asset": "dark_sea",
+      "anchor": "board_center",
+      "position": [
+        64.0,
+        -0.82,
+        64.0
+      ],
+      "yawDegrees": 0.0,
+      "scale": 1.0,
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.62,
+        0.72,
+        0.82
+      ],
+      "waterSurface": true
+    },
+    {
+      "asset": "seawall",
+      "anchor": "board_north",
+      "position": [
+        -5.55,
+        -0.72,
+        0.7
+      ],
+      "yawDegrees": 0.0,
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "pulseMode": "none",
+      "castShadow": true,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0
+    },
+    {
+      "asset": "seawall",
+      "anchor": "board_north",
+      "position": [
+        -3.55,
+        -0.72,
+        0.7
+      ],
+      "yawDegrees": 0.0,
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "pulseMode": "none",
+      "castShadow": true,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0
+    },
+    {
+      "asset": "seawall",
+      "anchor": "board_north",
+      "position": [
+        -1.55,
+        -0.72,
+        0.7
+      ],
+      "yawDegrees": 0.0,
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "pulseMode": "none",
+      "castShadow": true,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0
+    },
+    {
+      "asset": "seawall",
+      "anchor": "board_north",
+      "position": [
+        0.45,
+        -0.72,
+        0.7
+      ],
+      "yawDegrees": 0.0,
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "pulseMode": "none",
+      "castShadow": true,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0
+    },
+    {
+      "asset": "seawall",
+      "anchor": "board_north",
+      "position": [
+        1.72,
+        -0.72,
+        0.7
+      ],
+      "yawDegrees": 0.0,
+      "scale": [
+        0.72,
+        1.0,
+        1.0
+      ],
+      "pulseMode": "none",
+      "castShadow": true,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0
+    },
+    {
+      "asset": "seawall",
+      "anchor": "board_north",
+      "position": [
+        4.55,
+        -0.72,
+        0.7
+      ],
+      "yawDegrees": 0.0,
+      "scale": [
+        1.02,
+        1.0,
+        1.0
+      ],
+      "pulseMode": "none",
+      "castShadow": true,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0
+    },
+    {
+      "asset": "seawall",
+      "anchor": "board_north",
+      "position": [
+        2.22,
+        -0.72,
+        0.48
+      ],
+      "yawDegrees": 90.0,
+      "scale": [
+        0.56,
+        0.96,
+        0.92
+      ],
+      "pulseMode": "none",
+      "castShadow": true,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0
+    },
+    {
+      "asset": "seawall",
+      "anchor": "board_north",
+      "position": [
+        3.78,
+        -0.72,
+        0.48
+      ],
+      "yawDegrees": -90.0,
+      "scale": [
+        0.56,
+        0.96,
+        0.92
+      ],
+      "pulseMode": "none",
+      "castShadow": true,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0
+    },
+    {
+      "asset": "sluice_gate",
+      "anchor": "board_north",
+      "position": [
+        3.0,
+        -0.58,
+        -0.46
+      ],
+      "yawDegrees": 0.0,
+      "scale": [
+        0.94,
+        1.02,
+        1.0
+      ],
+      "pulseMode": "none",
+      "castShadow": true,
+      "vxgiProxy": true,
+      "vxgiEmissive": 0.14
+    },
+    {
+      "asset": "pier_steps",
+      "anchor": "board_north",
+      "position": [
+        -3.1,
+        -0.78,
+        -0.02
+      ],
+      "yawDegrees": 180.0,
+      "scale": 1.0,
+      "pulseMode": "none",
+      "castShadow": true,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0
+    },
+    {
+      "asset": "pier_steps",
+      "anchor": "board_north",
+      "position": [
+        0.2,
+        -0.78,
+        -0.02
+      ],
+      "yawDegrees": 180.0,
+      "scale": 1.0,
+      "pulseMode": "none",
+      "castShadow": true,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0
+    },
+    {
+      "asset": "seaborn_reef",
+      "anchor": "board_north",
+      "position": [
+        -5.35,
+        -0.62,
+        -0.48
+      ],
+      "yawDegrees": 22.0,
+      "scale": [
+        1.1,
+        1.0,
+        1.05
+      ],
+      "pulseMode": "breathe",
+      "castShadow": true,
+      "vxgiProxy": true,
+      "vxgiEmissive": 0.55,
+      "pulsePhase": 0.2
+    },
+    {
+      "asset": "seaborn_reef",
+      "anchor": "board_north",
+      "position": [
+        -1.25,
+        -0.6,
+        -0.85
+      ],
+      "yawDegrees": -35.0,
+      "scale": [
+        1.28,
+        1.12,
+        1.22
+      ],
+      "pulseMode": "breathe",
+      "castShadow": true,
+      "vxgiProxy": true,
+      "vxgiEmissive": 0.55,
+      "pulsePhase": 0.8
+    },
+    {
+      "asset": "seaborn_reef",
+      "anchor": "board_north",
+      "position": [
+        5.45,
+        -0.62,
+        -0.35
+      ],
+      "yawDegrees": 118.0,
+      "scale": [
+        1.15,
+        1.05,
+        1.1
+      ],
+      "pulseMode": "breathe",
+      "castShadow": true,
+      "vxgiProxy": true,
+      "vxgiEmissive": 0.55,
+      "pulsePhase": 1.6
+    },
+    {
+      "asset": "seaborn_reef",
+      "anchor": "board_north",
+      "position": [
+        -6.2,
+        -0.64,
+        -2.3
+      ],
+      "yawDegrees": 58.0,
+      "scale": [
+        1.35,
+        1.18,
+        1.25
+      ],
+      "pulseMode": "breathe",
+      "castShadow": true,
+      "vxgiProxy": true,
+      "vxgiEmissive": 0.55,
+      "pulsePhase": 2.4
+    },
+    {
+      "asset": "seaborn_reef",
+      "anchor": "board_north",
+      "position": [
+        1.3,
+        -0.64,
+        -2.65
+      ],
+      "yawDegrees": -72.0,
+      "scale": [
+        1.2,
+        1.05,
+        1.15
+      ],
+      "pulseMode": "breathe",
+      "castShadow": true,
+      "vxgiProxy": true,
+      "vxgiEmissive": 0.55,
+      "pulsePhase": 3.1
+    },
+    {
+      "asset": "sluice_gate",
+      "anchor": "board_west",
+      "position": [
+        -0.54,
+        -0.58,
+        -2.35
+      ],
+      "yawDegrees": 90.0,
+      "scale": [
+        0.82,
+        1.0,
+        1.0
+      ],
+      "pulseMode": "none",
+      "castShadow": true,
+      "vxgiProxy": true,
+      "vxgiEmissive": 0.14
+    },
+    {
+      "asset": "sluice_gate",
+      "anchor": "board_west",
+      "position": [
+        -0.54,
+        -0.58,
+        -0.45
+      ],
+      "yawDegrees": 90.0,
+      "scale": [
+        0.82,
+        1.0,
+        1.0
+      ],
+      "pulseMode": "none",
+      "castShadow": true,
+      "vxgiProxy": true,
+      "vxgiEmissive": 0.14
+    },
+    {
+      "asset": "seawall",
+      "anchor": "board_west",
+      "position": [
+        0.7,
+        -0.72,
+        1.02
+      ],
+      "yawDegrees": 90.0,
+      "scale": [
+        1.02,
+        1.0,
+        1.0
+      ],
+      "pulseMode": "none",
+      "castShadow": true,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0
+    },
+    {
+      "asset": "seawall",
+      "anchor": "board_west",
+      "position": [
+        0.7,
+        -0.72,
+        3.02
+      ],
+      "yawDegrees": 90.0,
+      "scale": [
+        1.02,
+        0.96,
+        1.0
+      ],
+      "pulseMode": "none",
+      "castShadow": true,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0
+    },
+    {
+      "asset": "seawall",
+      "anchor": "board_west",
+      "position": [
+        0.22,
+        -0.72,
+        0.28
+      ],
+      "yawDegrees": 180.0,
+      "scale": [
+        0.58,
+        0.96,
+        0.92
+      ],
+      "pulseMode": "none",
+      "castShadow": true,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0
+    },
+    {
+      "asset": "pier_steps",
+      "anchor": "board_west",
+      "position": [
+        -0.02,
+        -0.78,
+        2.0
+      ],
+      "yawDegrees": -90.0,
+      "scale": 1.0,
+      "pulseMode": "none",
+      "castShadow": true,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0
+    },
+    {
+      "asset": "seaborn_reef",
+      "anchor": "board_west",
+      "position": [
+        -0.9,
+        -0.6,
+        2.75
+      ],
+      "yawDegrees": 42.0,
+      "scale": [
+        1.25,
+        1.1,
+        1.2
+      ],
+      "pulseMode": "breathe",
+      "castShadow": true,
+      "vxgiProxy": true,
+      "vxgiEmissive": 0.5,
+      "pulsePhase": 2.1
+    },
+    {
+      "asset": "seaborn_reef",
+      "anchor": "board_west",
+      "position": [
+        -1.65,
+        -0.62,
+        1.05
+      ],
+      "yawDegrees": -28.0,
+      "scale": [
+        1.12,
+        1.02,
+        1.08
+      ],
+      "pulseMode": "breathe",
+      "castShadow": true,
+      "vxgiProxy": true,
+      "vxgiEmissive": 0.5,
+      "pulsePhase": 0.9
+    },
+    {
+      "asset": "seaborn_reef",
+      "anchor": "board_west",
+      "position": [
+        -2.3,
+        -0.64,
+        -3.5
+      ],
+      "yawDegrees": 84.0,
+      "scale": [
+        1.35,
+        1.15,
+        1.25
+      ],
+      "pulseMode": "breathe",
+      "castShadow": true,
+      "vxgiProxy": true,
+      "vxgiEmissive": 0.5,
+      "pulsePhase": 4.0
+    },
+    {
+      "asset": "seawall",
+      "anchor": "board_east",
+      "position": [
+        -0.7,
+        -0.72,
+        -2.02
+      ],
+      "yawDegrees": -90.0,
+      "scale": [
+        1.02,
+        1.0,
+        1.0
+      ],
+      "pulseMode": "none",
+      "castShadow": true,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0
+    },
+    {
+      "asset": "seawall",
+      "anchor": "board_east",
+      "position": [
+        -0.7,
+        -0.72,
+        -0.02
+      ],
+      "yawDegrees": -90.0,
+      "scale": [
+        1.02,
+        1.0,
+        1.0
+      ],
+      "pulseMode": "none",
+      "castShadow": true,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0
+    },
+    {
+      "asset": "seawall",
+      "anchor": "board_east",
+      "position": [
+        -0.7,
+        -0.72,
+        1.44
+      ],
+      "yawDegrees": -90.0,
+      "scale": [
+        0.56,
+        1.0,
+        1.0
+      ],
+      "pulseMode": "none",
+      "castShadow": true,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0
+    },
+    {
+      "asset": "sluice_gate",
+      "anchor": "board_east",
+      "position": [
+        0.52,
+        -0.58,
+        2.5
+      ],
+      "yawDegrees": -90.0,
+      "scale": [
+        0.82,
+        0.96,
+        0.96
+      ],
+      "pulseMode": "none",
+      "castShadow": true,
+      "vxgiProxy": true,
+      "vxgiEmissive": 0.14
+    },
+    {
+      "asset": "seawall",
+      "anchor": "board_east",
+      "position": [
+        -0.7,
+        -0.76,
+        3.52
+      ],
+      "yawDegrees": -90.0,
+      "scale": [
+        0.54,
+        0.88,
+        1.0
+      ],
+      "pulseMode": "none",
+      "castShadow": true,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0
+    },
+    {
+      "asset": "pier_steps",
+      "anchor": "board_east",
+      "position": [
+        0.02,
+        -0.78,
+        -0.82
+      ],
+      "yawDegrees": 90.0,
+      "scale": 1.0,
+      "pulseMode": "none",
+      "castShadow": true,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0
+    },
+    {
+      "asset": "seaborn_reef",
+      "anchor": "board_east",
+      "position": [
+        0.85,
+        -0.6,
+        0.65
+      ],
+      "yawDegrees": -44.0,
+      "scale": [
+        1.26,
+        1.1,
+        1.2
+      ],
+      "pulseMode": "breathe",
+      "castShadow": true,
+      "vxgiProxy": true,
+      "vxgiEmissive": 0.5,
+      "pulsePhase": 3.6
+    },
+    {
+      "asset": "seaborn_reef",
+      "anchor": "board_east",
+      "position": [
+        1.45,
+        -0.62,
+        -2.15
+      ],
+      "yawDegrees": 66.0,
+      "scale": [
+        1.18,
+        1.05,
+        1.12
+      ],
+      "pulseMode": "breathe",
+      "castShadow": true,
+      "vxgiProxy": true,
+      "vxgiEmissive": 0.5,
+      "pulsePhase": 1.4
+    },
+    {
+      "asset": "seaborn_reef",
+      "anchor": "board_east",
+      "position": [
+        2.45,
+        -0.64,
+        3.85
+      ],
+      "yawDegrees": 140.0,
+      "scale": [
+        1.25,
+        1.0,
+        1.18
+      ],
+      "pulseMode": "breathe",
+      "castShadow": true,
+      "vxgiProxy": true,
+      "vxgiEmissive": 0.5,
+      "pulsePhase": 4.7
+    },
+    {
+      "asset": "seawall",
+      "anchor": "board_south",
+      "position": [
+        -4.6,
+        -0.88,
+        0.28
+      ],
+      "yawDegrees": 180.0,
+      "scale": [
+        0.98,
+        0.7,
+        1.0
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0
+    },
+    {
+      "asset": "seawall",
+      "anchor": "board_south",
+      "position": [
+        -2.75,
+        -0.88,
+        0.28
+      ],
+      "yawDegrees": 180.0,
+      "scale": [
+        0.98,
+        0.7,
+        1.0
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0
+    },
+    {
+      "asset": "seawall",
+      "anchor": "board_south",
+      "position": [
+        -0.92,
+        -0.88,
+        0.28
+      ],
+      "yawDegrees": 180.0,
+      "scale": [
+        0.98,
+        0.7,
+        1.0
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0
+    },
+    {
+      "asset": "seawall",
+      "anchor": "board_south",
+      "position": [
+        0.92,
+        -0.88,
+        0.28
+      ],
+      "yawDegrees": 180.0,
+      "scale": [
+        0.98,
+        0.7,
+        1.0
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0
+    },
+    {
+      "asset": "seawall",
+      "anchor": "board_south",
+      "position": [
+        2.75,
+        -0.88,
+        0.28
+      ],
+      "yawDegrees": 180.0,
+      "scale": [
+        0.98,
+        0.7,
+        1.0
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0
+    },
+    {
+      "asset": "seawall",
+      "anchor": "board_south",
+      "position": [
+        4.6,
+        -0.88,
+        0.28
+      ],
+      "yawDegrees": 180.0,
+      "scale": [
+        0.98,
+        0.7,
+        1.0
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0
+    },
+    {
+      "asset": "seaborn_reef",
+      "anchor": "board_south",
+      "position": [
+        -6.8,
+        -0.92,
+        1.85
+      ],
+      "yawDegrees": 18.0,
+      "scale": [
+        1.25,
+        0.74,
+        1.15
+      ],
+      "pulseMode": "breathe",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "pulsePhase": 0.5
+    },
+    {
+      "asset": "seaborn_reef",
+      "anchor": "board_south",
+      "position": [
+        -2.3,
+        -0.92,
+        3.2
+      ],
+      "yawDegrees": -52.0,
+      "scale": [
+        1.1,
+        0.68,
+        1.05
+      ],
+      "pulseMode": "breathe",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "pulsePhase": 1.9
+    },
+    {
+      "asset": "seaborn_reef",
+      "anchor": "board_south",
+      "position": [
+        3.4,
+        -0.92,
+        3.6
+      ],
+      "yawDegrees": 74.0,
+      "scale": [
+        1.15,
+        0.7,
+        1.1
+      ],
+      "pulseMode": "breathe",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "pulsePhase": 3.3
+    },
+    {
+      "asset": "seaborn_reef",
+      "anchor": "board_south",
+      "position": [
+        6.7,
+        -0.92,
+        2.05
+      ],
+      "yawDegrees": -110.0,
+      "scale": [
+        1.25,
+        0.74,
+        1.15
+      ],
+      "pulseMode": "breathe",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "pulsePhase": 4.4
+    },
+    {
+      "asset": "golden_lighthouse",
+      "anchor": "board_north",
+      "position": [
+        -8.6,
+        -0.75,
+        -8.8
+      ],
+      "yawDegrees": 24.0,
+      "scale": 1.08,
+      "pulseMode": "breathe",
+      "castShadow": true,
+      "vxgiProxy": true,
+      "vxgiEmissive": 0.0,
+      "pulsePhase": 0.0,
+      "colorTint": [
+        0.88,
+        0.86,
+        0.82
+      ]
+    },
+    {
+      "asset": "seaborn_reef",
+      "anchor": "board_north",
+      "position": [
+        -10.8,
+        -0.78,
+        -7.8
+      ],
+      "yawDegrees": 15.0,
+      "scale": [
+        2.3,
+        1.9,
+        2.1
+      ],
+      "pulseMode": "breathe",
+      "castShadow": true,
+      "vxgiProxy": true,
+      "vxgiEmissive": 0.45,
+      "pulsePhase": 0.4
+    },
+    {
+      "asset": "seaborn_reef",
+      "anchor": "board_north",
+      "position": [
+        -6.4,
+        -0.78,
+        -7.6
+      ],
+      "yawDegrees": -48.0,
+      "scale": [
+        2.1,
+        1.7,
+        1.95
+      ],
+      "pulseMode": "breathe",
+      "castShadow": true,
+      "vxgiProxy": true,
+      "vxgiEmissive": 0.45,
+      "pulsePhase": 1.5
+    },
+    {
+      "asset": "seaborn_reef",
+      "anchor": "board_north",
+      "position": [
+        -8.7,
+        -0.78,
+        -6.2
+      ],
+      "yawDegrees": 92.0,
+      "scale": [
+        2.0,
+        1.5,
+        1.8
+      ],
+      "pulseMode": "breathe",
+      "castShadow": true,
+      "vxgiProxy": true,
+      "vxgiEmissive": 0.45,
+      "pulsePhase": 2.7
+    },
+    {
+      "asset": "arched_viaduct",
+      "anchor": "board_north",
+      "position": [
+        7.4,
+        -0.75,
+        -7.2
+      ],
+      "yawDegrees": -18.0,
+      "scale": 1.08,
+      "pulseMode": "none",
+      "castShadow": true,
+      "vxgiProxy": true,
+      "vxgiEmissive": 0.08,
+      "colorTint": [
+        0.84,
+        0.84,
+        0.82
+      ]
+    },
+    {
+      "asset": "arched_viaduct",
+      "anchor": "board_east",
+      "position": [
+        6.2,
+        -0.75,
+        -6.4
+      ],
+      "yawDegrees": -68.0,
+      "scale": 1.0,
+      "pulseMode": "none",
+      "castShadow": true,
+      "vxgiProxy": true,
+      "vxgiEmissive": 0.08,
+      "colorTint": [
+        0.84,
+        0.84,
+        0.82
+      ]
+    },
+    {
+      "asset": "arched_viaduct",
+      "anchor": "board_west",
+      "position": [
+        -5.8,
+        -0.75,
+        -4.8
+      ],
+      "yawDegrees": 62.0,
+      "scale": 0.96,
+      "pulseMode": "none",
+      "castShadow": true,
+      "vxgiProxy": true,
+      "vxgiEmissive": 0.08,
+      "colorTint": [
+        0.84,
+        0.84,
+        0.82
+      ]
+    },
+    {
+      "asset": "galleon_wreck",
+      "anchor": "board_north",
+      "position": [
+        0.2,
+        -0.72,
+        -10.6
+      ],
+      "yawDegrees": 22.0,
+      "scale": 1.05,
+      "pulseMode": "none",
+      "castShadow": true,
+      "vxgiProxy": true,
+      "vxgiEmissive": 0.0
+    },
+    {
+      "asset": "galleon_wreck",
+      "anchor": "board_west",
+      "position": [
+        -9.2,
+        -0.78,
+        4.2
+      ],
+      "yawDegrees": -128.0,
+      "scale": 0.92,
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.84,
+        0.88,
+        0.94
+      ]
+    },
+    {
+      "asset": "watchtower_lamp",
+      "anchor": "board_north",
+      "position": [
+        -6.8,
+        -0.68,
+        -0.35
+      ],
+      "yawDegrees": 32.0,
+      "scale": 1.0,
+      "pulseMode": "none",
+      "castShadow": true,
+      "vxgiProxy": true,
+      "vxgiEmissive": 0.22
+    },
+    {
+      "asset": "watchtower_lamp",
+      "anchor": "board_north",
+      "position": [
+        5.6,
+        -0.68,
+        0.2
+      ],
+      "yawDegrees": -36.0,
+      "scale": 1.0,
+      "pulseMode": "none",
+      "castShadow": true,
+      "vxgiProxy": true,
+      "vxgiEmissive": 0.22
+    },
+    {
+      "asset": "watchtower_lamp",
+      "anchor": "board_west",
+      "position": [
+        -2.6,
+        -0.68,
+        2.9
+      ],
+      "yawDegrees": 72.0,
+      "scale": 0.96,
+      "pulseMode": "none",
+      "castShadow": true,
+      "vxgiProxy": true,
+      "vxgiEmissive": 0.22
+    },
+    {
+      "asset": "watchtower_lamp",
+      "anchor": "board_east",
+      "position": [
+        2.4,
+        -0.68,
+        -1.8
+      ],
+      "yawDegrees": -78.0,
+      "scale": 0.96,
+      "pulseMode": "none",
+      "castShadow": true,
+      "vxgiProxy": true,
+      "vxgiEmissive": 0.22
+    },
+    {
+      "asset": "seaborn_reef",
+      "anchor": "board_north",
+      "position": [
+        -3.6,
+        -0.74,
+        -8.2
+      ],
+      "yawDegrees": 45.0,
+      "scale": [
+        1.65,
+        1.35,
+        1.55
+      ],
+      "pulseMode": "breathe",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "pulsePhase": 1.1
+    },
+    {
+      "asset": "seaborn_reef",
+      "anchor": "board_north",
+      "position": [
+        3.8,
+        -0.74,
+        -9.4
+      ],
+      "yawDegrees": -30.0,
+      "scale": [
+        1.55,
+        1.25,
+        1.45
+      ],
+      "pulseMode": "breathe",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "pulsePhase": 2.5
+    },
+    {
+      "asset": "seaborn_reef",
+      "anchor": "board_north",
+      "position": [
+        11.6,
+        -0.74,
+        -4.8
+      ],
+      "yawDegrees": 125.0,
+      "scale": [
+        1.85,
+        1.5,
+        1.75
+      ],
+      "pulseMode": "breathe",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "pulsePhase": 3.8
+    },
+    {
+      "asset": "seaborn_reef",
+      "anchor": "board_north",
+      "position": [
+        -11.2,
+        -0.74,
+        -2.1
+      ],
+      "yawDegrees": -78.0,
+      "scale": [
+        1.7,
+        1.4,
+        1.6
+      ],
+      "pulseMode": "breathe",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "pulsePhase": 0.7
+    },
+    {
+      "asset": "sea_arch",
+      "anchor": "board_north",
+      "position": [
+        -24.0,
+        -0.95,
+        -22.0
+      ],
+      "yawDegrees": 28.0,
+      "scale": [
+        1.09,
+        0.81,
+        1.09
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.62,
+        0.7,
+        0.8
+      ]
+    },
+    {
+      "asset": "sea_arch",
+      "anchor": "board_north",
+      "position": [
+        -12.5,
+        -0.95,
+        -29.0
+      ],
+      "yawDegrees": -14.0,
+      "scale": [
+        1.19,
+        0.87,
+        1.14
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.62,
+        0.7,
+        0.8
+      ]
+    },
+    {
+      "asset": "sea_arch",
+      "anchor": "board_north",
+      "position": [
+        4.5,
+        -0.95,
+        -34.0
+      ],
+      "yawDegrees": 12.0,
+      "scale": [
+        1.28,
+        0.93,
+        1.23
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.62,
+        0.7,
+        0.8
+      ]
+    },
+    {
+      "asset": "sea_arch",
+      "anchor": "board_north",
+      "position": [
+        19.5,
+        -0.95,
+        -25.0
+      ],
+      "yawDegrees": -34.0,
+      "scale": [
+        1.14,
+        0.85,
+        1.12
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.62,
+        0.7,
+        0.8
+      ]
+    },
+    {
+      "asset": "sea_arch",
+      "anchor": "board_north",
+      "position": [
+        -36.0,
+        -1.05,
+        -42.0
+      ],
+      "yawDegrees": 40.0,
+      "scale": [
+        1.47,
+        1.07,
+        1.38
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.62,
+        0.7,
+        0.8
+      ]
+    },
+    {
+      "asset": "sea_arch",
+      "anchor": "board_north",
+      "position": [
+        -16.0,
+        -1.05,
+        -52.0
+      ],
+      "yawDegrees": 8.0,
+      "scale": [
+        1.57,
+        1.15,
+        1.47
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.62,
+        0.7,
+        0.8
+      ]
+    },
+    {
+      "asset": "sea_arch",
+      "anchor": "board_north",
+      "position": [
+        14.0,
+        -1.05,
+        -56.0
+      ],
+      "yawDegrees": -22.0,
+      "scale": [
+        1.61,
+        1.18,
+        1.52
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.62,
+        0.7,
+        0.8
+      ]
+    },
+    {
+      "asset": "sea_arch",
+      "anchor": "board_north",
+      "position": [
+        38.0,
+        -1.05,
+        -44.0
+      ],
+      "yawDegrees": -46.0,
+      "scale": [
+        1.47,
+        1.1,
+        1.38
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.62,
+        0.7,
+        0.8
+      ]
+    },
+    {
+      "asset": "sea_arch",
+      "anchor": "board_west",
+      "position": [
+        -20.0,
+        -0.95,
+        -14.0
+      ],
+      "yawDegrees": 68.0,
+      "scale": [
+        1.09,
+        0.81,
+        1.06
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.62,
+        0.7,
+        0.8
+      ]
+    },
+    {
+      "asset": "sea_arch",
+      "anchor": "board_west",
+      "position": [
+        -28.0,
+        -1.0,
+        6.0
+      ],
+      "yawDegrees": 96.0,
+      "scale": [
+        1.23,
+        0.9,
+        1.19
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.62,
+        0.7,
+        0.8
+      ]
+    },
+    {
+      "asset": "sea_arch",
+      "anchor": "board_west",
+      "position": [
+        -44.0,
+        -1.05,
+        -22.0
+      ],
+      "yawDegrees": 54.0,
+      "scale": [
+        1.47,
+        1.07,
+        1.38
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.62,
+        0.7,
+        0.8
+      ]
+    },
+    {
+      "asset": "sea_arch",
+      "anchor": "board_east",
+      "position": [
+        19.5,
+        -0.95,
+        -12.0
+      ],
+      "yawDegrees": -64.0,
+      "scale": [
+        1.12,
+        0.83,
+        1.09
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.62,
+        0.7,
+        0.8
+      ]
+    },
+    {
+      "asset": "sea_arch",
+      "anchor": "board_east",
+      "position": [
+        27.5,
+        -1.0,
+        7.5
+      ],
+      "yawDegrees": -94.0,
+      "scale": [
+        1.22,
+        0.89,
+        1.18
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.62,
+        0.7,
+        0.8
+      ]
+    },
+    {
+      "asset": "sea_arch",
+      "anchor": "board_east",
+      "position": [
+        44.0,
+        -1.05,
+        -20.0
+      ],
+      "yawDegrees": -52.0,
+      "scale": [
+        1.44,
+        1.07,
+        1.37
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.62,
+        0.7,
+        0.8
+      ]
+    },
+    {
+      "asset": "sea_stack",
+      "anchor": "board_north",
+      "position": [
+        -31.0,
+        -0.95,
+        -16.0
+      ],
+      "yawDegrees": 18.0,
+      "scale": [
+        0.97,
+        0.76,
+        0.97
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.6,
+        0.68,
+        0.78
+      ]
+    },
+    {
+      "asset": "sea_stack",
+      "anchor": "board_north",
+      "position": [
+        -18.5,
+        -0.95,
+        -20.5
+      ],
+      "yawDegrees": -42.0,
+      "scale": [
+        0.87,
+        0.67,
+        0.87
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.6,
+        0.68,
+        0.78
+      ]
+    },
+    {
+      "asset": "sea_stack",
+      "anchor": "board_north",
+      "position": [
+        -3.5,
+        -0.95,
+        -24.5
+      ],
+      "yawDegrees": 65.0,
+      "scale": [
+        0.83,
+        0.58,
+        0.85
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.6,
+        0.68,
+        0.78
+      ]
+    },
+    {
+      "asset": "sea_stack",
+      "anchor": "board_north",
+      "position": [
+        13.0,
+        -0.95,
+        -19.5
+      ],
+      "yawDegrees": -18.0,
+      "scale": [
+        0.87,
+        0.66,
+        0.87
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.6,
+        0.68,
+        0.78
+      ]
+    },
+    {
+      "asset": "sea_stack",
+      "anchor": "board_north",
+      "position": [
+        28.5,
+        -0.95,
+        -17.0
+      ],
+      "yawDegrees": 48.0,
+      "scale": [
+        1.01,
+        0.78,
+        0.99
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.6,
+        0.68,
+        0.78
+      ]
+    },
+    {
+      "asset": "sea_stack",
+      "anchor": "board_north",
+      "position": [
+        -46.0,
+        -1.05,
+        -28.0
+      ],
+      "yawDegrees": -25.0,
+      "scale": [
+        1.33,
+        1.02,
+        1.29
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.6,
+        0.68,
+        0.78
+      ]
+    },
+    {
+      "asset": "sea_stack",
+      "anchor": "board_north",
+      "position": [
+        -28.0,
+        -1.05,
+        -38.0
+      ],
+      "yawDegrees": 74.0,
+      "scale": [
+        1.24,
+        0.94,
+        1.2
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.6,
+        0.68,
+        0.78
+      ]
+    },
+    {
+      "asset": "sea_stack",
+      "anchor": "board_north",
+      "position": [
+        -6.0,
+        -1.05,
+        -44.0
+      ],
+      "yawDegrees": -80.0,
+      "scale": [
+        1.29,
+        0.87,
+        1.24
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.6,
+        0.68,
+        0.78
+      ]
+    },
+    {
+      "asset": "sea_stack",
+      "anchor": "board_north",
+      "position": [
+        11.5,
+        -1.05,
+        -40.0
+      ],
+      "yawDegrees": 32.0,
+      "scale": [
+        1.2,
+        0.98,
+        1.18
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.6,
+        0.68,
+        0.78
+      ]
+    },
+    {
+      "asset": "sea_stack",
+      "anchor": "board_north",
+      "position": [
+        29.0,
+        -1.05,
+        -36.0
+      ],
+      "yawDegrees": -54.0,
+      "scale": [
+        1.31,
+        0.99,
+        1.27
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.6,
+        0.68,
+        0.78
+      ]
+    },
+    {
+      "asset": "sea_stack",
+      "anchor": "board_north",
+      "position": [
+        48.0,
+        -1.05,
+        -30.0
+      ],
+      "yawDegrees": 16.0,
+      "scale": [
+        1.36,
+        1.04,
+        1.31
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.6,
+        0.68,
+        0.78
+      ]
+    },
+    {
+      "asset": "sea_stack",
+      "anchor": "board_north",
+      "position": [
+        -54.0,
+        -1.15,
+        -56.0
+      ],
+      "yawDegrees": 44.0,
+      "scale": [
+        1.7,
+        1.27,
+        1.61
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.6,
+        0.68,
+        0.78
+      ]
+    },
+    {
+      "asset": "sea_stack",
+      "anchor": "board_north",
+      "position": [
+        -26.0,
+        -1.15,
+        -64.0
+      ],
+      "yawDegrees": -62.0,
+      "scale": [
+        1.66,
+        1.16,
+        1.56
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.6,
+        0.68,
+        0.78
+      ]
+    },
+    {
+      "asset": "sea_stack",
+      "anchor": "board_north",
+      "position": [
+        2.0,
+        -1.15,
+        -66.0
+      ],
+      "yawDegrees": 22.0,
+      "scale": [
+        1.75,
+        1.22,
+        1.66
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.6,
+        0.68,
+        0.78
+      ]
+    },
+    {
+      "asset": "sea_stack",
+      "anchor": "board_north",
+      "position": [
+        28.0,
+        -1.15,
+        -62.0
+      ],
+      "yawDegrees": -38.0,
+      "scale": [
+        1.67,
+        1.25,
+        1.61
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.6,
+        0.68,
+        0.78
+      ]
+    },
+    {
+      "asset": "sea_stack",
+      "anchor": "board_north",
+      "position": [
+        56.0,
+        -1.15,
+        -54.0
+      ],
+      "yawDegrees": 82.0,
+      "scale": [
+        1.7,
+        1.19,
+        1.61
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.6,
+        0.68,
+        0.78
+      ]
+    },
+    {
+      "asset": "sea_stack",
+      "anchor": "board_west",
+      "position": [
+        -16.5,
+        -0.95,
+        1.5
+      ],
+      "yawDegrees": 35.0,
+      "scale": [
+        0.87,
+        0.63,
+        0.85
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.6,
+        0.68,
+        0.78
+      ]
+    },
+    {
+      "asset": "sea_stack",
+      "anchor": "board_west",
+      "position": [
+        -24.5,
+        -1.0,
+        -5.5
+      ],
+      "yawDegrees": -68.0,
+      "scale": [
+        1.1,
+        0.84,
+        1.06
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.6,
+        0.68,
+        0.78
+      ]
+    },
+    {
+      "asset": "sea_stack",
+      "anchor": "board_west",
+      "position": [
+        -38.0,
+        -1.05,
+        14.0
+      ],
+      "yawDegrees": 112.0,
+      "scale": [
+        1.31,
+        0.91,
+        1.24
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.6,
+        0.68,
+        0.78
+      ]
+    },
+    {
+      "asset": "sea_stack",
+      "anchor": "board_west",
+      "position": [
+        -52.0,
+        -1.1,
+        -8.0
+      ],
+      "yawDegrees": -18.0,
+      "scale": [
+        1.55,
+        1.15,
+        1.47
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.6,
+        0.68,
+        0.78
+      ]
+    },
+    {
+      "asset": "sea_stack",
+      "anchor": "board_east",
+      "position": [
+        16.5,
+        -0.95,
+        2.0
+      ],
+      "yawDegrees": -42.0,
+      "scale": [
+        0.87,
+        0.65,
+        0.85
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.6,
+        0.68,
+        0.78
+      ]
+    },
+    {
+      "asset": "sea_stack",
+      "anchor": "board_east",
+      "position": [
+        24.5,
+        -1.0,
+        -5.0
+      ],
+      "yawDegrees": 58.0,
+      "scale": [
+        1.09,
+        0.83,
+        1.05
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.6,
+        0.68,
+        0.78
+      ]
+    },
+    {
+      "asset": "sea_stack",
+      "anchor": "board_east",
+      "position": [
+        38.0,
+        -1.05,
+        15.0
+      ],
+      "yawDegrees": -108.0,
+      "scale": [
+        1.29,
+        0.89,
+        1.21
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.6,
+        0.68,
+        0.78
+      ]
+    },
+    {
+      "asset": "sea_stack",
+      "anchor": "board_east",
+      "position": [
+        52.0,
+        -1.1,
+        -6.0
+      ],
+      "yawDegrees": 26.0,
+      "scale": [
+        1.52,
+        1.14,
+        1.45
+      ],
+      "pulseMode": "none",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.6,
+        0.68,
+        0.78
+      ]
+    },
+    {
+      "asset": "ruined_lighthouse",
+      "anchor": "board_north",
+      "position": [
+        24.5,
+        -0.95,
+        -36.0
+      ],
+      "yawDegrees": -32.0,
+      "scale": 1.12,
+      "pulseMode": "beacon_strobe",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.64,
+        0.72,
+        0.82
+      ],
+      "pulsePhase": 0.6
+    },
+    {
+      "asset": "ruined_lighthouse",
+      "anchor": "board_north",
+      "position": [
+        -32.0,
+        -1.0,
+        -32.0
+      ],
+      "yawDegrees": 42.0,
+      "scale": 1.08,
+      "pulseMode": "breathe",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.64,
+        0.72,
+        0.82
+      ],
+      "pulsePhase": 1.8
+    },
+    {
+      "asset": "ruined_lighthouse",
+      "anchor": "board_north",
+      "position": [
+        -21.5,
+        -1.1,
+        -58.0
+      ],
+      "yawDegrees": 14.0,
+      "scale": 1.32,
+      "pulseMode": "beacon_strobe",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.64,
+        0.72,
+        0.82
+      ],
+      "pulsePhase": 2.9
+    },
+    {
+      "asset": "ruined_lighthouse",
+      "anchor": "board_west",
+      "position": [
+        -34.0,
+        -1.0,
+        -10.0
+      ],
+      "yawDegrees": 78.0,
+      "scale": 1.1,
+      "pulseMode": "breathe",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.64,
+        0.72,
+        0.82
+      ],
+      "pulsePhase": 0.3
+    },
+    {
+      "asset": "ruined_lighthouse",
+      "anchor": "board_east",
+      "position": [
+        34.0,
+        -1.0,
+        -8.5
+      ],
+      "yawDegrees": -82.0,
+      "scale": 1.1,
+      "pulseMode": "breathe",
+      "castShadow": false,
+      "vxgiProxy": false,
+      "vxgiEmissive": 0.0,
+      "colorTint": [
+        0.64,
+        0.72,
+        0.82
+      ],
+      "pulsePhase": 2.2
+    }
+  ],
+  "areaLights": [
+    {
+      "id": "lighthouse_fresnel_gold_ring",
+      "anchor": "board_north",
+      "center": [
+        -8.6,
+        12.91,
+        -8.8
+      ],
+      "halfWidth": [
+        1.15,
+        0.0,
+        0.55
+      ],
+      "halfHeight": [
+        0.0,
+        0.9,
+        0.0
+      ],
+      "color": [
+        1.0,
+        0.78,
+        0.34
+      ],
+      "intensity": 18.0,
+      "range": 30.0,
+      "priority": 10,
+      "twoSided": true,
+      "pulseMode": "breathe",
+      "pulsePhase": 0.0
+    },
+    {
+      "id": "viaduct_ne_amber_arches",
+      "anchor": "board_north",
+      "center": [
+        6.2,
+        2.2,
+        -5.8
+      ],
+      "halfWidth": [
+        1.8,
+        0.0,
+        0.9
+      ],
+      "halfHeight": [
+        0.0,
+        0.85,
+        0.0
+      ],
+      "color": [
+        1.0,
+        0.66,
+        0.24
+      ],
+      "intensity": 7.5,
+      "range": 18.0,
+      "priority": 8,
+      "twoSided": false,
+      "pulseMode": "none",
+      "pulsePhase": 0.0
+    },
+    {
+      "id": "seaborn_reef_north_cyan",
+      "anchor": "board_north",
+      "center": [
+        -1.25,
+        0.42,
+        -0.85
+      ],
+      "halfWidth": [
+        1.45,
+        0.0,
+        0.0
+      ],
+      "halfHeight": [
+        0.0,
+        0.45,
+        0.0
+      ],
+      "color": [
+        0.12,
+        0.92,
+        0.98
+      ],
+      "intensity": 5.5,
+      "range": 13.5,
+      "priority": 8,
+      "twoSided": false,
+      "pulseMode": "breathe",
+      "pulsePhase": 0.8
+    },
+    {
+      "id": "sluice_north_amber_window",
+      "anchor": "board_north",
+      "center": [
+        3.0,
+        1.45,
+        -0.15
+      ],
+      "halfWidth": [
+        1.1,
+        0.0,
+        0.0
+      ],
+      "halfHeight": [
+        0.0,
+        0.55,
+        0.0
+      ],
+      "color": [
+        1.0,
+        0.64,
+        0.22
+      ],
+      "intensity": 5.5,
+      "range": 12.0,
+      "priority": 7,
+      "twoSided": false,
+      "pulseMode": "none",
+      "pulsePhase": 0.0
+    },
+    {
+      "id": "seaborn_reef_west_cyan",
+      "anchor": "board_west",
+      "center": [
+        -0.9,
+        0.42,
+        2.75
+      ],
+      "halfWidth": [
+        0.0,
+        0.0,
+        -1.25
+      ],
+      "halfHeight": [
+        0.0,
+        0.45,
+        0.0
+      ],
+      "color": [
+        0.14,
+        0.9,
+        0.96
+      ],
+      "intensity": 4.8,
+      "range": 12.0,
+      "priority": 7,
+      "twoSided": false,
+      "pulseMode": "breathe",
+      "pulsePhase": 2.1
+    },
+    {
+      "id": "seaborn_reef_east_aqua",
+      "anchor": "board_east",
+      "center": [
+        0.85,
+        0.42,
+        0.65
+      ],
+      "halfWidth": [
+        0.0,
+        0.0,
+        1.25
+      ],
+      "halfHeight": [
+        0.0,
+        0.45,
+        0.0
+      ],
+      "color": [
+        0.1,
+        0.88,
+        0.94
+      ],
+      "intensity": 4.8,
+      "range": 12.0,
+      "priority": 7,
+      "twoSided": false,
+      "pulseMode": "breathe",
+      "pulsePhase": 3.6
+    }
+  ],
+  "spotLights": [
+    {
+      "id": "lighthouse_beam_primary",
+      "anchor": "board_north",
+      "position": [
+        -8.6,
+        12.91,
+        -8.8
+      ],
+      "direction": [
+        0.64,
+        -0.25,
+        0.72
+      ],
+      "color": [
+        1.0,
+        0.76,
+        0.3
+      ],
+      "intensity": 38.0,
+      "range": 48.0,
+      "innerConeDegrees": 6.5,
+      "outerConeDegrees": 15.0,
+      "castShadow": true,
+      "priority": 12,
+      "sweepMode": "rotate360",
+      "sweepSpeed": 0.55,
+      "sweepPhase": -0.65,
+      "emitterOffset": 1.5
+    },
+    {
+      "id": "lighthouse_beam_counter",
+      "anchor": "board_north",
+      "position": [
+        -8.6,
+        12.91,
+        -8.8
+      ],
+      "direction": [
+        0.64,
+        -0.25,
+        0.72
+      ],
+      "color": [
+        1.0,
+        0.7,
+        0.24
+      ],
+      "intensity": 28.0,
+      "range": 44.0,
+      "innerConeDegrees": 7.5,
+      "outerConeDegrees": 16.5,
+      "castShadow": true,
+      "priority": 11,
+      "sweepMode": "rotate360",
+      "sweepSpeed": 0.55,
+      "sweepPhase": 2.491593,
+      "emitterOffset": 1.5
+    }
+  ],
+  "pointLights": [
+    {
+      "id": "watchlamp_nw_amber",
+      "anchor": "board_north",
+      "position": [
+        -6.32,
+        3.55,
+        0.42
+      ],
+      "color": [
+        1.0,
+        0.66,
+        0.22
+      ],
+      "intensity": 5.2,
+      "range": 10.5,
+      "priority": 9,
+      "pulseMode": "breathe",
+      "pulsePhase": 0.4
+    },
+    {
+      "id": "watchlamp_ne_amber",
+      "anchor": "board_north",
+      "position": [
+        5.08,
+        3.55,
+        0.94
+      ],
+      "color": [
+        1.0,
+        0.66,
+        0.22
+      ],
+      "intensity": 5.2,
+      "range": 10.5,
+      "priority": 9,
+      "pulseMode": "breathe",
+      "pulsePhase": 1.6
+    },
+    {
+      "id": "watchlamp_west_amber",
+      "anchor": "board_west",
+      "position": [
+        -1.72,
+        3.38,
+        3.18
+      ],
+      "color": [
+        1.0,
+        0.64,
+        0.2
+      ],
+      "intensity": 4.6,
+      "range": 9.5,
+      "priority": 8,
+      "pulseMode": "none",
+      "pulsePhase": 0.0
+    },
+    {
+      "id": "watchlamp_east_amber",
+      "anchor": "board_east",
+      "position": [
+        1.52,
+        3.38,
+        -1.6
+      ],
+      "color": [
+        1.0,
+        0.64,
+        0.2
+      ],
+      "intensity": 4.6,
+      "range": 9.5,
+      "priority": 8,
+      "pulseMode": "none",
+      "pulsePhase": 0.0
+    },
+    {
+      "id": "sluice_west_amber",
+      "anchor": "board_west",
+      "position": [
+        -0.08,
+        1.1,
+        -1.4
+      ],
+      "color": [
+        1.0,
+        0.62,
+        0.2
+      ],
+      "intensity": 3.8,
+      "range": 8.5,
+      "priority": 7,
+      "pulseMode": "none",
+      "pulsePhase": 0.0
+    },
+    {
+      "id": "sluice_east_amber",
+      "anchor": "board_east",
+      "position": [
+        0.05,
+        1.05,
+        2.5
+      ],
+      "color": [
+        1.0,
+        0.62,
+        0.2
+      ],
+      "intensity": 3.6,
+      "range": 8.5,
+      "priority": 7,
+      "pulseMode": "none",
+      "pulsePhase": 0.0
+    },
+    {
+      "id": "seaborn_biolum_nw_pool",
+      "anchor": "board_north",
+      "position": [
+        -5.35,
+        0.35,
+        -0.48
+      ],
+      "color": [
+        0.12,
+        0.94,
+        0.98
+      ],
+      "intensity": 3.8,
+      "range": 8.5,
+      "priority": 8,
+      "pulseMode": "breathe",
+      "pulsePhase": 0.2
+    },
+    {
+      "id": "seaborn_biolum_north_pool",
+      "anchor": "board_north",
+      "position": [
+        -1.25,
+        0.35,
+        -0.85
+      ],
+      "color": [
+        0.1,
+        0.92,
+        0.96
+      ],
+      "intensity": 4.2,
+      "range": 9.0,
+      "priority": 8,
+      "pulseMode": "breathe",
+      "pulsePhase": 1.1
+    },
+    {
+      "id": "seaborn_biolum_west_pool",
+      "anchor": "board_west",
+      "position": [
+        -0.9,
+        0.35,
+        2.75
+      ],
+      "color": [
+        0.14,
+        0.9,
+        0.96
+      ],
+      "intensity": 3.6,
+      "range": 8.0,
+      "priority": 7,
+      "pulseMode": "breathe",
+      "pulsePhase": 2.3
+    },
+    {
+      "id": "seaborn_biolum_east_pool",
+      "anchor": "board_east",
+      "position": [
+        0.85,
+        0.35,
+        0.65
+      ],
+      "color": [
+        0.1,
+        0.88,
+        0.94
+      ],
+      "intensity": 3.6,
+      "range": 8.0,
+      "priority": 7,
+      "pulseMode": "breathe",
+      "pulsePhase": 3.5
+    }
+  ]
+}

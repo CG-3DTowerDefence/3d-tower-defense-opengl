@@ -48,6 +48,10 @@ GpuDrivenRenderer::GpuDrivenRenderer(const std::filesystem::path& shaderDir)
       m_shadowShader(shaderDir / "mdi_shadow.vert", shaderDir / "shadow_depth.frag") {}
 
 GpuDrivenRenderer::~GpuDrivenRenderer() {
+    ReleaseAssetResources();
+}
+
+void GpuDrivenRenderer::ReleaseAssetResources() {
     for (int i = 0; i < kStatsRingSize; ++i) {
         if (m_statsFences[i] != nullptr) {
             glDeleteSync(m_statsFences[i]);
@@ -92,12 +96,47 @@ GpuDrivenRenderer::~GpuDrivenRenderer() {
         glDeleteVertexArrays(1, &m_vao);
         m_vao = 0;
     }
+    m_instanceCapacity = 0U;
 }
 
-void GpuDrivenRenderer::RegisterAsset(StaticAssetId id, const StaticModel& model,
-                                      const std::filesystem::path& imageDirectory) {
+void GpuDrivenRenderer::ResetAssets() {
+    ReleaseAssetResources();
+    m_stagingVertices.clear();
+    m_stagingIndices.clear();
+    m_stagingBaseColor.clear();
+    m_stagingNormal.clear();
+    m_stagingMr.clear();
+    m_stagingEmissive.clear();
+    m_submeshes.clear();
+    m_materials.clear();
+    m_assets.fill(AssetRange{});
+    m_dynamicAssets.clear();
+    m_frameInstances.clear();
+    m_submeshCounts.clear();
+    m_submeshShadowCounts.clear();
+    m_shadowCursor.clear();
+    m_cpuCmds.clear();
+    m_cpuShadowCmds.clear();
+    m_cpuShadowIndices.clear();
+    m_frameShadowInstanceCount = 0U;
+    m_hasFrozenPlanes = false;
+    m_hasFrozenCull = false;
+    m_frozenInstanceCount = 0U;
+    m_pass2Dispatched = false;
+    m_needsRetest = false;
+    m_statsDirty = false;
+    m_ready = false;
+    m_frameObjectCount = 0;
+    m_stats = {};
+    m_statsFrames = {};
+    m_statsWriteSlot = 0;
+    m_lastStatsSerial = m_frameSerial;
+}
+
+GpuDrivenRenderer::AssetRange GpuDrivenRenderer::RegisterAssetInternal(
+    const StaticModel& model, const std::filesystem::path& imageDirectory) {
     if (m_ready || model.Vertices().empty() || model.Indices().empty() || model.Parts().empty()) {
-        return;
+        return {};
     }
     const auto baseVertex = static_cast<std::int32_t>(m_stagingVertices.size());
     const auto baseIndex = static_cast<std::uint32_t>(m_stagingIndices.size());
@@ -159,9 +198,26 @@ void GpuDrivenRenderer::RegisterAsset(StaticAssetId id, const StaticModel& model
         sm.localHalfExtent = (max - min) * 0.5F;
         m_submeshes.push_back(sm);
     }
-    m_assets[static_cast<std::size_t>(id)] = AssetRange{
-        firstSubmesh, static_cast<std::uint32_t>(m_submeshes.size()) - firstSubmesh
-    };
+    return AssetRange{firstSubmesh, static_cast<std::uint32_t>(m_submeshes.size()) - firstSubmesh};
+}
+
+void GpuDrivenRenderer::RegisterAsset(StaticAssetId id, const StaticModel& model,
+                                      const std::filesystem::path& imageDirectory) {
+    const AssetRange range = RegisterAssetInternal(model, imageDirectory);
+    if (range.submeshCount > 0U) {
+        m_assets[static_cast<std::size_t>(id)] = range;
+    }
+}
+
+std::uint32_t GpuDrivenRenderer::RegisterDynamicAsset(const StaticModel& model,
+                                                      const std::filesystem::path& imageDirectory) {
+    const AssetRange range = RegisterAssetInternal(model, imageDirectory);
+    if (range.submeshCount == 0U) {
+        return kInvalidDynamicAsset;
+    }
+    const auto handle = static_cast<std::uint32_t>(m_dynamicAssets.size());
+    m_dynamicAssets.push_back(range);
+    return handle;
 }
 
 GLuint GpuDrivenRenderer::UploadTextureArray(const std::vector<std::vector<unsigned char>>& layers,
@@ -262,6 +318,8 @@ void GpuDrivenRenderer::Finalize() {
     }
 
     m_submeshCounts.resize(m_submeshes.size(), 0U);
+    m_submeshShadowCounts.resize(m_submeshes.size(), 0U);
+    m_shadowCursor.resize(m_submeshes.size(), 0U);
     m_cpuCmds.resize(m_submeshes.size());
     m_cpuShadowCmds.resize(m_submeshes.size());
 
@@ -282,8 +340,20 @@ void GpuDrivenRenderer::Finalize() {
     m_ready = true;
 }
 
+void GpuDrivenRenderer::ReserveInstances(std::size_t submeshInstanceCount) {
+    m_frameInstances.reserve(submeshInstanceCount);
+    m_cpuShadowIndices.reserve(submeshInstanceCount);
+    if (m_ready && submeshInstanceCount > 0U) {
+        EnsureCapacity(submeshInstanceCount);
+    }
+}
+
 bool GpuDrivenRenderer::HasAsset(StaticAssetId id) const {
     return m_ready && m_assets[static_cast<std::size_t>(id)].submeshCount > 0;
+}
+
+bool GpuDrivenRenderer::HasDynamicAsset(std::uint32_t handle) const {
+    return m_ready && handle < m_dynamicAssets.size() && m_dynamicAssets[handle].submeshCount > 0U;
 }
 
 void GpuDrivenRenderer::EnsureCapacity(std::size_t instanceCount) {
@@ -332,22 +402,27 @@ void GpuDrivenRenderer::BeginFrame() {
     ++m_frameSerial;
     m_frameInstances.clear();
     std::fill(m_submeshCounts.begin(), m_submeshCounts.end(), 0U);
+    std::fill(m_submeshShadowCounts.begin(), m_submeshShadowCounts.end(), 0U);
+    m_frameShadowInstanceCount = 0U;
     m_frameObjectCount = 0;
     m_pass2Dispatched = false;
     m_needsRetest = false;
     m_statsDirty = false;
 }
 
-void GpuDrivenRenderer::SubmitInstance(StaticAssetId id, const glm::mat4& model, const glm::mat4& prevModel,
-                                       const glm::vec3& colorTint, float hitFlash,
-                                       const glm::vec3& emissiveOverride, std::uint32_t flags) {
-    if (!HasAsset(id)) {
-        return;
-    }
-    const auto& range = m_assets[static_cast<std::size_t>(id)];
+void GpuDrivenRenderer::SubmitRange(const AssetRange& range, const glm::mat4& model, const glm::mat4& prevModel,
+                                    const glm::vec3& colorTint, float hitFlash,
+                                    const glm::vec3& emissiveOverride, std::uint32_t flags) {
     const glm::vec3 axisX = glm::abs(glm::vec3(model[0]));
     const glm::vec3 axisY = glm::abs(glm::vec3(model[1]));
     const glm::vec3 axisZ = glm::abs(glm::vec3(model[2]));
+    const bool castsShadow = (flags & kFlagNoShadow) == 0U;
+    float emissiveMode = 0.0F;
+    if ((flags & kFlagEmissiveScale) != 0U) {
+        emissiveMode = 2.0F;
+    } else if ((flags & kFlagEmissiveReplace) != 0U) {
+        emissiveMode = 1.0F;
+    }
 
     ++m_frameObjectCount;
     for (std::uint32_t i = 0; i < range.submeshCount; ++i) {
@@ -363,13 +438,35 @@ void GpuDrivenRenderer::SubmitInstance(StaticAssetId id, const glm::mat4& model,
         inst.worldSphere = {worldCenter, glm::length(half)};
         inst.worldHalfExtent = {half, 0.0F};
         inst.colorTint = {colorTint, hitFlash};
-        inst.emissiveOverride = {emissiveOverride, 0.0F};
+        inst.emissiveOverride = {emissiveOverride, emissiveMode};
         inst.submeshId = smId;
         inst.materialId = sm.materialId;
         inst.flags = flags;
         m_frameInstances.push_back(inst);
         ++m_submeshCounts[smId];
+        if (castsShadow) {
+            ++m_submeshShadowCounts[smId];
+        }
     }
+}
+
+void GpuDrivenRenderer::SubmitInstance(StaticAssetId id, const glm::mat4& model, const glm::mat4& prevModel,
+                                       const glm::vec3& colorTint, float hitFlash,
+                                       const glm::vec3& emissiveOverride, std::uint32_t flags) {
+    if (!HasAsset(id)) {
+        return;
+    }
+    SubmitRange(m_assets[static_cast<std::size_t>(id)], model, prevModel, colorTint, hitFlash,
+                emissiveOverride, flags);
+}
+
+void GpuDrivenRenderer::SubmitDynamicInstance(std::uint32_t handle, const glm::mat4& model, const glm::mat4& prevModel,
+                                              const glm::vec3& colorTint, float hitFlash,
+                                              const glm::vec3& emissiveOverride, std::uint32_t flags) {
+    if (!HasDynamicAsset(handle)) {
+        return;
+    }
+    SubmitRange(m_dynamicAssets[handle], model, prevModel, colorTint, hitFlash, emissiveOverride, flags);
 }
 
 std::array<glm::vec4, 6> GpuDrivenRenderer::ExtractFrustumPlanes(const glm::mat4& vp) {
@@ -444,28 +541,36 @@ void GpuDrivenRenderer::UploadAndCullPass1(const glm::mat4& unjitteredViewProj,
     EnsureCapacity(totalSubInst);
 
     // Always upload instance transforms and unculled shadow buckets so shadows & moving animations stay live.
+    // Instances flagged with kFlagNoShadow are skipped from the shadow command/index buffers.
     std::uint32_t runningBase = 0U;
-    std::vector<std::uint32_t> shadowCursor(m_submeshes.size(), 0U);
+    std::uint32_t runningShadowBase = 0U;
     for (std::size_t s = 0; s < m_submeshes.size(); ++s) {
         const auto& sm = m_submeshes[s];
         m_cpuCmds[s] = DrawElementsIndirectCommand{
             sm.indexCount, 0U, sm.firstIndex, sm.baseVertex, runningBase
         };
         m_cpuShadowCmds[s] = DrawElementsIndirectCommand{
-            sm.indexCount, m_submeshCounts[s], sm.firstIndex, sm.baseVertex, runningBase
+            sm.indexCount, m_submeshShadowCounts[s], sm.firstIndex, sm.baseVertex, runningShadowBase
         };
-        shadowCursor[s] = runningBase;
+        m_shadowCursor[s] = runningShadowBase;
         runningBase += m_submeshCounts[s];
+        runningShadowBase += m_submeshShadowCounts[s];
     }
-    m_cpuShadowIndices.resize(totalSubInst);
+    m_frameShadowInstanceCount = runningShadowBase;
+    m_cpuShadowIndices.resize(runningShadowBase);
     for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(totalSubInst); ++i) {
+        if ((m_frameInstances[i].flags & kFlagNoShadow) != 0U) {
+            continue;
+        }
         const std::uint32_t smId = m_frameInstances[i].submeshId;
-        m_cpuShadowIndices[shadowCursor[smId]++] = i;
+        m_cpuShadowIndices[m_shadowCursor[smId]++] = i;
     }
 
     m_instanceBuffer.Upload(m_frameInstances.data(), totalSubInst * sizeof(GpuInstanceInput));
-    m_shadowCmdBuffer.Upload(m_cpuShadowCmds.data(), m_cpuShadowCmds.size() * sizeof(DrawElementsIndirectCommand));
-    m_shadowIndexBuffer.Upload(m_cpuShadowIndices.data(), totalSubInst * sizeof(std::uint32_t));
+    if (runningShadowBase > 0U) {
+        m_shadowCmdBuffer.Upload(m_cpuShadowCmds.data(), m_cpuShadowCmds.size() * sizeof(DrawElementsIndirectCommand));
+        m_shadowIndexBuffer.Upload(m_cpuShadowIndices.data(), runningShadowBase * sizeof(std::uint32_t));
+    }
 
     // When Freeze Cull Frustum is checked, keep the exact frozen Pass 1 culled set (frustum + Hi-Z occlusion)
     // so the user can fly around and visually inspect culled pockets behind high-ground walls/pillars!
@@ -582,7 +687,8 @@ void GpuDrivenRenderer::CommitStatsReadback() {
 
 void GpuDrivenRenderer::DrawGeometryInternal(GLuint cmdBuffer, GLuint indexBuffer,
                                              const glm::mat4& viewProjection, const glm::mat4& unjitteredViewProj,
-                                             const glm::mat4& prevViewProj, float normalStrength) const {
+                                             const glm::mat4& prevViewProj, float normalStrength,
+                                             float rainWetness, float animationTime) const {
     if (!m_ready || m_frameInstances.empty()) {
         return;
     }
@@ -591,6 +697,8 @@ void GpuDrivenRenderer::DrawGeometryInternal(GLuint cmdBuffer, GLuint indexBuffe
     m_meshShader.SetMat4("uUnjitteredViewProj", unjitteredViewProj);
     m_meshShader.SetMat4("uPrevViewProj", prevViewProj);
     m_meshShader.SetFloat("uNormalStrength", normalStrength);
+    m_meshShader.SetFloat("uRainWetness", rainWetness);
+    m_meshShader.SetFloat("uAnimationTime", animationTime);
 
     glBindTextureUnit(7, m_baseColorArray);
     glBindTextureUnit(8, m_normalArray);
@@ -617,22 +725,24 @@ void GpuDrivenRenderer::DrawGeometryInternal(GLuint cmdBuffer, GLuint indexBuffe
 }
 
 void GpuDrivenRenderer::DrawGeometryPass1(const glm::mat4& viewProjection, const glm::mat4& unjitteredViewProj,
-                                          const glm::mat4& prevViewProj, float normalStrength) const {
+                                          const glm::mat4& prevViewProj, float normalStrength,
+                                          float rainWetness, float animationTime) const {
     DrawGeometryInternal(m_drawCmdBuffer, m_visibleIndexBuffer, viewProjection, unjitteredViewProj,
-                         prevViewProj, normalStrength);
+                         prevViewProj, normalStrength, rainWetness, animationTime);
 }
 
 void GpuDrivenRenderer::DrawGeometryPass2(const glm::mat4& viewProjection, const glm::mat4& unjitteredViewProj,
-                                          const glm::mat4& prevViewProj, float normalStrength) const {
+                                          const glm::mat4& prevViewProj, float normalStrength,
+                                          float rainWetness, float animationTime) const {
     if (!m_pass2Dispatched) {
         return;
     }
     DrawGeometryInternal(m_pass2CmdBuffer, m_pass2VisibleIndexBuffer, viewProjection, unjitteredViewProj,
-                         prevViewProj, normalStrength);
+                         prevViewProj, normalStrength, rainWetness, animationTime);
 }
 
 void GpuDrivenRenderer::DrawShadow(const glm::mat4& lightViewProj) const {
-    if (!m_ready || m_frameInstances.empty()) {
+    if (!m_ready || m_frameShadowInstanceCount == 0U) {
         return;
     }
     m_shadowShader.Use();

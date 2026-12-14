@@ -43,7 +43,7 @@ void SpotShadowAtlas::PrepareSlots(DynamicLights& lights, const SpotShadowSettin
             if (m_activeSlots >= kMaxSlots) {
                 break;
             }
-            if (light.coneType.y <= 0.5F) {
+            if (light.coneType.y <= 0.5F || light.coneType.w > 0.5F) {
                 continue;
             }
             const int slot = m_activeSlots++;

@@ -51,8 +51,8 @@ SkyAtmosphere::SkyAtmosphere(const std::filesystem::path& shaderDir)
 SkyAtmosphere::EnvProfile SkyAtmosphere::ProfileFor(EnvironmentState state) {
     switch (state) {
         case EnvironmentState::Tide:
-            return {1.05F, 1.65F, 1.10F, 16.5F,
-                    {0.84F, 0.96F, 1.08F}, {0.82F, 0.95F, 1.06F}, {0.012F, 0.030F, 0.055F}};
+            return {1.05F, 1.85F, 1.25F, 9.5F,
+                    {0.62F, 0.76F, 0.90F}, {0.58F, 0.72F, 0.86F}, {0.008F, 0.020F, 0.036F}};
         case EnvironmentState::Darkness:
             return {1.10F, 1.20F, 2.40F, 4.2F,
                     {0.55F, 0.65F, 0.95F}, {0.22F, 0.30F, 0.56F}, {0.014F, 0.026F, 0.068F}};

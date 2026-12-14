@@ -10,6 +10,7 @@
 #include "PbrRenderer.h"
 #include "PortalRenderer.h"
 #include "RenderPipeline.h"
+#include "SceneBackdrop.h"
 #include "SelectionCorners.h"
 #include "Shader.h"
 #include "SkinnedMesh.h"
@@ -63,6 +64,7 @@ public:
     GpuDrivenStats GpuDrivenStatsNow(const RenderSettings& settings) const;
     TowerGallery& Gallery() { return m_gallery; }
     const TowerGallery& Gallery() const { return m_gallery; }
+    const SceneBackdrop& Backdrop() const { return m_backdrop; }
 
 private:
     struct EnemyPose {
@@ -244,6 +246,7 @@ private:
     std::unordered_map<std::uint32_t, glm::vec3> m_prevEnemyPositions;
     int m_prevKills = 0;
     GpuDrivenRenderer m_gpuDriven;
+    SceneBackdrop m_backdrop;
     HiZPyramid m_hizPyramid;
     Vxgi m_vxgi;
     VolumetricClouds m_clouds;

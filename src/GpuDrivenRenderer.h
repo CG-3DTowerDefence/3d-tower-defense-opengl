@@ -57,6 +57,10 @@ public:
     static constexpr int kTexSize = 256;
     static constexpr int kTexMipLevels = 9; // log2(256) + 1
     static constexpr int kStatsRingSize = 3;
+    static constexpr std::uint32_t kInvalidDynamicAsset = 0xFFFFFFFFU;
+    static constexpr std::uint32_t kFlagNoShadow = 1U << 0;
+    static constexpr std::uint32_t kFlagEmissiveReplace = 1U << 1;
+    static constexpr std::uint32_t kFlagEmissiveScale = 1U << 2;
 
     explicit GpuDrivenRenderer(const std::filesystem::path& shaderDir);
     ~GpuDrivenRenderer();
@@ -65,15 +69,24 @@ public:
 
     void RegisterAsset(StaticAssetId id, const StaticModel& model,
                        const std::filesystem::path& imageDirectory = {});
+    std::uint32_t RegisterDynamicAsset(const StaticModel& model,
+                                       const std::filesystem::path& imageDirectory = {});
+    void ResetAssets();
     void Finalize();
+    void ReserveInstances(std::size_t submeshInstanceCount);
     bool IsReady() const { return m_ready && !m_submeshes.empty(); }
     bool HasAsset(StaticAssetId id) const;
+    bool HasDynamicAsset(std::uint32_t handle) const;
 
     void BeginFrame();
     void SubmitInstance(StaticAssetId id, const glm::mat4& model, const glm::mat4& prevModel,
                         const glm::vec3& colorTint, float hitFlash = 0.0F,
                         const glm::vec3& emissiveOverride = glm::vec3{0.0F},
                         std::uint32_t flags = 0U);
+    void SubmitDynamicInstance(std::uint32_t handle, const glm::mat4& model, const glm::mat4& prevModel,
+                               const glm::vec3& colorTint, float hitFlash = 0.0F,
+                               const glm::vec3& emissiveOverride = glm::vec3{0.0F},
+                               std::uint32_t flags = 0U);
 
     // Pass 1: Async-reads previous frame stats, uploads instance SSBO, runs Frustum + Prev-Frame Hi-Z culling.
     void UploadAndCullPass1(const glm::mat4& unjitteredViewProj, const glm::mat4& prevUnjitteredViewProj,
@@ -81,14 +94,16 @@ public:
 
     // Issues ONE single glMultiDrawElementsIndirect call for Pass 1 visible static objects in G-Buffer pass.
     void DrawGeometryPass1(const glm::mat4& viewProjection, const glm::mat4& unjitteredViewProj,
-                           const glm::mat4& prevViewProj, float normalStrength = 1.0F) const;
+                           const glm::mat4& prevViewProj, float normalStrength = 1.0F,
+                           float rainWetness = 0.0F, float animationTime = 0.0F) const;
 
     // Pass 2: Retests Pass-1 Hi-Z occluded candidates against freshly built current-frame Hi-Z to prevent 1-frame pop.
     void CullPass2(const glm::mat4& viewProj, const HiZPyramid& currHiZ);
 
     // Issues ONE lightweight glMultiDrawElementsIndirect call for any Pass 2 newly revealed static objects.
     void DrawGeometryPass2(const glm::mat4& viewProjection, const glm::mat4& unjitteredViewProj,
-                           const glm::mat4& prevViewProj, float normalStrength = 1.0F) const;
+                           const glm::mat4& prevViewProj, float normalStrength = 1.0F,
+                           float rainWetness = 0.0F, float animationTime = 0.0F) const;
 
     // Enqueues non-blocking copy of GPU cull stats into the 3-frame persistent ring buffer.
     void CommitStatsReadback();
@@ -153,11 +168,17 @@ private:
         std::uint32_t visiblePass2 = 0;
     };
 
+    void ReleaseAssetResources();
+    AssetRange RegisterAssetInternal(const StaticModel& model, const std::filesystem::path& imageDirectory);
+    void SubmitRange(const AssetRange& range, const glm::mat4& model, const glm::mat4& prevModel,
+                     const glm::vec3& colorTint, float hitFlash,
+                     const glm::vec3& emissiveOverride, std::uint32_t flags);
     void EnsureCapacity(std::size_t instanceCount);
     void PollAsyncStats();
     void DrawGeometryInternal(GLuint cmdBuffer, GLuint indexBuffer,
                               const glm::mat4& viewProjection, const glm::mat4& unjitteredViewProj,
-                              const glm::mat4& prevViewProj, float normalStrength) const;
+                              const glm::mat4& prevViewProj, float normalStrength,
+                              float rainWetness, float animationTime) const;
     static GLuint UploadTextureArray(const std::vector<std::vector<unsigned char>>& layers,
                                      GLenum internalFormat, std::array<unsigned char, 4> fallbackPixel);
     static std::array<glm::vec4, 6> ExtractFrustumPlanes(const glm::mat4& vp);
@@ -176,6 +197,7 @@ private:
     std::vector<SubmeshInfo> m_submeshes;
     std::vector<GpuMaterial> m_materials;
     std::array<AssetRange, static_cast<std::size_t>(StaticAssetId::Count)> m_assets{};
+    std::vector<AssetRange> m_dynamicAssets;
 
     GLuint m_vao = 0;
     GLuint m_vbo = 0;
@@ -215,9 +237,12 @@ private:
 
     std::vector<GpuInstanceInput> m_frameInstances;
     std::vector<std::uint32_t> m_submeshCounts;
+    std::vector<std::uint32_t> m_submeshShadowCounts;
+    std::vector<std::uint32_t> m_shadowCursor;
     std::vector<DrawElementsIndirectCommand> m_cpuCmds;
     std::vector<DrawElementsIndirectCommand> m_cpuShadowCmds;
     std::vector<std::uint32_t> m_cpuShadowIndices;
+    std::uint32_t m_frameShadowInstanceCount = 0U;
 
     std::array<glm::vec4, 6> m_frozenPlanes{};
     bool m_hasFrozenPlanes = false;

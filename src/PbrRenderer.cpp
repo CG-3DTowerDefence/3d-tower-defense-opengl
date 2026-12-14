@@ -18,7 +18,7 @@ PbrRenderer::PbrRenderer(const std::filesystem::path& shaderDir, const std::file
 PbrRenderer::Profile PbrRenderer::ProfileFor(EnvironmentState state) {
     switch (state) {
         case EnvironmentState::Tide:
-            return {{0.76F, 0.89F, 1.05F}, {0.68F, 0.88F, 1.11F}, {0.64F, 0.88F, 1.10F}};
+            return {{0.48F, 0.56F, 0.66F}, {0.32F, 0.44F, 0.56F}, {0.28F, 0.40F, 0.52F}};
         case EnvironmentState::Darkness:
             return {{0.13F, 0.20F, 0.40F}, {0.14F, 0.22F, 0.43F}, {0.045F, 0.09F, 0.20F}};
         case EnvironmentState::Freeze:
