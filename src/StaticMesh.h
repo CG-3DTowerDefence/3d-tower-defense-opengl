@@ -27,6 +27,9 @@ public:
     void DrawSubPart(int partIndex, const Shader& shader, const MaterialLibrary& library, bool pbr) const;
     void DrawSubPartTextured(int partIndex, GLuint fallbackWhite, GLuint fallbackNormal, GLuint fallbackBlack) const;
     int PartCount() const { return static_cast<int>(m_parts.size()); }
+    const PbrMaterial& PartMaterial(int partIndex) const {
+        return m_parts[static_cast<std::size_t>(partIndex)].material;
+    }
 
 private:
     void Release();

@@ -144,6 +144,12 @@ set(TD_RUNTIME_SHADER_FILES
     froxel_inject.comp froxel_integrate.comp froxel_apply.frag
     gpu_cull.comp mdi_mesh.vert mdi_mesh.frag mdi_shadow.vert
     backdrop_ocean.vert backdrop_ocean.frag
+    backdrop_foliage.vert backdrop_foliage.frag
+    backdrop_foliage_shadow.vert backdrop_foliage_shadow.frag
+    backdrop_ink_peak.vert backdrop_ink_peak.frag
+    backdrop_cloud_veil.vert backdrop_cloud_veil.frag
+    backdrop_stargate.vert backdrop_stargate.frag
+    backdrop_hologram.vert backdrop_hologram.frag
     terrain.frag swe_wetness.comp
     hiz_build.comp hiz_preview.comp
     vxgi_inject.comp vxgi_mipmap.comp vxgi_aniso_mipmap.comp vxgi_preview.comp vxgi.glsl vxgi_trace.frag vxgi_upsample.frag

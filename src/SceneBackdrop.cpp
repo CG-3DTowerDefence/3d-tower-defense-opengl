@@ -8,17 +8,26 @@
 #include <glm/gtc/matrix_inverse.hpp>
 
 #include <algorithm>
+#include <array>
 #include <iostream>
 
 SceneBackdrop::SceneBackdrop(const std::filesystem::path& shaderDir)
     : m_assetRoot(shaderDir.parent_path()),
       m_mdi(shaderDir),
-      m_oceanShader(shaderDir / "backdrop_ocean.vert", shaderDir / "backdrop_ocean.frag") {}
+      m_oceanShader(shaderDir / "backdrop_ocean.vert", shaderDir / "backdrop_ocean.frag"),
+      m_foliageShader(shaderDir / "backdrop_foliage.vert", shaderDir / "backdrop_foliage.frag"),
+      m_foliageShadowShader(shaderDir / "backdrop_foliage_shadow.vert", shaderDir / "backdrop_foliage_shadow.frag"),
+      m_inkPeakShader(shaderDir / "backdrop_ink_peak.vert", shaderDir / "backdrop_ink_peak.frag"),
+      m_cloudVeilShader(shaderDir / "backdrop_cloud_veil.vert", shaderDir / "backdrop_cloud_veil.frag"),
+      m_stargateShader(shaderDir / "backdrop_stargate.vert", shaderDir / "backdrop_stargate.frag"),
+      m_hologramShader(shaderDir / "backdrop_hologram.vert", shaderDir / "backdrop_hologram.frag") {}
 
 void SceneBackdrop::OnResetHistory() {
     m_mdi.OnResetHistory();
     m_prevAnimTime = 0.0F;
     m_hasPrevAnimTime = false;
+    m_prevFoliageAnimTime = 0.0F;
+    m_hasPrevFoliageAnimTime = false;
 }
 
 void SceneBackdrop::ClearAll() {
@@ -28,11 +37,18 @@ void SceneBackdrop::ClearAll() {
     m_assets.clear();
     m_instances.clear();
     m_oceanInstances.clear();
+    m_foliageInstances.clear();
+    m_inkPeakInstances.clear();
+    m_cloudVeilInstances.clear();
+    m_stargateInstances.clear();
+    m_hologramInstances.clear();
     m_areaLights.clear();
     m_spotLights.clear();
     m_pointLights.clear();
     m_prevAnimTime = 0.0F;
     m_hasPrevAnimTime = false;
+    m_prevFoliageAnimTime = 0.0F;
+    m_hasPrevFoliageAnimTime = false;
 }
 
 void SceneBackdrop::OnLevelRebuilt(const Game& game) {
@@ -62,7 +78,10 @@ void SceneBackdrop::OnLevelRebuilt(const Game& game) {
     m_manifest = std::move(manifest);
     std::vector<bool> assetNeedsMdi(m_manifest.assets.size(), false);
     for (const auto& inst : m_manifest.instances) {
-        if (!inst.waterSurface && inst.assetIndex >= 0 &&
+        const bool specialChannel = inst.waterSurface || inst.foliageSurface ||
+                                    inst.inkPeakSurface || inst.cloudVeilSurface ||
+                                    inst.stargateSurface || inst.hologramSurface;
+        if (!specialChannel && inst.assetIndex >= 0 &&
             static_cast<std::size_t>(inst.assetIndex) < assetNeedsMdi.size()) {
             assetNeedsMdi[static_cast<std::size_t>(inst.assetIndex)] = true;
         }
@@ -73,6 +92,7 @@ void SceneBackdrop::OnLevelRebuilt(const Game& game) {
         const auto& entry = m_manifest.assets[assetIdx];
         LoadedAsset loaded;
         loaded.id = entry.id;
+        loaded.isHoloScreen = (entry.id.find("screen") != std::string::npos);
         const std::filesystem::path glbPath = m_assetRoot / std::filesystem::u8path(entry.path);
         StaticModel model;
         std::string loadErr;
@@ -126,6 +146,11 @@ void SceneBackdrop::ResolveForGrid(const MapGrid& grid) {
 
     m_instances.clear();
     m_oceanInstances.clear();
+    m_foliageInstances.clear();
+    m_inkPeakInstances.clear();
+    m_cloudVeilInstances.clear();
+    m_stargateInstances.clear();
+    m_hologramInstances.clear();
     m_instances.reserve(m_manifest.instances.size());
     std::size_t totalSubmeshInstances = 0U;
 
@@ -161,6 +186,14 @@ void SceneBackdrop::ResolveForGrid(const MapGrid& grid) {
         inst.vxgiEmissive = spec.vxgiEmissive;
         inst.waterSurface = spec.waterSurface;
         inst.waterStyle = spec.waterStyle;
+        inst.foliageSurface = spec.foliageSurface;
+        inst.inkPeakSurface = spec.inkPeakSurface;
+        inst.cloudVeilSurface = spec.cloudVeilSurface;
+        inst.stargateSurface = spec.stargateSurface;
+        inst.stargateStyle = spec.stargateStyle;
+        inst.veilStyle = spec.veilStyle;
+        inst.hologramSurface = spec.hologramSurface;
+        inst.holoStyle = spec.holoStyle;
         inst.vxgiAlbedo = asset.proxyAlbedo * inst.colorTint;
         if (inst.vxgiEmissive > 0.0F) {
             const glm::vec3 emColor = inst.hasEmissiveOverride ? inst.emissiveOverride : asset.proxyEmissiveColor;
@@ -172,6 +205,16 @@ void SceneBackdrop::ResolveForGrid(const MapGrid& grid) {
 
         if (inst.waterSurface) {
             m_oceanInstances.push_back(inst);
+        } else if (inst.foliageSurface) {
+            m_foliageInstances.push_back(inst);
+        } else if (inst.cloudVeilSurface) {
+            m_cloudVeilInstances.push_back(inst);
+        } else if (inst.stargateSurface) {
+            m_stargateInstances.push_back(inst);
+        } else if (inst.hologramSurface) {
+            m_hologramInstances.push_back(inst);
+        } else if (inst.inkPeakSurface) {
+            m_inkPeakInstances.push_back(inst);
         } else {
             totalSubmeshInstances += static_cast<std::size_t>(std::max(1, asset.partCount));
             m_instances.push_back(inst);
@@ -251,11 +294,14 @@ void SceneBackdrop::PrepareMdiFrame(float animationTime, const glm::mat4& unjitt
         return;
     }
     m_mdi.BeginFrame();
+    const float pulseTime = (m_loadedPreset.has_value() && *m_loadedPreset == AtmospherePreset::FrozenTundra)
+                                ? (animationTime * 0.45F)
+                                : animationTime;
     for (const auto& inst : m_instances) {
         if (inst.mdiHandle == GpuDrivenRenderer::kInvalidDynamicAsset) {
             continue;
         }
-        const float pulse = EvaluateBackdropPulse(inst.pulseMode, animationTime, inst.pulsePhase);
+        const float pulse = EvaluateBackdropPulse(inst.pulseMode, pulseTime, inst.pulsePhase);
         std::uint32_t flags = inst.castShadow ? 0U : GpuDrivenRenderer::kFlagNoShadow;
         glm::vec3 emissive{0.0F};
         if (inst.hasEmissiveOverride) {
@@ -320,6 +366,9 @@ void SceneBackdrop::DrawLegacyOpaque(const Shader& shader, const MaterialLibrary
     }
     shader.SetFloat("uRainWetness", rainWetness);
     shader.SetFloat("uAnimationTime", animationTime);
+    const float pulseTime = (m_loadedPreset.has_value() && *m_loadedPreset == AtmospherePreset::FrozenTundra)
+                                ? (animationTime * 0.45F)
+                                : animationTime;
     for (const auto& inst : m_instances) {
         if (inst.assetIndex < 0 || static_cast<std::size_t>(inst.assetIndex) >= m_assets.size()) {
             continue;
@@ -328,7 +377,7 @@ void SceneBackdrop::DrawLegacyOpaque(const Shader& shader, const MaterialLibrary
         if (!asset.mesh) {
             continue;
         }
-        const float pulse = EvaluateBackdropPulse(inst.pulseMode, animationTime, inst.pulsePhase);
+        const float pulse = EvaluateBackdropPulse(inst.pulseMode, pulseTime, inst.pulsePhase);
         shader.SetMat4("uModel", inst.model);
         shader.SetMat4("uPrevModel", inst.model);
         shader.SetMat3("uNormalMatrix", inst.normalMatrix);
@@ -405,6 +454,8 @@ void SceneBackdrop::DrawOcean(const glm::mat4& viewProjection, const glm::mat4& 
     m_oceanShader.SetVec4("uBoardBoundsMinMax", m_boardBoundsMinMax);
     m_oceanShader.SetFloat("uNormalStrength", normalStrength);
     m_oceanShader.SetInt("uWriteGBuffer", writeGBuffer ? 1 : 0);
+    const bool polarWater = m_loadedPreset.has_value() && *m_loadedPreset == AtmospherePreset::FrozenTundra;
+    m_oceanShader.SetInt("uPolarWater", polarWater ? 1 : 0);
 
     for (const auto& inst : m_oceanInstances) {
         if (inst.assetIndex < 0 || static_cast<std::size_t>(inst.assetIndex) >= m_assets.size()) {
@@ -440,6 +491,458 @@ void SceneBackdrop::DrawOcean(const glm::mat4& viewProjection, const glm::mat4& 
 
     glCullFace(static_cast<GLenum>(prevCullMode));
     if (prevCullFace == GL_FALSE) {
+        glDisable(GL_CULL_FACE);
+    }
+    glUseProgram(static_cast<GLuint>(prevProgram));
+}
+
+void SceneBackdrop::DrawFoliage(const glm::mat4& viewProjection, const glm::mat4& unjitteredViewProj,
+                                const glm::mat4& prevViewProj, const glm::vec3& eyePos,
+                                const glm::vec3& lightDirection, float animationTime,
+                                float normalStrength, const MaterialLibrary& materials,
+                                bool writeGBuffer, bool advanceHistory,
+                                int* outObjects, int* outSubmeshes, int* outDrawCalls) {
+    if (m_foliageInstances.empty()) {
+        return;
+    }
+
+    const float prevAnimTime = (m_hasPrevFoliageAnimTime && animationTime >= m_prevFoliageAnimTime)
+                                   ? m_prevFoliageAnimTime
+                                   : animationTime;
+
+    GLint prevProgram = 0;
+    glGetIntegerv(GL_CURRENT_PROGRAM, &prevProgram);
+    const GLboolean prevCullFace = glIsEnabled(GL_CULL_FACE);
+    GLint prevCullMode = GL_BACK;
+    glGetIntegerv(GL_CULL_FACE_MODE, &prevCullMode);
+
+    m_foliageShader.Use();
+    m_foliageShader.SetMat4("uViewProjection", viewProjection);
+    m_foliageShader.SetMat4("uUnjitteredViewProj", unjitteredViewProj);
+    m_foliageShader.SetMat4("uPrevViewProj", prevViewProj);
+    m_foliageShader.SetVec3("uEye", eyePos);
+    m_foliageShader.SetVec3("uLightDirection", lightDirection);
+    m_foliageShader.SetFloat("uAnimationTime", animationTime);
+    m_foliageShader.SetFloat("uPrevAnimationTime", prevAnimTime);
+    m_foliageShader.SetFloat("uNormalStrength", normalStrength);
+    m_foliageShader.SetInt("uWriteGBuffer", writeGBuffer ? 1 : 0);
+    const bool polarFoliage = m_loadedPreset.has_value() && *m_loadedPreset == AtmospherePreset::FrozenTundra;
+
+    for (const auto& inst : m_foliageInstances) {
+        if (inst.assetIndex < 0 || static_cast<std::size_t>(inst.assetIndex) >= m_assets.size()) {
+            continue;
+        }
+        const auto& asset = m_assets[static_cast<std::size_t>(inst.assetIndex)];
+        if (!asset.mesh) {
+            continue;
+        }
+        int foliageStyle = 0;
+        if (polarFoliage) {
+            foliageStyle = (asset.id.rfind("polar_flower", 0) == 0) ? 2 : 1;
+        }
+        m_foliageShader.SetInt("uFoliageStyle", foliageStyle);
+        m_foliageShader.SetMat4("uModel", inst.model);
+        m_foliageShader.SetMat3("uNormalMatrix", inst.normalMatrix);
+        m_foliageShader.SetVec4("uTint", glm::vec4{inst.colorTint, 1.0F});
+
+        for (int p = 0; p < asset.partCount; ++p) {
+            const auto& partMat = asset.mesh->PartMaterial(p);
+            const bool isLeafPart = partMat.factors.alphaCutoff > 0.0F;
+            if (isLeafPart) {
+                glDisable(GL_CULL_FACE);
+            } else {
+                glEnable(GL_CULL_FACE);
+                glCullFace(GL_BACK);
+            }
+            m_foliageShader.SetInt("uIsLeafPart", isLeafPart ? 1 : 0);
+            materials.Bind(m_foliageShader, partMat);
+            asset.mesh->DrawSubPartGeometry(p);
+        }
+
+        if (outObjects != nullptr) {
+            ++(*outObjects);
+        }
+        if (outSubmeshes != nullptr) {
+            *outSubmeshes += asset.partCount;
+        }
+        if (outDrawCalls != nullptr) {
+            *outDrawCalls += asset.partCount;
+        }
+    }
+
+    if (advanceHistory) {
+        m_prevFoliageAnimTime = animationTime;
+        m_hasPrevFoliageAnimTime = true;
+    }
+
+    glCullFace(static_cast<GLenum>(prevCullMode));
+    if (prevCullFace == GL_TRUE) {
+        glEnable(GL_CULL_FACE);
+    } else {
+        glDisable(GL_CULL_FACE);
+    }
+    glUseProgram(static_cast<GLuint>(prevProgram));
+}
+
+void SceneBackdrop::DrawFoliageShadow(const glm::mat4& lightViewProj, float animationTime,
+                                      const MaterialLibrary& materials) const {
+    if (m_foliageInstances.empty()) {
+        return;
+    }
+
+    GLint prevProgram = 0;
+    glGetIntegerv(GL_CURRENT_PROGRAM, &prevProgram);
+    const GLboolean prevCullFace = glIsEnabled(GL_CULL_FACE);
+    GLint prevCullMode = GL_BACK;
+    glGetIntegerv(GL_CULL_FACE_MODE, &prevCullMode);
+
+    m_foliageShadowShader.Use();
+    m_foliageShadowShader.SetMat4("uViewProjection", lightViewProj);
+    m_foliageShadowShader.SetFloat("uAnimationTime", animationTime);
+
+    for (const auto& inst : m_foliageInstances) {
+        if (!inst.castShadow) {
+            continue;
+        }
+        if (inst.assetIndex < 0 || static_cast<std::size_t>(inst.assetIndex) >= m_assets.size()) {
+            continue;
+        }
+        const auto& asset = m_assets[static_cast<std::size_t>(inst.assetIndex)];
+        if (!asset.mesh) {
+            continue;
+        }
+        m_foliageShadowShader.SetMat4("uModel", inst.model);
+
+        for (int p = 0; p < asset.partCount; ++p) {
+            const auto& partMat = asset.mesh->PartMaterial(p);
+            const bool isLeafPart = partMat.factors.alphaCutoff > 0.0F;
+            if (isLeafPart) {
+                glDisable(GL_CULL_FACE);
+                m_foliageShadowShader.SetInt("uIsLeafPart", 1);
+                materials.Bind(m_foliageShadowShader, partMat);
+            } else {
+                glEnable(GL_CULL_FACE);
+                glCullFace(GL_BACK);
+                m_foliageShadowShader.SetInt("uIsLeafPart", 0);
+                m_foliageShadowShader.SetFloat("uAlphaCutoff", -1.0F);
+                m_foliageShadowShader.SetVec4("uBaseColorFactor", partMat.factors.baseColor);
+            }
+            asset.mesh->DrawSubPartGeometry(p);
+        }
+    }
+
+    glCullFace(static_cast<GLenum>(prevCullMode));
+    if (prevCullFace == GL_TRUE) {
+        glEnable(GL_CULL_FACE);
+    } else {
+        glDisable(GL_CULL_FACE);
+    }
+    glUseProgram(static_cast<GLuint>(prevProgram));
+}
+
+void SceneBackdrop::DrawInkPeaks(const glm::mat4& viewProjection, const glm::mat4& unjitteredViewProj,
+                                 const glm::mat4& prevViewProj, const glm::vec3& eyePos,
+                                 const glm::vec3& lightDirection, const MaterialLibrary& materials,
+                                 bool writeGBuffer, int* outObjects, int* outSubmeshes,
+                                 int* outDrawCalls) const {
+    if (m_inkPeakInstances.empty()) {
+        return;
+    }
+
+    GLint prevProgram = 0;
+    glGetIntegerv(GL_CURRENT_PROGRAM, &prevProgram);
+    const GLboolean prevCullFace = glIsEnabled(GL_CULL_FACE);
+    GLint prevCullMode = GL_BACK;
+    glGetIntegerv(GL_CULL_FACE_MODE, &prevCullMode);
+
+    glEnable(GL_CULL_FACE);
+    glCullFace(GL_BACK);
+
+    m_inkPeakShader.Use();
+    m_inkPeakShader.SetMat4("uViewProjection", viewProjection);
+    m_inkPeakShader.SetMat4("uUnjitteredViewProj", unjitteredViewProj);
+    m_inkPeakShader.SetMat4("uPrevViewProj", prevViewProj);
+    m_inkPeakShader.SetVec3("uEye", eyePos);
+    m_inkPeakShader.SetVec3("uLightDirection", lightDirection);
+    m_inkPeakShader.SetVec4("uBoardBoundsMinMax", m_boardBoundsMinMax);
+    m_inkPeakShader.SetInt("uWriteGBuffer", writeGBuffer ? 1 : 0);
+
+    for (const auto& inst : m_inkPeakInstances) {
+        if (inst.assetIndex < 0 || static_cast<std::size_t>(inst.assetIndex) >= m_assets.size()) {
+            continue;
+        }
+        const auto& asset = m_assets[static_cast<std::size_t>(inst.assetIndex)];
+        if (!asset.mesh) {
+            continue;
+        }
+        m_inkPeakShader.SetMat4("uModel", inst.model);
+        m_inkPeakShader.SetMat3("uNormalMatrix", inst.normalMatrix);
+        m_inkPeakShader.SetVec4("uTint", glm::vec4{inst.colorTint, 1.0F});
+        m_inkPeakShader.SetFloat("uPeakBaseY", inst.worldCenter.y - inst.worldHalfExtent.y);
+        m_inkPeakShader.SetFloat("uPeakTopY", inst.worldCenter.y + inst.worldHalfExtent.y);
+
+        for (int p = 0; p < asset.partCount; ++p) {
+            const auto& partMat = asset.mesh->PartMaterial(p);
+            m_inkPeakShader.SetInt("uPartIndex", p);
+            materials.Bind(m_inkPeakShader, partMat);
+            asset.mesh->DrawSubPartGeometry(p);
+        }
+
+        if (outObjects != nullptr) {
+            ++(*outObjects);
+        }
+        if (outSubmeshes != nullptr) {
+            *outSubmeshes += asset.partCount;
+        }
+        if (outDrawCalls != nullptr) {
+            *outDrawCalls += asset.partCount;
+        }
+    }
+
+    glCullFace(static_cast<GLenum>(prevCullMode));
+    if (prevCullFace == GL_TRUE) {
+        glEnable(GL_CULL_FACE);
+    } else {
+        glDisable(GL_CULL_FACE);
+    }
+    glUseProgram(static_cast<GLuint>(prevProgram));
+}
+
+void SceneBackdrop::DrawCloudVeils(const glm::mat4& viewProjection, const glm::mat4& projection,
+                                   const glm::vec3& eyePos, const glm::vec3& lightDirection,
+                                   float animationTime, GLuint sceneDepthCopy) const {
+    if (m_cloudVeilInstances.empty() || sceneDepthCopy == 0) {
+        return;
+    }
+
+    GLint prevProgram = 0;
+    glGetIntegerv(GL_CURRENT_PROGRAM, &prevProgram);
+    const GLboolean prevDepthTest = glIsEnabled(GL_DEPTH_TEST);
+    GLboolean prevDepthMask = GL_TRUE;
+    glGetBooleanv(GL_DEPTH_WRITEMASK, &prevDepthMask);
+    const GLboolean prevBlend = glIsEnabled(GL_BLEND);
+    GLint prevSrcRgb = GL_SRC_ALPHA;
+    GLint prevDstRgb = GL_ONE_MINUS_SRC_ALPHA;
+    GLint prevSrcAlpha = GL_ONE;
+    GLint prevDstAlpha = GL_ONE_MINUS_SRC_ALPHA;
+    glGetIntegerv(GL_BLEND_SRC_RGB, &prevSrcRgb);
+    glGetIntegerv(GL_BLEND_DST_RGB, &prevDstRgb);
+    glGetIntegerv(GL_BLEND_SRC_ALPHA, &prevSrcAlpha);
+    glGetIntegerv(GL_BLEND_DST_ALPHA, &prevDstAlpha);
+    const GLboolean prevCullFace = glIsEnabled(GL_CULL_FACE);
+
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+    glBindTextureUnit(5, sceneDepthCopy);
+
+    m_cloudVeilShader.Use();
+    m_cloudVeilShader.SetMat4("uViewProjection", viewProjection);
+    m_cloudVeilShader.SetVec3("uEye", eyePos);
+    m_cloudVeilShader.SetVec3("uLightDirection", lightDirection);
+    m_cloudVeilShader.SetFloat("uAnimationTime", animationTime);
+    m_cloudVeilShader.SetVec4("uBoardBoundsMinMax", m_boardBoundsMinMax);
+    const bool polarMode = m_loadedPreset.has_value() && *m_loadedPreset == AtmospherePreset::FrozenTundra;
+    const bool stratosphereMode = m_loadedPreset.has_value() && *m_loadedPreset == AtmospherePreset::ClearDaylight;
+    m_cloudVeilShader.SetInt("uPolarMode", polarMode ? 1 : 0);
+    m_cloudVeilShader.SetInt("uStratosphereMode", stratosphereMode ? 1 : 0);
+    m_cloudVeilShader.SetFloat("uSoftDepthFade", stratosphereMode ? 3.8F : (polarMode ? 1.85F : 3.2F));
+    glUniform2f(glGetUniformLocation(m_cloudVeilShader.Id(), "uProjZ"), projection[2][2], projection[3][2]);
+
+    for (const auto& inst : m_cloudVeilInstances) {
+        if (inst.assetIndex < 0 || static_cast<std::size_t>(inst.assetIndex) >= m_assets.size()) {
+            continue;
+        }
+        const auto& asset = m_assets[static_cast<std::size_t>(inst.assetIndex)];
+        if (!asset.mesh) {
+            continue;
+        }
+        if (inst.veilStyle == BackdropVeilStyle::Aurora) {
+            glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE, GL_ZERO, GL_ONE);
+        } else {
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        }
+        m_cloudVeilShader.SetMat4("uModel", inst.model);
+        m_cloudVeilShader.SetVec4("uTint", glm::vec4{inst.colorTint, 1.0F});
+        m_cloudVeilShader.SetInt("uVeilStyle", static_cast<int>(inst.veilStyle));
+
+        for (int p = 0; p < asset.partCount; ++p) {
+            m_cloudVeilShader.SetInt("uLayerIndex", p);
+            asset.mesh->DrawSubPartGeometry(p);
+        }
+    }
+
+    glBindTextureUnit(5, 0);
+    glBlendFuncSeparate(static_cast<GLenum>(prevSrcRgb), static_cast<GLenum>(prevDstRgb),
+                        static_cast<GLenum>(prevSrcAlpha), static_cast<GLenum>(prevDstAlpha));
+    if (prevBlend == GL_TRUE) {
+        glEnable(GL_BLEND);
+    } else {
+        glDisable(GL_BLEND);
+    }
+    if (prevCullFace == GL_TRUE) {
+        glEnable(GL_CULL_FACE);
+    } else {
+        glDisable(GL_CULL_FACE);
+    }
+    glDepthMask(prevDepthMask);
+    if (prevDepthTest == GL_TRUE) {
+        glEnable(GL_DEPTH_TEST);
+    } else {
+        glDisable(GL_DEPTH_TEST);
+    }
+    glUseProgram(static_cast<GLuint>(prevProgram));
+}
+
+void SceneBackdrop::DrawStargates(const glm::mat4& viewProjection, const glm::mat4& unjitteredViewProj,
+                                  const glm::mat4& prevViewProj, const glm::vec3& eyePos,
+                                  const glm::vec3& lightDirection, float animationTime,
+                                  bool writeGBuffer, int* outObjects, int* outSubmeshes,
+                                  int* outDrawCalls) const {
+    if (m_stargateInstances.empty()) {
+        return;
+    }
+
+    GLint prevProgram = 0;
+    glGetIntegerv(GL_CURRENT_PROGRAM, &prevProgram);
+    const GLboolean prevCullFace = glIsEnabled(GL_CULL_FACE);
+    GLint prevCullMode = GL_BACK;
+    glGetIntegerv(GL_CULL_FACE_MODE, &prevCullMode);
+
+    glDisable(GL_CULL_FACE);
+
+    m_stargateShader.Use();
+    m_stargateShader.SetMat4("uViewProjection", viewProjection);
+    m_stargateShader.SetMat4("uUnjitteredViewProj", unjitteredViewProj);
+    m_stargateShader.SetMat4("uPrevViewProj", prevViewProj);
+    m_stargateShader.SetVec3("uEye", eyePos);
+    m_stargateShader.SetVec3("uLightDirection", lightDirection);
+    m_stargateShader.SetFloat("uAnimationTime", animationTime);
+    m_stargateShader.SetInt("uWriteGBuffer", writeGBuffer ? 1 : 0);
+
+    for (const auto& inst : m_stargateInstances) {
+        if (inst.assetIndex < 0 || static_cast<std::size_t>(inst.assetIndex) >= m_assets.size()) {
+            continue;
+        }
+        const auto& asset = m_assets[static_cast<std::size_t>(inst.assetIndex)];
+        if (!asset.mesh) {
+            continue;
+        }
+        m_stargateShader.SetMat4("uModel", inst.model);
+        m_stargateShader.SetMat3("uNormalMatrix", inst.normalMatrix);
+        m_stargateShader.SetVec4("uColorTint", glm::vec4{inst.colorTint, 1.0F});
+        m_stargateShader.SetInt("uStargateStyle", static_cast<int>(inst.stargateStyle));
+
+        if (asset.partCount > 0) {
+            for (int p = 0; p < asset.partCount; ++p) {
+                asset.mesh->DrawSubPartGeometry(p);
+            }
+        } else {
+            asset.mesh->Draw();
+        }
+
+        if (outObjects != nullptr) {
+            ++(*outObjects);
+        }
+        if (outSubmeshes != nullptr) {
+            *outSubmeshes += std::max(1, asset.partCount);
+        }
+        if (outDrawCalls != nullptr) {
+            *outDrawCalls += std::max(1, asset.partCount);
+        }
+    }
+
+    glCullFace(static_cast<GLenum>(prevCullMode));
+    if (prevCullFace == GL_TRUE) {
+        glEnable(GL_CULL_FACE);
+    } else {
+        glDisable(GL_CULL_FACE);
+    }
+    glUseProgram(static_cast<GLuint>(prevProgram));
+}
+
+void SceneBackdrop::DrawHolograms(const glm::mat4& viewProjection, const glm::vec3& eyePos,
+                                  const glm::vec3& lightDirection, const glm::vec3& sunRadiance,
+                                  float animationTime, const MaterialLibrary& materials,
+                                  bool oit) const {
+    if (m_hologramInstances.empty()) {
+        return;
+    }
+
+    GLint prevProgram = 0;
+    glGetIntegerv(GL_CURRENT_PROGRAM, &prevProgram);
+    const GLboolean prevCullFace = glIsEnabled(GL_CULL_FACE);
+    GLint prevCullMode = GL_BACK;
+    glGetIntegerv(GL_CULL_FACE_MODE, &prevCullMode);
+    const GLboolean prevDepthTest = glIsEnabled(GL_DEPTH_TEST);
+    GLboolean prevDepthMask = GL_TRUE;
+    glGetBooleanv(GL_DEPTH_WRITEMASK, &prevDepthMask);
+    GLint prevActiveTexture = GL_TEXTURE0;
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &prevActiveTexture);
+    std::array<GLint, MaterialChannels> prevMaterialTextures{};
+    for (std::size_t i = 0; i < MaterialChannels; ++i) {
+        glActiveTexture(static_cast<GLenum>(GL_TEXTURE7 + static_cast<GLuint>(i)));
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevMaterialTextures[i]);
+    }
+    glActiveTexture(static_cast<GLenum>(prevActiveTexture));
+
+    // Preserve active WBOIT / transparent blend funcs set by caller; read-only depth & two-sided geometry.
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);
+    glDisable(GL_CULL_FACE);
+
+    m_hologramShader.Use();
+    m_hologramShader.SetMat4("uViewProjection", viewProjection);
+    m_hologramShader.SetVec3("uEye", eyePos);
+    m_hologramShader.SetVec3("uLightDirection", lightDirection);
+    m_hologramShader.SetVec3("uSunColor", sunRadiance);
+    m_hologramShader.SetFloat("uAnimationTime", animationTime);
+    m_hologramShader.SetInt("uOit", oit ? 1 : 0);
+
+    for (const auto& inst : m_hologramInstances) {
+        if (inst.assetIndex < 0 || static_cast<std::size_t>(inst.assetIndex) >= m_assets.size()) {
+            continue;
+        }
+        const auto& asset = m_assets[static_cast<std::size_t>(inst.assetIndex)];
+        if (!asset.mesh) {
+            continue;
+        }
+        const float pulse = EvaluateBackdropPulse(inst.pulseMode, animationTime, inst.pulsePhase);
+        m_hologramShader.SetMat4("uModel", inst.model);
+        m_hologramShader.SetMat3("uNormalMatrix", inst.normalMatrix);
+        m_hologramShader.SetVec4("uTint", glm::vec4{inst.colorTint, 1.0F});
+        m_hologramShader.SetInt("uHasEmissiveOverride", inst.hasEmissiveOverride ? 1 : 0);
+        m_hologramShader.SetVec3("uEmissiveOverride", inst.emissiveOverride);
+        m_hologramShader.SetInt("uHoloStyle", static_cast<int>(inst.holoStyle));
+        m_hologramShader.SetInt("uHoloSubKind", asset.isHoloScreen ? 1 : 0);
+        m_hologramShader.SetFloat("uPulse", pulse);
+        m_hologramShader.SetFloat("uPulsePhase", inst.pulsePhase);
+
+        for (int p = 0; p < asset.partCount; ++p) {
+            const auto& partMat = asset.mesh->PartMaterial(p);
+            m_hologramShader.SetInt("uPartIndex", p);
+            materials.Bind(m_hologramShader, partMat);
+            asset.mesh->DrawSubPartGeometry(p);
+        }
+    }
+
+    for (std::size_t i = 0; i < MaterialChannels; ++i) {
+        glBindTextureUnit(static_cast<GLuint>(7U + i), static_cast<GLuint>(prevMaterialTextures[i]));
+    }
+    glActiveTexture(static_cast<GLenum>(prevActiveTexture));
+    glDepthMask(prevDepthMask);
+    if (prevDepthTest == GL_TRUE) {
+        glEnable(GL_DEPTH_TEST);
+    } else {
+        glDisable(GL_DEPTH_TEST);
+    }
+    glCullFace(static_cast<GLenum>(prevCullMode));
+    if (prevCullFace == GL_TRUE) {
+        glEnable(GL_CULL_FACE);
+    } else {
         glDisable(GL_CULL_FACE);
     }
     glUseProgram(static_cast<GLuint>(prevProgram));

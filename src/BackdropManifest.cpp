@@ -397,7 +397,26 @@ BackdropSpotSweepMode ParseSpotSweepMode(std::string_view s) {
 BackdropWaterStyle ParseWaterStyle(std::string_view s) {
     if (s.empty() || s == "ocean") return BackdropWaterStyle::Ocean;
     if (s == "terrace_mirror") return BackdropWaterStyle::TerraceMirror;
+    if (s == "frozen_ice") return BackdropWaterStyle::FrozenIce;
     throw std::runtime_error("Unknown backdrop waterStyle: " + std::string(s));
+}
+
+BackdropVeilStyle ParseVeilStyle(std::string_view s) {
+    if (s.empty() || s == "cloud") return BackdropVeilStyle::Cloud;
+    if (s == "aurora") return BackdropVeilStyle::Aurora;
+    throw std::runtime_error("Unknown backdrop veilStyle: " + std::string(s));
+}
+
+BackdropHoloStyle ParseHoloStyle(std::string_view s) {
+    if (s.empty() || s == "holo_ring") return BackdropHoloStyle::HoloRing;
+    if (s == "glass_curtain") return BackdropHoloStyle::GlassCurtain;
+    throw std::runtime_error("Unknown backdrop holoStyle: " + std::string(s));
+}
+
+BackdropStargateStyle ParseStargateStyle(std::string_view s) {
+    if (s.empty() || s == "blackhole") return BackdropStargateStyle::BlackHole;
+    if (s == "lonetrail_galaxy") return BackdropStargateStyle::LonetrailGalaxy;
+    throw std::runtime_error("Unknown backdrop stargateStyle: " + std::string(s));
 }
 
 bool IsSafeRelativeAssetPath(const std::string& raw) {
@@ -513,6 +532,14 @@ bool ParseBackdropManifestJson(std::string_view text, BackdropManifest& out, std
                 spec.vxgiEmissive = std::clamp(OptionalFloat(item, "vxgiEmissive", 0.0F), 0.0F, 50.0F);
                 spec.waterSurface = OptionalBool(item, "waterSurface", false);
                 spec.waterStyle = ParseWaterStyle(OptionalString(item, "waterStyle", "ocean"));
+                spec.foliageSurface = OptionalBool(item, "foliageSurface", false);
+                spec.inkPeakSurface = OptionalBool(item, "inkPeakSurface", false);
+                spec.cloudVeilSurface = OptionalBool(item, "cloudVeilSurface", false);
+                spec.stargateSurface = OptionalBool(item, "stargateSurface", false);
+                spec.stargateStyle = ParseStargateStyle(OptionalString(item, "stargateStyle", "blackhole"));
+                spec.veilStyle = ParseVeilStyle(OptionalString(item, "veilStyle", "cloud"));
+                spec.hologramSurface = OptionalBool(item, "hologramSurface", false);
+                spec.holoStyle = ParseHoloStyle(OptionalString(item, "holoStyle", "holo_ring"));
                 parsed.instances.push_back(std::move(spec));
             }
         }

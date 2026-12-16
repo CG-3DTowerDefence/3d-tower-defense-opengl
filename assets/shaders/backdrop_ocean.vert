@@ -115,7 +115,12 @@ void main() {
     vec3 prevDisp;
     vec3 unusedPrevNormal;
 
-    if (uWaterStyle == 1) {
+    if (uWaterStyle == 2) {
+        // Frozen cracked black-ice mirror lake: strictly zero vertex wave displacement for razor-flat reflections.
+        currDisp = vec3(0.0);
+        prevDisp = vec3(0.0);
+        currNormal = vec3(0.0, 1.0, 0.0);
+    } else if (uWaterStyle == 1) {
         EvaluateTerraceMirror(baseWorld.xz, uAnimationTime, currDisp, currNormal);
         EvaluateTerraceMirror(baseWorld.xz, uPrevAnimationTime, prevDisp, unusedPrevNormal);
     } else {
@@ -137,7 +142,10 @@ void main() {
     vNormal = currNormal;
     vColorTint = uColorTint;
 
-    if (uWaterStyle == 1) {
+    if (uWaterStyle == 2) {
+        vWaveHeight = 0.0;
+        vWaveCrest = 0.0;
+    } else if (uWaterStyle == 1) {
         vWaveHeight = clamp(currDisp.y / kMaxTerraceAmp, -1.0, 1.0);
         vWaveCrest = 0.0;
     } else {

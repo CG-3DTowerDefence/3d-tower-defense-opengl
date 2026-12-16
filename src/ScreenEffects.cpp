@@ -76,12 +76,26 @@ glm::vec3 GradeLutColor(glm::vec3 c, int envIndex) {
             out += highW * glm::vec3{0.052F, 0.018F, -0.032F};
             return AdjustSaturation(out, 1.14F);
         }
-        case 5: { // DuskRuins (Yan Shanshu): ink-wash Xuan-paper silver-white negative space + deep vermilion & matte gold
+        case 5: { // DuskRuins (Yan Taoyuan): luminous Xuan-paper white/ink contrast + vivid ruby-crimson maple leaves
+            glm::vec3 out = ApplySCurve(c, 0.24F);
+            out *= glm::vec3{0.99F, 0.995F, 1.015F};
+            out += shadowW * glm::vec3{-0.012F, -0.004F, 0.014F};
+            out += highW * glm::vec3{0.012F, 0.012F, 0.014F};
+            return AdjustSaturation(out, 1.07F);
+        }
+        case 6: { // FrozenTundra (Sami Polar Twilight): deep cobalt twilight shadows, crisp ice-silver snow, vibrant aurora & hearth contrast
+            glm::vec3 out = ApplySCurve(c, 0.26F);
+            out *= glm::vec3{0.94F, 1.00F, 1.06F};
+            out += shadowW * glm::vec3{-0.022F, -0.004F, 0.036F};
+            out += highW * glm::vec3{0.012F, 0.014F, 0.018F};
+            return AdjustSaturation(out, 1.08F);
+        }
+        case 7: { // ClearDaylight (Rhine Lab Lonetrail Orbital Space): deep vacuum blacks, warm retro ceramic fidelity, vivid red/gold/blue galaxy contrast
             glm::vec3 out = ApplySCurve(c, 0.22F);
-            out *= glm::vec3{0.97F, 0.99F, 1.03F};
-            out += shadowW * glm::vec3{-0.014F, -0.004F, 0.016F};
-            out += highW * glm::vec3{0.010F, 0.012F, 0.015F};
-            return AdjustSaturation(out, 1.04F);
+            out *= glm::vec3{1.015F, 1.000F, 0.985F};
+            out += shadowW * glm::vec3{-0.010F, -0.008F, 0.006F};
+            out += highW * glm::vec3{0.012F, 0.006F, -0.006F};
+            return AdjustSaturation(out, 1.10F);
         }
         default:
             return c;

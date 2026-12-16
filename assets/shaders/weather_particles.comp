@@ -18,7 +18,7 @@ uniform float uTime;
 uniform float uDelta;
 uniform int uCount;
 uniform int uStorm;
-uniform int uWeather; // 3 rain, 4 embers
+uniform int uWeather; // 3 rain, 4 embers (DuskRuins falling 5-lobe red maple leaves)
 uniform int uReset;
 uniform uint uFrameSeed;
 
@@ -46,10 +46,15 @@ vec2 WindAt(vec2 worldXZ, float t) {
 vec3 BaseColor(float seed, int storm) {
     if (uWeather == 3) return mix(vec3(0.16, 0.24, 0.34), vec3(0.35, 0.46, 0.58), seed);
     if (uWeather == 4) {
-        // Ethereal Yan Shanshu incense gold leaf & subtle cinnabar shimmer motes.
-        vec3 cinnabar = vec3(0.86, 0.22, 0.14);
-        vec3 paleGold = vec3(0.96, 0.82, 0.46);
-        return mix(cinnabar, paleGold, smoothstep(0.18, 0.72, seed));
+        // Yuanyuan Manor red maple palette: deep wine crimson -> cinnabar vermilion -> translucent ruby scarlet.
+        // Kept rich in pure crimson-red (low green channel) so ACES renders vivid red maples, never yellow-orange.
+        vec3 deepWine    = vec3(0.34, 0.020, 0.026);
+        vec3 cinnabarRed = vec3(0.68, 0.048, 0.030);
+        vec3 rubyScarlet = vec3(0.88, 0.115, 0.042);
+        if (seed < 0.48) {
+            return mix(deepWine, cinnabarRed, smoothstep(0.04, 0.48, seed));
+        }
+        return mix(cinnabarRed, rubyScarlet, smoothstep(0.48, 0.96, seed));
     }
     if (storm != 0) {
         vec3 violet = vec3(0.77, 0.37, 0.98);
@@ -57,6 +62,22 @@ vec3 BaseColor(float seed, int storm) {
         return mix(violet, ember, smoothstep(0.22, 0.78, seed));
     }
     return mix(vec3(0.78, 0.90, 1.00), vec3(0.95, 0.98, 1.00), seed);
+}
+
+vec3 MapleLeafVelocity(vec3 pos, float seed, float t) {
+    // Graceful diagonal mountain-breeze glide with S-curve sway and occasional gentle updraft swirl.
+    float freq = mix(1.05, 1.85, fract(seed * 5.73));
+    float phase = t * freq + seed * 39.0 + pos.y * 0.58;
+    float swayX = 0.56 * sin(phase) + 0.24 * cos(phase * 1.67 + pos.z * 0.32);
+    float swayZ = 0.46 * cos(phase * 0.86 + 1.4) + 0.22 * sin(phase * 1.49 + pos.x * 0.28);
+
+    float gustField = sin(t * 0.52 + pos.x * 0.16 - pos.z * 0.14 + seed * 6.28318);
+    float updraft = smoothstep(0.42, 0.98, gustField) * mix(0.32, 0.68, fract(seed * 11.3));
+
+    float windX = mix(0.54, 1.02, seed) + swayX;
+    float windZ = mix(0.22, 0.52, fract(seed * 3.17)) + swayZ;
+    float fallY = -mix(0.42, 0.78, fract(seed * 7.91)) + updraft;
+    return vec3(windX, fallY, windZ);
 }
 
 void Respawn(uint idx, inout uint rng, bool initialSpawn) {
@@ -67,7 +88,13 @@ void Respawn(uint idx, inout uint rng, bool initialSpawn) {
 
     vec3 pos;
     if (initialSpawn) {
-        pos = mix(uBoundsMin, uBoundsMax, vec3(rx, ry, rz));
+        if (uWeather == 4) {
+            pos = vec3(mix(uBoundsMin.x, uBoundsMax.x, rx),
+                       mix(uBoundsMin.y + 0.35, uBoundsMax.y, pow(ry, 0.80)),
+                       mix(uBoundsMin.z, uBoundsMax.z, rz));
+        } else {
+            pos = mix(uBoundsMin, uBoundsMax, vec3(rx, ry, rz));
+        }
     } else if (uStorm != 0) {
         // Respawn along upwind (-X / -Z) edges or top so storm stream stays dense across the 16x8 map.
         float edge = Rand01(rng);
@@ -85,9 +112,21 @@ void Respawn(uint idx, inout uint rng, bool initialSpawn) {
                        mix(uBoundsMin.z, uBoundsMax.z, rz));
         }
     } else if (uWeather == 4) {
-        pos = vec3(mix(uBoundsMin.x, uBoundsMax.x, rx),
-                   mix(uBoundsMin.y, uBoundsMax.y, ry * 0.52),
-                   mix(uBoundsMin.z, uBoundsMax.z, rz));
+        // Falling maple leaves spawn across upper maple canopies and upwind NW manor edges.
+        float edge = Rand01(rng);
+        if (edge < 0.62) {
+            pos = vec3(mix(uBoundsMin.x, uBoundsMax.x, rx),
+                       mix(uBoundsMax.y - 2.6, uBoundsMax.y, ry),
+                       mix(uBoundsMin.z, uBoundsMax.z, rz));
+        } else if (edge < 0.82) {
+            pos = vec3(uBoundsMin.x + rx * 2.2,
+                       mix(uBoundsMin.y + 2.4, uBoundsMax.y, ry),
+                       mix(uBoundsMin.z, uBoundsMax.z, rz));
+        } else {
+            pos = vec3(mix(uBoundsMin.x, uBoundsMax.x, rx),
+                       mix(uBoundsMin.y + 2.4, uBoundsMax.y, ry),
+                       uBoundsMin.z + rz * 2.2);
+        }
     } else {
         // Snow respawns near the top canopy.
         pos = vec3(mix(uBoundsMin.x, uBoundsMax.x, rx),
@@ -105,14 +144,11 @@ void Respawn(uint idx, inout uint rng, bool initialSpawn) {
                    0.17 + 0.22 * cos(uTime * 1.10 + seed * 9.0 + pos.x * 0.6));
     }
     if (uWeather == 3) vel = vec3(1.6, -7.5 - 2.5 * seed, 0.42);
-    if (uWeather == 4) {
-        float driftX = 0.14 * sin(uTime * 0.72 + seed * 15.0 + pos.y * 0.6);
-        float driftZ = 0.11 * cos(uTime * 0.58 + seed * 11.0 + pos.x * 0.5);
-        vel = vec3(0.12 + driftX, 0.14 + 0.16 * seed, 0.08 + driftZ);
-    }
+    if (uWeather == 4) vel = MapleLeafVelocity(pos, seed, uTime);
 
     float life = initialSpawn ? mix(0.15, 1.0, Rand01(rng)) : 1.0;
-    float size = uStorm != 0 ? mix(0.70, 1.55, seed) : mix(0.60, 1.35, seed);
+    float size = uStorm != 0 ? mix(0.70, 1.55, seed)
+                             : (uWeather == 4 ? mix(0.76, 1.34, seed) : mix(0.60, 1.35, seed));
     particles[idx].posLife = vec4(pos, life);
     particles[idx].velSize = vec4(vel, size);
     particles[idx].colorSeed = vec4(BaseColor(seed, uStorm), seed);
@@ -150,14 +186,11 @@ void main() {
         vel = vec3(0.32 + swayX, -0.65 - seed * 0.65, 0.17 + swayZ);
     }
     if (uWeather == 3) vel = vec3(1.6, -7.5 - 2.5 * seed, 0.42);
-    if (uWeather == 4) {
-        float driftX = 0.14 * sin(uTime * 0.72 + seed * 15.0 + pos.y * 0.6);
-        float driftZ = 0.11 * cos(uTime * 0.58 + seed * 11.0 + pos.x * 0.5);
-        vel = vec3(0.12 + driftX, 0.14 + 0.16 * seed, 0.08 + driftZ);
-    }
+    if (uWeather == 4) vel = MapleLeafVelocity(pos, seed, uTime);
 
     pos += vel * uDelta;
-    float decay = uStorm != 0 ? mix(0.28, 0.52, seed) : mix(0.14, 0.28, seed);
+    float decay = uStorm != 0 ? mix(0.28, 0.52, seed)
+                              : (uWeather == 4 ? mix(0.062, 0.118, seed) : mix(0.14, 0.28, seed));
     life -= uDelta * decay;
 
     bool outOfBounds = any(lessThan(pos, uBoundsMin)) || any(greaterThan(pos, uBoundsMax));

@@ -16,9 +16,19 @@ PbrRenderer::PbrRenderer(const std::filesystem::path& shaderDir, const std::file
       m_sphere(CreateCalibrationSphere()) {}
 
 PbrRenderer::Profile PbrRenderer::ProfileFor(EnvironmentState state, AtmospherePreset preset) {
+    if (preset == AtmospherePreset::ClearDaylight) {
+        // Rhine Lab Lonetrail outer-space orbital lighting: crisp high-contrast warm-ivory stellar key light
+        // paired with restrained deep-space fill so retro warm-ceramic hulls look like cinema spacecraft models.
+        return {{1.36F, 1.28F, 1.14F}, {0.36F, 0.40F, 0.52F}, {0.025F, 0.032F, 0.060F}};
+    }
     if (preset == AtmospherePreset::DuskRuins) {
-        // Cool rice-paper ambient sky + restrained pale-gilded low sun rim light.
-        return {{0.94F, 0.85F, 0.68F}, {0.72F, 0.81F, 0.93F}, {0.86F, 0.92F, 1.00F}};
+        // Clean luminous Xuan-paper cool-silver sky fill + crisp pale warm-ivory grazing sun.
+        return {{0.98F, 0.91F, 0.78F}, {0.78F, 0.84F, 0.93F}, {0.90F, 0.94F, 1.00F}};
+    }
+    if (preset == AtmospherePreset::FrozenTundra) {
+        // Sami sub-arctic polar twilight: crisp glacial-blue snow relief without midday whiteout,
+        // letting northern aurora curtains, Cresson cyan-violet rings, and warm amber hearths shine cleanly.
+        return {{0.46F, 0.62F, 0.86F}, {0.40F, 0.56F, 0.80F}, {0.28F, 0.46F, 0.86F}};
     }
     switch (state) {
         case EnvironmentState::Tide:
@@ -94,6 +104,7 @@ void PbrRenderer::DrawSky(const glm::mat4& viewProjection, const glm::vec3& eye,
     m_sky.SetVec3("uSkyTint", m_profile.sky);
     const bool useAtmo = atmosphere.mode == SkyMode::Hillaire2020;
     m_sky.SetInt("uUseAtmosphere", useAtmo ? 1 : 0);
+    m_sky.SetInt("uSpaceSky", m_preset == AtmospherePreset::ClearDaylight ? 1 : 0);
     if (useAtmo) {
         m_sky.SetVec3("uSunDirection", m_lastSunDir);
         m_sky.SetVec3("uSunDiskColor", m_atmosphere.SunTransmittance(m_lastSunDir, atmosphere, m_preset));

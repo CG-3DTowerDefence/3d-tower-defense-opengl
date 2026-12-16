@@ -54,10 +54,18 @@ int main() {
            "TidalDam preset key matches filename");
     Expect(AtmospherePresetKey(AtmospherePreset::DuskRuins) == "dusk_ruins",
            "DuskRuins preset key matches filename");
+    Expect(AtmospherePresetKey(AtmospherePreset::FrozenTundra) == "frozen_tundra",
+           "FrozenTundra preset key matches filename");
+    Expect(AtmospherePresetKey(AtmospherePreset::ClearDaylight) == "clear_daylight",
+           "ClearDaylight preset key matches filename");
     Expect(BackdropManifestPath(assetDir, AtmospherePreset::NeonRainNight).filename() == "neon_rain_night.json",
            "BackdropManifestPath builds <preset>.json");
     Expect(BackdropManifestPath(assetDir, AtmospherePreset::DuskRuins).filename() == "dusk_ruins.json",
            "BackdropManifestPath builds dusk_ruins.json");
+    Expect(BackdropManifestPath(assetDir, AtmospherePreset::FrozenTundra).filename() == "frozen_tundra.json",
+           "BackdropManifestPath builds frozen_tundra.json");
+    Expect(BackdropManifestPath(assetDir, AtmospherePreset::ClearDaylight).filename() == "clear_daylight.json",
+           "BackdropManifestPath builds clear_daylight.json");
 
     // 2) Graceful fallback when manifest does not exist
     {
@@ -110,6 +118,39 @@ int main() {
         Expect(!ParseBackdropManifestJson(
             R"({"assets":{"a":"models/a.glb"},"instances":[{"asset":"a","waterStyle":123}]})", bad, &err),
             "non-string waterStyle rejected");
+        Expect(!ParseBackdropManifestJson(
+            R"({"assets":{"a":"models/a.glb"},"instances":[{"asset":"a","foliageSurface":"yes"}]})", bad, &err),
+            "non-boolean foliageSurface rejected");
+        Expect(!ParseBackdropManifestJson(
+            R"({"assets":{"a":"models/a.glb"},"instances":[{"asset":"a","inkPeakSurface":1}]})", bad, &err),
+            "non-boolean inkPeakSurface rejected");
+        Expect(!ParseBackdropManifestJson(
+            R"({"assets":{"a":"models/a.glb"},"instances":[{"asset":"a","cloudVeilSurface":0}]})", bad, &err),
+            "non-boolean cloudVeilSurface rejected");
+        Expect(!ParseBackdropManifestJson(
+            R"({"assets":{"a":"models/a.glb"},"instances":[{"asset":"a","stargateSurface":"yes"}]})", bad, &err),
+            "non-boolean stargateSurface rejected");
+        Expect(!ParseBackdropManifestJson(
+            R"({"assets":{"a":"models/a.glb"},"instances":[{"asset":"a","stargateStyle":"wormhole"}]})", bad, &err),
+            "unknown stargateStyle rejected");
+        Expect(!ParseBackdropManifestJson(
+            R"({"assets":{"a":"models/a.glb"},"instances":[{"asset":"a","stargateStyle":9}]})", bad, &err),
+            "non-string stargateStyle rejected");
+        Expect(!ParseBackdropManifestJson(
+            R"({"assets":{"a":"models/a.glb"},"instances":[{"asset":"a","veilStyle":"fog"}]})", bad, &err),
+            "unknown veilStyle rejected");
+        Expect(!ParseBackdropManifestJson(
+            R"({"assets":{"a":"models/a.glb"},"instances":[{"asset":"a","veilStyle":42}]})", bad, &err),
+            "non-string veilStyle rejected");
+        Expect(!ParseBackdropManifestJson(
+            R"({"assets":{"a":"models/a.glb"},"instances":[{"asset":"a","hologramSurface":"yes"}]})", bad, &err),
+            "non-boolean hologramSurface rejected");
+        Expect(!ParseBackdropManifestJson(
+            R"({"assets":{"a":"models/a.glb"},"instances":[{"asset":"a","holoStyle":"plasma"}]})", bad, &err),
+            "unknown holoStyle rejected");
+        Expect(!ParseBackdropManifestJson(
+            R"({"assets":{"a":"models/a.glb"},"instances":[{"asset":"a","holoStyle":7}]})", bad, &err),
+            "non-string holoStyle rejected");
     }
 
     // 4) Full schema parsing, clamping, and coordinate transforms
@@ -189,27 +230,79 @@ int main() {
         Expect(!m.instances[0].waterSurface, "waterSurface defaults to false when omitted");
         Expect(m.instances[0].waterStyle == BackdropWaterStyle::Ocean,
                "waterStyle defaults to Ocean when omitted");
+        Expect(!m.instances[0].foliageSurface && !m.instances[0].inkPeakSurface &&
+               !m.instances[0].cloudVeilSurface && !m.instances[0].stargateSurface &&
+               !m.instances[0].hologramSurface,
+               "foliageSurface/inkPeakSurface/cloudVeilSurface/stargateSurface/hologramSurface default to false when omitted");
+        Expect(m.instances[0].veilStyle == BackdropVeilStyle::Cloud,
+               "veilStyle defaults to Cloud when omitted");
+        Expect(m.instances[0].holoStyle == BackdropHoloStyle::HoloRing,
+               "holoStyle defaults to HoloRing when omitted");
+        Expect(m.instances[0].stargateStyle == BackdropStargateStyle::BlackHole,
+               "stargateStyle defaults to BlackHole when omitted");
 
-        // Explicit waterSurface boolean and waterStyle enum parsing (ocean default & terrace_mirror)
+        // Explicit foliageSurface / inkPeakSurface / cloudVeilSurface / stargateSurface / hologramSurface parsing
+        {
+            const char* channelJson = R"({
+                "assets": { "a": "models/a.glb" },
+                "instances": [
+                    { "asset": "a", "foliageSurface": true, "castShadow": true },
+                    { "asset": "a", "inkPeakSurface": true, "castShadow": false },
+                    { "asset": "a", "cloudVeilSurface": true, "castShadow": false },
+                    { "asset": "a", "cloudVeilSurface": true, "veilStyle": "cloud", "castShadow": false },
+                    { "asset": "a", "cloudVeilSurface": true, "veilStyle": "aurora", "castShadow": false },
+                    { "asset": "a", "stargateSurface": true, "castShadow": false },
+                    { "asset": "a", "stargateSurface": true, "stargateStyle": "lonetrail_galaxy", "castShadow": false },
+                    { "asset": "a", "hologramSurface": true, "castShadow": false },
+                    { "asset": "a", "hologramSurface": true, "holoStyle": "holo_ring", "castShadow": false },
+                    { "asset": "a", "hologramSurface": true, "holoStyle": "glass_curtain", "castShadow": false }
+                ]
+            })";
+            BackdropManifest cm;
+            std::string cmErr;
+            Expect(ParseBackdropManifestJson(channelJson, cm, &cmErr), "surface channel manifest parses");
+            Expect(cm.instances.size() == 10U &&
+                   cm.instances[0].foliageSurface && !cm.instances[0].inkPeakSurface &&
+                   !cm.instances[0].cloudVeilSurface && !cm.instances[0].stargateSurface &&
+                   !cm.instances[0].hologramSurface &&
+                   !cm.instances[1].foliageSurface && cm.instances[1].inkPeakSurface &&
+                   !cm.instances[1].cloudVeilSurface && !cm.instances[1].stargateSurface &&
+                   !cm.instances[2].foliageSurface && !cm.instances[2].inkPeakSurface &&
+                   cm.instances[2].cloudVeilSurface && !cm.instances[2].stargateSurface &&
+                   cm.instances[2].veilStyle == BackdropVeilStyle::Cloud &&
+                   cm.instances[3].cloudVeilSurface && cm.instances[3].veilStyle == BackdropVeilStyle::Cloud &&
+                   cm.instances[4].cloudVeilSurface && cm.instances[4].veilStyle == BackdropVeilStyle::Aurora &&
+                   cm.instances[5].stargateSurface && cm.instances[5].stargateStyle == BackdropStargateStyle::BlackHole &&
+                   !cm.instances[5].waterSurface && !cm.instances[5].foliageSurface &&
+                   cm.instances[6].stargateSurface && cm.instances[6].stargateStyle == BackdropStargateStyle::LonetrailGalaxy &&
+                   cm.instances[7].hologramSurface && cm.instances[7].holoStyle == BackdropHoloStyle::HoloRing &&
+                   cm.instances[8].hologramSurface && cm.instances[8].holoStyle == BackdropHoloStyle::HoloRing &&
+                   cm.instances[9].hologramSurface && cm.instances[9].holoStyle == BackdropHoloStyle::GlassCurtain,
+                   "foliageSurface / inkPeakSurface / cloudVeilSurface / stargateSurface / stargateStyle / hologramSurface / holoStyle parse cleanly");
+        }
+
+        // Explicit waterSurface boolean and waterStyle enum parsing (ocean default, terrace_mirror, frozen_ice)
         {
             const char* waterJson = R"({
                 "assets": { "sea": "models/backdrops/iberia/dark_sea_expanse.glb" },
                 "instances": [
                     { "asset": "sea", "waterSurface": true, "castShadow": false },
                     { "asset": "sea", "waterSurface": false, "waterStyle": "ocean" },
-                    { "asset": "sea", "waterSurface": true, "waterStyle": "terrace_mirror", "castShadow": false }
+                    { "asset": "sea", "waterSurface": true, "waterStyle": "terrace_mirror", "castShadow": false },
+                    { "asset": "sea", "waterSurface": true, "waterStyle": "frozen_ice", "castShadow": false }
                 ]
             })";
             BackdropManifest wm;
             std::string wmErr;
             Expect(ParseBackdropManifestJson(waterJson, wm, &wmErr), "waterSurface/waterStyle manifest parses");
-            Expect(wm.instances.size() == 3U && wm.instances[0].waterSurface && !wm.instances[1].waterSurface &&
-                   wm.instances[2].waterSurface,
+            Expect(wm.instances.size() == 4U && wm.instances[0].waterSurface && !wm.instances[1].waterSurface &&
+                   wm.instances[2].waterSurface && wm.instances[3].waterSurface,
                    "waterSurface parses explicit true and false");
             Expect(wm.instances[0].waterStyle == BackdropWaterStyle::Ocean &&
                    wm.instances[1].waterStyle == BackdropWaterStyle::Ocean &&
-                   wm.instances[2].waterStyle == BackdropWaterStyle::TerraceMirror,
-                   "waterStyle defaults to Ocean and parses explicit ocean / terrace_mirror");
+                   wm.instances[2].waterStyle == BackdropWaterStyle::TerraceMirror &&
+                   wm.instances[3].waterStyle == BackdropWaterStyle::FrozenIce,
+                   "waterStyle defaults to Ocean and parses explicit ocean / terrace_mirror / frozen_ice");
         }
         Expect(m.areaLights.size() == 1U && m.areaLights[0].twoSided && m.areaLights[0].priority == 7,
                "areaLight parsed");
@@ -702,7 +795,7 @@ int main() {
     }
     Expect(iberiaAreaLightsFaceBoard, "all one-sided Iberia LTC areaLights face inward toward the board");
 
-    // 9) Validate live Yan Shanshu manifest (assets/backdrops/dusk_ruins.json) and all 14 GLB assets
+    // 9) Validate live Yan Taoyuan manifest (assets/backdrops/dusk_ruins.json) and all 18 GLB assets
     BackdropManifest yan;
     bool yanFound = false;
     std::string yanErr;
@@ -713,18 +806,19 @@ int main() {
     }
     Expect(yanFound, "dusk_ruins.json exists");
     Expect(yan.preset == "dusk_ruins", "dusk_ruins manifest preset matches key");
-    Expect(yan.assets.size() >= 11U, "Yan Shanshu manifest defines >= 11 modular assets");
-    Expect(yan.instances.size() >= 90U, "Yan Shanshu manifest populates near/mid/far rings");
-    Expect(yan.areaLights.size() >= 5U && yan.areaLights.size() <= 8U,
-           "Yan Shanshu manifest defines 5..8 LTC areaLights");
+    Expect(yan.assets.size() >= 15U, "Yan Taoyuan manifest defines >= 15 modular assets");
+    Expect(yan.instances.size() >= 65U, "Yan Taoyuan manifest populates minimalist manor + far ink scroll");
+    Expect(yan.areaLights.size() >= 4U && yan.areaLights.size() <= 8U,
+           "Yan Taoyuan manifest defines 4..8 restrained warm LTC areaLights");
     Expect(yan.spotLights.size() >= 1U && yan.spotLights.size() <= 2U,
-           "Yan Shanshu manifest defines 1..2 restrained ritual spotLights");
-    Expect(yan.pointLights.size() >= 6U, "Yan Shanshu manifest defines >= 6 perimeter/terrace pointLights");
+           "Yan Taoyuan manifest defines 1..2 restrained architectural spotLights");
+    Expect(yan.pointLights.size() >= 6U, "Yan Taoyuan manifest defines >= 6 warm garden lantern pointLights");
 
     std::vector<glm::vec3> yanAssetMin(yan.assets.size());
     std::vector<glm::vec3> yanAssetMax(yan.assets.size());
     std::size_t yanTotalVerts = 0;
     std::size_t yanTotalImages = 0;
+    int yanFoliage512Assets = 0;
 
     for (std::size_t i = 0; i < yan.assets.size(); ++i) {
         const auto& entry = yan.assets[i];
@@ -732,7 +826,7 @@ int main() {
         StaticModel model;
         std::string modelErr;
         if (!model.Load(glbPath, modelErr)) {
-            std::cerr << "FAIL: failed to load Yan Shanshu backdrop asset " << entry.id << " ("
+            std::cerr << "FAIL: failed to load Yan Taoyuan backdrop asset " << entry.id << " ("
                       << glbPath.u8string() << "): " << modelErr << '\n';
             ++g_failures;
             continue;
@@ -742,11 +836,11 @@ int main() {
         yanTotalVerts += model.Vertices().size();
         yanTotalImages += model.Images().size();
 
-        Expect(!model.Vertices().empty() && !model.Indices().empty(), "Yan Shanshu GLB has mesh geometry");
-        Expect(model.Parts().size() >= 3U, "Yan Shanshu GLB has >= 3 PBR material parts");
-        Expect(std::abs(model.BoundsMin().y) < 1.0e-3F, "Yan Shanshu GLB grounded at Y = 0");
-        Expect(model.BoundsMax().y > 0.25F, "Yan Shanshu GLB has positive height");
-        Expect(HasValidTangents(model), "Yan Shanshu GLB has valid orthogonal tangents");
+        Expect(!model.Vertices().empty() && !model.Indices().empty(), "Yan Taoyuan GLB has mesh geometry");
+        Expect(model.Parts().size() >= 3U, "Yan Taoyuan GLB has >= 3 PBR material parts");
+        Expect(std::abs(model.BoundsMin().y) < 1.0e-3F, "Yan Taoyuan GLB grounded at Y = 0");
+        Expect(model.BoundsMax().y > 0.25F, "Yan Taoyuan GLB has positive height");
+        Expect(HasValidTangents(model), "Yan Taoyuan GLB has valid orthogonal tangents");
 
         bool normalsOk = true;
         bool uvsOk = true;
@@ -759,12 +853,14 @@ int main() {
                 uvsOk = false;
             }
         }
-        Expect(normalsOk, "Yan Shanshu GLB normals are finite unit vectors");
-        Expect(uvsOk, "Yan Shanshu GLB UVs are finite");
+        Expect(normalsOk, "Yan Taoyuan GLB normals are finite unit vectors");
+        Expect(uvsOk, "Yan Taoyuan GLB UVs are finite");
 
+        const bool isMapleAsset = (entry.id.rfind("maple_", 0) == 0 && entry.id != "maple_pond");
         bool partsHavePbr = true;
-        bool all256 = true;
-        bool baseOpaque = true;
+        bool texSizesOk = true;
+        bool baseAlphaOk = true;
+        bool found512MaskedCanopy = false;
         for (const auto& part : model.Parts()) {
             const int bc = part.textures[BaseColor].image;
             const int nm = part.textures[NormalMap].image;
@@ -773,29 +869,51 @@ int main() {
                 partsHavePbr = false;
                 continue;
             }
+            const bool isLeafPart = isMapleAsset && (part.factors.alphaCutoff > 0.0F);
+            const int expectedDim = isLeafPart ? 512 : 256;
             for (const int imgIdx : {bc, nm, mr, part.textures[Emissive].image}) {
                 if (imgIdx < 0) {
                     continue;
                 }
                 const auto decoded = DecodeMaterialImage(
                     model.Images()[static_cast<std::size_t>(imgIdx)], glbPath.parent_path());
-                if (!decoded || decoded.width != 256 || decoded.height != 256) {
-                    all256 = false;
+                if (!decoded || decoded.width != expectedDim || decoded.height != expectedDim) {
+                    texSizesOk = false;
                 } else if (imgIdx == bc) {
-                    for (std::size_t px = 3U; px < decoded.rgba.size(); px += 4U) {
-                        if (decoded.rgba[px] != 255U) {
-                            baseOpaque = false;
-                            break;
+                    if (isLeafPart) {
+                        bool hasTransparent = false;
+                        bool hasOpaque = false;
+                        for (std::size_t px = 3U; px < decoded.rgba.size(); px += 4U) {
+                            if (decoded.rgba[px] < 20U) hasTransparent = true;
+                            if (decoded.rgba[px] > 240U) hasOpaque = true;
+                        }
+                        if (hasTransparent && hasOpaque) {
+                            found512MaskedCanopy = true;
+                        } else {
+                            baseAlphaOk = false;
+                        }
+                    } else {
+                        for (std::size_t px = 3U; px < decoded.rgba.size(); px += 4U) {
+                            if (decoded.rgba[px] != 255U) {
+                                baseAlphaOk = false;
+                                break;
+                            }
                         }
                     }
                 }
             }
         }
-        Expect(partsHavePbr, "every Yan Shanshu backdrop part binds BaseColor, Normal, and MetallicRoughness");
-        Expect(all256, "all Yan Shanshu backdrop embedded PBR PNGs are strictly 256x256");
-        Expect(baseOpaque, "all Yan Shanshu backdrop BaseColor textures are strictly opaque");
+        Expect(partsHavePbr, "every Yan Taoyuan backdrop part binds BaseColor, Normal, and MetallicRoughness");
+        Expect(texSizesOk, "Yan Taoyuan architectural PNGs are 256x256 and maple leaf canopies are 512x512");
+        Expect(baseAlphaOk, "Yan Taoyuan opaque textures are alpha=255 and maple canopies have crisp alpha cutout");
+        if (isMapleAsset) {
+            Expect(found512MaskedCanopy, "each red maple GLB embeds a 512x512 alpha-masked leaf canopy texture");
+            if (found512MaskedCanopy) {
+                ++yanFoliage512Assets;
+            }
+        }
 
-        if (entry.id == "terrace_water") {
+        if (entry.id == "maple_pond") {
             const auto& surfacePart = model.Parts()[0];
             float surfMinY = 1e9F, surfMaxY = -1e9F;
             for (std::size_t idx = surfacePart.firstIndex;
@@ -805,21 +923,23 @@ int main() {
                 surfMaxY = std::max(surfMaxY, v.position.y);
             }
             Expect(std::abs(surfMaxY - surfMinY) < 1.0e-5F,
-                   "terrace_water Part 0 is strictly flat (no baked static wave height)");
+                   "maple_pond Part 0 is strictly flat (no baked static wave height)");
             Expect(surfacePart.indexCount >= 24U * 10U * 6U,
-                   "terrace_water Part 0 is uniformly subdivided (>= 24x10 quads)");
+                   "maple_pond Part 0 is uniformly subdivided (>= 24x10 quads)");
         }
     }
+    Expect(yanFoliage512Assets == 3, "Yan Taoyuan defines 3 distinct 512x512 red maple tree poses");
 
-    // 10) Verify Yan Shanshu layout invariants on 13x8 board (custom_stage.json)
+    // 10) Verify Yan Taoyuan layout invariants on 13x8 board (custom_stage.json)
     MapGrid stage1Grid(13, 8, 1.0F);
     int yanShadowCasters = 0;
+    int yanMapleCount = 0;
     int yanFarPeaks = 0;
-    int yanCloudRibbons = 0;
+    int yanCloudVeils = 0;
     int yanTerraceMirrorCount = 0;
     bool yanFarShadowFree = true;
     bool yanSouthClear = true;
-    bool yanTerraceWaterConsistent = true;
+    bool yanChannelConsistency = true;
     bool yanPortalsAndSpawnsClear = true;
 
     // Perimeter portals & spawns of custom_stage.json that must never be blocked above ground:
@@ -831,31 +951,61 @@ int main() {
     };
 
     for (const auto& inst : yan.instances) {
-        if (inst.asset == "terrace_water") {
+        const bool isPond = (inst.asset == "maple_pond");
+        const bool isMaple = (inst.asset == "maple_hero" || inst.asset == "maple_leaning" || inst.asset == "maple_weeping");
+        const bool isPeak = (inst.asset == "feibai_peak_spire" || inst.asset == "feibai_peak_ridge" ||
+                             inst.asset == "feibai_peak_fold");
+        const bool isCloud = (inst.asset == "cloud_veil");
+
+        if (isPond) {
             if (inst.waterSurface && !inst.castShadow && inst.waterStyle == BackdropWaterStyle::TerraceMirror) {
                 ++yanTerraceMirrorCount;
             } else {
-                yanTerraceWaterConsistent = false;
+                yanChannelConsistency = false;
             }
         } else if (inst.waterSurface || inst.waterStyle != BackdropWaterStyle::Ocean) {
-            yanTerraceWaterConsistent = false;
+            yanChannelConsistency = false;
         }
+
+        if (isMaple) {
+            if (inst.foliageSurface && !inst.inkPeakSurface && !inst.cloudVeilSurface) {
+                ++yanMapleCount;
+            } else {
+                yanChannelConsistency = false;
+            }
+        } else if (inst.foliageSurface) {
+            yanChannelConsistency = false;
+        }
+
+        if (isPeak) {
+            if (inst.inkPeakSurface && !inst.foliageSurface && !inst.cloudVeilSurface) {
+                ++yanFarPeaks;
+            } else {
+                yanChannelConsistency = false;
+            }
+            if (inst.castShadow) {
+                yanFarShadowFree = false;
+            }
+        } else if (inst.inkPeakSurface) {
+            yanChannelConsistency = false;
+        }
+
+        if (isCloud) {
+            if (inst.cloudVeilSurface && inst.veilStyle == BackdropVeilStyle::Cloud &&
+                !inst.foliageSurface && !inst.inkPeakSurface) {
+                ++yanCloudVeils;
+            } else {
+                yanChannelConsistency = false;
+            }
+            if (inst.castShadow) {
+                yanFarShadowFree = false;
+            }
+        } else if (inst.cloudVeilSurface || inst.veilStyle != BackdropVeilStyle::Cloud) {
+            yanChannelConsistency = false;
+        }
+
         if (inst.castShadow) {
             ++yanShadowCasters;
-        }
-        const bool isPeak = (inst.asset == "ink_peak_spire" || inst.asset == "ink_peak_ridge");
-        const bool isCloud = (inst.asset == "cloud_sea_ribbon");
-        if (isPeak) {
-            ++yanFarPeaks;
-            if (inst.castShadow) {
-                yanFarShadowFree = false;
-            }
-        }
-        if (isCloud) {
-            ++yanCloudRibbons;
-            if (inst.castShadow) {
-                yanFarShadowFree = false;
-            }
         }
         if (inst.assetIndex >= 0 && static_cast<std::size_t>(inst.assetIndex) < yanAssetMin.size()) {
             const glm::mat4 m = BuildBackdropModelMatrix(stage1Grid, inst);
@@ -888,16 +1038,20 @@ int main() {
             }
         }
     }
-    Expect(yanShadowCasters >= 15 && yanShadowCasters <= 60,
-           "Yan Shanshu near/mid shadow caster count is well-tiered");
-    Expect(yanFarPeaks >= 30, "Yan Shanshu far ink mountain scroll has >= 30 karst peaks");
-    Expect(yanCloudRibbons >= 12, "Yan Shanshu layout has >= 12 low-altitude cloud sea ribbons");
-    Expect(yanFarShadowFree, "Yan Shanshu karst peaks and cloud sea ribbons skip shadow casting");
-    Expect(yanSouthClear, "Yan Shanshu South (+Z) foreground instances never rise above board ground height");
-    Expect(yanTerraceMirrorCount >= 6 && yanTerraceWaterConsistent,
-           "all Yan Shanshu terrace_water instances use waterSurface=true, waterStyle=terrace_mirror, castShadow=false");
+    Expect(yanShadowCasters >= 15 && yanShadowCasters <= 45,
+           "Yan Taoyuan near/mid shadow caster count is well-tiered and minimalist");
+    Expect(yanMapleCount >= 6 && yanMapleCount <= 10,
+           "Yan Taoyuan manor frames 6..10 hero red maple trees with foliageSurface=true");
+    Expect(yanFarPeaks >= 18 && yanFarPeaks <= 32,
+           "Yan Taoyuan distant Feibai scroll has 18..32 inkPeakSurface peaks");
+    Expect(yanCloudVeils >= 3,
+           "Yan Taoyuan reserves >= 3 layered cloudVeilSurface sheets for translucent cloud sea");
+    Expect(yanFarShadowFree, "Yan Taoyuan distant Feibai peaks and cloud veil sheets skip shadow casting");
+    Expect(yanSouthClear, "Yan Taoyuan South (+Z) foreground instances never rise above board ground height");
+    Expect(yanTerraceMirrorCount >= 2 && yanChannelConsistency,
+           "all Yan Taoyuan water/foliage/inkPeak/cloudVeil channel flags are consistent");
     Expect(yanPortalsAndSpawnsClear,
-           "Yan Shanshu above-ground backdrop instances keep all custom_stage portals and spawns clear");
+           "Yan Taoyuan above-ground backdrop instances keep all custom_stage portals and spawns clear");
 
     bool yanAreaLightsFaceBoard = true;
     for (const auto& al : yan.areaLights) {
@@ -908,7 +1062,586 @@ int main() {
             yanAreaLightsFaceBoard = false;
         }
     }
-    Expect(yanAreaLightsFaceBoard, "all one-sided Yan Shanshu LTC areaLights face inward toward the board");
+    Expect(yanAreaLightsFaceBoard, "all one-sided Yan Taoyuan LTC areaLights face inward toward the board");
+
+    // 11) Validate live Sentinel / Sami Tundra manifest (assets/backdrops/frozen_tundra.json) and all 17 GLB assets
+    BackdropManifest sami;
+    bool samiFound = false;
+    std::string samiErr;
+    const std::filesystem::path samiPath = BackdropManifestPath(assetDir, AtmospherePreset::FrozenTundra);
+    if (!LoadBackdropManifestFile(samiPath, sami, &samiFound, &samiErr)) {
+        std::cerr << "FAIL: could not load " << samiPath.u8string() << ": " << samiErr << '\n';
+        return 1;
+    }
+    Expect(samiFound, "frozen_tundra.json exists");
+    Expect(sami.preset == "frozen_tundra", "frozen_tundra manifest preset matches key");
+    Expect(sami.assets.size() >= 15U, "Sentinel Sami Tundra manifest defines >= 15 modular assets");
+    Expect(sami.instances.size() >= 100U,
+           "Sentinel Sami Tundra manifest populates endless ice + stargate + flower sea + wreckage + horizon");
+    Expect(sami.areaLights.size() >= 4U && sami.areaLights.size() <= 6U,
+           "Sentinel Sami Tundra manifest defines 4..6 prioritized cold/violet LTC areaLights");
+    Expect(sami.spotLights.size() >= 1U && sami.spotLights.size() <= 2U,
+           "Sentinel Sami Tundra manifest defines 1..2 restrained polar volumetric spotLights");
+    Expect(sami.pointLights.size() >= 6U, "Sentinel Sami Tundra manifest defines >= 6 stargate/flower/wreckage pointLights");
+
+    std::vector<glm::vec3> samiAssetMin(sami.assets.size());
+    std::vector<glm::vec3> samiAssetMax(sami.assets.size());
+    std::size_t samiTotalVerts = 0;
+    std::size_t samiTotalImages = 0;
+    int samiFlower512Assets = 0;
+    int samiFir512Assets = 0;
+
+    for (std::size_t i = 0; i < sami.assets.size(); ++i) {
+        const auto& entry = sami.assets[i];
+        const std::filesystem::path glbPath = assetDir / std::filesystem::u8path(entry.path);
+        StaticModel model;
+        std::string modelErr;
+        if (!model.Load(glbPath, modelErr)) {
+            std::cerr << "FAIL: failed to load Sami Tundra backdrop asset " << entry.id << " ("
+                      << glbPath.u8string() << "): " << modelErr << '\n';
+            ++g_failures;
+            continue;
+        }
+        samiAssetMin[i] = model.BoundsMin();
+        samiAssetMax[i] = model.BoundsMax();
+        samiTotalVerts += model.Vertices().size();
+        samiTotalImages += model.Images().size();
+
+        const bool isDiscAsset = (entry.id == "stargate_singularity_disc");
+        Expect(!model.Vertices().empty() && !model.Indices().empty(), "Sami Tundra GLB has mesh geometry");
+        Expect(model.Parts().size() >= (isDiscAsset ? 1U : 3U),
+               "Sami Tundra GLB has required PBR material parts");
+        Expect(std::abs(model.BoundsMin().y) < 1.0e-3F, "Sami Tundra GLB grounded at Y = 0");
+        Expect(model.BoundsMax().y > 0.25F, "Sami Tundra GLB has positive height");
+        Expect(HasValidTangents(model), "Sami Tundra GLB has valid orthogonal tangents");
+
+        bool normalsOk = true;
+        bool uvsOk = true;
+        for (const auto& v : model.Vertices()) {
+            const float nLen = glm::length(v.normal);
+            if (!std::isfinite(nLen) || std::abs(nLen - 1.0F) > 1.0e-3F) {
+                normalsOk = false;
+            }
+            if (!std::isfinite(v.uv.x) || !std::isfinite(v.uv.y)) {
+                uvsOk = false;
+            }
+        }
+        Expect(normalsOk, "Sami Tundra GLB normals are finite unit vectors");
+        Expect(uvsOk, "Sami Tundra GLB UVs are finite");
+
+        const bool isFlowerAsset = (entry.id.rfind("polar_flower_", 0) == 0);
+        const bool isFirAsset = (entry.id.rfind("silver_fir_", 0) == 0);
+        const bool isBotanicalAsset = isFlowerAsset || isFirAsset;
+        bool partsHavePbr = true;
+        bool texSizesOk = true;
+        bool baseAlphaOk = true;
+        bool found512MaskedCanopy = false;
+        for (const auto& part : model.Parts()) {
+            const int bc = part.textures[BaseColor].image;
+            const int nm = part.textures[NormalMap].image;
+            const int mr = part.textures[MetallicRoughness].image;
+            if (bc < 0 || nm < 0 || mr < 0) {
+                partsHavePbr = false;
+                continue;
+            }
+            const bool isLeafPart = isBotanicalAsset && (part.factors.alphaCutoff > 0.0F);
+            const int expectedDim = isLeafPart ? 512 : 256;
+            for (const int imgIdx : {bc, nm, mr, part.textures[Emissive].image}) {
+                if (imgIdx < 0) {
+                    continue;
+                }
+                const auto decoded = DecodeMaterialImage(
+                    model.Images()[static_cast<std::size_t>(imgIdx)], glbPath.parent_path());
+                if (!decoded || decoded.width != expectedDim || decoded.height != expectedDim) {
+                    texSizesOk = false;
+                } else if (imgIdx == bc) {
+                    if (isLeafPart) {
+                        bool hasTransparent = false;
+                        bool hasOpaque = false;
+                        for (std::size_t px = 3U; px < decoded.rgba.size(); px += 4U) {
+                            if (decoded.rgba[px] < 20U) hasTransparent = true;
+                            if (decoded.rgba[px] > 240U) hasOpaque = true;
+                        }
+                        if (hasTransparent && hasOpaque) {
+                            found512MaskedCanopy = true;
+                        } else {
+                            baseAlphaOk = false;
+                        }
+                    } else {
+                        for (std::size_t px = 3U; px < decoded.rgba.size(); px += 4U) {
+                            if (decoded.rgba[px] != 255U) {
+                                baseAlphaOk = false;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Expect(partsHavePbr, "every Sami Tundra backdrop part binds BaseColor, Normal, and MetallicRoughness");
+        Expect(texSizesOk, "Sami Tundra ordinary PNGs are 256x256 and polar flower / silver-fir canopies are 512x512");
+        Expect(baseAlphaOk, "Sami Tundra opaque textures are alpha=255 and botanical canopies have crisp alpha cutout");
+        if (isFlowerAsset) {
+            Expect(found512MaskedCanopy, "each polar flower patch GLB embeds 512x512 alpha-masked blossom textures");
+            if (found512MaskedCanopy) {
+                ++samiFlower512Assets;
+            }
+        }
+        if (isFirAsset) {
+            Expect(found512MaskedCanopy, "each silver-fir GLB embeds a 512x512 alpha-masked hoarfrost canopy texture");
+            if (found512MaskedCanopy) {
+                ++samiFir512Assets;
+            }
+        }
+
+        if (entry.id == "frozen_ice_expanse") {
+            const auto& surfacePart = model.Parts()[0];
+            float surfMinX = 1e9F, surfMaxX = -1e9F;
+            float surfMinY = 1e9F, surfMaxY = -1e9F;
+            float surfMinZ = 1e9F, surfMaxZ = -1e9F;
+            for (std::size_t idx = surfacePart.firstIndex;
+                 idx < surfacePart.firstIndex + surfacePart.indexCount; ++idx) {
+                const auto& v = model.Vertices()[model.Indices()[idx]];
+                surfMinX = std::min(surfMinX, v.position.x);
+                surfMaxX = std::max(surfMaxX, v.position.x);
+                surfMinY = std::min(surfMinY, v.position.y);
+                surfMaxY = std::max(surfMaxY, v.position.y);
+                surfMinZ = std::min(surfMinZ, v.position.z);
+                surfMaxZ = std::max(surfMaxZ, v.position.z);
+            }
+            Expect(Near(surfMinX, -16.0F) && Near(surfMaxX, 16.0F) &&
+                   Near(surfMinZ, -16.0F) && Near(surfMaxZ, 16.0F),
+                   "frozen_ice_expanse Part 0 spans exact [-16, +16] 32x32 seamless footprint");
+            Expect(std::abs(surfMaxY - surfMinY) < 1.0e-5F,
+                   "frozen_ice_expanse Part 0 is strictly flat (zero baked wave displacement)");
+            Expect(surfacePart.indexCount >= 32U * 32U * 6U,
+                   "frozen_ice_expanse Part 0 is uniformly subdivided (>= 32x32 quads)");
+        }
+    }
+    Expect(samiFlower512Assets == 2, "Sentinel Sami Tundra defines 2 distinct 512x512 polar purple flower patch assets");
+    Expect(samiFir512Assets == 2, "Sentinel Sami Tundra retains 2 distinct 512x512 silver-frost fir tree poses");
+
+    // 12) Verify Sentinel / Sami Tundra layout invariants on 12x8 board (custom_stage_4.json)
+    MapGrid stage4Grid(12, 8, 1.0F);
+    int samiShadowCasters = 0;
+    int samiStargateRings = 0;
+    int samiStargateDiscs = 0;
+    int samiBrokenArcs = 0;
+    int samiFlowerPatches = 0;
+    int samiFirs = 0;
+    int samiSnowSlopes = 0;
+    int samiWreckage = 0;
+    int samiFrozenIceTiles = 0;
+    int samiFarGlaciers = 0;
+    int samiBlowingSnowVeils = 0;
+    int samiAuroraCurtains = 0;
+    bool samiIceBelowBoard = true;
+    bool samiFarShadowFree = true;
+    bool samiSouthClear = true;
+    bool samiChannelConsistency = true;
+    bool samiSpawnsAndEdgesClear = true;
+
+    // Perimeter spawns & active edge cells of custom_stage_4.json that must stay clear above ground:
+    const std::vector<TileCoord> stage4ProtectedCells = {
+        {1, 0}, {5, 0},
+        {11, 5},
+        {0, 2}, {0, 3}, {0, 4}, {0, 5}, {0, 6},
+        {3, 7}, {4, 7}, {5, 7}, {6, 7}, {7, 7}, {8, 7}, {9, 7}, {10, 7},
+    };
+
+    for (const auto& inst : sami.instances) {
+        const bool isIce = (inst.asset == "frozen_ice_expanse");
+        const bool isStargateRing = (inst.asset == "stargate_mega_ring");
+        const bool isStargateDisc = (inst.asset == "stargate_singularity_disc");
+        const bool isBrokenArc = (inst.asset == "distant_broken_ring_arc");
+        const bool isFlower = (inst.asset == "polar_flower_dense" || inst.asset == "polar_flower_scatter");
+        const bool isFir = (inst.asset == "silver_fir_tall" || inst.asset == "silver_fir_windswept");
+        const bool isSnowSlope = (inst.asset == "snow_drift_ridge" || inst.asset == "snow_cliff_outcrop");
+        const bool isWreck = (inst.asset == "ruined_cryo_tanks" || inst.asset == "tilted_outpost_wreck" ||
+                              inst.asset == "broken_truss_debris");
+        const bool isGlacier = (inst.asset == "glacier_spire" || inst.asset == "glacier_range");
+        const bool isSnowVeil = (inst.asset == "blowing_snow");
+        const bool isAurora = (inst.asset == "aurora_curtain");
+
+        if (isIce) {
+            if (inst.waterSurface && !inst.castShadow && inst.waterStyle == BackdropWaterStyle::FrozenIce) {
+                ++samiFrozenIceTiles;
+            } else {
+                samiChannelConsistency = false;
+            }
+        } else if (inst.waterSurface || inst.waterStyle != BackdropWaterStyle::Ocean) {
+            samiChannelConsistency = false;
+        }
+
+        if (isStargateDisc) {
+            if (inst.stargateSurface && !inst.castShadow && !inst.waterSurface &&
+                !inst.foliageSurface && !inst.cloudVeilSurface) {
+                ++samiStargateDiscs;
+            } else {
+                samiChannelConsistency = false;
+            }
+        } else if (inst.stargateSurface) {
+            samiChannelConsistency = false;
+        }
+
+        if (isFlower || isFir) {
+            if (inst.foliageSurface && !inst.cloudVeilSurface && !inst.inkPeakSurface && !inst.stargateSurface) {
+                if (isFlower) ++samiFlowerPatches;
+                if (isFir) ++samiFirs;
+            } else {
+                samiChannelConsistency = false;
+            }
+        } else if (inst.foliageSurface) {
+            samiChannelConsistency = false;
+        }
+
+        if (isSnowVeil) {
+            if (inst.cloudVeilSurface && inst.veilStyle == BackdropVeilStyle::Cloud && !inst.castShadow) {
+                ++samiBlowingSnowVeils;
+            } else {
+                samiChannelConsistency = false;
+            }
+        } else if (isAurora) {
+            if (inst.cloudVeilSurface && inst.veilStyle == BackdropVeilStyle::Aurora && !inst.castShadow) {
+                ++samiAuroraCurtains;
+            } else {
+                samiChannelConsistency = false;
+            }
+        } else if (inst.cloudVeilSurface || inst.veilStyle != BackdropVeilStyle::Cloud) {
+            samiChannelConsistency = false;
+        }
+
+        if (isStargateRing) ++samiStargateRings;
+        if (isSnowSlope) ++samiSnowSlopes;
+        if (isWreck) ++samiWreckage;
+        if (isBrokenArc) {
+            ++samiBrokenArcs;
+            if (inst.castShadow) samiFarShadowFree = false;
+        }
+        if (isGlacier) {
+            ++samiFarGlaciers;
+            if (inst.castShadow) samiFarShadowFree = false;
+        }
+        if (inst.castShadow) {
+            ++samiShadowCasters;
+        }
+
+        if (inst.assetIndex >= 0 && static_cast<std::size_t>(inst.assetIndex) < samiAssetMin.size()) {
+            const glm::mat4 m = BuildBackdropModelMatrix(stage4Grid, inst);
+            const glm::vec3 bMin = samiAssetMin[static_cast<std::size_t>(inst.assetIndex)];
+            const glm::vec3 bMax = samiAssetMax[static_cast<std::size_t>(inst.assetIndex)];
+            glm::vec3 wMin{1e9F};
+            glm::vec3 wMax{-1e9F};
+            for (int c = 0; c < 8; ++c) {
+                const glm::vec3 corner{
+                    (c & 1) ? bMax.x : bMin.x,
+                    (c & 2) ? bMax.y : bMin.y,
+                    (c & 4) ? bMax.z : bMin.z,
+                };
+                const glm::vec3 wp = glm::vec3(m * glm::vec4{corner, 1.0F});
+                wMin = glm::min(wMin, wp);
+                wMax = glm::max(wMax, wp);
+            }
+            if (inst.anchor == BackdropAnchor::BoardSouth && wMax.y > 0.0F) {
+                samiSouthClear = false;
+            }
+            if (isIce && wMax.y > -0.40F) {
+                samiIceBelowBoard = false;
+            }
+            if (wMax.y > 0.05F) {
+                for (const TileCoord cell : stage4ProtectedCells) {
+                    const glm::vec3 cc = stage4Grid.CellCenter(cell);
+                    const bool overlapX = (wMin.x < cc.x + 0.45F) && (wMax.x > cc.x - 0.45F);
+                    const bool overlapZ = (wMin.z < cc.z + 0.45F) && (wMax.z > cc.z - 0.45F);
+                    if (overlapX && overlapZ) {
+                        samiSpawnsAndEdgesClear = false;
+                    }
+                }
+            }
+        }
+    }
+    Expect(samiShadowCasters >= 18 && samiShadowCasters <= 55,
+           "Sentinel Sami Tundra near/mid shadow caster count is well-tiered");
+    Expect(samiStargateRings == 1 && samiStargateDiscs == 1,
+           "Sentinel Sami Tundra crowns the north with 1 Stargate mega-ring and 1 stargateSurface singularity disc");
+    Expect(samiBrokenArcs >= 2, "Sentinel Sami Tundra places >= 2 distant shattered Precursor mega-ring arcs");
+    Expect(samiFlowerPatches >= 20,
+           "Sentinel Sami Tundra spreads >= 20 lush polar purple flower sea patches with foliageSurface=true");
+    Expect(samiFirs >= 3 && samiFirs <= 8, "Sentinel Sami Tundra places 3..8 restrained distant silver-frost conifers");
+    Expect(samiSnowSlopes >= 14, "Sentinel Sami Tundra frames perimeter with >= 14 sculpted snowdrifts & cliff outcrops");
+    Expect(samiWreckage >= 10, "Sentinel Sami Tundra embeds >= 10 half-buried cryo-tank/outpost/truss wreckage props");
+    Expect(samiFrozenIceTiles == 25 && samiIceBelowBoard,
+           "all 25 Sentinel frozen_ice_expanse tiles use frozen_ice style and stay strictly below board terrain");
+    Expect(samiFarGlaciers >= 14, "Sentinel Sami Tundra surrounds horizon with >= 14 distant glacier peaks/ranges");
+    Expect(samiBlowingSnowVeils >= 4, "Sentinel Sami Tundra places >= 4 flowing polar mist/cloud veils");
+    Expect(samiAuroraCurtains >= 2 && samiAuroraCurtains <= 3,
+           "Sentinel Sami Tundra suspends 2..3 curved northern aurora sky curtains (veilStyle=aurora)");
+    Expect(samiFarShadowFree, "Sentinel Sami Tundra distant glaciers & broken ring arcs skip shadow casting");
+    Expect(samiSouthClear, "Sentinel Sami Tundra South (+Z) foreground instances never rise above board ground height");
+    Expect(samiChannelConsistency,
+           "all Sentinel Sami Tundra water/stargate/foliage/cloudVeil/veilStyle channel flags are consistent");
+    Expect(samiSpawnsAndEdgesClear,
+           "Sentinel Sami Tundra above-ground instances keep all custom_stage_4 spawns and active edge cells clear");
+
+    bool samiAreaLightsFaceBoard = true;
+    for (const auto& al : sami.areaLights) {
+        const glm::vec3 center = ResolveBackdropPosition(stage4Grid, al.anchor, al.center);
+        const glm::vec3 normal = glm::cross(al.halfWidth, al.halfHeight);
+        const glm::vec3 toBoard = glm::vec3{0.0F, 0.0F, 0.0F} - center;
+        if (!al.twoSided && glm::dot(normal, toBoard) <= 0.0F) {
+            samiAreaLightsFaceBoard = false;
+        }
+    }
+    Expect(samiAreaLightsFaceBoard, "all one-sided Sentinel Sami Tundra LTC areaLights face inward toward the board");
+
+    // Verify zero hologramSurface regression on stages 1..4
+    bool priorStagesHoloFree = true;
+    bool priorStagesStargateDefault = true;
+    for (const auto* prior : {&lungmen, &iberia, &yan, &sami}) {
+        for (const auto& inst : prior->instances) {
+            if (inst.hologramSurface || inst.holoStyle != BackdropHoloStyle::HoloRing) {
+                priorStagesHoloFree = false;
+            }
+            if (inst.stargateStyle != BackdropStargateStyle::BlackHole) {
+                priorStagesStargateDefault = false;
+            }
+        }
+    }
+    Expect(priorStagesHoloFree, "prior 4 stage manifests default hologramSurface==false and holoStyle==HoloRing");
+    Expect(priorStagesStargateDefault, "prior 4 stage manifests default stargateStyle==BlackHole (Stage 4 blackhole untouched)");
+
+    // 13) Validate live Rhine Lab Lonetrail Orbital Station manifest (assets/backdrops/clear_daylight.json) and GLB assets
+    BackdropManifest rhine;
+    bool rhineFound = false;
+    std::string rhineErr;
+    const std::filesystem::path rhinePath = BackdropManifestPath(assetDir, AtmospherePreset::ClearDaylight);
+    if (!LoadBackdropManifestFile(rhinePath, rhine, &rhineFound, &rhineErr)) {
+        std::cerr << "FAIL: could not load " << rhinePath.u8string() << ": " << rhineErr << '\n';
+        return 1;
+    }
+    Expect(rhineFound, "clear_daylight.json exists");
+    Expect(rhine.preset == "clear_daylight", "clear_daylight manifest preset matches key");
+    Expect(rhine.assets.size() >= 10U, "Rhine Lab Lonetrail orbital manifest defines >= 10 modular aerospace assets");
+    Expect(rhine.instances.size() >= 20U && rhine.instances.size() <= 40U,
+           "Rhine Lab Lonetrail orbital manifest maintains minimalist high-negative-space instance count");
+    Expect(rhine.areaLights.size() >= 5U && rhine.areaLights.size() <= 8U,
+           "Rhine Lab Lonetrail manifest defines 5..8 gameplay-budget-safe LTC areaLights");
+    Expect(rhine.spotLights.size() >= 1U && rhine.spotLights.size() <= 2U,
+           "Rhine Lab Lonetrail manifest defines 1..2 restrained orbital scanner spotLights");
+    Expect(rhine.pointLights.size() >= 5U, "Rhine Lab Lonetrail manifest defines >= 5 orbital beacon pointLights");
+
+    std::vector<glm::vec3> rhineAssetMin(rhine.assets.size());
+    std::vector<glm::vec3> rhineAssetMax(rhine.assets.size());
+    std::size_t rhineTotalVerts = 0;
+    std::size_t rhineTotalImages = 0;
+
+    for (std::size_t i = 0; i < rhine.assets.size(); ++i) {
+        const auto& entry = rhine.assets[i];
+        const std::filesystem::path glbPath = assetDir / std::filesystem::u8path(entry.path);
+        StaticModel model;
+        std::string modelErr;
+        if (!model.Load(glbPath, modelErr)) {
+            std::cerr << "FAIL: failed to load Rhine Lab backdrop asset " << entry.id << " ("
+                      << glbPath.u8string() << "): " << modelErr << '\n';
+            ++g_failures;
+            continue;
+        }
+        rhineAssetMin[i] = model.BoundsMin();
+        rhineAssetMax[i] = model.BoundsMax();
+        rhineTotalVerts += model.Vertices().size();
+        rhineTotalImages += model.Images().size();
+
+        Expect(!model.Vertices().empty() && !model.Indices().empty(), "Rhine Lab GLB has mesh geometry");
+        Expect(model.Parts().size() >= 3U, "Rhine Lab GLB has >= 3 PBR material parts");
+        Expect(std::abs(model.BoundsMin().y) < 1.0e-3F, "Rhine Lab GLB grounded at Y = 0");
+        Expect(model.BoundsMax().y > 0.25F, "Rhine Lab GLB has positive height");
+        Expect(HasValidTangents(model), "Rhine Lab GLB has valid orthogonal tangents");
+
+        bool normalsOk = true;
+        bool uvsOk = true;
+        for (const auto& v : model.Vertices()) {
+            const float nLen = glm::length(v.normal);
+            if (!std::isfinite(nLen) || std::abs(nLen - 1.0F) > 1.0e-3F) {
+                normalsOk = false;
+            }
+            if (!std::isfinite(v.uv.x) || !std::isfinite(v.uv.y)) {
+                uvsOk = false;
+            }
+        }
+        Expect(normalsOk, "Rhine Lab GLB normals are finite unit vectors");
+        Expect(uvsOk, "Rhine Lab GLB UVs are finite");
+
+        bool partsHavePbr = true;
+        bool all256 = true;
+        bool baseOpaque = true;
+        for (const auto& part : model.Parts()) {
+            const int bc = part.textures[BaseColor].image;
+            const int nm = part.textures[NormalMap].image;
+            const int mr = part.textures[MetallicRoughness].image;
+            if (bc < 0 || nm < 0 || mr < 0) {
+                partsHavePbr = false;
+                continue;
+            }
+            for (const int imgIdx : {bc, nm, mr, part.textures[Emissive].image}) {
+                if (imgIdx < 0) {
+                    continue;
+                }
+                const auto decoded = DecodeMaterialImage(
+                    model.Images()[static_cast<std::size_t>(imgIdx)], glbPath.parent_path());
+                if (!decoded || decoded.width != 256 || decoded.height != 256) {
+                    all256 = false;
+                } else if (imgIdx == bc) {
+                    for (std::size_t px = 3U; px < decoded.rgba.size(); px += 4U) {
+                        if (decoded.rgba[px] != 255U) {
+                            baseOpaque = false;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        Expect(partsHavePbr, "every Rhine Lab backdrop part binds BaseColor, Normal, and MetallicRoughness");
+        Expect(all256, "all Rhine Lab backdrop embedded PBR PNGs are strictly 256x256");
+        Expect(baseOpaque, "all Rhine Lab backdrop BaseColor textures are strictly opaque");
+    }
+
+    // 14) Verify Rhine Lab Lonetrail orbital station layout invariants on 13x9 board (custom_stage_5.json / JT8-3)
+    MapGrid stage5Grid(13, 9, 1.0F);
+    int rhineShadowCasters = 0;
+    int rhineHoloRings = 0;
+    int rhineHoloScreens = 0;
+    int rhineGlassCurtains = 0;
+    int rhineRibArches = 0;
+    int rhineElevators = 0;
+    int rhineMainDomes = 0;
+    int rhineLabPods = 0;
+    int rhineGalaxyPlanes = 0;
+    int rhineCloudSea = 0;
+    bool rhineSouthClear = true;
+    bool rhineGalaxyBelowDeck = true;
+    bool rhineChannelConsistency = true;
+    bool rhinePortalsAndSpawnsClear = true;
+
+    // Perimeter portals, spawns, goals, and south edge cells of custom_stage_5.json (JT8-3):
+    const std::vector<TileCoord> stage5ProtectedCells = {
+        {2, 0}, {8, 0}, {10, 0},
+        {0, 1}, {0, 3}, {0, 4},
+        {12, 1}, {12, 3}, {12, 5},
+        {3, 7}, {6, 7}, {11, 7},
+        {3, 8}, {11, 8},
+    };
+
+    for (const auto& inst : rhine.instances) {
+        const bool isHoloRing = (inst.asset == "holo_orbital_ring_large");
+        const bool isHoloScreen = (inst.asset == "holo_data_screen");
+        const bool isGlassPane = (inst.asset == "curved_glass_corridor_pane");
+        const bool isGalaxy = (inst.asset == "lonetrail_galaxy_expanse");
+        const bool isCloud = (inst.asset == "high_altitude_cloud_sea");
+
+        if (isHoloRing || isHoloScreen) {
+            if (inst.hologramSurface && inst.holoStyle == BackdropHoloStyle::HoloRing && !inst.castShadow &&
+                !inst.waterSurface && !inst.foliageSurface && !inst.cloudVeilSurface && !inst.stargateSurface) {
+                if (isHoloRing) ++rhineHoloRings;
+                if (isHoloScreen) ++rhineHoloScreens;
+            } else {
+                rhineChannelConsistency = false;
+            }
+        } else if (isGlassPane) {
+            if (inst.hologramSurface && inst.holoStyle == BackdropHoloStyle::GlassCurtain && !inst.castShadow &&
+                !inst.waterSurface && !inst.foliageSurface && !inst.cloudVeilSurface && !inst.stargateSurface) {
+                ++rhineGlassCurtains;
+            } else {
+                rhineChannelConsistency = false;
+            }
+        } else if (inst.hologramSurface || inst.holoStyle != BackdropHoloStyle::HoloRing) {
+            rhineChannelConsistency = false;
+        }
+
+        if (isGalaxy) {
+            if (inst.stargateSurface && inst.stargateStyle == BackdropStargateStyle::LonetrailGalaxy && !inst.castShadow &&
+                !inst.waterSurface && !inst.foliageSurface && !inst.cloudVeilSurface && !inst.hologramSurface) {
+                ++rhineGalaxyPlanes;
+            } else {
+                rhineChannelConsistency = false;
+            }
+        } else if (inst.stargateSurface || inst.stargateStyle != BackdropStargateStyle::BlackHole) {
+            rhineChannelConsistency = false;
+        }
+
+        if (isCloud || inst.cloudVeilSurface) {
+            ++rhineCloudSea;
+        }
+
+        if (inst.asset == "parametric_rib_arch") ++rhineRibArches;
+        if (inst.asset == "space_elevator_launch_tower") ++rhineElevators;
+        if (inst.asset == "trimount_main_dome_complex") ++rhineMainDomes;
+        if (inst.asset == "white_dome_lab_pod") ++rhineLabPods;
+        if (inst.castShadow) {
+            ++rhineShadowCasters;
+        }
+
+        if (inst.assetIndex >= 0 && static_cast<std::size_t>(inst.assetIndex) < rhineAssetMin.size()) {
+            const glm::mat4 m = BuildBackdropModelMatrix(stage5Grid, inst);
+            const glm::vec3 bMin = rhineAssetMin[static_cast<std::size_t>(inst.assetIndex)];
+            const glm::vec3 bMax = rhineAssetMax[static_cast<std::size_t>(inst.assetIndex)];
+            glm::vec3 wMin{1e9F};
+            glm::vec3 wMax{-1e9F};
+            for (int c = 0; c < 8; ++c) {
+                const glm::vec3 corner{
+                    (c & 1) ? bMax.x : bMin.x,
+                    (c & 2) ? bMax.y : bMin.y,
+                    (c & 4) ? bMax.z : bMin.z,
+                };
+                const glm::vec3 wp = glm::vec3(m * glm::vec4{corner, 1.0F});
+                wMin = glm::min(wMin, wp);
+                wMax = glm::max(wMax, wp);
+            }
+            if (inst.anchor == BackdropAnchor::BoardSouth && wMax.y > 0.0F) {
+                rhineSouthClear = false;
+            }
+            if (isGalaxy && wMax.y > -12.0F) {
+                rhineGalaxyBelowDeck = false;
+            }
+            if (wMax.y > 0.05F) {
+                for (const TileCoord cell : stage5ProtectedCells) {
+                    const glm::vec3 cc = stage5Grid.CellCenter(cell);
+                    const bool overlapX = (wMin.x < cc.x + 0.45F) && (wMax.x > cc.x - 0.45F);
+                    const bool overlapZ = (wMin.z < cc.z + 0.45F) && (wMax.z > cc.z - 0.45F);
+                    if (overlapX && overlapZ) {
+                        rhinePortalsAndSpawnsClear = false;
+                    }
+                }
+            }
+        }
+    }
+    Expect(rhineShadowCasters >= 8 && rhineShadowCasters <= 20,
+           "Rhine Lab minimalist orbital shadow caster count is well-tiered");
+    Expect(rhineElevators == 1 && rhineMainDomes == 1 && rhineLabPods >= 1,
+           "Rhine Lab frames outer space with 1 Space Elevator tower, 1 main observatory dome, and >= 1 research dome pod");
+    Expect(rhineRibArches == 0, "Rhine Lab removes all dense board-side parametric_rib_arch canopies for open cosmic view");
+    Expect(rhineCloudSea == 0, "Rhine Lab removes all white cloudVeilSurface layers for pure deep-space vacuum");
+    Expect(rhineGalaxyPlanes >= 1 && rhineGalaxyBelowDeck,
+           "Rhine Lab deploys >= 1 lonetrail_galaxy deep-space nebula expanse far below deck (y <= -12)");
+    Expect(rhineGlassCurtains >= 1 && rhineGlassCurtains <= 2,
+           "Rhine Lab places 1..2 slender WBOIT glass_curtain vacuum corridors");
+    Expect(rhineHoloRings >= 2 && rhineHoloScreens == 2,
+           "Rhine Lab suspends >= 2 slender tri-color orbital holo rings and 2 floating RHINE LAB data screens");
+    Expect(rhineSouthClear, "Rhine Lab South (+Z) foreground instances never rise above board ground height");
+    Expect(rhineChannelConsistency,
+           "all Rhine Lab hologramSurface/holoStyle/stargateSurface/stargateStyle channel flags are consistent");
+    Expect(rhinePortalsAndSpawnsClear,
+           "Rhine Lab above-ground backdrop instances keep all JT8-3 portals, spawns, and goals clear");
+
+    bool rhineAreaLightsFaceBoard = true;
+    for (const auto& al : rhine.areaLights) {
+        const glm::vec3 center = ResolveBackdropPosition(stage5Grid, al.anchor, al.center);
+        const glm::vec3 normal = glm::cross(al.halfWidth, al.halfHeight);
+        const glm::vec3 toBoard = glm::vec3{0.0F, 0.0F, 0.0F} - center;
+        if (!al.twoSided && glm::dot(normal, toBoard) <= 0.0F) {
+            rhineAreaLightsFaceBoard = false;
+        }
+    }
+    Expect(rhineAreaLightsFaceBoard, "all one-sided Rhine Lab LTC areaLights face inward toward the 13x9 board");
 
     if (g_failures == 0) {
         std::cout << "backdrop_test: OK (Lungmen=" << lungmen.assets.size() << " assets/"
@@ -919,13 +1652,34 @@ int main() {
                   << iberia.areaLights.size() << " areaLights, "
                   << iberia.spotLights.size() << " spotLights, "
                   << iberia.pointLights.size() << " pointLights; "
-                  << "YanShanshu=" << yan.assets.size() << " assets/" << yan.instances.size()
-                  << " insts [shadow=" << yanShadowCasters << ", mirror=" << yanTerraceMirrorCount
-                  << ", peaks=" << yanFarPeaks << ", clouds=" << yanCloudRibbons
+                  << "YanTaoyuan=" << yan.assets.size() << " assets/" << yan.instances.size()
+                  << " insts [shadow=" << yanShadowCasters << ", maples=" << yanMapleCount
+                  << ", pond=" << yanTerraceMirrorCount << ", peaks=" << yanFarPeaks
+                  << ", cloudVeils=" << yanCloudVeils
                   << "]/" << yanTotalVerts << " verts/" << yanTotalImages << " PNGs, "
                   << yan.areaLights.size() << " areaLights, "
                   << yan.spotLights.size() << " spotLights, "
-                  << yan.pointLights.size() << " pointLights)\n";
+                  << yan.pointLights.size() << " pointLights; "
+                  << "SentinelTundra=" << sami.assets.size() << " assets/" << sami.instances.size()
+                  << " insts [shadow=" << samiShadowCasters << ", stargate=" << samiStargateRings
+                  << "+" << samiStargateDiscs << ", brokenArcs=" << samiBrokenArcs
+                  << ", flowers=" << samiFlowerPatches << ", firs=" << samiFirs
+                  << ", slopes=" << samiSnowSlopes << ", wrecks=" << samiWreckage
+                  << ", frozenIce=" << samiFrozenIceTiles << ", glaciers=" << samiFarGlaciers
+                  << ", veils=" << samiBlowingSnowVeils << ", auroras=" << samiAuroraCurtains
+                  << "]/" << samiTotalVerts << " verts/" << samiTotalImages << " PNGs, "
+                  << sami.areaLights.size() << " areaLights, "
+                  << sami.spotLights.size() << " spotLights, "
+                  << sami.pointLights.size() << " pointLights; "
+                  << "RhineLonetrail=" << rhine.assets.size() << " assets/" << rhine.instances.size()
+                  << " insts [shadow=" << rhineShadowCasters << ", elevator=" << rhineElevators
+                  << ", mainDome=" << rhineMainDomes << ", pods=" << rhineLabPods
+                  << ", galaxy=" << rhineGalaxyPlanes << ", glass=" << rhineGlassCurtains
+                  << ", holoRings=" << rhineHoloRings << ", holoScreens=" << rhineHoloScreens
+                  << "]/" << rhineTotalVerts << " verts/" << rhineTotalImages << " PNGs, "
+                  << rhine.areaLights.size() << " areaLights, "
+                  << rhine.spotLights.size() << " spotLights, "
+                  << rhine.pointLights.size() << " pointLights)\n";
         return 0;
     }
     std::cerr << "backdrop_test: " << g_failures << " failure(s)\n";

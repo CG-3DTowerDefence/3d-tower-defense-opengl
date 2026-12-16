@@ -118,8 +118,13 @@ void WeatherParticles::Simulate(const Environment& environment, const MapGrid& g
     }
 
     const bool storm = weather == WeatherKind::Storm;
-    const glm::vec3 low = grid.Min() - glm::vec3{1.2F, 0.4F, 1.2F};
-    const glm::vec3 high = grid.Max() + glm::vec3{1.2F, storm ? 2.5F : 4.4F, 1.2F};
+    const bool mapleLeaves = weather == WeatherKind::Embers;
+    const glm::vec3 low = mapleLeaves
+        ? (grid.Min() - glm::vec3{10.5F, 0.10F, 10.5F})
+        : (grid.Min() - glm::vec3{1.2F, 0.4F, 1.2F});
+    const glm::vec3 high = mapleLeaves
+        ? (grid.Max() + glm::vec3{10.5F, 6.8F, 5.5F})
+        : (grid.Max() + glm::vec3{1.2F, storm ? 2.5F : 4.4F, 1.2F});
     const bool needInit = reset || !m_gpuInitialized;
     const int dispatchCount = needInit ? ParticleSettings::kMaxCount : count;
     const GLuint groups = static_cast<GLuint>((dispatchCount + 255) / 256);
@@ -142,10 +147,11 @@ void WeatherParticles::Simulate(const Environment& environment, const MapGrid& g
     m_gpuInitialized = true;
 }
 
-void WeatherParticles::Draw(const Environment& /*environment*/, const MapGrid& /*grid*/, const Camera& camera,
+void WeatherParticles::Draw(const Environment& environment, const MapGrid& /*grid*/, const Camera& camera,
                             const glm::mat4& projection, const glm::mat4& viewProjection,
                             int framebufferHeight, GLuint sceneDepthCopy,
-                            const ParticleSettings& settings, WeatherKind weather, float opacity) {
+                            const ParticleSettings& settings, WeatherKind weather, float opacity,
+                            const glm::vec3& lightDirection) {
     if (weather == WeatherKind::None || m_activeCount <= 0) {
         return;
     }
@@ -182,6 +188,8 @@ void WeatherParticles::Draw(const Environment& /*environment*/, const MapGrid& /
     m_gpuShader.SetFloat("uSizeScale", settings.size);
     m_gpuShader.SetInt("uStorm", storm);
     m_gpuShader.SetInt("uWeather", static_cast<int>(weather));
+    m_gpuShader.SetFloat("uAnimationTime", environment.AnimationTime());
+    m_gpuShader.SetVec3("uLightDirection", lightDirection);
     m_gpuShader.SetFloat("uEmissiveBoost", settings.emissiveBoost);
     m_gpuShader.SetFloat("uOpacity", opacity);
     const bool useSoft = settings.softParticles && sceneDepthCopy != 0;

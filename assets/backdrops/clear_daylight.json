@@ -1,0 +1,458 @@
+{
+  "version": 1,
+  "preset": "clear_daylight",
+  "assets": {
+    "deck_cantilever_edge": "models/backdrops/rhine_lonetrail/deck_cantilever_edge.glb",
+    "glass_safety_balustrade": "models/backdrops/rhine_lonetrail/glass_safety_balustrade.glb",
+    "rhine_data_pylon": "models/backdrops/rhine_lonetrail/rhine_data_pylon.glb",
+    "curved_glass_corridor_frame": "models/backdrops/rhine_lonetrail/curved_glass_corridor_frame.glb",
+    "curved_glass_corridor_pane": "models/backdrops/rhine_lonetrail/curved_glass_corridor_pane.glb",
+    "white_dome_lab_pod": "models/backdrops/rhine_lonetrail/white_dome_lab_pod.glb",
+    "holo_orbital_ring_large": "models/backdrops/rhine_lonetrail/holo_orbital_ring_large.glb",
+    "holo_data_screen": "models/backdrops/rhine_lonetrail/holo_data_screen.glb",
+    "space_elevator_launch_tower": "models/backdrops/rhine_lonetrail/space_elevator_launch_tower.glb",
+    "trimount_main_dome_complex": "models/backdrops/rhine_lonetrail/trimount_main_dome_complex.glb",
+    "lonetrail_galaxy_expanse": "models/backdrops/rhine_lonetrail/lonetrail_galaxy_expanse.glb"
+  },
+  "instances": [
+    {
+      "asset": "lonetrail_galaxy_expanse",
+      "anchor": "board_center",
+      "position": [0.0, -18.5, -14.0],
+      "yawDegrees": -8.0,
+      "scale": [1.0, 1.0, 1.0],
+      "colorTint": [1.0, 1.0, 1.0],
+      "castShadow": false,
+      "stargateSurface": true,
+      "stargateStyle": "lonetrail_galaxy"
+    },
+    {
+      "asset": "deck_cantilever_edge",
+      "anchor": "board_north",
+      "position": [-4.5, -2.23, -0.34],
+      "yawDegrees": 180.0,
+      "scale": [0.95, 1.0, 0.56],
+      "castShadow": false,
+      "vxgiProxy": true
+    },
+    {
+      "asset": "deck_cantilever_edge",
+      "anchor": "board_north",
+      "position": [4.0, -2.23, -0.34],
+      "yawDegrees": 180.0,
+      "scale": [1.18, 1.0, 0.56],
+      "castShadow": false,
+      "vxgiProxy": true
+    },
+    {
+      "asset": "deck_cantilever_edge",
+      "anchor": "board_west",
+      "position": [-0.34, -2.23, -2.0],
+      "yawDegrees": -90.0,
+      "scale": [1.22, 1.0, 0.56],
+      "castShadow": false,
+      "vxgiProxy": true
+    },
+    {
+      "asset": "deck_cantilever_edge",
+      "anchor": "board_east",
+      "position": [0.34, -2.23, -1.5],
+      "yawDegrees": 90.0,
+      "scale": [1.46, 1.0, 0.56],
+      "castShadow": false,
+      "vxgiProxy": true
+    },
+    {
+      "asset": "deck_cantilever_edge",
+      "anchor": "board_south",
+      "position": [-3.0, -2.23, 0.28],
+      "yawDegrees": 0.0,
+      "scale": [0.42, 1.0, 0.54],
+      "castShadow": false,
+      "vxgiProxy": true
+    },
+    {
+      "asset": "deck_cantilever_edge",
+      "anchor": "board_south",
+      "position": [5.0, -2.23, 0.28],
+      "yawDegrees": 0.0,
+      "scale": [0.42, 1.0, 0.54],
+      "castShadow": false,
+      "vxgiProxy": true
+    },
+    {
+      "asset": "glass_safety_balustrade",
+      "anchor": "board_north",
+      "position": [-4.5, -0.02, -0.76],
+      "yawDegrees": 0.0,
+      "scale": [0.92, 0.72, 0.85],
+      "castShadow": true
+    },
+    {
+      "asset": "glass_safety_balustrade",
+      "anchor": "board_north",
+      "position": [4.0, -0.02, -0.76],
+      "yawDegrees": 0.0,
+      "scale": [1.10, 0.72, 0.85],
+      "castShadow": true
+    },
+    {
+      "asset": "glass_safety_balustrade",
+      "anchor": "board_west",
+      "position": [-0.76, -0.02, -2.0],
+      "yawDegrees": 90.0,
+      "scale": [1.10, 0.72, 0.85],
+      "castShadow": true
+    },
+    {
+      "asset": "glass_safety_balustrade",
+      "anchor": "board_east",
+      "position": [0.76, -0.02, -1.5],
+      "yawDegrees": 90.0,
+      "scale": [1.28, 0.72, 0.85],
+      "castShadow": true
+    },
+    {
+      "asset": "rhine_data_pylon",
+      "anchor": "board_nw",
+      "position": [-1.25, -0.02, -1.25],
+      "yawDegrees": 36.0,
+      "scale": [0.90, 0.94, 0.90],
+      "pulseMode": "breathe",
+      "pulsePhase": 0.3,
+      "castShadow": true
+    },
+    {
+      "asset": "rhine_data_pylon",
+      "anchor": "board_ne",
+      "position": [1.25, -0.02, -1.25],
+      "yawDegrees": -36.0,
+      "scale": [0.90, 0.96, 0.90],
+      "pulseMode": "breathe",
+      "pulsePhase": 1.7,
+      "castShadow": true
+    },
+    {
+      "asset": "curved_glass_corridor_frame",
+      "anchor": "board_north",
+      "position": [-10.8, -2.0, -13.2],
+      "yawDegrees": 26.0,
+      "scale": [0.88, 0.84, 0.80],
+      "castShadow": true,
+      "vxgiProxy": true
+    },
+    {
+      "asset": "curved_glass_corridor_pane",
+      "anchor": "board_north",
+      "position": [-10.8, -2.0, -13.2],
+      "yawDegrees": 26.0,
+      "scale": [0.88, 0.84, 0.80],
+      "colorTint": [0.78, 0.90, 1.05],
+      "castShadow": false,
+      "hologramSurface": true,
+      "holoStyle": "glass_curtain"
+    },
+    {
+      "asset": "curved_glass_corridor_frame",
+      "anchor": "board_east",
+      "position": [13.2, -3.2, -12.2],
+      "yawDegrees": -54.0,
+      "scale": [0.86, 0.84, 0.80],
+      "castShadow": true,
+      "vxgiProxy": true
+    },
+    {
+      "asset": "curved_glass_corridor_pane",
+      "anchor": "board_east",
+      "position": [13.2, -3.2, -12.2],
+      "yawDegrees": -54.0,
+      "scale": [0.86, 0.84, 0.80],
+      "colorTint": [0.78, 0.90, 1.05],
+      "castShadow": false,
+      "hologramSurface": true,
+      "holoStyle": "glass_curtain"
+    },
+    {
+      "asset": "holo_data_screen",
+      "anchor": "board_north",
+      "position": [8.6, 2.8, -9.8],
+      "yawDegrees": -24.0,
+      "scale": [0.90, 0.90, 0.90],
+      "colorTint": [1.00, 0.98, 0.96],
+      "pulseMode": "breathe",
+      "pulsePhase": 0.6,
+      "castShadow": false,
+      "hologramSurface": true,
+      "holoStyle": "holo_ring"
+    },
+    {
+      "asset": "holo_data_screen",
+      "anchor": "board_north",
+      "position": [-8.6, 2.6, -9.4],
+      "yawDegrees": 26.0,
+      "scale": [0.88, 0.88, 0.88],
+      "colorTint": [1.00, 0.98, 0.96],
+      "pulseMode": "breathe",
+      "pulsePhase": 2.2,
+      "castShadow": false,
+      "hologramSurface": true,
+      "holoStyle": "holo_ring"
+    },
+    {
+      "asset": "space_elevator_launch_tower",
+      "anchor": "board_north",
+      "position": [15.2, -7.8, -22.5],
+      "yawDegrees": -22.0,
+      "scale": [0.94, 0.94, 0.94],
+      "castShadow": true,
+      "vxgiProxy": true,
+      "vxgiEmissive": 0.48
+    },
+    {
+      "asset": "holo_orbital_ring_large",
+      "anchor": "board_north",
+      "position": [15.2, 1.0, -22.5],
+      "yawDegrees": 18.0,
+      "scale": [1.14, 1.14, 1.14],
+      "colorTint": [1.02, 0.98, 0.96],
+      "pulseMode": "breathe",
+      "pulsePhase": 0.0,
+      "castShadow": false,
+      "hologramSurface": true,
+      "holoStyle": "holo_ring"
+    },
+    {
+      "asset": "holo_orbital_ring_large",
+      "anchor": "board_north",
+      "position": [15.2, 5.0, -22.5],
+      "yawDegrees": 142.0,
+      "scale": [0.90, 0.90, 0.90],
+      "colorTint": [1.00, 0.98, 1.02],
+      "pulseMode": "breathe",
+      "pulsePhase": 1.8,
+      "castShadow": false,
+      "hologramSurface": true,
+      "holoStyle": "holo_ring"
+    },
+    {
+      "asset": "holo_orbital_ring_large",
+      "anchor": "board_north",
+      "position": [15.2, 9.0, -22.5],
+      "yawDegrees": -44.0,
+      "scale": [0.70, 0.70, 0.70],
+      "colorTint": [1.04, 0.96, 0.96],
+      "pulseMode": "breathe",
+      "pulsePhase": 3.4,
+      "castShadow": false,
+      "hologramSurface": true,
+      "holoStyle": "holo_ring"
+    },
+    {
+      "asset": "trimount_main_dome_complex",
+      "anchor": "board_north",
+      "position": [-16.0, -5.2, -19.8],
+      "yawDegrees": 26.0,
+      "scale": [0.92, 0.92, 0.92],
+      "castShadow": true,
+      "vxgiProxy": true,
+      "vxgiEmissive": 0.36
+    },
+    {
+      "asset": "white_dome_lab_pod",
+      "anchor": "board_east",
+      "position": [12.4, -2.8, 3.6],
+      "yawDegrees": -126.0,
+      "scale": [1.04, 1.04, 1.04],
+      "castShadow": true,
+      "vxgiProxy": true,
+      "vxgiEmissive": 0.36
+    }
+  ],
+  "areaLights": [
+    {
+      "id": "lonetrail_tower_amber_strip",
+      "anchor": "board_north",
+      "center": [11.4, 6.2, -14.8],
+      "halfWidth": [1.8, 0.0, 0.0],
+      "halfHeight": [0.0, 1.4, 0.0],
+      "color": [1.00, 0.68, 0.24],
+      "intensity": 5.2,
+      "range": 18.0,
+      "priority": 10,
+      "twoSided": false,
+      "pulseMode": "breathe",
+      "pulsePhase": 0.2
+    },
+    {
+      "id": "lonetrail_dome_azure_ribbon",
+      "anchor": "board_north",
+      "center": [-14.0, 2.6, -15.8],
+      "halfWidth": [2.8, 0.0, 0.0],
+      "halfHeight": [0.0, 0.75, 0.0],
+      "color": [0.24, 0.64, 1.00],
+      "intensity": 3.2,
+      "range": 18.0,
+      "priority": 9,
+      "twoSided": false,
+      "pulseMode": "none"
+    },
+    {
+      "id": "lonetrail_east_pod_warm_glow",
+      "anchor": "board_east",
+      "center": [9.2, 2.2, 3.2],
+      "halfWidth": [0.0, 0.0, 2.0],
+      "halfHeight": [0.0, 0.85, 0.0],
+      "color": [1.00, 0.64, 0.28],
+      "intensity": 3.8,
+      "range": 14.0,
+      "priority": 8,
+      "twoSided": false,
+      "pulseMode": "none"
+    },
+    {
+      "id": "lonetrail_ne_screen_gold",
+      "anchor": "board_north",
+      "center": [7.5, 3.6, -7.2],
+      "halfWidth": [1.5, 0.0, 0.0],
+      "halfHeight": [0.0, 0.90, 0.0],
+      "color": [1.00, 0.72, 0.26],
+      "intensity": 3.4,
+      "range": 12.0,
+      "priority": 7,
+      "twoSided": false,
+      "pulseMode": "breathe",
+      "pulsePhase": 0.8
+    },
+    {
+      "id": "lonetrail_nw_screen_azure",
+      "anchor": "board_north",
+      "center": [-7.5, 3.4, -7.0],
+      "halfWidth": [1.4, 0.0, 0.0],
+      "halfHeight": [0.0, 0.85, 0.0],
+      "color": [0.26, 0.70, 1.00],
+      "intensity": 3.4,
+      "range": 12.0,
+      "priority": 6,
+      "twoSided": false,
+      "pulseMode": "breathe",
+      "pulsePhase": 2.0
+    },
+    {
+      "id": "lonetrail_tower_crimson_collar",
+      "anchor": "board_north",
+      "center": [12.0, 11.4, -15.4],
+      "halfWidth": [1.6, 0.0, 0.0],
+      "halfHeight": [0.0, 0.75, 0.0],
+      "color": [1.00, 0.30, 0.18],
+      "intensity": 4.0,
+      "range": 14.0,
+      "priority": 5,
+      "twoSided": false,
+      "pulseMode": "breathe",
+      "pulsePhase": 1.1
+    }
+  ],
+  "spotLights": [
+    {
+      "id": "lonetrail_elevator_orbital_beam",
+      "anchor": "board_north",
+      "position": [11.8, 17.5, -16.2],
+      "direction": [-0.34, -0.76, 0.55],
+      "color": [1.00, 0.86, 0.62],
+      "intensity": 10.5,
+      "range": 40.0,
+      "innerConeDegrees": 11.0,
+      "outerConeDegrees": 22.0,
+      "castShadow": false,
+      "priority": 10,
+      "sweepMode": "sway",
+      "sweepSpeed": 0.40,
+      "sweepPhase": 0.3,
+      "emitterOffset": 0.8
+    },
+    {
+      "id": "lonetrail_dome_orbital_scan",
+      "anchor": "board_north",
+      "position": [-13.4, 9.6, -15.2],
+      "direction": [0.38, -0.74, 0.55],
+      "color": [0.42, 0.78, 1.00],
+      "intensity": 8.5,
+      "range": 36.0,
+      "innerConeDegrees": 12.0,
+      "outerConeDegrees": 24.0,
+      "castShadow": false,
+      "priority": 8,
+      "sweepMode": "sway",
+      "sweepSpeed": 0.34,
+      "sweepPhase": 2.1,
+      "emitterOffset": 0.5
+    }
+  ],
+  "pointLights": [
+    {
+      "id": "lonetrail_tower_beacon_top",
+      "anchor": "board_north",
+      "position": [12.2, 13.4, -15.6],
+      "color": [1.00, 0.36, 0.16],
+      "intensity": 4.4,
+      "range": 12.0,
+      "priority": 10,
+      "pulseMode": "beacon_strobe",
+      "pulsePhase": 0.0
+    },
+    {
+      "id": "lonetrail_tower_guide_amber",
+      "anchor": "board_north",
+      "position": [11.8, 5.2, -15.2],
+      "color": [1.00, 0.76, 0.32],
+      "intensity": 4.8,
+      "range": 13.0,
+      "priority": 9,
+      "pulseMode": "breathe",
+      "pulsePhase": 0.5
+    },
+    {
+      "id": "lonetrail_dome_viewport_azure",
+      "anchor": "board_north",
+      "position": [-13.0, 2.0, -12.6],
+      "color": [0.30, 0.74, 1.00],
+      "intensity": 4.6,
+      "range": 13.5,
+      "priority": 8,
+      "pulseMode": "none"
+    },
+    {
+      "id": "lonetrail_east_pod_beacon",
+      "anchor": "board_east",
+      "position": [10.4, 2.6, 3.6],
+      "color": [1.00, 0.72, 0.30],
+      "intensity": 3.8,
+      "range": 11.0,
+      "priority": 7,
+      "pulseMode": "breathe",
+      "pulsePhase": 1.2
+    },
+    {
+      "id": "lonetrail_nw_pylon_beacon",
+      "anchor": "board_nw",
+      "position": [-1.25, 3.15, -1.25],
+      "color": [1.00, 0.38, 0.16],
+      "intensity": 2.4,
+      "range": 6.5,
+      "priority": 6,
+      "pulseMode": "beacon_strobe",
+      "pulsePhase": 0.8
+    },
+    {
+      "id": "lonetrail_ne_pylon_beacon",
+      "anchor": "board_ne",
+      "position": [1.25, 3.20, -1.25],
+      "color": [1.00, 0.76, 0.32],
+      "intensity": 2.4,
+      "range": 6.5,
+      "priority": 5,
+      "pulseMode": "beacon_strobe",
+      "pulsePhase": 2.4
+    }
+  ]
+}

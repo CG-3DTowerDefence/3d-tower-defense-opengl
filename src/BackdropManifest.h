@@ -40,6 +40,22 @@ enum class BackdropSpotSweepMode : int {
 enum class BackdropWaterStyle : int {
     Ocean = 0,
     TerraceMirror = 1,
+    FrozenIce = 2,
+};
+
+enum class BackdropVeilStyle : int {
+    Cloud = 0,
+    Aurora = 1,
+};
+
+enum class BackdropHoloStyle : int {
+    HoloRing = 0,
+    GlassCurtain = 1,
+};
+
+enum class BackdropStargateStyle : int {
+    BlackHole = 0,
+    LonetrailGalaxy = 1,
 };
 
 struct BackdropAssetEntry {
@@ -64,6 +80,14 @@ struct BackdropInstanceSpec {
     float vxgiEmissive = 0.0F;
     bool waterSurface = false;
     BackdropWaterStyle waterStyle = BackdropWaterStyle::Ocean;
+    bool foliageSurface = false;
+    bool inkPeakSurface = false;
+    bool cloudVeilSurface = false;
+    bool stargateSurface = false;
+    BackdropStargateStyle stargateStyle = BackdropStargateStyle::BlackHole;
+    BackdropVeilStyle veilStyle = BackdropVeilStyle::Cloud;
+    bool hologramSurface = false;
+    BackdropHoloStyle holoStyle = BackdropHoloStyle::HoloRing;
 };
 
 struct BackdropAreaLightSpec {

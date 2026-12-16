@@ -49,10 +49,22 @@ SkyAtmosphere::SkyAtmosphere(const std::filesystem::path& shaderDir)
 }
 
 SkyAtmosphere::EnvProfile SkyAtmosphere::ProfileFor(EnvironmentState state, AtmospherePreset preset) {
+    if (preset == AtmospherePreset::ClearDaylight) {
+        // Rhine Lab Lonetrail outer-space orbital station: dark deep-space IBL dome with subtle cosmic earthshine
+        // so brushed dark-titanium trusses catch crisp speculars while sunlit warm-ceramic hulls hold sharp vacuum contrast.
+        return {0.22F, 0.20F, 0.45F, 3.2F,
+                {0.46F, 0.58F, 0.86F}, {0.20F, 0.27F, 0.44F}, {0.032F, 0.038F, 0.062F}};
+    }
     if (preset == AtmospherePreset::DuskRuins) {
-        // Yan Shanshu ink-wash negative space: cool Xuan-paper silver-white sky & mist with restrained gilded twilight.
-        return {1.12F, 1.35F, 1.75F, 13.8F,
-                {0.80F, 0.90F, 1.04F}, {0.80F, 0.89F, 1.02F}, {0.030F, 0.042F, 0.060F}};
+        // Ink-wash Peach-Blossom sanctuary: luminous clean Xuan-paper silver-ivory sky with soft morning warmth.
+        return {1.04F, 1.12F, 1.35F, 16.0F,
+                {0.94F, 0.96F, 1.03F}, {0.92F, 0.96F, 1.05F}, {0.062F, 0.070F, 0.082F}};
+    }
+    if (preset == AtmospherePreset::FrozenTundra) {
+        // Sami sub-arctic polar twilight ("极北苍茫冰暮"): deep cobalt-indigo zenith & crisp pale ice-blue horizon
+        // that frames flowing northern aurora curtains, Cresson cyan-violet rings, and warm amber shaman hearths.
+        return {1.48F, 0.56F, 2.55F, 3.6F,
+                {0.62F, 0.80F, 1.08F}, {0.26F, 0.44F, 0.86F}, {0.012F, 0.025F, 0.064F}};
     }
     switch (state) {
         case EnvironmentState::Tide:
@@ -220,11 +232,19 @@ glm::vec3 SkyAtmosphere::SunTransmittance(const glm::vec3& sunDirection,
     const glm::vec3 trans = glm::exp(-opticalDepth);
     // Normalize gently relative to zenith so noon stays near 1.0 while sunset shifts vividly to warm gold-orange.
     glm::vec3 normalized = glm::clamp(trans * 1.18F, glm::vec3{0.05F}, glm::vec3{1.25F});
-    if (preset == AtmospherePreset::DuskRuins) {
-        // Refine grazing 7.5 deg sunset from scorched desert orange into pale matte-gilded ink-scroll rim light.
+    if (preset == AtmospherePreset::ClearDaylight) {
+        // Unfiltered orbital stellar key light: razor-sharp warm-ivory direct sunlight in vacuum (zero blue atmospheric haze).
+        return glm::vec3{1.05F, 0.99F, 0.90F} * horizonFade;
+    } else if (preset == AtmospherePreset::DuskRuins) {
+        // Refine grazing 7.5 deg sun into luminous pale warm-ivory rim light (zero dusty yellow haze).
+        const float sunLuma = std::max(glm::dot(normalized, glm::vec3{0.2126F, 0.7152F, 0.0722F}), 0.45F);
+        const glm::vec3 paleIvoryGold = glm::vec3{1.06F, 0.96F, 0.80F} * std::clamp(sunLuma * 1.22F, 0.62F, 1.10F);
+        normalized = glm::mix(normalized, paleIvoryGold, 0.68F);
+    } else if (preset == AtmospherePreset::FrozenTundra) {
+        // Refine sub-arctic twilight sun into crisp cool silver-glacial directional light for high-albedo snow relief.
         const float sunLuma = std::max(glm::dot(normalized, glm::vec3{0.2126F, 0.7152F, 0.0722F}), 0.42F);
-        const glm::vec3 paleGilded = glm::vec3{1.06F, 0.92F, 0.68F} * std::clamp(sunLuma * 1.18F, 0.55F, 1.08F);
-        normalized = glm::mix(normalized, paleGilded, 0.62F);
+        const glm::vec3 polarSilver = glm::vec3{0.78F, 0.92F, 1.12F} * std::clamp(sunLuma * 0.92F, 0.56F, 0.96F);
+        normalized = glm::mix(normalized, polarSilver, 0.72F);
     }
     return normalized * horizonFade;
 }

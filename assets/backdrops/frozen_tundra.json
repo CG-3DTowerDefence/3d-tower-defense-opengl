@@ -1,0 +1,1297 @@
+{
+  "version": 1,
+  "preset": "frozen_tundra",
+  "assets": {
+    "stargate_mega_ring": "models/backdrops/sami_tundra/stargate_mega_ring.glb",
+    "stargate_singularity_disc": "models/backdrops/sami_tundra/stargate_singularity_disc.glb",
+    "distant_broken_ring_arc": "models/backdrops/sami_tundra/distant_broken_ring_arc.glb",
+    "polar_flower_dense": "models/backdrops/sami_tundra/polar_flower_patch_dense.glb",
+    "polar_flower_scatter": "models/backdrops/sami_tundra/polar_flower_patch_scatter.glb",
+    "silver_fir_tall": "models/backdrops/sami_tundra/silver_fir_tall.glb",
+    "silver_fir_windswept": "models/backdrops/sami_tundra/silver_fir_windswept.glb",
+    "frozen_ice_expanse": "models/backdrops/sami_tundra/frozen_ice_expanse.glb",
+    "snow_drift_ridge": "models/backdrops/sami_tundra/snow_drift_ridge_large.glb",
+    "snow_cliff_outcrop": "models/backdrops/sami_tundra/snow_cliff_outcrop.glb",
+    "ruined_cryo_tanks": "models/backdrops/sami_tundra/ruined_cryo_tanks.glb",
+    "tilted_outpost_wreck": "models/backdrops/sami_tundra/tilted_outpost_wreck.glb",
+    "broken_truss_debris": "models/backdrops/sami_tundra/broken_truss_debris.glb",
+    "glacier_spire": "models/backdrops/sami_tundra/glacier_ridge_spire.glb",
+    "glacier_range": "models/backdrops/sami_tundra/glacier_range_broad.glb",
+    "blowing_snow": "models/backdrops/sami_tundra/blowing_snow_veil.glb",
+    "aurora_curtain": "models/backdrops/sami_tundra/aurora_curtain_ribbon.glb"
+  },
+  "instances": [
+    {
+      "asset": "frozen_ice_expanse",
+      "anchor": "board_center",
+      "position": [-64.0, -0.76, -64.0],
+      "colorTint": [0.84, 0.92, 1.02],
+      "castShadow": false,
+      "waterSurface": true,
+      "waterStyle": "frozen_ice"
+    },
+    {
+      "asset": "frozen_ice_expanse",
+      "anchor": "board_center",
+      "position": [-32.0, -0.76, -64.0],
+      "colorTint": [0.84, 0.92, 1.02],
+      "castShadow": false,
+      "waterSurface": true,
+      "waterStyle": "frozen_ice"
+    },
+    {
+      "asset": "frozen_ice_expanse",
+      "anchor": "board_center",
+      "position": [0.0, -0.76, -64.0],
+      "colorTint": [0.84, 0.92, 1.02],
+      "castShadow": false,
+      "waterSurface": true,
+      "waterStyle": "frozen_ice"
+    },
+    {
+      "asset": "frozen_ice_expanse",
+      "anchor": "board_center",
+      "position": [32.0, -0.76, -64.0],
+      "colorTint": [0.84, 0.92, 1.02],
+      "castShadow": false,
+      "waterSurface": true,
+      "waterStyle": "frozen_ice"
+    },
+    {
+      "asset": "frozen_ice_expanse",
+      "anchor": "board_center",
+      "position": [64.0, -0.76, -64.0],
+      "colorTint": [0.84, 0.92, 1.02],
+      "castShadow": false,
+      "waterSurface": true,
+      "waterStyle": "frozen_ice"
+    },
+    {
+      "asset": "frozen_ice_expanse",
+      "anchor": "board_center",
+      "position": [-64.0, -0.76, -32.0],
+      "colorTint": [0.84, 0.92, 1.02],
+      "castShadow": false,
+      "waterSurface": true,
+      "waterStyle": "frozen_ice"
+    },
+    {
+      "asset": "frozen_ice_expanse",
+      "anchor": "board_center",
+      "position": [-32.0, -0.76, -32.0],
+      "colorTint": [0.84, 0.92, 1.02],
+      "castShadow": false,
+      "waterSurface": true,
+      "waterStyle": "frozen_ice"
+    },
+    {
+      "asset": "frozen_ice_expanse",
+      "anchor": "board_center",
+      "position": [0.0, -0.76, -32.0],
+      "colorTint": [0.84, 0.92, 1.02],
+      "castShadow": false,
+      "waterSurface": true,
+      "waterStyle": "frozen_ice"
+    },
+    {
+      "asset": "frozen_ice_expanse",
+      "anchor": "board_center",
+      "position": [32.0, -0.76, -32.0],
+      "colorTint": [0.84, 0.92, 1.02],
+      "castShadow": false,
+      "waterSurface": true,
+      "waterStyle": "frozen_ice"
+    },
+    {
+      "asset": "frozen_ice_expanse",
+      "anchor": "board_center",
+      "position": [64.0, -0.76, -32.0],
+      "colorTint": [0.84, 0.92, 1.02],
+      "castShadow": false,
+      "waterSurface": true,
+      "waterStyle": "frozen_ice"
+    },
+    {
+      "asset": "frozen_ice_expanse",
+      "anchor": "board_center",
+      "position": [-64.0, -0.76, 0.0],
+      "colorTint": [0.84, 0.92, 1.02],
+      "castShadow": false,
+      "waterSurface": true,
+      "waterStyle": "frozen_ice"
+    },
+    {
+      "asset": "frozen_ice_expanse",
+      "anchor": "board_center",
+      "position": [-32.0, -0.76, 0.0],
+      "colorTint": [0.84, 0.92, 1.02],
+      "castShadow": false,
+      "waterSurface": true,
+      "waterStyle": "frozen_ice"
+    },
+    {
+      "asset": "frozen_ice_expanse",
+      "anchor": "board_center",
+      "position": [0.0, -0.76, 0.0],
+      "colorTint": [0.84, 0.92, 1.02],
+      "castShadow": false,
+      "waterSurface": true,
+      "waterStyle": "frozen_ice"
+    },
+    {
+      "asset": "frozen_ice_expanse",
+      "anchor": "board_center",
+      "position": [32.0, -0.76, 0.0],
+      "colorTint": [0.84, 0.92, 1.02],
+      "castShadow": false,
+      "waterSurface": true,
+      "waterStyle": "frozen_ice"
+    },
+    {
+      "asset": "frozen_ice_expanse",
+      "anchor": "board_center",
+      "position": [64.0, -0.76, 0.0],
+      "colorTint": [0.84, 0.92, 1.02],
+      "castShadow": false,
+      "waterSurface": true,
+      "waterStyle": "frozen_ice"
+    },
+    {
+      "asset": "frozen_ice_expanse",
+      "anchor": "board_center",
+      "position": [-64.0, -0.76, 32.0],
+      "colorTint": [0.84, 0.92, 1.02],
+      "castShadow": false,
+      "waterSurface": true,
+      "waterStyle": "frozen_ice"
+    },
+    {
+      "asset": "frozen_ice_expanse",
+      "anchor": "board_center",
+      "position": [-32.0, -0.76, 32.0],
+      "colorTint": [0.84, 0.92, 1.02],
+      "castShadow": false,
+      "waterSurface": true,
+      "waterStyle": "frozen_ice"
+    },
+    {
+      "asset": "frozen_ice_expanse",
+      "anchor": "board_center",
+      "position": [0.0, -0.76, 32.0],
+      "colorTint": [0.84, 0.92, 1.02],
+      "castShadow": false,
+      "waterSurface": true,
+      "waterStyle": "frozen_ice"
+    },
+    {
+      "asset": "frozen_ice_expanse",
+      "anchor": "board_center",
+      "position": [32.0, -0.76, 32.0],
+      "colorTint": [0.84, 0.92, 1.02],
+      "castShadow": false,
+      "waterSurface": true,
+      "waterStyle": "frozen_ice"
+    },
+    {
+      "asset": "frozen_ice_expanse",
+      "anchor": "board_center",
+      "position": [64.0, -0.76, 32.0],
+      "colorTint": [0.84, 0.92, 1.02],
+      "castShadow": false,
+      "waterSurface": true,
+      "waterStyle": "frozen_ice"
+    },
+    {
+      "asset": "frozen_ice_expanse",
+      "anchor": "board_center",
+      "position": [-64.0, -0.76, 64.0],
+      "colorTint": [0.84, 0.92, 1.02],
+      "castShadow": false,
+      "waterSurface": true,
+      "waterStyle": "frozen_ice"
+    },
+    {
+      "asset": "frozen_ice_expanse",
+      "anchor": "board_center",
+      "position": [-32.0, -0.76, 64.0],
+      "colorTint": [0.84, 0.92, 1.02],
+      "castShadow": false,
+      "waterSurface": true,
+      "waterStyle": "frozen_ice"
+    },
+    {
+      "asset": "frozen_ice_expanse",
+      "anchor": "board_center",
+      "position": [0.0, -0.76, 64.0],
+      "colorTint": [0.84, 0.92, 1.02],
+      "castShadow": false,
+      "waterSurface": true,
+      "waterStyle": "frozen_ice"
+    },
+    {
+      "asset": "frozen_ice_expanse",
+      "anchor": "board_center",
+      "position": [32.0, -0.76, 64.0],
+      "colorTint": [0.84, 0.92, 1.02],
+      "castShadow": false,
+      "waterSurface": true,
+      "waterStyle": "frozen_ice"
+    },
+    {
+      "asset": "frozen_ice_expanse",
+      "anchor": "board_center",
+      "position": [64.0, -0.76, 64.0],
+      "colorTint": [0.84, 0.92, 1.02],
+      "castShadow": false,
+      "waterSurface": true,
+      "waterStyle": "frozen_ice"
+    },
+    {
+      "asset": "stargate_mega_ring",
+      "anchor": "board_north",
+      "position": [0.80, -0.82, -7.85],
+      "yawDegrees": 0.0,
+      "scale": 0.88,
+      "colorTint": [0.96, 0.98, 1.02],
+      "pulseMode": "breathe",
+      "pulsePhase": 0.0,
+      "castShadow": true,
+      "vxgiProxy": true,
+      "vxgiEmissive": 1.65
+    },
+    {
+      "asset": "stargate_singularity_disc",
+      "anchor": "board_north",
+      "position": [0.80, -0.315, -7.85],
+      "yawDegrees": 0.0,
+      "scale": 0.88,
+      "colorTint": [1.00, 1.00, 1.04],
+      "castShadow": false,
+      "stargateSurface": true
+    },
+    {
+      "asset": "snow_drift_ridge",
+      "anchor": "board_west",
+      "position": [-9.30, -0.52, -3.60],
+      "yawDegrees": 26.0,
+      "scale": [1.12, 1.08, 1.04],
+      "castShadow": true
+    },
+    {
+      "asset": "snow_drift_ridge",
+      "anchor": "board_west",
+      "position": [-8.90, -0.54, 3.60],
+      "yawDegrees": -34.0,
+      "scale": [1.08, 0.96, 1.02],
+      "castShadow": true
+    },
+    {
+      "asset": "snow_drift_ridge",
+      "anchor": "board_west",
+      "position": [-13.60, -0.50, 0.20],
+      "yawDegrees": 78.0,
+      "scale": [1.34, 1.25, 1.15],
+      "castShadow": false
+    },
+    {
+      "asset": "snow_drift_ridge",
+      "anchor": "board_east",
+      "position": [9.20, -0.52, -3.90],
+      "yawDegrees": -28.0,
+      "scale": [1.10, 1.06, 1.02],
+      "castShadow": true
+    },
+    {
+      "asset": "snow_drift_ridge",
+      "anchor": "board_east",
+      "position": [9.40, -0.54, 3.80],
+      "yawDegrees": 38.0,
+      "scale": [1.12, 0.94, 1.04],
+      "castShadow": true
+    },
+    {
+      "asset": "snow_drift_ridge",
+      "anchor": "board_east",
+      "position": [14.00, -0.50, -0.10],
+      "yawDegrees": -84.0,
+      "scale": [1.38, 1.22, 1.14],
+      "castShadow": false
+    },
+    {
+      "asset": "snow_drift_ridge",
+      "anchor": "board_nw",
+      "position": [-8.80, -0.50, -6.20],
+      "yawDegrees": 152.0,
+      "scale": [1.20, 1.18, 1.08],
+      "castShadow": true
+    },
+    {
+      "asset": "snow_drift_ridge",
+      "anchor": "board_ne",
+      "position": [7.80, -0.50, -5.40],
+      "yawDegrees": -144.0,
+      "scale": [1.24, 1.15, 1.08],
+      "castShadow": true
+    },
+    {
+      "asset": "snow_drift_ridge",
+      "anchor": "board_south",
+      "position": [-6.80, -0.92, 2.95],
+      "yawDegrees": 14.0,
+      "scale": [1.05, 0.44, 0.88],
+      "castShadow": false
+    },
+    {
+      "asset": "snow_drift_ridge",
+      "anchor": "board_south",
+      "position": [6.60, -0.92, 3.10],
+      "yawDegrees": -18.0,
+      "scale": [1.08, 0.44, 0.90],
+      "castShadow": false
+    },
+    {
+      "asset": "snow_cliff_outcrop",
+      "anchor": "board_west",
+      "position": [-4.90, -0.52, -5.60],
+      "yawDegrees": 22.0,
+      "scale": [1.04, 1.02, 0.98],
+      "castShadow": true
+    },
+    {
+      "asset": "snow_cliff_outcrop",
+      "anchor": "board_west",
+      "position": [-4.70, -0.54, 4.90],
+      "yawDegrees": -54.0,
+      "scale": [0.96, 0.84, 0.92],
+      "castShadow": true
+    },
+    {
+      "asset": "snow_cliff_outcrop",
+      "anchor": "board_west",
+      "position": [-10.20, -0.48, -4.60],
+      "yawDegrees": 68.0,
+      "scale": [1.28, 1.24, 1.15],
+      "castShadow": true
+    },
+    {
+      "asset": "snow_cliff_outcrop",
+      "anchor": "board_east",
+      "position": [5.20, -0.52, -5.80],
+      "yawDegrees": -36.0,
+      "scale": [1.08, 1.04, 1.00],
+      "castShadow": true
+    },
+    {
+      "asset": "snow_cliff_outcrop",
+      "anchor": "board_east",
+      "position": [5.40, -0.54, 5.10],
+      "yawDegrees": 48.0,
+      "scale": [0.98, 0.86, 0.94],
+      "castShadow": true
+    },
+    {
+      "asset": "snow_cliff_outcrop",
+      "anchor": "board_east",
+      "position": [10.60, -0.48, -4.40],
+      "yawDegrees": -72.0,
+      "scale": [1.26, 1.22, 1.12],
+      "castShadow": true
+    },
+    {
+      "asset": "snow_cliff_outcrop",
+      "anchor": "board_nw",
+      "position": [-4.40, -0.50, -8.40],
+      "yawDegrees": 114.0,
+      "scale": [1.18, 1.15, 1.08],
+      "castShadow": false
+    },
+    {
+      "asset": "snow_cliff_outcrop",
+      "anchor": "board_ne",
+      "position": [6.40, -0.50, -8.80],
+      "yawDegrees": -118.0,
+      "scale": [1.20, 1.18, 1.10],
+      "castShadow": false
+    },
+    {
+      "asset": "ruined_cryo_tanks",
+      "anchor": "board_west",
+      "position": [-4.85, -0.48, 2.35],
+      "yawDegrees": 28.0,
+      "scale": 0.96,
+      "castShadow": true
+    },
+    {
+      "asset": "ruined_cryo_tanks",
+      "anchor": "board_east",
+      "position": [5.10, -0.48, -1.65],
+      "yawDegrees": -64.0,
+      "scale": 1.02,
+      "castShadow": true
+    },
+    {
+      "asset": "ruined_cryo_tanks",
+      "anchor": "board_nw",
+      "position": [-5.20, -0.48, -2.65],
+      "yawDegrees": 146.0,
+      "scale": 0.98,
+      "castShadow": true
+    },
+    {
+      "asset": "ruined_cryo_tanks",
+      "anchor": "board_east",
+      "position": [5.80, -0.50, 3.30],
+      "yawDegrees": -132.0,
+      "scale": 0.92,
+      "castShadow": true
+    },
+    {
+      "asset": "tilted_outpost_wreck",
+      "anchor": "board_west",
+      "position": [-6.60, -0.56, 5.15],
+      "yawDegrees": 36.0,
+      "scale": 0.92,
+      "castShadow": true
+    },
+    {
+      "asset": "tilted_outpost_wreck",
+      "anchor": "board_east",
+      "position": [6.95, -0.56, 5.30],
+      "yawDegrees": -44.0,
+      "scale": 0.94,
+      "castShadow": true
+    },
+    {
+      "asset": "tilted_outpost_wreck",
+      "anchor": "board_east",
+      "position": [8.60, -0.52, -0.25],
+      "yawDegrees": -96.0,
+      "scale": 1.04,
+      "castShadow": true
+    },
+    {
+      "asset": "tilted_outpost_wreck",
+      "anchor": "board_south",
+      "position": [-4.40, -1.86, 2.65],
+      "yawDegrees": 18.0,
+      "scale": 0.72,
+      "castShadow": false
+    },
+    {
+      "asset": "broken_truss_debris",
+      "anchor": "board_west",
+      "position": [-4.30, -0.50, -1.55],
+      "yawDegrees": 74.0,
+      "scale": 0.98,
+      "castShadow": true
+    },
+    {
+      "asset": "broken_truss_debris",
+      "anchor": "board_east",
+      "position": [4.65, -0.50, 0.95],
+      "yawDegrees": -108.0,
+      "scale": 0.95,
+      "castShadow": true
+    },
+    {
+      "asset": "broken_truss_debris",
+      "anchor": "board_ne",
+      "position": [5.40, -0.50, -3.15],
+      "yawDegrees": -34.0,
+      "scale": 1.04,
+      "castShadow": true
+    },
+    {
+      "asset": "broken_truss_debris",
+      "anchor": "board_south",
+      "position": [4.35, -1.16, 2.55],
+      "yawDegrees": -24.0,
+      "scale": 0.80,
+      "castShadow": false
+    },
+    {
+      "asset": "polar_flower_dense",
+      "anchor": "board_west",
+      "position": [-3.40, -0.72, -2.55],
+      "yawDegrees": 16.0,
+      "scale": 1.08,
+      "colorTint": [1.02, 0.94, 1.04],
+      "castShadow": true,
+      "foliageSurface": true
+    },
+    {
+      "asset": "polar_flower_dense",
+      "anchor": "board_west",
+      "position": [-4.95, -0.46, -3.85],
+      "yawDegrees": 72.0,
+      "scale": 1.15,
+      "colorTint": [1.00, 0.92, 1.06],
+      "castShadow": true,
+      "foliageSurface": true
+    },
+    {
+      "asset": "polar_flower_dense",
+      "anchor": "board_west",
+      "position": [-3.65, -0.72, 0.85],
+      "yawDegrees": -42.0,
+      "scale": 1.05,
+      "colorTint": [1.04, 0.94, 1.02],
+      "castShadow": true,
+      "foliageSurface": true
+    },
+    {
+      "asset": "polar_flower_dense",
+      "anchor": "board_west",
+      "position": [-5.20, -0.52, 3.70],
+      "yawDegrees": 118.0,
+      "scale": 1.18,
+      "colorTint": [0.98, 0.90, 1.06],
+      "castShadow": true,
+      "foliageSurface": true
+    },
+    {
+      "asset": "polar_flower_dense",
+      "anchor": "board_west",
+      "position": [-7.60, -0.26, 1.40],
+      "yawDegrees": 48.0,
+      "scale": 1.24,
+      "colorTint": [1.02, 0.92, 1.05],
+      "castShadow": false,
+      "foliageSurface": true
+    },
+    {
+      "asset": "polar_flower_dense",
+      "anchor": "board_nw",
+      "position": [-3.45, -0.72, -2.10],
+      "yawDegrees": 32.0,
+      "scale": 1.10,
+      "colorTint": [1.04, 0.92, 1.04],
+      "castShadow": true,
+      "foliageSurface": true
+    },
+    {
+      "asset": "polar_flower_dense",
+      "anchor": "board_nw",
+      "position": [-6.40, -0.34, -4.35],
+      "yawDegrees": -68.0,
+      "scale": 1.22,
+      "colorTint": [0.98, 0.90, 1.08],
+      "castShadow": false,
+      "foliageSurface": true
+    },
+    {
+      "asset": "polar_flower_dense",
+      "anchor": "board_east",
+      "position": [3.55, -0.72, -2.85],
+      "yawDegrees": -24.0,
+      "scale": 1.12,
+      "colorTint": [1.02, 0.94, 1.04],
+      "castShadow": true,
+      "foliageSurface": true
+    },
+    {
+      "asset": "polar_flower_dense",
+      "anchor": "board_east",
+      "position": [5.40, -0.42, -4.15],
+      "yawDegrees": -96.0,
+      "scale": 1.18,
+      "colorTint": [0.98, 0.92, 1.06],
+      "castShadow": true,
+      "foliageSurface": true
+    },
+    {
+      "asset": "polar_flower_dense",
+      "anchor": "board_east",
+      "position": [3.95, -0.72, 2.35],
+      "yawDegrees": 64.0,
+      "scale": 1.08,
+      "colorTint": [1.04, 0.94, 1.02],
+      "castShadow": true,
+      "foliageSurface": true
+    },
+    {
+      "asset": "polar_flower_dense",
+      "anchor": "board_east",
+      "position": [5.55, -0.48, 4.15],
+      "yawDegrees": -128.0,
+      "scale": 1.16,
+      "colorTint": [1.00, 0.90, 1.06],
+      "castShadow": true,
+      "foliageSurface": true
+    },
+    {
+      "asset": "polar_flower_dense",
+      "anchor": "board_east",
+      "position": [7.90, -0.26, 1.55],
+      "yawDegrees": -52.0,
+      "scale": 1.25,
+      "colorTint": [1.02, 0.92, 1.04],
+      "castShadow": false,
+      "foliageSurface": true
+    },
+    {
+      "asset": "polar_flower_dense",
+      "anchor": "board_ne",
+      "position": [3.65, -0.72, -2.25],
+      "yawDegrees": -44.0,
+      "scale": 1.12,
+      "colorTint": [1.04, 0.94, 1.04],
+      "castShadow": true,
+      "foliageSurface": true
+    },
+    {
+      "asset": "polar_flower_dense",
+      "anchor": "board_ne",
+      "position": [6.95, -0.32, -4.55],
+      "yawDegrees": 82.0,
+      "scale": 1.20,
+      "colorTint": [0.98, 0.90, 1.08],
+      "castShadow": false,
+      "foliageSurface": true
+    },
+    {
+      "asset": "polar_flower_scatter",
+      "anchor": "board_west",
+      "position": [-2.75, -0.73, -0.65],
+      "yawDegrees": 40.0,
+      "scale": 0.96,
+      "colorTint": [1.04, 0.94, 1.02],
+      "castShadow": false,
+      "foliageSurface": true
+    },
+    {
+      "asset": "polar_flower_scatter",
+      "anchor": "board_west",
+      "position": [-3.10, -0.73, 3.25],
+      "yawDegrees": -75.0,
+      "scale": 0.98,
+      "colorTint": [1.00, 0.92, 1.06],
+      "castShadow": false,
+      "foliageSurface": true
+    },
+    {
+      "asset": "polar_flower_scatter",
+      "anchor": "board_west",
+      "position": [-6.90, -0.32, -1.65],
+      "yawDegrees": 135.0,
+      "scale": 1.12,
+      "colorTint": [1.02, 0.90, 1.06],
+      "castShadow": false,
+      "foliageSurface": true
+    },
+    {
+      "asset": "polar_flower_scatter",
+      "anchor": "board_west",
+      "position": [-8.40, -0.34, 4.95],
+      "yawDegrees": 22.0,
+      "scale": 1.16,
+      "colorTint": [0.98, 0.92, 1.06],
+      "castShadow": false,
+      "foliageSurface": true
+    },
+    {
+      "asset": "polar_flower_scatter",
+      "anchor": "board_east",
+      "position": [2.95, -0.73, -0.45],
+      "yawDegrees": -38.0,
+      "scale": 0.94,
+      "colorTint": [1.04, 0.94, 1.02],
+      "castShadow": false,
+      "foliageSurface": true
+    },
+    {
+      "asset": "polar_flower_scatter",
+      "anchor": "board_east",
+      "position": [3.35, -0.73, 4.10],
+      "yawDegrees": 88.0,
+      "scale": 0.98,
+      "colorTint": [1.00, 0.92, 1.06],
+      "castShadow": false,
+      "foliageSurface": true
+    },
+    {
+      "asset": "polar_flower_scatter",
+      "anchor": "board_east",
+      "position": [7.25, -0.32, -2.15],
+      "yawDegrees": -142.0,
+      "scale": 1.14,
+      "colorTint": [1.02, 0.90, 1.06],
+      "castShadow": false,
+      "foliageSurface": true
+    },
+    {
+      "asset": "polar_flower_scatter",
+      "anchor": "board_east",
+      "position": [8.75, -0.34, 5.10],
+      "yawDegrees": -26.0,
+      "scale": 1.16,
+      "colorTint": [0.98, 0.92, 1.06],
+      "castShadow": false,
+      "foliageSurface": true
+    },
+    {
+      "asset": "polar_flower_scatter",
+      "anchor": "board_north",
+      "position": [-6.95, -0.73, -1.45],
+      "yawDegrees": 56.0,
+      "scale": 1.04,
+      "colorTint": [1.02, 0.92, 1.06],
+      "castShadow": false,
+      "foliageSurface": true
+    },
+    {
+      "asset": "polar_flower_scatter",
+      "anchor": "board_north",
+      "position": [7.65, -0.73, -1.60],
+      "yawDegrees": -64.0,
+      "scale": 1.06,
+      "colorTint": [1.02, 0.92, 1.06],
+      "castShadow": false,
+      "foliageSurface": true
+    },
+    {
+      "asset": "polar_flower_dense",
+      "anchor": "board_south",
+      "position": [-5.80, -0.78, 2.15],
+      "yawDegrees": 18.0,
+      "scale": 0.98,
+      "colorTint": [1.02, 0.92, 1.04],
+      "castShadow": false,
+      "foliageSurface": true
+    },
+    {
+      "asset": "polar_flower_dense",
+      "anchor": "board_south",
+      "position": [5.65, -0.78, 2.25],
+      "yawDegrees": -22.0,
+      "scale": 0.98,
+      "colorTint": [1.02, 0.92, 1.04],
+      "castShadow": false,
+      "foliageSurface": true
+    },
+    {
+      "asset": "polar_flower_scatter",
+      "anchor": "board_south",
+      "position": [-3.15, -0.74, 2.95],
+      "yawDegrees": 44.0,
+      "scale": 0.94,
+      "colorTint": [1.00, 0.92, 1.06],
+      "castShadow": false,
+      "foliageSurface": true
+    },
+    {
+      "asset": "polar_flower_scatter",
+      "anchor": "board_south",
+      "position": [3.20, -0.74, 2.85],
+      "yawDegrees": -52.0,
+      "scale": 0.94,
+      "colorTint": [1.00, 0.92, 1.06],
+      "castShadow": false,
+      "foliageSurface": true
+    },
+    {
+      "asset": "silver_fir_tall",
+      "anchor": "board_west",
+      "position": [-11.80, -0.38, -6.20],
+      "yawDegrees": 24.0,
+      "scale": 1.04,
+      "colorTint": [0.94, 0.98, 1.02],
+      "castShadow": true,
+      "vxgiProxy": true,
+      "foliageSurface": true
+    },
+    {
+      "asset": "silver_fir_windswept",
+      "anchor": "board_west",
+      "position": [-10.90, -0.40, 4.40],
+      "yawDegrees": 54.0,
+      "scale": 0.96,
+      "colorTint": [0.94, 0.98, 1.02],
+      "castShadow": false,
+      "foliageSurface": true
+    },
+    {
+      "asset": "silver_fir_tall",
+      "anchor": "board_east",
+      "position": [12.40, -0.38, -6.40],
+      "yawDegrees": -48.0,
+      "scale": 1.02,
+      "colorTint": [0.94, 0.98, 1.02],
+      "castShadow": true,
+      "vxgiProxy": true,
+      "foliageSurface": true
+    },
+    {
+      "asset": "silver_fir_windswept",
+      "anchor": "board_east",
+      "position": [11.60, -0.40, 4.80],
+      "yawDegrees": -132.0,
+      "scale": 0.94,
+      "colorTint": [0.93, 0.97, 1.02],
+      "castShadow": false,
+      "foliageSurface": true
+    },
+    {
+      "asset": "distant_broken_ring_arc",
+      "anchor": "board_north",
+      "position": [-28.0, -3.60, -36.0],
+      "yawDegrees": 26.0,
+      "scale": 1.18,
+      "colorTint": [0.90, 0.94, 1.02],
+      "pulseMode": "breathe",
+      "pulsePhase": 0.8,
+      "castShadow": false
+    },
+    {
+      "asset": "distant_broken_ring_arc",
+      "anchor": "board_north",
+      "position": [30.0, -4.10, -44.0],
+      "yawDegrees": 156.0,
+      "scale": 1.32,
+      "colorTint": [0.88, 0.93, 1.03],
+      "pulseMode": "breathe",
+      "pulsePhase": 2.1,
+      "castShadow": false
+    },
+    {
+      "asset": "distant_broken_ring_arc",
+      "anchor": "board_east",
+      "position": [42.0, -3.20, -24.0],
+      "yawDegrees": -104.0,
+      "scale": 1.05,
+      "colorTint": [0.90, 0.94, 1.02],
+      "pulseMode": "breathe",
+      "pulsePhase": 3.4,
+      "castShadow": false
+    },
+    {
+      "asset": "glacier_spire",
+      "anchor": "board_north",
+      "position": [-40.0, -5.8, -32.0],
+      "yawDegrees": 14.0,
+      "scale": [1.24, 1.28, 1.16],
+      "colorTint": [0.88, 0.93, 1.02],
+      "castShadow": false
+    },
+    {
+      "asset": "glacier_range",
+      "anchor": "board_north",
+      "position": [-22.0, -6.2, -40.0],
+      "yawDegrees": 8.0,
+      "scale": [1.36, 1.24, 1.22],
+      "colorTint": [0.90, 0.95, 1.02],
+      "castShadow": false
+    },
+    {
+      "asset": "glacier_range",
+      "anchor": "board_north",
+      "position": [24.0, -6.0, -38.0],
+      "yawDegrees": -14.0,
+      "scale": [1.38, 1.28, 1.24],
+      "colorTint": [0.90, 0.95, 1.02],
+      "castShadow": false
+    },
+    {
+      "asset": "glacier_spire",
+      "anchor": "board_north",
+      "position": [42.0, -5.5, -28.0],
+      "yawDegrees": -24.0,
+      "scale": [1.25, 1.32, 1.16],
+      "colorTint": [0.88, 0.93, 1.02],
+      "castShadow": false
+    },
+    {
+      "asset": "glacier_spire",
+      "anchor": "board_north",
+      "position": [-52.0, -7.2, -58.0],
+      "yawDegrees": 22.0,
+      "scale": [1.80, 1.84, 1.60],
+      "colorTint": [0.84, 0.91, 1.03],
+      "castShadow": false
+    },
+    {
+      "asset": "glacier_range",
+      "anchor": "board_north",
+      "position": [-26.0, -7.8, -68.0],
+      "yawDegrees": 10.0,
+      "scale": [1.98, 1.85, 1.72],
+      "colorTint": [0.85, 0.92, 1.04],
+      "castShadow": false
+    },
+    {
+      "asset": "glacier_range",
+      "anchor": "board_north",
+      "position": [4.0, -9.4, -76.0],
+      "yawDegrees": -4.0,
+      "scale": [2.25, 1.50, 1.85],
+      "colorTint": [0.86, 0.93, 1.05],
+      "castShadow": false
+    },
+    {
+      "asset": "glacier_spire",
+      "anchor": "board_north",
+      "position": [36.0, -7.6, -64.0],
+      "yawDegrees": -18.0,
+      "scale": [1.82, 1.92, 1.60],
+      "colorTint": [0.85, 0.92, 1.04],
+      "castShadow": false
+    },
+    {
+      "asset": "glacier_range",
+      "anchor": "board_north",
+      "position": [58.0, -7.4, -52.0],
+      "yawDegrees": -28.0,
+      "scale": [1.88, 1.74, 1.64],
+      "colorTint": [0.84, 0.91, 1.03],
+      "castShadow": false
+    },
+    {
+      "asset": "glacier_range",
+      "anchor": "board_north",
+      "position": [-18.0, -10.0, -90.0],
+      "yawDegrees": 6.0,
+      "scale": [2.60, 2.25, 2.10],
+      "colorTint": [0.82, 0.90, 1.05],
+      "castShadow": false
+    },
+    {
+      "asset": "glacier_range",
+      "anchor": "board_north",
+      "position": [30.0, -10.0, -92.0],
+      "yawDegrees": -10.0,
+      "scale": [2.55, 2.20, 2.05],
+      "colorTint": [0.82, 0.90, 1.05],
+      "castShadow": false
+    },
+    {
+      "asset": "glacier_spire",
+      "anchor": "board_west",
+      "position": [-30.0, -5.6, -14.0],
+      "yawDegrees": 66.0,
+      "scale": [1.20, 1.24, 1.12],
+      "colorTint": [0.88, 0.93, 1.02],
+      "castShadow": false
+    },
+    {
+      "asset": "glacier_range",
+      "anchor": "board_west",
+      "position": [-42.0, -6.5, -2.0],
+      "yawDegrees": 84.0,
+      "scale": [1.50, 1.44, 1.32],
+      "colorTint": [0.86, 0.92, 1.03],
+      "castShadow": false
+    },
+    {
+      "asset": "glacier_spire",
+      "anchor": "board_west",
+      "position": [-34.0, -6.2, 14.0],
+      "yawDegrees": 106.0,
+      "scale": [1.16, 1.20, 1.08],
+      "colorTint": [0.88, 0.93, 1.02],
+      "castShadow": false
+    },
+    {
+      "asset": "glacier_spire",
+      "anchor": "board_east",
+      "position": [32.0, -5.6, -13.0],
+      "yawDegrees": -64.0,
+      "scale": [1.20, 1.26, 1.12],
+      "colorTint": [0.88, 0.93, 1.02],
+      "castShadow": false
+    },
+    {
+      "asset": "glacier_range",
+      "anchor": "board_east",
+      "position": [44.0, -6.5, -1.5],
+      "yawDegrees": -86.0,
+      "scale": [1.52, 1.46, 1.34],
+      "colorTint": [0.86, 0.92, 1.03],
+      "castShadow": false
+    },
+    {
+      "asset": "glacier_spire",
+      "anchor": "board_east",
+      "position": [35.0, -6.2, 14.5],
+      "yawDegrees": -108.0,
+      "scale": [1.16, 1.20, 1.08],
+      "colorTint": [0.88, 0.93, 1.02],
+      "castShadow": false
+    },
+    {
+      "asset": "blowing_snow",
+      "anchor": "board_north",
+      "position": [0.8, 0.55, -24.5],
+      "yawDegrees": 0.0,
+      "scale": [1.85, 1.0, 1.40],
+      "colorTint": [0.86, 0.92, 1.08],
+      "castShadow": false,
+      "cloudVeilSurface": true,
+      "veilStyle": "cloud"
+    },
+    {
+      "asset": "blowing_snow",
+      "anchor": "board_west",
+      "position": [-24.5, 0.42, -5.0],
+      "yawDegrees": 10.0,
+      "scale": [0.85, 0.90, 1.35],
+      "colorTint": [0.92, 0.86, 1.08],
+      "castShadow": false,
+      "cloudVeilSurface": true,
+      "veilStyle": "cloud"
+    },
+    {
+      "asset": "blowing_snow",
+      "anchor": "board_east",
+      "position": [24.5, 0.42, -5.0],
+      "yawDegrees": -10.0,
+      "scale": [0.85, 0.90, 1.35],
+      "colorTint": [0.84, 0.94, 1.06],
+      "castShadow": false,
+      "cloudVeilSurface": true,
+      "veilStyle": "cloud"
+    },
+    {
+      "asset": "blowing_snow",
+      "anchor": "board_north",
+      "position": [0.0, 1.55, -48.0],
+      "yawDegrees": 0.0,
+      "scale": [3.20, 1.25, 2.00],
+      "colorTint": [0.88, 0.93, 1.06],
+      "castShadow": false,
+      "cloudVeilSurface": true,
+      "veilStyle": "cloud"
+    },
+    {
+      "asset": "blowing_snow",
+      "anchor": "board_center",
+      "position": [0.0, -0.66, -7.5],
+      "yawDegrees": 0.0,
+      "scale": [1.45, 0.72, 1.15],
+      "colorTint": [0.86, 0.90, 1.08],
+      "castShadow": false,
+      "cloudVeilSurface": true,
+      "veilStyle": "cloud"
+    },
+    {
+      "asset": "aurora_curtain",
+      "anchor": "board_north",
+      "position": [2.0, 22.0, -108.0],
+      "yawDegrees": -5.0,
+      "scale": [2.45, 1.85, 1.0],
+      "colorTint": [0.84, 0.98, 1.12],
+      "castShadow": false,
+      "cloudVeilSurface": true,
+      "veilStyle": "aurora"
+    },
+    {
+      "asset": "aurora_curtain",
+      "anchor": "board_north",
+      "position": [-64.0, 19.5, -98.0],
+      "yawDegrees": 26.0,
+      "scale": [2.10, 1.72, 1.0],
+      "colorTint": [0.82, 0.96, 1.12],
+      "castShadow": false,
+      "cloudVeilSurface": true,
+      "veilStyle": "aurora"
+    },
+    {
+      "asset": "aurora_curtain",
+      "anchor": "board_north",
+      "position": [66.0, 22.5, -100.0],
+      "yawDegrees": -24.0,
+      "scale": [2.15, 1.76, 1.0],
+      "colorTint": [1.04, 0.84, 1.18],
+      "castShadow": false,
+      "cloudVeilSurface": true,
+      "veilStyle": "aurora"
+    }
+  ],
+  "areaLights": [
+    {
+      "id": "stargate_ice_cyan_arc_west",
+      "anchor": "board_north",
+      "center": [-2.8, 1.65, -2.6],
+      "halfWidth": [3.2, 0.0, 0.6],
+      "halfHeight": [0.0, 1.15, 0.0],
+      "color": [0.28, 0.86, 1.00],
+      "intensity": 1.85,
+      "range": 22.0,
+      "priority": 10,
+      "twoSided": false,
+      "pulseMode": "breathe",
+      "pulsePhase": 0.0
+    },
+    {
+      "id": "stargate_ice_cyan_arc_east",
+      "anchor": "board_north",
+      "center": [4.2, 1.65, -2.6],
+      "halfWidth": [3.2, 0.0, -0.6],
+      "halfHeight": [0.0, 1.15, 0.0],
+      "color": [0.30, 0.88, 1.00],
+      "intensity": 1.85,
+      "range": 22.0,
+      "priority": 10,
+      "twoSided": false,
+      "pulseMode": "breathe",
+      "pulsePhase": 0.9
+    },
+    {
+      "id": "cresson_singularity_violet_wash",
+      "anchor": "board_north",
+      "center": [3.4, 2.20, -3.8],
+      "halfWidth": [2.6, 0.0, 0.0],
+      "halfHeight": [0.0, 1.45, 0.0],
+      "color": [0.64, 0.36, 1.00],
+      "intensity": 1.85,
+      "range": 20.0,
+      "priority": 9,
+      "twoSided": false,
+      "pulseMode": "breathe",
+      "pulsePhase": 1.8
+    },
+    {
+      "id": "west_tundra_aurora_bounce",
+      "anchor": "board_west",
+      "center": [-4.2, 2.40, -1.2],
+      "halfWidth": [0.0, 0.0, -2.2],
+      "halfHeight": [0.0, 1.10, 0.0],
+      "color": [0.52, 0.62, 0.98],
+      "intensity": 1.15,
+      "range": 14.0,
+      "priority": 6,
+      "twoSided": false,
+      "pulseMode": "breathe",
+      "pulsePhase": 2.4
+    },
+    {
+      "id": "east_tundra_ice_bounce",
+      "anchor": "board_east",
+      "center": [4.4, 2.40, -1.0],
+      "halfWidth": [0.0, 0.0, 2.2],
+      "halfHeight": [0.0, 1.10, 0.0],
+      "color": [0.36, 0.78, 0.98],
+      "intensity": 1.15,
+      "range": 14.0,
+      "priority": 6,
+      "twoSided": false,
+      "pulseMode": "breathe",
+      "pulsePhase": 3.1
+    }
+  ],
+  "spotLights": [
+    {
+      "id": "stargate_cyan_aurora_shaft",
+      "anchor": "board_north",
+      "position": [6.5, 16.5, -14.5],
+      "direction": [-0.24, -0.78, 0.58],
+      "color": [0.36, 0.86, 1.00],
+      "intensity": 2.05,
+      "range": 34.0,
+      "innerConeDegrees": 22.0,
+      "outerConeDegrees": 42.0,
+      "castShadow": false,
+      "priority": 9,
+      "sweepMode": "static"
+    },
+    {
+      "id": "cresson_violet_slope_beam",
+      "anchor": "board_north",
+      "position": [-8.5, 15.0, -12.0],
+      "direction": [0.28, -0.80, 0.53],
+      "color": [0.62, 0.46, 1.00],
+      "intensity": 1.40,
+      "range": 30.0,
+      "innerConeDegrees": 24.0,
+      "outerConeDegrees": 44.0,
+      "castShadow": false,
+      "priority": 8,
+      "sweepMode": "static"
+    }
+  ],
+  "pointLights": [
+    {
+      "id": "stargate_west_pier_glow",
+      "anchor": "board_north",
+      "position": [-5.2, 0.85, -3.8],
+      "color": [0.28, 0.86, 1.00],
+      "intensity": 1.45,
+      "range": 11.0,
+      "priority": 8,
+      "pulseMode": "breathe",
+      "pulsePhase": 0.4
+    },
+    {
+      "id": "stargate_east_pier_glow",
+      "anchor": "board_north",
+      "position": [6.8, 0.85, -3.8],
+      "color": [0.30, 0.88, 1.00],
+      "intensity": 1.45,
+      "range": 11.0,
+      "priority": 8,
+      "pulseMode": "breathe",
+      "pulsePhase": 1.5
+    },
+    {
+      "id": "west_flower_sea_soft_fill",
+      "anchor": "board_west",
+      "position": [-4.4, 1.35, -2.6],
+      "color": [0.88, 0.36, 0.78],
+      "intensity": 0.62,
+      "range": 7.5,
+      "priority": 5,
+      "pulseMode": "none"
+    },
+    {
+      "id": "sw_flower_sea_soft_fill",
+      "anchor": "board_west",
+      "position": [-4.6, 1.30, 3.4],
+      "color": [0.84, 0.34, 0.80],
+      "intensity": 0.58,
+      "range": 7.5,
+      "priority": 5,
+      "pulseMode": "none"
+    },
+    {
+      "id": "east_flower_sea_soft_fill",
+      "anchor": "board_east",
+      "position": [4.5, 1.35, -2.8],
+      "color": [0.86, 0.36, 0.78],
+      "intensity": 0.62,
+      "range": 7.5,
+      "priority": 5,
+      "pulseMode": "none"
+    },
+    {
+      "id": "se_flower_sea_soft_fill",
+      "anchor": "board_east",
+      "position": [4.8, 1.30, 3.6],
+      "color": [0.82, 0.34, 0.82],
+      "intensity": 0.58,
+      "range": 7.5,
+      "priority": 5,
+      "pulseMode": "none"
+    },
+    {
+      "id": "west_cryo_wreck_rim",
+      "anchor": "board_west",
+      "position": [-5.2, 1.50, 2.2],
+      "color": [0.46, 0.76, 1.00],
+      "intensity": 0.72,
+      "range": 8.0,
+      "priority": 4,
+      "pulseMode": "breathe",
+      "pulsePhase": 2.1
+    },
+    {
+      "id": "east_cryo_wreck_rim",
+      "anchor": "board_east",
+      "position": [5.4, 1.50, -1.6],
+      "color": [0.46, 0.76, 1.00],
+      "intensity": 0.72,
+      "range": 8.0,
+      "priority": 4,
+      "pulseMode": "breathe",
+      "pulsePhase": 3.0
+    }
+  ]
+}

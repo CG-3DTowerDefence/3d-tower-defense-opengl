@@ -28,7 +28,8 @@ public:
     void Draw(const Environment& environment, const MapGrid& grid, const Camera& camera,
               const glm::mat4& projection, const glm::mat4& viewProjection,
               int framebufferHeight, GLuint sceneDepthCopy, const ParticleSettings& settings,
-              WeatherKind weather, float opacity = 1.0F);
+              WeatherKind weather, float opacity = 1.0F,
+              const glm::vec3& lightDirection = glm::vec3{-0.4F, 0.8F, 0.4F});
     int ActiveCount() const { return m_activeCount; }
 
 private:

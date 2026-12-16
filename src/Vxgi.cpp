@@ -96,6 +96,22 @@ void Vxgi::OnLevelRebuilt(const Game& game) {
         padNorth = 13.0F * m_tileSize;
         padSouth = 1.0F * m_tileSize;
         top = std::max(top, 11.5F);
+    } else if (game.Level().defaultAtmosphere.preset == AtmospherePreset::FrozenTundra) {
+        // Expand voxel domain over Sami shaman hearth braziers, near silver firs, standing echo monoliths,
+        // and the northern Cresson resonance ring landmark for warm amber vs. cyan-violet indirect bounce.
+        padWest = 6.5F * m_tileSize;
+        padEast = 6.5F * m_tileSize;
+        padNorth = 13.5F * m_tileSize;
+        padSouth = 1.5F * m_tileSize;
+        top = std::max(top, 13.5F);
+    } else if (game.Level().defaultAtmosphere.preset == AtmospherePreset::ClearDaylight) {
+        // Expand voxel domain over Rhine Lab orbital deck, stepped-back research domes, glass skybridges,
+        // and space elevator launch base for warm amber/crimson/azure indirect bounce on retro ceramic hulls.
+        padWest = 10.0F * m_tileSize;
+        padEast = 10.0F * m_tileSize;
+        padNorth = 18.0F * m_tileSize;
+        padSouth = 2.0F * m_tileSize;
+        top = std::max(top, 15.0F);
     }
     m_origin = {min.x - padWest, bottom, min.z - padNorth};
     m_extent = {(max.x - min.x) + padWest + padEast, top - bottom, (max.z - min.z) + padNorth + padSouth};

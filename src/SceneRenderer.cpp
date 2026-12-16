@@ -2096,8 +2096,9 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
         settings.ssr.viewOnly = false;
         settings.ssr.viewConfidence = false;
     }
-    settings.clouds.enabled = settings.clouds.enabled && settings.pbr.enabled && settings.pbr.skybox;
-    settings.clouds.shadows = settings.clouds.shadows && settings.pbr.enabled;
+    const bool outerSpacePreset = (preset == AtmospherePreset::ClearDaylight);
+    settings.clouds.enabled = settings.clouds.enabled && settings.pbr.enabled && settings.pbr.skybox && !outerSpacePreset;
+    settings.clouds.shadows = settings.clouds.shadows && settings.pbr.enabled && !outerSpacePreset;
     const bool inspectCloudShadow = settings.clouds.shadows && settings.clouds.viewShadow && settings.UsesHdr();
     const bool tiled = deferred && settings.deferredMode == DeferredMode::Tiled;
     const bool heatmap = deferred && settings.tileHeatmap;
@@ -2237,8 +2238,11 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
                 dynLights.push_back(l);
                 ++spotIndex;
             }
+            const float backdropPulseTime = (preset == AtmospherePreset::FrozenTundra)
+                                                ? (animTime * 0.45F)
+                                                : animTime;
             for (const auto& pt : m_backdrop.PointLights()) {
-                const float pulse = EvaluateBackdropPulse(pt.pulseMode, animTime, pt.pulsePhase);
+                const float pulse = EvaluateBackdropPulse(pt.pulseMode, backdropPulseTime, pt.pulsePhase);
                 DynamicLights::Light l{};
                 l.positionRadius = {pt.position, pt.range};
                 l.colorIntensity = {pt.color, pt.intensity * pulse};
@@ -2531,17 +2535,24 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
                 ambientFog = {0.28F, 0.12F, 0.24F};
                 break;
         }
-        if (preset == AtmospherePreset::DuskRuins) ambientFog = {0.165F, 0.208F, 0.262F};
+        if (preset == AtmospherePreset::DuskRuins) ambientFog = {0.215F, 0.242F, 0.280F};
         if (preset == AtmospherePreset::NeonRainNight) ambientFog = {0.008F, 0.015F, 0.036F};
         if (preset == AtmospherePreset::TidalDam) ambientFog = {0.038F, 0.072F, 0.105F};
+        if (preset == AtmospherePreset::FrozenTundra) ambientFog = {0.068F, 0.125F, 0.215F};
+        if (preset == AtmospherePreset::ClearDaylight) ambientFog = {0.003F, 0.005F, 0.012F};
         const float snowWeight = std::clamp(game.GetSnowSkillWeight(), 0.0F, 1.0F);
         ambientFog = glm::mix(ambientFog, glm::vec3{0.18F, 0.33F, 0.50F}, snowWeight * 0.65F);
-        const float effectiveEnv = settings.volumetric.overrideEnvDensity
+        float effectiveEnv = settings.volumetric.overrideEnvDensity
             ? settings.volumetric.manualDensity
             : envFog * settings.volumetric.froxelDensityScale;
+        if (preset == AtmospherePreset::ClearDaylight) {
+            // Outer-space vacuum transparency: eliminate milky atmospheric haze while keeping optional snow skill visible.
+            effectiveEnv *= 0.08F;
+        }
         const float prayerFog = 0.42F * snowWeight * settings.volumetric.froxelDensityScale;
         const auto& props = game.Level().sceneProps;
         const bool searchlights = settings.lights.enabled && settings.volumetric.spotShadowBeams &&
+            (preset != AtmospherePreset::ClearDaylight) &&
             (std::any_of(props.begin(), props.end(), [](const auto& p) { return p.kind == ScenePropKind::Searchlight; }) ||
              !m_backdrop.SpotLights().empty());
         const float debugDensity = settings.volumetric.viewOnly ? 0.35F : 0.0F;
@@ -2574,8 +2585,16 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
             fp.spotSettings = &settings.spotShadows;
             VolumetricSettings volSettings = settings.volumetric;
             if (preset == AtmospherePreset::DuskRuins) {
-                // Keep ink-wash mist hovering cleanly across karst peak waists and pull subtle gilded Tyndall shafts.
-                volSettings.heightFalloff = std::min(volSettings.heightFalloff, 0.20F);
+                // Keep ink-wash mist hovering cleanly across Feibai peak waists without muddying the courtyard.
+                volSettings.heightFalloff = std::min(volSettings.heightFalloff, 0.18F);
+                volSettings.anisotropy = std::max(volSettings.anisotropy, 0.66F);
+            } else if (preset == AtmospherePreset::FrozenTundra) {
+                // Crisp low-lying glacial mist across valley basins while keeping polar aurora sky crystal-clear.
+                volSettings.heightFalloff = std::max(volSettings.heightFalloff, 0.34F);
+                volSettings.anisotropy = std::max(volSettings.anisotropy, 0.62F);
+            } else if (preset == AtmospherePreset::ClearDaylight) {
+                // Vacuum clarity: steep falloff so orbital station & deep-space galaxy stay 100% haze-free.
+                volSettings.heightFalloff = std::max(volSettings.heightFalloff, 0.65F);
                 volSettings.anisotropy = std::max(volSettings.anisotropy, 0.68F);
             }
             m_pipeline.DrawFroxelVolumetric(sceneDepthCopy, fp, volSettings);
@@ -2646,9 +2665,17 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
             autoExp.evBias -= 0.45F;
             autoExp.maxExposure = std::min(autoExp.maxExposure, 1.15F);
         } else if (preset == AtmospherePreset::DuskRuins) {
-            // Preserve ink-wash tonal range: crisp Xuan-paper scroll artwork, rich ink shadows, deep vermilion & matte gold.
-            autoExp.evBias -= 0.24F;
-            autoExp.maxExposure = std::min(autoExp.maxExposure, 1.32F);
+            // Preserve ink-wash Xuan-paper negative space: luminous white plaster walls, deep pine-soot roofs, vivid crimson maples.
+            autoExp.evBias -= 0.16F;
+            autoExp.maxExposure = std::min(autoExp.maxExposure, 1.38F);
+        } else if (preset == AtmospherePreset::FrozenTundra) {
+            // Preserve sub-arctic polar twilight depth so snow stays crisp icy blue while aurora & hearths shine.
+            autoExp.evBias -= 0.18F;
+            autoExp.maxExposure = std::min(autoExp.maxExposure, 1.24F);
+        } else if (preset == AtmospherePreset::ClearDaylight) {
+            // Preserve true pitch-black outer-space contrast so sunlit warm ceramic beige hulls stay rich and sculpted.
+            autoExp.evBias -= 0.36F;
+            autoExp.maxExposure = std::min(autoExp.maxExposure, 1.08F);
         }
         m_pipeline.UpdateAutoExposure(adaptDt, resetAutoExp, autoExp);
         m_autoExposureInitialized = true;
@@ -2662,7 +2689,9 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     }
     timer.Mark(GpuTimer::BloomEnd);
 
-    const int targetLutEnv = preset == AtmospherePreset::DuskRuins ? 5 : static_cast<int>(visualState);
+    const int targetLutEnv = preset == AtmospherePreset::DuskRuins ? 5
+                           : (preset == AtmospherePreset::FrozenTundra ? 6
+                           : (preset == AtmospherePreset::ClearDaylight ? 7 : static_cast<int>(visualState)));
     if (!m_hasPrevFrame) {
         m_lutEnvA = targetLutEnv;
         m_lutEnvB = targetLutEnv;
@@ -3198,9 +3227,12 @@ void SceneRenderer::UpdateLtcLights(const Game& game, const BeatFrame& beat, con
     // Fill remaining LTC area-light budget (strictly after gameplay lights) with priority-sorted backdrop neon signs.
     if (m_backdrop.Active()) {
         const float animTime = game.GetEnvironment().AnimationTime();
+        const float backdropPulseTime = (game.Level().defaultAtmosphere.preset == AtmospherePreset::FrozenTundra)
+                                            ? (animTime * 0.45F)
+                                            : animTime;
         for (const auto& area : m_backdrop.AreaLights()) {
             if (m_ltc.Count() >= LtcAreaLights::kMaxLights) break;
-            const float pulse = EvaluateBackdropPulse(area.pulseMode, animTime, area.pulsePhase);
+            const float pulse = EvaluateBackdropPulse(area.pulseMode, backdropPulseTime, area.pulsePhase);
             m_ltc.Add(area.center, area.halfWidth, area.halfHeight, area.color,
                       area.intensity * pulse, area.range, area.twoSided || settings.twoSided);
         }
@@ -3393,9 +3425,26 @@ void SceneRenderer::InjectVoxels(const Game& game, const BeatFrame& beat, const 
     }
     if (m_backdrop.Active()) {
         const float animTime = game.GetEnvironment().AnimationTime();
+        const float backdropPulseTime = (game.Level().defaultAtmosphere.preset == AtmospherePreset::FrozenTundra)
+                                            ? (animTime * 0.45F)
+                                            : animTime;
         for (const auto& inst : m_backdrop.Instances()) {
             if (!inst.vxgiProxy) continue;
-            const float pulse = EvaluateBackdropPulse(inst.pulseMode, animTime, inst.pulsePhase);
+            const float pulse = EvaluateBackdropPulse(inst.pulseMode, backdropPulseTime, inst.pulsePhase);
+            m_vxgi.AddProxy(inst.worldCenter - inst.worldHalfExtent,
+                            inst.worldCenter + inst.worldHalfExtent,
+                            inst.vxgiAlbedo, inst.vxgiEmissionBase * pulse, false);
+        }
+        for (const auto& inst : m_backdrop.FoliageInstances()) {
+            if (!inst.vxgiProxy) continue;
+            const float pulse = EvaluateBackdropPulse(inst.pulseMode, backdropPulseTime, inst.pulsePhase);
+            m_vxgi.AddProxy(inst.worldCenter - inst.worldHalfExtent,
+                            inst.worldCenter + inst.worldHalfExtent,
+                            inst.vxgiAlbedo, inst.vxgiEmissionBase * pulse, false);
+        }
+        for (const auto& inst : m_backdrop.StargateInstances()) {
+            if (!inst.vxgiProxy) continue;
+            const float pulse = EvaluateBackdropPulse(inst.pulseMode, backdropPulseTime, inst.pulsePhase);
             m_vxgi.AddProxy(inst.worldCenter - inst.worldHalfExtent,
                             inst.worldCenter + inst.worldHalfExtent,
                             inst.vxgiAlbedo, inst.vxgiEmissionBase * pulse, false);
@@ -3570,6 +3619,9 @@ void SceneRenderer::DrawShadowCasters(const Game& game, const BeatFrame& beat, c
         if (settings.gpuDriven.stressInstances > 0) {
             DrawPeripheralStressCpu(game, settings.gpuDriven.stressInstances, &depth, false);
         }
+    }
+    if (m_backdrop.HasFoliageSurfaces()) {
+        m_backdrop.DrawFoliageShadow(lightSpace, game.GetEnvironment().AnimationTime(), m_pbr.Materials());
     }
     if (m_gallery.Active()) {
         depth.Use();
@@ -3774,6 +3826,23 @@ void SceneRenderer::DrawOpaque(const Game& game, const Camera& camera, const glm
             DrawPeripheralStressCpu(game, settings.gpuDriven.stressInstances, nullptr, settings.pbr.enabled);
         }
     }
+    if (m_backdrop.HasInkPeakSurfaces()) {
+        m_backdrop.DrawInkPeaks(viewProjection, unjitteredViewProj, prevViewProj,
+                                camera.Position(), m_shadowMap.LightDirection(),
+                                m_pbr.Materials(), deferred,
+                                useMdi ? nullptr : &m_lastCpuStaticObjects,
+                                useMdi ? nullptr : &m_lastCpuStaticSubmeshes,
+                                useMdi ? nullptr : &m_lastCpuStaticDrawCalls);
+    }
+    if (m_backdrop.HasFoliageSurfaces()) {
+        m_backdrop.DrawFoliage(viewProjection, unjitteredViewProj, prevViewProj,
+                               camera.Position(), m_shadowMap.LightDirection(),
+                               environment.AnimationTime(), settings.pbr.normalStrength,
+                               m_pbr.Materials(), deferred, true,
+                               useMdi ? nullptr : &m_lastCpuStaticObjects,
+                               useMdi ? nullptr : &m_lastCpuStaticSubmeshes,
+                               useMdi ? nullptr : &m_lastCpuStaticDrawCalls);
+    }
     if (m_backdrop.HasOceanSurfaces()) {
         m_backdrop.DrawOcean(viewProjection, unjitteredViewProj, prevViewProj,
                              camera.Position(), m_shadowMap.LightDirection(),
@@ -3782,6 +3851,14 @@ void SceneRenderer::DrawOpaque(const Game& game, const Camera& camera, const glm
                              useMdi ? nullptr : &m_lastCpuStaticObjects,
                              useMdi ? nullptr : &m_lastCpuStaticSubmeshes,
                              useMdi ? nullptr : &m_lastCpuStaticDrawCalls);
+    }
+    if (m_backdrop.HasStargateSurfaces()) {
+        m_backdrop.DrawStargates(viewProjection, unjitteredViewProj, prevViewProj,
+                                 camera.Position(), m_shadowMap.LightDirection(),
+                                 environment.AnimationTime(), deferred,
+                                 useMdi ? nullptr : &m_lastCpuStaticObjects,
+                                 useMdi ? nullptr : &m_lastCpuStaticSubmeshes,
+                                 useMdi ? nullptr : &m_lastCpuStaticDrawCalls);
     }
     if (m_gallery.Active()) {
         m_shader.Use();
@@ -4197,8 +4274,10 @@ void SceneRenderer::DrawTransparent(const Game& game, const Camera& camera, cons
             }));
     const bool snapshotGlass = showCombat && (markedEnemy || m_snapshotVisuals.dronesDeployed ||
         !m_snapshotVisuals.m_goldenTileSnaps.empty() || !m_snapshotVisuals.m_steedSnaps.empty() || socketRings);
+    const bool hasBackdropHolograms = showCombat && m_backdrop.HasHologramSurfaces();
     const bool oit = vfx.wboit && settings.UsesHdr() &&
-        (frost || effects || hasFungi || iceProps || towerGlass || frozenEnemy || snapshotGlass || socketDraws);
+        (frost || effects || hasFungi || iceProps || towerGlass || frozenEnemy || snapshotGlass ||
+         socketDraws || hasBackdropHolograms);
     const bool newIce = frozenEnemy || ((frost || iceProps) && (oit || vfx.refraction || iceProps));
     if ((effects || newIce || hasFungi) && sceneDepthCopy == 0) sceneDepthCopy = m_pipeline.CopySceneDepth(settings.UsesHdr());
     const GLuint colorCopy = ((newIce && vfx.refraction) || hasFungi) && settings.UsesHdr()
@@ -4208,7 +4287,7 @@ void SceneRenderer::DrawTransparent(const Game& game, const Camera& camera, cons
         timer.Mark(GpuTimer::WboitStart);
         const GLuint depth = settings.path == RenderPath::DeferredPbr ? m_pipeline.GBufferDepth() : m_pipeline.SceneDepth();
         m_vfx.BeginOit(m_pipeline.Size(), depth, m_pipeline.ReactiveMask());
-    } else if (newIce || effects || hasFungi || towerGlass || snapshotGlass || socketDraws) {
+    } else if (newIce || effects || hasFungi || towerGlass || snapshotGlass || socketDraws || hasBackdropHolograms) {
         m_pipeline.SetReactiveOutput(true);
     }
     if (newIce) {
@@ -4260,6 +4339,11 @@ void SceneRenderer::DrawTransparent(const Game& game, const Camera& camera, cons
     if (hasFungi) {
         DrawFungiTranslucent(game, camera, viewProjection, beat, settings, colorCopy, sceneDepthCopy, oit);
     }
+    if (hasBackdropHolograms) {
+        m_backdrop.DrawHolograms(viewProjection, camera.Position(), m_shadowMap.LightDirection(),
+                                 m_pbr.SunRadiance(settings.pbr), environment.AnimationTime(),
+                                 m_pbr.Materials(), oit);
+    }
     if (effects) m_vfx.Draw(view, projection, camera.Position(), sceneDepthCopy, oit, vfx.glow);
     if (towerGlass || snapshotGlass) DrawTranslucentTowers(game, beat, settings, view, oit);
     if (socketDraws) {
@@ -4271,7 +4355,9 @@ void SceneRenderer::DrawTransparent(const Game& game, const Camera& camera, cons
     if (oit) {
         m_vfx.Resolve(m_pipeline.SceneFramebuffer());
     } else {
-        if (newIce || effects || hasFungi || towerGlass || snapshotGlass || socketDraws) m_pipeline.SetReactiveOutput(false);
+        if (newIce || effects || hasFungi || towerGlass || snapshotGlass || socketDraws || hasBackdropHolograms) {
+            m_pipeline.SetReactiveOutput(false);
+        }
         timer.Mark(GpuTimer::WboitStart);
     }
     timer.Mark(GpuTimer::WboitEnd);
@@ -4314,6 +4400,14 @@ void SceneRenderer::DrawTransparent(const Game& game, const Camera& camera, cons
     auto particles = settings.particles;
     if (preset != AtmospherePreset::Legacy) particles.mode = ParticleMode::GpuCompute;
     if (weather == WeatherKind::Embers) particles.count = ParticleSettings::kMinCount;
+    float weatherOpacity = 1.0F;
+    if (preset == AtmospherePreset::FrozenTundra && weather == WeatherKind::Snow) {
+        // Refined fine sub-arctic drifting snow crystals: translucent micro-flakes without polka-dot visual clutter.
+        particles.count = std::min(particles.count, 1800);
+        particles.size *= 0.36F;
+        particles.emissiveBoost = 0.85F;
+        weatherOpacity = 0.66F;
+    }
     const float snowWeight = std::clamp(game.GetSnowSkillWeight(), 0.0F, 1.0F);
     const auto snowWeather = snowWeight > 0.0F ? WeatherKind::Snow : WeatherKind::None;
     auto snowParticles = settings.particles;
@@ -4329,15 +4423,24 @@ void SceneRenderer::DrawTransparent(const Game& game, const Camera& camera, cons
     timer.Mark(GpuTimer::ParticleComputeEnd);
 
     if (!settings.ssr.Inspect()) {
-        if (sceneDepthCopy == 0 && particles.softParticles &&
-            (particles.mode == ParticleMode::GpuCompute || snowWeather == WeatherKind::Snow)) {
+        const bool drawCloudVeils = m_backdrop.HasCloudVeilSurfaces() && settings.pbr.debugView == 0;
+        if (sceneDepthCopy == 0 &&
+            (drawCloudVeils || (particles.softParticles &&
+            (particles.mode == ParticleMode::GpuCompute || snowWeather == WeatherKind::Snow)))) {
             sceneDepthCopy = m_pipeline.CopySceneDepth(settings.UsesHdr());
         }
         m_pipeline.SetReactiveOutput(true);
+        if (drawCloudVeils && sceneDepthCopy != 0) {
+            m_backdrop.DrawCloudVeils(viewProjection, projection, camera.Position(),
+                                      m_shadowMap.LightDirection(), environment.AnimationTime(),
+                                      sceneDepthCopy);
+        }
         m_particles.Draw(environment, game.Grid(), camera, projection, viewProjection,
-                         framebufferHeight, sceneDepthCopy, particles, weather);
+                         framebufferHeight, sceneDepthCopy, particles, weather, weatherOpacity,
+                         m_shadowMap.LightDirection());
         m_prayerSnow.Draw(environment, game.Grid(), camera, projection, viewProjection,
-                           framebufferHeight, sceneDepthCopy, snowParticles, snowWeather, 0.94F * snowWeight);
+                           framebufferHeight, sceneDepthCopy, snowParticles, snowWeather, 0.94F * snowWeight,
+                           m_shadowMap.LightDirection());
         m_pipeline.SetReactiveOutput(false);
     }
     timer.Mark(GpuTimer::ParticleDrawEnd);
@@ -6189,11 +6292,27 @@ void SceneRenderer::RenderPortals(const Game& game, const glm::mat4& mainView,
             m_shader.SetVec3("uEye", vc.eye);
             m_shader.SetInt("uLit", 1);
             DrawStructures(game, beat, nullptr, settings.pbr.enabled);
+            if (m_backdrop.HasInkPeakSurfaces()) {
+                m_backdrop.DrawInkPeaks(portalVP, portalVP, portalVP,
+                                        vc.eye, m_shadowMap.LightDirection(),
+                                        m_pbr.Materials(), false);
+            }
+            if (m_backdrop.HasFoliageSurfaces()) {
+                m_backdrop.DrawFoliage(portalVP, portalVP, portalVP,
+                                       vc.eye, m_shadowMap.LightDirection(),
+                                       environment.AnimationTime(), settings.pbr.normalStrength,
+                                       m_pbr.Materials(), false, false);
+            }
             if (m_backdrop.HasOceanSurfaces()) {
                 m_backdrop.DrawOcean(portalVP, portalVP, portalVP,
                                      vc.eye, m_shadowMap.LightDirection(),
                                      environment.AnimationTime(), settings.pbr.normalStrength,
                                      false, false);
+            }
+            if (m_backdrop.HasStargateSurfaces()) {
+                m_backdrop.DrawStargates(portalVP, portalVP, portalVP,
+                                         vc.eye, m_shadowMap.LightDirection(),
+                                         environment.AnimationTime(), false);
             }
             DrawDrones(nullptr, settings.pbr.enabled, false);
             // Hollow-cube spawn / goal gates must also appear inside portal views.

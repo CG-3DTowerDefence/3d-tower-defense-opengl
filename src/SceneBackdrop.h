@@ -42,6 +42,14 @@ public:
         float vxgiEmissive = 0.0F;
         bool waterSurface = false;
         BackdropWaterStyle waterStyle = BackdropWaterStyle::Ocean;
+        bool foliageSurface = false;
+        bool inkPeakSurface = false;
+        bool cloudVeilSurface = false;
+        bool stargateSurface = false;
+        BackdropStargateStyle stargateStyle = BackdropStargateStyle::BlackHole;
+        BackdropVeilStyle veilStyle = BackdropVeilStyle::Cloud;
+        bool hologramSurface = false;
+        BackdropHoloStyle holoStyle = BackdropHoloStyle::HoloRing;
         glm::vec3 vxgiAlbedo{0.18F, 0.20F, 0.24F};
         glm::vec3 vxgiEmissionBase{0.0F};
     };
@@ -97,9 +105,18 @@ public:
     void OnResetHistory() override;
     void OnLevelRebuilt(const Game& game) override;
 
-    bool Active() const { return !m_instances.empty() || !m_oceanInstances.empty(); }
+    bool Active() const {
+        return !m_instances.empty() || !m_oceanInstances.empty() || !m_foliageInstances.empty() ||
+               !m_inkPeakInstances.empty() || !m_cloudVeilInstances.empty() ||
+               !m_stargateInstances.empty() || !m_hologramInstances.empty();
+    }
     bool MdiReady() const { return !m_instances.empty() && m_mdi.IsReady(); }
     bool HasOceanSurfaces() const { return !m_oceanInstances.empty(); }
+    bool HasFoliageSurfaces() const { return !m_foliageInstances.empty(); }
+    bool HasInkPeakSurfaces() const { return !m_inkPeakInstances.empty(); }
+    bool HasCloudVeilSurfaces() const { return !m_cloudVeilInstances.empty(); }
+    bool HasStargateSurfaces() const { return !m_stargateInstances.empty(); }
+    bool HasHologramSurfaces() const { return !m_hologramInstances.empty(); }
     std::optional<AtmospherePreset> LoadedPreset() const { return m_loadedPreset; }
 
     // GPU-Driven MDI path
@@ -132,10 +149,51 @@ public:
                    int* outObjects = nullptr, int* outSubmeshes = nullptr,
                    int* outDrawCalls = nullptr);
 
-    // Read-only accessors for Step 2 (LTC / DynamicLights / VXGI integration)
+    // Dedicated high-res alpha-masked two-sided wind-swaying foliage path (shared by MDI, Legacy, and Portal).
+    void DrawFoliage(const glm::mat4& viewProjection, const glm::mat4& unjitteredViewProj,
+                     const glm::mat4& prevViewProj, const glm::vec3& eyePos,
+                     const glm::vec3& lightDirection, float animationTime,
+                     float normalStrength, const MaterialLibrary& materials,
+                     bool writeGBuffer, bool advanceHistory = true,
+                     int* outObjects = nullptr, int* outSubmeshes = nullptr,
+                     int* outDrawCalls = nullptr);
+    void DrawFoliageShadow(const glm::mat4& lightViewProj, float animationTime,
+                           const MaterialLibrary& materials) const;
+
+    // Dedicated distant Feibai ink-wash peak path (shared by MDI, Legacy, and Portal/Forward paths).
+    void DrawInkPeaks(const glm::mat4& viewProjection, const glm::mat4& unjitteredViewProj,
+                      const glm::mat4& prevViewProj, const glm::vec3& eyePos,
+                      const glm::vec3& lightDirection, const MaterialLibrary& materials,
+                      bool writeGBuffer, int* outObjects = nullptr,
+                      int* outSubmeshes = nullptr, int* outDrawCalls = nullptr) const;
+
+    // Dedicated soft-depth flowing cloud veil path (drawn in transparent stage before Weather).
+    void DrawCloudVeils(const glm::mat4& viewProjection, const glm::mat4& projection,
+                        const glm::vec3& eyePos, const glm::vec3& lightDirection,
+                        float animationTime, GLuint sceneDepthCopy) const;
+
+    // Dedicated Precursor Stargate singularity deep-space portal path (G-Buffer + Portal forward fallback).
+    void DrawStargates(const glm::mat4& viewProjection, const glm::mat4& unjitteredViewProj,
+                       const glm::mat4& prevViewProj, const glm::vec3& eyePos,
+                       const glm::vec3& lightDirection, float animationTime,
+                       bool writeGBuffer, int* outObjects = nullptr,
+                       int* outSubmeshes = nullptr, int* outDrawCalls = nullptr) const;
+
+    // Dedicated WBOIT sci-fi hologram ring & vacuum optical glass curtain path (Portal -> WBOIT -> Weather).
+    void DrawHolograms(const glm::mat4& viewProjection, const glm::vec3& eyePos,
+                       const glm::vec3& lightDirection, const glm::vec3& sunRadiance,
+                       float animationTime, const MaterialLibrary& materials,
+                       bool oit) const;
+
+    // Read-only accessors for Step 2 (LTC / DynamicLights / VXGI / InkPeak / CloudVeil / Stargate / Hologram integration)
     const BackdropManifest& Manifest() const { return m_manifest; }
     const std::vector<ResolvedInstance>& Instances() const { return m_instances; }
     const std::vector<ResolvedInstance>& OceanInstances() const { return m_oceanInstances; }
+    const std::vector<ResolvedInstance>& FoliageInstances() const { return m_foliageInstances; }
+    const std::vector<ResolvedInstance>& InkPeakInstances() const { return m_inkPeakInstances; }
+    const std::vector<ResolvedInstance>& CloudVeilInstances() const { return m_cloudVeilInstances; }
+    const std::vector<ResolvedInstance>& StargateInstances() const { return m_stargateInstances; }
+    const std::vector<ResolvedInstance>& HologramInstances() const { return m_hologramInstances; }
     const std::vector<ResolvedAreaLight>& AreaLights() const { return m_areaLights; }
     const std::vector<ResolvedSpotLight>& SpotLights() const { return m_spotLights; }
     const std::vector<ResolvedPointLight>& PointLights() const { return m_pointLights; }
@@ -150,6 +208,7 @@ private:
         glm::vec3 localHalfExtent{0.5F};
         glm::vec3 proxyAlbedo{0.18F, 0.20F, 0.24F};
         glm::vec3 proxyEmissiveColor{0.78F, 0.86F, 1.0F};
+        bool isHoloScreen = false;
     };
 
     void ClearAll();
@@ -158,15 +217,28 @@ private:
     std::filesystem::path m_assetRoot;
     GpuDrivenRenderer m_mdi;
     Shader m_oceanShader;
+    Shader m_foliageShader;
+    Shader m_foliageShadowShader;
+    Shader m_inkPeakShader;
+    Shader m_cloudVeilShader;
+    Shader m_stargateShader;
+    Shader m_hologramShader;
     std::optional<AtmospherePreset> m_loadedPreset;
     BackdropManifest m_manifest;
     std::vector<LoadedAsset> m_assets;
     std::vector<ResolvedInstance> m_instances;
     std::vector<ResolvedInstance> m_oceanInstances;
+    std::vector<ResolvedInstance> m_foliageInstances;
+    std::vector<ResolvedInstance> m_inkPeakInstances;
+    std::vector<ResolvedInstance> m_cloudVeilInstances;
+    std::vector<ResolvedInstance> m_stargateInstances;
+    std::vector<ResolvedInstance> m_hologramInstances;
     std::vector<ResolvedAreaLight> m_areaLights;
     std::vector<ResolvedSpotLight> m_spotLights;
     std::vector<ResolvedPointLight> m_pointLights;
     glm::vec4 m_boardBoundsMinMax{-6.5F, -4.0F, 6.5F, 4.0F};
     float m_prevAnimTime = 0.0F;
     bool m_hasPrevAnimTime = false;
+    float m_prevFoliageAnimTime = 0.0F;
+    bool m_hasPrevFoliageAnimTime = false;
 };
