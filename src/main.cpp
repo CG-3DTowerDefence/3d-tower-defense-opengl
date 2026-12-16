@@ -438,7 +438,8 @@ void Run(GLFWwindow* window) {
         noticeTime = 0.0F;
         glm::vec3 levelMin = game.Grid().Min();
         levelMin.y = MapGrid::kBaseHeight;
-        camera.SetBounds(levelMin, game.Grid().Max() + glm::vec3{0.0F, 0.8F, 0.0F});
+        camera.SetBounds(levelMin, game.Grid().Max() + glm::vec3{0.0F, 0.8F, 0.0F},
+                         game.Level().defaultAtmosphere.preset == AtmospherePreset::ClearDaylight);
         camera.ReturnToOverview();
         camera.Update(1.0F);
         renderer.RebuildForLevel(game);
@@ -451,6 +452,12 @@ void Run(GLFWwindow* window) {
     const auto applyAtmosphere = [](RenderSettings& settings, const LevelAtmosphere& atmosphere) {
         settings.shadows.elevation = atmosphere.sunElevation;
         settings.shadows.azimuth = atmosphere.sunAzimuth;
+        // The orbital deck receives sunlight redirected from the bright limb.
+        if (atmosphere.preset == AtmospherePreset::ClearDaylight &&
+            atmosphere.sunAzimuth == 128.0F && atmosphere.sunElevation == 58.0F) {
+            settings.shadows.azimuth = 291.0F;
+            settings.shadows.elevation = 52.0F;
+        }
         settings.water.highGroundSpring = atmosphere.springsEnabled;
         settings.volumetric.overrideEnvDensity = atmosphere.overrideFogDensity;
         settings.volumetric.manualDensity = atmosphere.fogDensity;
@@ -867,7 +874,8 @@ void Run(GLFWwindow* window) {
                 leaveEditor();
                 glm::vec3 gameMin = game.Grid().Min();
                 gameMin.y = MapGrid::kBaseHeight;
-                camera.SetBounds(gameMin, game.Grid().Max() + glm::vec3{0.0F, 0.8F, 0.0F});
+                camera.SetBounds(gameMin, game.Grid().Max() + glm::vec3{0.0F, 0.8F, 0.0F},
+                                 game.Level().defaultAtmosphere.preset == AtmospherePreset::ClearDaylight);
                 renderer.RebuildForLevel(game);
             } else if (actions.play || editorButton) {
                 playDraft();

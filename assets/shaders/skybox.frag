@@ -73,39 +73,94 @@ vec3 SpaceStarLayer(vec2 uv, float scale, float density, float crossChance) {
     return col * star;
 }
 
+uniform float uOrbitTime;
+
+// Trilinear value noise in planet space keeps the poles and limb continuous.
+float OrbitNoise(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    f = f*f*(3.0-2.0*f);
+    vec2 q = i.xy + vec2(37, 113)*i.z;
+    vec4 a = vec4(SpaceHash21(q), SpaceHash21(q+vec2(1,0)),
+                  SpaceHash21(q+vec2(0,1)), SpaceHash21(q+1.0));
+    q += vec2(37,113);
+    vec4 b = vec4(SpaceHash21(q), SpaceHash21(q+vec2(1,0)),
+                  SpaceHash21(q+vec2(0,1)), SpaceHash21(q+1.0));
+    vec4 v = mix(a,b,f.z);
+    return mix(mix(v.x,v.y,f.x),mix(v.z,v.w,f.x),f.y);
+}
+
+float OrbitCloud(vec3 p) {
+    float sum = 0.0, w = 0.51;
+    for(int i=0; i<6; ++i) {
+        sum += w*OrbitNoise(p);
+        p = 2.07*vec3(p.y,-p.z,p.x)+7.2;
+        w *= 0.51;
+    }
+    return sum;
+}
+
+vec3 Dawn(vec3 d) {
+    vec2 uv = SpaceOctUv(d);
+    vec3 sky = vec3(0.004,0.009,0.021);
+    sky += 0.25*SpaceStarLayer(uv,78.0,0.36,0.0);
+    sky += 0.48*SpaceStarLayer(uv+0.31,38.0,0.21,0.025);
+    sky += 0.67*SpaceStarLayer(uv-0.17,19.0,0.09,0.14);
+
+    // Unit distance to the globe's centre. Place sunrise tangent to the limb.
+    vec3 c = normalize(vec3(0.12,-0.98,-0.15));
+    vec3 sun = normalize(vec3(0.32,-0.48,-0.85));
+    float rim = dot(c,sun)+0.003;
+    float mu = dot(c,d);
+    float h = mu-rim;
+    float r = length(d-sun);
+    float dusk = exp(-r*4.8);
+    vec3 air = mix(vec3(0.10,0.43,0.88),vec3(1.25,0.62,0.29),dusk);
+    if (h>0.0) {
+        float root = sqrt(h*(mu+rim));
+        vec3 n = normalize(d*(mu-root)-c);
+        vec3 p = n*12.0;
+        float land = smoothstep(0.49,0.56,OrbitCloud(p));
+        vec3 ocean = mix(vec3(0.015,0.062,0.138),vec3(0.095,0.135,0.15),land);
+        vec3 q = p*3.4+vec3(uOrbitTime*0.023,0,0);
+        q += 4.0*vec3(OrbitNoise(0.12*q),OrbitNoise(0.12*q+3.3),0);
+        float clouds = smoothstep(0.43,0.74,OrbitCloud(q*vec3(1,2.7,1)));
+        float light = exp(-h*10.0);
+        sky = mix(ocean,vec3(0.63,0.72,0.83),clouds)
+            * (0.044+light*(0.23+0.97*dusk));
+        sky += vec3(0.006,0.013,0.028)+air*0.36*exp(-h*41.0);
+    }
+    sky += air*(1.45*exp(-abs(h)*370.0)+0.17*exp(-abs(h)*45.0));
+    vec3 right = normalize(cross(c,sun));
+    vec3 up = cross(right,sun);
+    vec2 xy = vec2(dot(d,right),dot(d,up));
+    float streak = exp(-abs(xy.y)*1200.0-r*10.0);
+    sky += vec3(1.0,0.49,0.20)*(0.18*dusk+1.4*exp(-r*37.0)+streak);
+    sky += vec3(8,6,4)*(1.0-smoothstep(0.009,0.0105,r));
+
+    // A distant survey craft and its narrow exhaust trail, in angular units.
+    float phase = fract(0.18+uOrbitTime/86.0);
+    vec3 ship = normalize(sun+right*(0.045+phase*0.56)+up*(0.011+phase*0.18));
+    vec3 along = normalize(right+up*0.321);
+    vec2 v = vec2(dot(d-ship,along),dot(d,cross(ship,along)));
+    if (dot(d,ship)>0.98) {
+        float hull = max(abs(v.x)*0.46,abs(v.y)+0.32*v.x);
+        float wing = max(abs(v.y)*0.55,abs(v.x+0.001+abs(v.y)*0.57)*1.45);
+        hull = min(hull,wing);
+        float tail = exp(-abs(v.y)*2300.0-abs(v.x)*24.0)*step(v.x,0.0);
+        sky += (vec3(1.9,1.7,1.5)*(1.0-smoothstep(0.0016,0.0028,hull))
+              + vec3(0.29,0.46,0.65)*tail)*smoothstep(0.0,0.09,min(phase,1.0-phase));
+    }
+    return sky;
+}
+
 void main() {
     vec3 dir = normalize(vRay);
     if (uSpaceSky != 0) {
-        // Pitch-black outer-space vacuum backdrop for Rhine Lab Lonetrail orbital station.
-        // Strictly deterministic & static so Space-pause diff stays exact zero and TAA stays razor-sharp.
-        float upFade = smoothstep(-0.20, 0.65, dir.y);
-        vec3 deepVoid = mix(vec3(0.0008, 0.0012, 0.0032), vec3(0.0004, 0.0006, 0.0018), upFade);
-
-        // Very faint distant cosmic dust ribbon sweeping high across the panoramic horizon (85%+ pure black!).
-        vec2 octUv = SpaceOctUv(dir);
-        float bandCoord = dir.y * 0.85 + dir.x * 0.38 - 0.16;
-        float bandEnv = exp(-bandCoord * bandCoord * 24.0) * smoothstep(-0.08, 0.14, dir.y);
-        float dustWave = 0.5 + 0.5 * sin(dir.x * 7.0 + dir.z * 5.0) * cos(dir.y * 9.0 - dir.x * 4.0);
-        vec3 faintNebula = mix(vec3(0.006, 0.014, 0.036), vec3(0.024, 0.009, 0.011), smoothstep(0.35, 0.85, dustWave));
-        vec3 sky = deepVoid + faintNebula * (bandEnv * 0.40);
-
-        // Sparse crisp multi-scale starfield (zero time drift).
-        sky += SpaceStarLayer(octUv + vec2(1.7, -2.3), 46.0, 0.22, 0.00) * 0.55;
-        sky += SpaceStarLayer(octUv - vec2(4.1,  3.5), 26.0, 0.14, 0.06) * 0.92;
-        sky += SpaceStarLayer(octUv + vec2(6.8,  5.2), 14.0, 0.06, 0.24) * 1.18;
-
-        // Subtle razor-sharp orbital sun pinpoint (no foggy daytime halo).
-        if (uSunDiskIntensity > 0.001) {
-            vec3 sunDir = normalize(uSunDirection);
-            float cosAngle = dot(dir, sunDir);
-            float disk = smoothstep(cos(0.0125), cos(0.0075), cosAngle);
-            float glint = pow(max(cosAngle, 0.0), 1200.0) * 0.35;
-            sky += vec3(1.00, 0.95, 0.86) * (disk * 4.5 + glint);
-        }
-
-        FragColor = vec4(sky, 1.0);
+        FragColor = vec4(Dawn(dir),1.0);
         return;
     }
+
 
     if (uUseAtmosphere == 0) {
         FragColor = vec4(textureLod(uSkybox, dir, 0.0).rgb * uSkyTint, 1.0);

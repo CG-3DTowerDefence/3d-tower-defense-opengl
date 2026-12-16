@@ -2274,6 +2274,8 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     timer.Mark(GpuTimer::AtmosphereEnd);
     if (!runClouds || settings.path != m_cloudPath) m_clouds.Invalidate();
     m_cloudPath = settings.path;
+    const float backdropTime = game.GetEnvironment().AnimationTime();
+    m_backdrop.UpdateIris(backdropTime, m_hasPrevFrame ? m_prevAnimTime : backdropTime);
     const bool useMdi = deferred && settings.useStaticModels && settings.gpuDriven.enabled && m_gpuDriven.IsReady();
     if (useMdi) {
         BuildStaticInstances(game, beat, settings);
@@ -2426,7 +2428,7 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     timer.Mark(GpuTimer::SsssEnd);
     if (settings.pbr.enabled && settings.pbr.skybox && settings.pbr.debugView == 0 &&
         !inspectSsao && !inspectContact && !inspectSsss) {
-        m_pbr.DrawSky(viewProjection, camera.Position(), settings.atmosphere);
+        m_pbr.DrawSky(viewProjection, camera.Position(), settings.atmosphere, game.GetEnvironment().AnimationTime());
     }
     timer.Mark(GpuTimer::SkyboxEnd);
     if (runClouds) {
@@ -6410,7 +6412,7 @@ void SceneRenderer::RenderPortals(const Game& game, const glm::mat4& mainView,
 
             // 4) Physical twilight sky behind destination terrain!
             if (settings.pbr.enabled && settings.pbr.skybox) {
-                m_pbr.DrawSky(portalVP, vc.eye, settings.atmosphere);
+                m_pbr.DrawSky(portalVP, vc.eye, settings.atmosphere, game.GetEnvironment().AnimationTime());
             }
             DrawPortalDecorations(game, portalVP, vc.eye, settings);
         m_portals.EndSlot();

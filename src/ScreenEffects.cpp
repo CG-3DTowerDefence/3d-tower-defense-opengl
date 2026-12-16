@@ -90,12 +90,12 @@ glm::vec3 GradeLutColor(glm::vec3 c, int envIndex) {
             out += highW * glm::vec3{0.012F, 0.014F, 0.018F};
             return AdjustSaturation(out, 1.08F);
         }
-        case 7: { // ClearDaylight (Rhine Lab Lonetrail Orbital Space): deep vacuum blacks, warm retro ceramic fidelity, vivid red/gold/blue galaxy contrast
-            glm::vec3 out = ApplySCurve(c, 0.22F);
-            out *= glm::vec3{1.015F, 1.000F, 0.985F};
+        case 7: { // ClearDaylight (Rhine Lab Lonetrail Orbital Space): ivory hulls and cool reflected planet light
+            glm::vec3 out = ApplySCurve(c, 0.14F);
+            out *= glm::vec3{1.0F, 1.000F, 1.02F};
             out += shadowW * glm::vec3{-0.010F, -0.008F, 0.006F};
             out += highW * glm::vec3{0.012F, 0.006F, -0.006F};
-            return AdjustSaturation(out, 1.10F);
+            return AdjustSaturation(out, 0.94F);
         }
         default:
             return c;

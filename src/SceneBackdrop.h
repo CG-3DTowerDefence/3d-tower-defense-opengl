@@ -119,6 +119,8 @@ public:
     bool HasHologramSurfaces() const { return !m_hologramInstances.empty(); }
     std::optional<AtmospherePreset> LoadedPreset() const { return m_loadedPreset; }
 
+    void UpdateIris(float time, float previousTime);
+
     // GPU-Driven MDI path
     void PrepareMdiFrame(float animationTime, const glm::mat4& unjitteredViewProj,
                          const glm::mat4& prevUnjitteredViewProj, const HiZPyramid& prevHiZ,
@@ -227,6 +229,9 @@ private:
     BackdropManifest m_manifest;
     std::vector<LoadedAsset> m_assets;
     std::vector<ResolvedInstance> m_instances;
+    std::optional<std::size_t> m_iris;
+    glm::mat4 m_irisBase{1.0F};
+    glm::mat4 m_irisPrevious{1.0F};
     std::vector<ResolvedInstance> m_oceanInstances;
     std::vector<ResolvedInstance> m_foliageInstances;
     std::vector<ResolvedInstance> m_inkPeakInstances;

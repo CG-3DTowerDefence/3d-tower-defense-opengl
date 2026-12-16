@@ -21,7 +21,7 @@ public:
                           AtmospherePreset preset = AtmospherePreset::Legacy);
     void Configure(const Shader& shader, const PbrSettings& settings) const;
     void DrawSky(const glm::mat4& viewProjection, const glm::vec3& eye,
-                 const AtmosphereSettings& atmosphere) const;
+                 const AtmosphereSettings& atmosphere, float animationTime) const;
     void DrawCalibration(const PbrSettings& settings, glm::vec3 light, bool aces, float exposure,
                          glm::ivec2 windowPixels, bool deferred, const RenderPipeline& pipeline,
                          LtcAreaLights& ltcLights, const LtcSettings& ltcSettings);

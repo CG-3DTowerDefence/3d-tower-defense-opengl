@@ -13,6 +13,7 @@ constexpr float kFarPlane = 500.0F;
 constexpr float kScreenFill = 0.9F;
 constexpr float kFocusDistance = 8.5F;
 constexpr float kTransitionSeconds = 0.35F;
+constexpr float kOrbitalPitch = 46.0F;
 constexpr float kMinPitch = 28.0F;
 constexpr float kMaxPitch = 82.0F;
 constexpr float kMinDistance = 4.0F;
@@ -37,7 +38,8 @@ void Camera::SetViewport(int width, int height) {
     }
 }
 
-void Camera::SetBounds(const glm::vec3& min, const glm::vec3& max) {
+void Camera::SetBounds(const glm::vec3& min, const glm::vec3& max, bool orbital) {
+    m_orbital = orbital;
     m_boundsMin = min;
     m_boundsMax = max;
     m_pose.target.x = std::clamp(m_pose.target.x, m_boundsMin.x, m_boundsMax.x);
@@ -180,12 +182,15 @@ glm::mat4 Camera::Projection() const {
 Camera::Pose Camera::OverviewPose() const {
     Pose pose;
     pose.target = (m_boundsMin + m_boundsMax) * 0.5F;
+    if (m_orbital) pose.pitch = kOrbitalPitch;
     pose.distance = FitDistance();
     return pose;
 }
 
 float Camera::FitDistance() const {
-    const glm::vec3 back = BackDirection(Pose{});
+    Pose overview;
+    if (m_orbital) overview.pitch = kOrbitalPitch;
+    const glm::vec3 back = BackDirection(overview);
     const glm::vec3 right = glm::normalize(glm::cross(kWorldUp, back));
     const glm::vec3 up = glm::cross(back, right);
     const glm::vec3 center = (m_boundsMin + m_boundsMax) * 0.5F;
@@ -205,5 +210,5 @@ float Camera::FitDistance() const {
         distance = std::max(distance, depthOffset + std::abs(glm::dot(offset, up)) / tanHalfFovY);
         distance = std::max(distance, depthOffset + std::abs(glm::dot(offset, right)) / tanHalfFovX);
     }
-    return distance;
+    return m_orbital ? std::max(22.5F, distance) : distance;
 }

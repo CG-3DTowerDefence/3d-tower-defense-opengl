@@ -8,7 +8,7 @@ public:
     enum class Mode { Overview, Focusing, Focused, Returning, Manual };
 
     void SetViewport(int width, int height);
-    void SetBounds(const glm::vec3& min, const glm::vec3& max);
+    void SetBounds(const glm::vec3& min, const glm::vec3& max, bool orbital = false);
     void FocusOn(const glm::vec3& target);
     void ReturnToOverview();
     void HoldView() { if (m_mode != Mode::Overview) m_mode = Mode::Manual; }
@@ -45,6 +45,7 @@ private:
     float FitDistance() const;
     Pose OverviewPose() const;
 
+    bool m_orbital = false;
     Mode m_mode = Mode::Overview;
     Pose m_pose;
     Pose m_startPose;

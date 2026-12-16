@@ -12,7 +12,7 @@ uniform vec3 uLightDirection = vec3(-0.4, 0.8, 0.4);
 uniform float uAnimationTime = 0.0;
 uniform bool uWriteGBuffer = true;
 uniform vec4 uColorTint = vec4(1.0);
-uniform int uStargateStyle = 0; // 0 = Sami Cresson 3D BlackHole, 1 = Rhine Lab Lonetrail Spiral Galaxy Nebula
+uniform int uStargateStyle = 0; // 0 = Sami Cresson 3D BlackHole, 1 = Dawn observation well
 
 layout(location = 0) out vec4 OutAlbedoAo;
 layout(location = 1) out vec4 OutNormalRoughness;
@@ -210,106 +210,22 @@ vec3 LonetrailStarLayer(vec2 uv, float scale, float density, float t, float cros
     return col * (star * twinkle);
 }
 
-mat2 Rot2D(float a) {
-    float c = cos(a);
-    float s = sin(a);
-    return mat2(c, -s, s, c);
-}
-
-vec3 EvaluateLonetrailGalaxy(vec3 worldPos, vec3 eyePos, vec2 uv, float t) {
-    vec3 V = SafeUnit(eyePos - worldPos, vec3(0.0, 1.0, 0.0));
-    vec2 parallax = clamp(-V.xz, vec2(-1.2), vec2(1.2));
-
-    // Seamless outer bowl fade to exact skybox deep-space void (zero visible edge line at any camera pitch!).
-    vec2 planeP = (uv - 0.5) * 2.0;
-    float edgeFade = 1.0 - smoothstep(0.42, 0.90, length(planeP));
-
-    // Anchor galaxy hub slightly SW of board center so the blazing amber-gold core & crimson wings
-    // shine gloriously beneath the SW void cutouts & left/bottom perimeter while sweeping diagonally
-    // toward NE, leaving 65%~70% of the cosmos in deep pitch-black abyss.
-    vec2 baseCoord = (worldPos.xz - vec2(-4.8, 3.2)) / 21.0;
-    vec2 gPos = baseCoord + parallax * 0.13;
-
-    // Diagonal galactic belt orientation (~-24 deg), slightly foreshortened like a real tilted spiral galaxy.
-    vec2 rotG = Rot2D(-0.42) * gPos;
-    vec2 diskP = vec2(rotG.x * 0.70, rotG.y * 1.48);
-
-    float r = length(diskP);
-    float ang = atan(diskP.y, diskP.x);
-
-    // Gentle orbital drift strictly bound to uAnimationTime (exact zero pause diff).
-    float slowT = t * 0.014;
-
-    // Isotropic Cartesian domain-warped cosmic dust clouds (NO polar tangential smearing!).
-    // Apply only a gentle bounded spiral twist so cloud puffs stay billowy and Hubble/JWST crisp.
-    float gentleTwist = 1.15 / (0.55 + r) - slowT;
-    vec2 cloudCoord = Rot2D(gentleTwist) * rotG * 1.85;
-    float warpA = Fbm4(cloudCoord * 1.15 + vec2(3.2, -1.8));
-    float warpB = Fbm4(cloudCoord * 2.10 + vec2(-2.4, 4.1) + vec2(warpA * 1.15, -warpA * 0.90));
-    float fineCloud = Fbm4(rotG * 4.40 + vec2(warpB * 1.30, warpA * 1.05));
-    float microGrit = ValueNoise(rotG * 22.0 + vec2(warpA * 2.5, -warpB * 2.5));
-
-    // Grand two-arm spiral modulation over the isotropic nebula clouds.
-    float spiralPhase = ang - log(max(r, 0.06)) * 2.65 + slowT;
-    float armWave = 0.5 + 0.5 * cos(spiralPhase * 2.0 + (warpA - 0.5) * 2.4);
-    float spiralArms = pow(armWave, 1.9);
-
-    // Restrained diagonal galactic envelope: ~68% pitch-black cosmic void, ~32% luminous tri-color galaxy!
-    float beltCross = exp(-pow((rotG.y + (warpA - 0.5) * 0.34) * 2.25, 2.0));
-    float beltAlong = exp(-pow(rotG.x * 0.58, 2.0));
-    float diskEnv = exp(-pow(r * 1.05, 1.75));
-    float galaxyMask = clamp((diskEnv * (0.42 + 0.78 * spiralArms) + beltCross * beltAlong * 0.44) * edgeFade, 0.0, 1.35);
-
-    // Crisp dark interstellar absorption dust rifts carved across the glowing nebula.
-    float ridge = 1.0 - abs(warpB * 2.0 - 1.0);
-    float dustRift = smoothstep(0.50, 0.90, ridge * (0.58 + 0.42 * fineCloud)) * smoothstep(0.06, 0.42, r);
-    float absorption = 1.0 - dustRift * 0.80;
-
-    // 1) Blazing Amber-Gold Galactic Nucleus & Warm Stardust Spine (Gold/Yellow).
-    float coreGlow = exp(-pow(r * 2.40, 1.50)) * edgeFade;
-    float coreHot  = exp(-pow(r * 5.40, 1.65)) * edgeFade;
-    float goldClumps = smoothstep(0.32, 0.80, warpA * 0.60 + fineCloud * 0.40);
-    float goldSpine = smoothstep(0.45, 0.86, armWave * warpA * 1.45) * smoothstep(0.05, 0.75, r) * (1.0 - smoothstep(0.65, 1.25, r));
-    vec3 goldCore = vec3(1.36, 0.84, 0.20) * (coreGlow * (0.68 + 0.70 * goldClumps) + goldSpine * 0.85)
-                  + vec3(1.62, 1.34, 0.78) * (coreHot * 1.05);
-
-    // 2) Fiery Lonetrail Crimson & Vermilion-Orange Nebula Wings (prominent red/orange cosmic clouds!).
-    float crimsonZone = smoothstep(0.08, 0.38, r) * (1.0 - smoothstep(0.68, 1.38, r));
-    float crimsonBillow = smoothstep(0.28, 0.78, warpA * 0.45 + warpB * 0.55) * (0.45 + 0.65 * spiralArms);
-    float crimsonKnots = smoothstep(0.52, 0.86, warpB * fineCloud * 1.55) * crimsonZone;
-    // Also place a glowing crimson-orange nebula wing along the lower-mid galactic belt for vivid red presence.
-    float redWingBias = smoothstep(-0.35, 0.45, -rotG.y + (warpA - 0.5) * 0.55);
-    vec3 crimsonWing = vec3(1.06, 0.14, 0.12) * (crimsonBillow * crimsonZone * (0.65 + 0.65 * redWingBias) * 1.15)
-                     + vec3(1.18, 0.40, 0.10) * (crimsonKnots * 1.25);
-
-    // 3) Deep-Space Ice-Blue / Electric-Azure Outer Spiral Arms (distinct sapphire/cyan outer wing!).
-    float azureZone = smoothstep(0.22, 0.62, r) * (1.0 - smoothstep(0.92, 1.68, r));
-    float azureBillow = smoothstep(0.28, 0.80, warpB * 0.48 + fineCloud * 0.52) * (0.40 + 0.82 * spiralArms);
-    float blueWingBias = smoothstep(-0.30, 0.50, rotG.y + (warpB - 0.5) * 0.55);
-    float cyanSpark = smoothstep(0.56, 0.88, fineCloud) * azureZone * beltCross;
-    vec3 azureArm = vec3(0.09, 0.44, 1.14) * (azureBillow * azureZone * (0.62 + 0.68 * blueWingBias) * 1.12)
-                  + vec3(0.24, 0.80, 1.22) * (cyanSpark * 0.68);
-
-    // Fine astronomical star-cluster granulation inside the luminous clouds.
-    float clusterSparkle = pow(microGrit, 6.0) * galaxyMask * 0.55;
-    vec3 nebula = (goldCore + crimsonWing + azureArm) * absorption * (0.28 + 0.72 * galaxyMask);
-    nebula += mix(vec3(1.00, 0.82, 0.52), vec3(0.68, 0.86, 1.00), blueWingBias) * clusterSparkle;
-
-    // Exact match to skybox.frag deep-space void so the bowl rim is 100% invisible!
-    vec3 voidBg = vec3(0.0008, 0.0012, 0.0032);
-
-    // Multi-depth parallax crisp starfields (fade cleanly to 0 at bowl edge).
-    vec2 starUvDeep = baseCoord + parallax * 0.24;
-    vec2 starUvMid  = baseCoord + parallax * 0.12;
-    vec2 starUvNear = baseCoord + parallax * 0.04;
-
-    float beltStarBoost = 0.48 + 1.18 * clamp(galaxyMask, 0.0, 1.0);
-    vec3 starsDeep = LonetrailStarLayer(starUvDeep + vec2(3.1, -2.4), 28.0, 0.24, t * 0.90, 0.00) * (0.58 * edgeFade);
-    vec3 starsMid  = LonetrailStarLayer(starUvMid  - vec2(1.9,  4.3), 16.0, 0.19, t * 1.10, 0.06) * (0.90 * beltStarBoost * edgeFade);
-    vec3 starsNear = LonetrailStarLayer(starUvNear + vec2(5.7,  1.2),  8.0, 0.10, t * 0.75, 0.28) * (1.30 * edgeFade);
-
-    vec3 total = voidBg + (nebula + starsDeep + starsMid + starsNear) * edgeFade;
-    return min(total * clamp(uColorTint.rgb, vec3(0.5), vec3(1.5)), vec3(1.75, 1.65, 1.85));
+// The bottom of the telescope looks out on a sparse field of stars.
+vec3 DawnWell(vec3 pos, vec3 eye, float t) {
+    vec2 ray = normalize(pos-eye).xz;
+    float radius = length(pos.xz);
+    vec3 col = vec3(0.004,0.009,0.021);
+    col += 0.26*LonetrailStarLayer(ray, 65.0, 0.23, t, 0.02);
+    col += 0.4*LonetrailStarLayer(ray, 24.0, 0.11, t, 0.14);
+    // Integrate local scattering along the visible chord inside the well.
+    float beams = 0.0;
+    for (int i=0; i<12; ++i) {
+        float y = (float(i)+0.5)*0.68;
+        vec2 q = pos.xz + (eye.xz-pos.xz)*y/max(eye.y-pos.y,0.01);
+        float stripe = 0.5+0.5*cos(18.0*atan(q.y,q.x+1e-6)+t*0.314159);
+        beams += exp(-0.82*abs(length(q)-5.3))*stripe*stripe;
+    }
+    return col + vec3(0.002,0.006,0.009)*beams + vec3(0.012,0.035,0.05)*smoothstep(3.0,7.5,radius);
 }
 
 void main() {
@@ -320,7 +236,7 @@ void main() {
         if (length((vUv - 0.5) * 2.0) > 0.94) {
             discard;
         }
-        vec3 galaxyEmission = EvaluateLonetrailGalaxy(vWorldPosition, uEye, vUv, t);
+        vec3 galaxyEmission = DawnWell(vWorldPosition, uEye, t);
         if (uWriteGBuffer) {
             // Pure emissive deep-space canvas: -Y normal, roughness=1.0, metallic=1.0, albedo=0, ao=0
             // guarantees zero sun/IBL grazing specular so the galaxy dissolves invisibly into the pitch-black skybox!

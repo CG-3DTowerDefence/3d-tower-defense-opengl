@@ -19,7 +19,7 @@ PbrRenderer::Profile PbrRenderer::ProfileFor(EnvironmentState state, AtmosphereP
     if (preset == AtmospherePreset::ClearDaylight) {
         // Rhine Lab Lonetrail outer-space orbital lighting: crisp high-contrast warm-ivory stellar key light
         // paired with restrained deep-space fill so retro warm-ceramic hulls look like cinema spacecraft models.
-        return {{1.36F, 1.28F, 1.14F}, {0.36F, 0.40F, 0.52F}, {0.025F, 0.032F, 0.060F}};
+        return {{1.34F, 1.22F, 1.13F}, {0.49F, 0.59F, 0.79F}, {0.025F, 0.032F, 0.060F}};
     }
     if (preset == AtmospherePreset::DuskRuins) {
         // Clean luminous Xuan-paper cool-silver sky fill + crisp pale warm-ivory grazing sun.
@@ -94,13 +94,14 @@ void PbrRenderer::Configure(const Shader& shader, const PbrSettings& settings) c
 }
 
 void PbrRenderer::DrawSky(const glm::mat4& viewProjection, const glm::vec3& eye,
-                          const AtmosphereSettings& atmosphere) const {
+                          const AtmosphereSettings& atmosphere, float animationTime) const {
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
     glDepthFunc(GL_LEQUAL);
     glDepthMask(GL_FALSE);
     m_sky.Use();
     m_sky.SetMat4("uInverseViewProjection", glm::inverse(viewProjection));
     m_sky.SetVec3("uEye", eye);
+    m_sky.SetFloat("uOrbitTime", animationTime);
     m_sky.SetVec3("uSkyTint", m_profile.sky);
     const bool useAtmo = atmosphere.mode == SkyMode::Hillaire2020;
     m_sky.SetInt("uUseAtmosphere", useAtmo ? 1 : 0);

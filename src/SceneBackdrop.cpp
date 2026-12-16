@@ -6,6 +6,7 @@
 
 #include <glad/glad.h>
 #include <glm/gtc/matrix_inverse.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
 #include <array>
@@ -35,6 +36,7 @@ void SceneBackdrop::ClearAll() {
     m_loadedPreset.reset();
     m_manifest = BackdropManifest{};
     m_assets.clear();
+    m_iris.reset();
     m_instances.clear();
     m_oceanInstances.clear();
     m_foliageInstances.clear();
@@ -142,6 +144,7 @@ void SceneBackdrop::OnLevelRebuilt(const Game& game) {
 void SceneBackdrop::ResolveForGrid(const MapGrid& grid) {
     const glm::vec3 gridMin = grid.Min();
     const glm::vec3 gridMax = grid.Max();
+    m_iris.reset();
     m_boardBoundsMinMax = glm::vec4{gridMin.x, gridMin.z, gridMax.x, gridMax.z};
 
     m_instances.clear();
@@ -217,6 +220,10 @@ void SceneBackdrop::ResolveForGrid(const MapGrid& grid) {
             m_inkPeakInstances.push_back(inst);
         } else {
             totalSubmeshInstances += static_cast<std::size_t>(std::max(1, asset.partCount));
+            if (spec.asset == "dawn_iris") {
+                m_iris = m_instances.size();
+                m_irisBase = m_irisPrevious = inst.model;
+            }
             m_instances.push_back(inst);
         }
     }
@@ -287,6 +294,16 @@ void SceneBackdrop::ResolveForGrid(const MapGrid& grid) {
     m_mdi.ReserveInstances(totalSubmeshInstances);
 }
 
+// A centred rotor: rotation leaves the circular bounds and shadow footprint intact.
+void SceneBackdrop::UpdateIris(float time, float previousTime) {
+    if (!m_iris) return;
+    auto& iris = m_instances[*m_iris];
+    const glm::vec3 axis{0.0F, 1.0F, 0.0F};
+    iris.model = glm::rotate(m_irisBase, glm::radians(time), axis);
+    m_irisPrevious = glm::rotate(m_irisBase, glm::radians(previousTime), axis);
+    iris.normalMatrix = glm::inverseTranspose(glm::mat3(iris.model));
+}
+
 void SceneBackdrop::PrepareMdiFrame(float animationTime, const glm::mat4& unjitteredViewProj,
                                     const glm::mat4& prevUnjitteredViewProj, const HiZPyramid& prevHiZ,
                                     const GpuDrivenSettings& settings) {
@@ -311,7 +328,8 @@ void SceneBackdrop::PrepareMdiFrame(float animationTime, const glm::mat4& unjitt
             flags |= GpuDrivenRenderer::kFlagEmissiveScale;
             emissive = glm::vec3{pulse};
         }
-        m_mdi.SubmitDynamicInstance(inst.mdiHandle, inst.model, inst.model,
+        const auto& previous = m_iris && &inst == &m_instances[*m_iris] ? m_irisPrevious : inst.model;
+        m_mdi.SubmitDynamicInstance(inst.mdiHandle, inst.model, previous,
                                     inst.colorTint, 0.0F, emissive, flags);
     }
     m_mdi.UploadAndCullPass1(unjitteredViewProj, prevUnjitteredViewProj, prevHiZ, settings);
@@ -379,7 +397,7 @@ void SceneBackdrop::DrawLegacyOpaque(const Shader& shader, const MaterialLibrary
         }
         const float pulse = EvaluateBackdropPulse(inst.pulseMode, pulseTime, inst.pulsePhase);
         shader.SetMat4("uModel", inst.model);
-        shader.SetMat4("uPrevModel", inst.model);
+        shader.SetMat4("uPrevModel", m_iris && &inst == &m_instances[*m_iris] ? m_irisPrevious : inst.model);
         shader.SetMat3("uNormalMatrix", inst.normalMatrix);
         shader.SetVec4("uTint", glm::vec4{inst.colorTint, 1.0F});
         asset.mesh->DrawMaterials(shader, materials, pbr,
