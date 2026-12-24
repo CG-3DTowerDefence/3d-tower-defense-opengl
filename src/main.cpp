@@ -12,6 +12,7 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 #include "BattleHud.h"
 #include "Camera.h"
 #include "Deployment.h"
+#include "DeathGhostVisual.h"
 #include "Game.h"
 #include "LevelJson.h"
 #include "LevelEditor.h"
@@ -362,6 +363,19 @@ void Run(GLFWwindow* window) {
     if (hdrLength > 0 && hdrLength < hdrSetting.size()) {
         hdrSetting.resize(hdrLength);
         hdr = hdrSetting;
+    }
+    char deathGhostStyle[32]{};
+    if (const DWORD styleLength = GetEnvironmentVariableA("TD_DEATH_GHOST_VISUAL", deathGhostStyle,
+                                                          sizeof(deathGhostStyle))) {
+        std::wstring captureOutput(32768, L'\0');
+        const DWORD outputLength = GetEnvironmentVariableW(L"TD_DEATH_GHOST_OUTPUT", captureOutput.data(),
+                                                           static_cast<DWORD>(captureOutput.size()));
+        if (styleLength >= sizeof(deathGhostStyle) || outputLength == 0 || outputLength >= captureOutput.size()) {
+            throw std::invalid_argument("Invalid death ghost capture style or output directory.");
+        }
+        captureOutput.resize(outputLength);
+        RunDeathGhostVisual(window, shaderDir, hdr, deathGhostStyle, captureOutput);
+        return;
     }
     char replayScenario[64]{};
     if (const DWORD sceneLength = GetEnvironmentVariableA("TD_STEP17_SCENE", replayScenario, sizeof(replayScenario))) {
@@ -1247,6 +1261,7 @@ void Run(GLFWwindow* window) {
 } // namespace
 
 int main() {
+    if (GetEnvironmentVariableA("TD_DEATH_GHOST_VISUAL", nullptr, 0) > 0) SetProcessDPIAware();
     if (glfwInit() != GLFW_TRUE) {
         std::cerr << "GLFW initialization failed.\n";
         return 1;

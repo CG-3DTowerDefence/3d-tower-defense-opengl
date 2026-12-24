@@ -8,7 +8,7 @@
 
 默认以 **高画质 (High，独显默认原生 `1.00` 渲染比例)** 与 **关卡 1「往昔难忆」** 启动，在 Windows 双显卡环境中请求使用独显。
 
-- **一键运行（Windows）**：双击 `run.bat`（Debug 构建并启动），或运行 `run.bat --release` / `run.bat --build-only`。
+- **一键运行（Windows）**：双击 `run.bat`（Debug 构建并启动），或运行 `run.bat --release` / `run.bat --build-only`。（若无法正常运行请检查Cmake和vcpkg是否正确配置）
 - **命令行构建与测试**（CMake 3.25+、Ninja、MSVC、vcpkg `x64-windows`，打开 **x64 Developer PowerShell for Visual Studio**，并将 `VCPKG_ROOT` 指向完整的 vcpkg 检出）。
 
 ```powershell
