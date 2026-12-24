@@ -1,4 +1,5 @@
 #include "Game.h"
+#include "DeathGhost.h"
 
 #include <iostream>
 #include <iterator>
@@ -183,6 +184,27 @@ void TestPinkSheepBurst() {
 } // namespace
 
 int main() {
+    Expect(std::abs(td::DeathGhostDuration(0.55F, td::DeathGhostTier::Normal) - 0.55F) < 1.0e-5F &&
+           std::abs(td::DeathGhostDuration(0.55F, td::DeathGhostTier::Elite) - 0.85F) < 1.0e-5F &&
+           std::abs(td::DeathGhostDuration(0.55F, td::DeathGhostTier::Boss) - 1.45F) < 1.0e-5F,
+           "death ghost tiers extend presentation without changing the normal event envelope");
+    const auto impact = td::EvaluateDeathGhostFrame(0.0F, 0.55F, 0);
+    Expect(impact.hitFlash > 0.9F && impact.tiltRadians == 0.0F && impact.dissolve == 0.0F &&
+           impact.scale.y < 1.0F, "death ghost starts with a frozen-pose impact squash and flash");
+    const auto collapse = td::EvaluateDeathGhostFrame(0.16F, 0.55F, 0);
+    Expect(collapse.tiltRadians > 0.0F && collapse.dissolve == 0.0F,
+           "death ghost collapse precedes dissolution");
+    const auto dissolve = td::EvaluateDeathGhostFrame(0.40F, 0.55F, 0);
+    Expect(dissolve.dissolve > 0.0F && dissolve.dissolve < 1.0F && dissolve.scale.x < collapse.scale.x,
+           "death ghost dissolve shrinks the final-pose actor");
+    const auto ended = td::EvaluateDeathGhostFrame(0.55F, 0.55F, 0);
+    Expect(ended.dissolve == 1.0F && ended.hitFlash == 0.0F,
+           "death ghost reaches a fully dissolved recyclable end state");
+    const auto pausedA = td::EvaluateDeathGhostFrame(0.31F, 0.85F, 1);
+    const auto pausedB = td::EvaluateDeathGhostFrame(0.31F, 0.85F, 1);
+    Expect(pausedA.dissolve == pausedB.dissolve && pausedA.tiltRadians == pausedB.tiltRadians,
+           "death ghost sampling is deterministic while animation time is paused");
+
     TestIntermissionAndSpawns();
     TestFrostSlowAndRefund();
     TestFanSplash();

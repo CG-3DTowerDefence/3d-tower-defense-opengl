@@ -66,6 +66,22 @@ float LightenLift(const Game& game, const Game::Enemy& enemy) {
     return 0.08F + 0.036F * std::sin(game.GetEnvironment().AnimationTime() * 6.0F + enemy.id);
 }
 
+td::DeathGhostTier EnemyDeathTier(const Game& game, const Game::Enemy& enemy) {
+    EnemyTier tier = enemy.isBossOrUnstoppable ? EnemyTier::Boss : EnemyTier::Normal;
+    if (enemy.templateIndex >= 0) {
+        const auto index = static_cast<std::size_t>(enemy.templateIndex);
+        const auto& configured = game.Level().enemyTemplates;
+        if (!configured.empty()) {
+            if (index < configured.size()) tier = configured[index].tier;
+        } else {
+            static const auto defaults = DefaultEnemyTemplates();
+            if (index < defaults.size()) tier = defaults[index].tier;
+        }
+    }
+    if (enemy.isBossOrUnstoppable || tier == EnemyTier::Boss) return td::DeathGhostTier::Boss;
+    return tier == EnemyTier::Elite ? td::DeathGhostTier::Elite : td::DeathGhostTier::Normal;
+}
+
 glm::mat4 TowerTransform(glm::vec3 base, Facing facing) {
     return glm::rotate(glm::translate(glm::mat4{1.0F}, base), FacingToYaw(facing), {0.0F, 1.0F, 0.0F});
 }
@@ -363,6 +379,8 @@ SceneRenderer::SceneRenderer(const std::filesystem::path& shaderDir, const std::
       m_shader(shaderDir / "mesh.vert", shaderDir / "mesh.frag"),
       m_terrainShader(shaderDir / "mesh.vert", shaderDir / "terrain.frag"),
       m_skinnedShader(shaderDir / "skinned.vert", shaderDir / "mesh.frag"),
+      m_deathGhostShader(shaderDir / "mesh.vert", shaderDir / "mesh.frag", "#define TD_DEATH_GHOST 1\n"),
+      m_deathGhostSkinnedShader(shaderDir / "skinned.vert", shaderDir / "mesh.frag", "#define TD_DEATH_GHOST 1\n"),
       m_waterShader(shaderDir / "water.vert", shaderDir / "water.frag"),
       m_waterTessShader(shaderDir / "water_tess.vert", shaderDir / "water.tesc",
                         shaderDir / "water.tese", shaderDir / "water.frag"),
@@ -588,12 +606,18 @@ void SceneRenderer::RebuildShaderAssets() {
     m_pbr.RebuildIbl();
 }
 
+std::size_t SceneRenderer::ActiveDeathGhostCount() const {
+    return static_cast<std::size_t>(std::count_if(m_deathGhosts.begin(), m_deathGhosts.end(),
+                                                  [](const auto& ghost) { return ghost.active; }));
+}
+
 void SceneRenderer::ResetHistory() {
     for (auto* module : m_modules) module->OnResetHistory();
     m_frameDecals.clear();
     m_scorchMarks.clear();
     m_prevEnemyPositions.clear();
     m_enemyHistory.clear();
+    for (auto& ghost : m_deathGhosts) ghost.active = false;
     m_enemyFeedback.clear();
     m_obstacleFeedback.clear();
     m_feedbackFrame = 0;
@@ -1019,7 +1043,9 @@ void SceneRenderer::UpdateMotionHistory(const Game& game, const BeatFrame& beat)
     for (std::size_t i = 0; i < game.Enemies().size(); ++i) {
         const auto& pose = m_enemyPoses[i];
         const auto& enemy = game.Enemies()[i];
-        nextEnemies[enemy.id] = EnemyHistory{pose.model, pose.joints, pose.lift, enemy.teleportGeneration};
+        nextEnemies[enemy.id] = EnemyHistory{pose.model, pose.joints, pose.lift, enemy.teleportGeneration,
+                                             pose.mesh, glm::vec4{enemy.colorTint, 1.0F},
+                                             static_cast<EnemyTier>(EnemyDeathTier(game, enemy))};
     }
     m_enemyHistory = std::move(nextEnemies);
 
@@ -1043,6 +1069,90 @@ void SceneRenderer::UpdateMotionHistory(const Game& game, const BeatFrame& beat)
     m_fungiPrevModels.resize(fungiProps.size());
     for (std::size_t i = 0; i < fungiProps.size(); ++i) {
         m_fungiPrevModels[i] = FungiModelMatrix(game.Grid(), fungiProps[i], beat);
+    }
+}
+
+void SceneRenderer::UpdateDeathGhosts(const Game& game, float simDt) {
+    if (m_hasPrevFrame && simDt <= 0.0F) return;
+    const float now = game.GetEnvironment().AnimationTime();
+    for (auto& ghost : m_deathGhosts) {
+        if (ghost.active && (now < ghost.spawnTime || now - ghost.spawnTime >= ghost.duration)) {
+            ghost.active = false;
+        }
+    }
+
+    for (const auto& event : game.GetCombatVisualEvents()) {
+        if (event.kind != td::CombatVfxKind::EnemyDeath || !VisualEventActive(event, now) ||
+            event.sourceId == td::kInvalidEntity) continue;
+        bool alreadyCaptured = false;
+        for (const auto& ghost : m_deathGhosts) {
+            if (ghost.active && ghost.enemyId == event.sourceId) {
+                alreadyCaptured = true;
+                break;
+            }
+        }
+        if (alreadyCaptured) continue;
+
+        const auto history = m_enemyHistory.find(static_cast<int>(event.sourceId));
+        if (history == m_enemyHistory.end()) continue;
+        DeathGhost* slot = nullptr;
+        float oldestRatio = -1.0F;
+        for (auto& candidate : m_deathGhosts) {
+            if (!candidate.active) {
+                slot = &candidate;
+                break;
+            }
+            const float ratio = (now - candidate.spawnTime) / std::max(candidate.duration, 1.0e-4F);
+            if (ratio > oldestRatio) {
+                oldestRatio = ratio;
+                slot = &candidate;
+            }
+        }
+        if (slot == nullptr) continue;
+
+        DeathGhost fresh{};
+        fresh.active = true;
+        fresh.enemyId = event.sourceId;
+        fresh.mesh = history->second.mesh;
+        fresh.baseModel = history->second.model;
+        fresh.model = fresh.baseModel;
+        fresh.previousModel = fresh.baseModel;
+        fresh.jointCount = static_cast<int>(std::min<std::size_t>(history->second.joints.size(),
+                                                                  SkinnedModel::kMaxBones));
+        if (fresh.jointCount > 0) {
+            std::copy_n(history->second.joints.data(), fresh.jointCount, fresh.joints.data());
+        }
+        fresh.lift = history->second.lift;
+        fresh.tint = history->second.tint;
+        fresh.spawnTime = event.spawnSimTime;
+        const auto tier = static_cast<td::DeathGhostTier>(history->second.tier);
+        fresh.duration = td::DeathGhostDuration(event.durationSec, tier);
+        fresh.seed = static_cast<std::uint32_t>(event.sourceId);
+        fresh.style = event.slotIndex;
+
+        for (const auto& tower : game.Towers()) {
+            if (tower.combat.id != event.targetId) continue;
+            const glm::vec3 away = event.startPos - game.TowerBase(tower.placement.cell);
+            fresh.hitDirection = {away.x, 0.0F, away.z};
+            break;
+        }
+        if (glm::dot(fresh.hitDirection, fresh.hitDirection) < 1.0e-8F) {
+            if (const auto* feedback = FindEnemyFeedback(static_cast<std::uint32_t>(event.sourceId))) {
+                fresh.hitDirection = {feedback->shakeAxis.x, 0.0F, feedback->shakeAxis.y};
+            }
+        }
+        if (glm::dot(fresh.hitDirection, fresh.hitDirection) < 1.0e-8F) {
+            const float angle = static_cast<float>((fresh.seed * 137U + 29U) % 360U) * 0.01745329F;
+            fresh.hitDirection = {std::cos(angle), 0.0F, std::sin(angle)};
+        }
+        *slot = fresh;
+    }
+
+    for (auto& ghost : m_deathGhosts) {
+        if (!ghost.active) continue;
+        ghost.previousModel = ghost.model;
+        const auto frame = td::EvaluateDeathGhostFrame(now - ghost.spawnTime, ghost.duration, ghost.style);
+        ghost.model = td::ApplyDeathGhostFrame(ghost.baseModel, ghost.hitDirection, frame);
     }
 }
 
@@ -2162,6 +2272,7 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
     const float depthRange = glm::length(camPos) + 12.0F;
 
     const float simDt = m_hasPrevFrame && !game.IsPaused() ? std::max(0.0F, game.SimTime() - m_prevAnimTime) : 0.0F;
+    UpdateDeathGhosts(game, simDt);
     UpdateCombatFeedback(game, simDt);
     if (m_enemyPoses.size() < game.Enemies().size()) {
         m_enemyPoses.resize(game.Enemies().size());
@@ -3660,6 +3771,78 @@ void SceneRenderer::DrawShadowCasters(const Game& game, const BeatFrame& beat, c
     }
 }
 
+void SceneRenderer::DrawDeathGhosts(const Game& game, const Camera& camera, const glm::mat4& viewProjection,
+                                    const glm::mat4& unjitteredViewProj, const glm::mat4& prevViewProj,
+                                    const RenderSettings& settings) const {
+    if (!std::any_of(m_deathGhosts.begin(), m_deathGhosts.end(), [](const auto& ghost) { return ghost.active; })) return;
+    const bool deferred = settings.path == RenderPath::DeferredPbr;
+    const auto visualState = VisualEnvironment(game.Level().defaultAtmosphere.preset,
+                                               game.GetEnvironment().State());
+    const bool dark = visualState == EnvironmentState::Darkness;
+    const bool storm = visualState == EnvironmentState::OriginiumStorm;
+    const float now = game.GetEnvironment().AnimationTime();
+    const auto configure = [&](const Shader& shader, bool skinned) {
+        shader.Use();
+        if (!deferred) m_shadowMap.ConfigureLighting(shader, settings.shadows);
+        shader.SetInt("uPbr", deferred);
+        shader.SetFloat("uNormalStrength", settings.pbr.normalStrength);
+        shader.SetInt("uWriteGBuffer", deferred);
+        shader.SetMat4("uViewProjection", viewProjection);
+        shader.SetMat4("uUnjitteredViewProj", unjitteredViewProj);
+        shader.SetMat4("uPrevViewProj", prevViewProj);
+        shader.SetVec3("uGrid", m_gridTransform);
+        shader.SetInt("uDarkness", dark);
+        shader.SetInt("uStormAtmosphere", storm);
+        shader.SetVec3("uEye", camera.Position());
+        shader.SetInt("uLit", 1);
+        shader.SetVec4("uResonance", glm::vec4{0.0F});
+        shader.SetFloat("uSssParam", skinned ? -0.55F : 0.0F);
+        shader.SetInt("uTowerTransparency", 0);
+        shader.SetInt("uTowerOit", 0);
+        shader.SetInt("uCombatFlat", 0);
+        shader.SetInt("uGlowObject", 0);
+        shader.SetVec3("uCombatEmission", glm::vec3{0.0F});
+        shader.SetVec4("uModeEmission", glm::vec4{0.0F});
+        shader.SetFloat("uAnimationTime", now);
+        shader.SetFloat("uEmission", 0.0F);
+        shader.SetFloat("uLighten", 0.0F);
+    };
+    configure(m_deathGhostShader, false);
+    configure(m_deathGhostSkinnedShader, true);
+
+    for (const auto& ghost : m_deathGhosts) {
+        if (!ghost.active) continue;
+        const auto frame = td::EvaluateDeathGhostFrame(now - ghost.spawnTime, ghost.duration, ghost.style);
+        glm::vec3 edgeColor{1.35F, 0.24F, 0.12F};
+        if (ghost.style == 1) edgeColor = {0.42F, 1.05F, 1.55F};
+        else if (ghost.style == 2) edgeColor = {0.52F, 0.10F, 1.30F};
+        else if (ghost.style == 3) edgeColor = {1.40F, 0.62F, 0.18F};
+
+        const Shader& shader = ghost.mesh ? static_cast<const Shader&>(m_deathGhostSkinnedShader)
+                                          : static_cast<const Shader&>(m_deathGhostShader);
+        shader.Use();
+        shader.SetVec4("uTint", ghost.tint);
+        shader.SetFloat("uHitFlash", frame.hitFlash);
+        shader.SetFloat("uDeathDissolve", frame.dissolve);
+        shader.SetFloat("uDeathSeed", static_cast<float>(ghost.seed));
+        shader.SetVec3("uDeathEdgeColor", edgeColor);
+        shader.SetInt("uFrostSurface", ghost.style == 1);
+        shader.SetMat4("uModel", ghost.model);
+        shader.SetMat4("uPrevModel", ghost.previousModel);
+        shader.SetMat3("uNormalMatrix", glm::inverseTranspose(glm::mat3(ghost.model)));
+        shader.SetFloat("uLightenLift", ghost.lift);
+        shader.SetFloat("uPrevLightenLift", ghost.lift);
+        if (ghost.mesh) {
+            shader.SetMat4Array("uJoints", ghost.joints.data(), ghost.jointCount);
+            shader.SetMat4Array("uPrevJoints", ghost.joints.data(), ghost.jointCount);
+            ghost.mesh->DrawMaterials(shader, m_pbr.Materials(), settings.pbr.enabled);
+        } else {
+            if (settings.pbr.enabled) m_pbr.Materials().Bind(shader, Surface::Stone);
+            m_cube.Draw();
+        }
+    }
+}
+
 void SceneRenderer::DrawOpaque(const Game& game, const Camera& camera, const glm::mat4& viewProjection,
                                const glm::mat4& unjitteredViewProj, const glm::mat4& prevViewProj,
                               const BeatFrame& beat, const RenderSettings& settings, bool useMdi) {
@@ -3954,6 +4137,7 @@ void SceneRenderer::DrawOpaque(const Game& game, const Camera& camera, const glm
             DrawMesh(m_cube, pose.model, baseTint * customTint, nullptr, prevEnemy ? &prevEnemy->model : nullptr);
         }
     }
+    DrawDeathGhosts(game, camera, viewProjection, unjitteredViewProj, prevViewProj, settings);
     m_shader.Use();
     m_shader.SetFloat("uHitFlash", 0.0F);
     m_shader.SetFloat("uLighten", 0.0F);

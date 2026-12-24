@@ -51,6 +51,31 @@ uniform vec3 uCombatEmission;
 uniform vec4 uModeEmission;
 uniform bool uGlowObject;
 uniform float uSssParam; // 0: non-SSS, >0: Profile 0 (Giant Jelly) * mask, <0: Profile 1 (Monster Skin) * -mask.
+#ifdef TD_DEATH_GHOST
+uniform float uDeathDissolve;
+uniform float uDeathSeed;
+uniform vec3 uDeathEdgeColor;
+
+float DeathHash(vec3 p) {
+    return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453);
+}
+
+float DeathNoise(vec3 p) {
+    vec3 cell = floor(p);
+    vec3 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float n000 = DeathHash(cell + vec3(0, 0, 0));
+    float n100 = DeathHash(cell + vec3(1, 0, 0));
+    float n010 = DeathHash(cell + vec3(0, 1, 0));
+    float n110 = DeathHash(cell + vec3(1, 1, 0));
+    float n001 = DeathHash(cell + vec3(0, 0, 1));
+    float n101 = DeathHash(cell + vec3(1, 0, 1));
+    float n011 = DeathHash(cell + vec3(0, 1, 1));
+    float n111 = DeathHash(cell + vec3(1, 1, 1));
+    return mix(mix(mix(n000, n100, f.x), mix(n010, n110, f.x), f.y),
+               mix(mix(n001, n101, f.x), mix(n011, n111, f.x), f.y), f.z);
+}
+#endif
 
 layout(location = 0) out vec4 FragColor;
 layout(location = 1) out vec4 OutNormalRoughness;
@@ -158,6 +183,12 @@ void ApplySurfaceEffects(inout PbrSample m) {
 
 void main() {
     vec2 grid = (vWorldPosition.xz - uGrid.xy) * uGrid.z;
+#ifdef TD_DEATH_GHOST
+    float deathNoise = DeathNoise(vWorldPosition * 11.0 + vec3(uDeathSeed * 0.173, uDeathSeed * 0.319, uDeathSeed * 0.237));
+    if (deathNoise < uDeathDissolve) discard;
+    float deathEdge = (1.0 - smoothstep(0.0, 0.085, abs(deathNoise - uDeathDissolve))) *
+                      step(0.001, uDeathDissolve) * (1.0 - step(0.999, uDeathDissolve));
+#endif
     if (uResonance.x > 0.0) {
         FragColor = ResonancePattern(uResonance, grid);
         return;
@@ -191,6 +222,9 @@ void main() {
             discard;
         }
         ApplySurfaceEffects(m);
+#ifdef TD_DEATH_GHOST
+        m.emission += uDeathEdgeColor * (deathEdge * 2.4);
+#endif
         if (uModeEmission.a > 0.0) {
             m.emission = uModeEmission.rgb * (uModeEmission.a + 0.26 * length(m.emission));
         }
@@ -248,6 +282,9 @@ void main() {
         color = CascadeTint(layer, viewDepth, color);
     }
     color += uCombatEmission + uModeEmission.rgb * uModeEmission.a;
+#ifdef TD_DEATH_GHOST
+    color += uDeathEdgeColor * (deathEdge * 1.8);
+#endif
     if (uTowerTransparency) WriteTowerTransparency(color, alpha * uBaseColorFactor.a * vAlpha);
     else FragColor = vec4(color, alpha);
 }

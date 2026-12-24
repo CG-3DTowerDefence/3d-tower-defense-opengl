@@ -2,6 +2,7 @@
 
 #include "BeatAnimation.h"
 #include "Camera.h"
+#include "DeathGhost.h"
 #include "Deployment.h"
 #include "GpuTimer.h"
 #include "HiZPyramid.h"
@@ -22,6 +23,8 @@
 #include "WaterFluidSim.h"
 #include "WeatherParticles.h"
 
+#include <array>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -53,6 +56,7 @@ public:
     int ActiveLtcLights() const { return m_ltc.Count(); }
     int ActiveVfxParticles() const { return m_vfx.ParticleCount(); }
     int ActiveVfxEffects() const { return m_vfx.EffectCount(); }
+    std::size_t ActiveDeathGhostCount() const;
     std::size_t ActiveRibbonCount() const { return m_vfx.RibbonCount(); }
     void ResetHistory();
     void RebuildShaderAssets();
@@ -78,7 +82,28 @@ private:
         std::vector<glm::mat4> joints;
         float lift = 0.0F;
         std::uint32_t teleportGeneration = 0;
+        const SkinnedMesh* mesh = nullptr;
+        glm::vec4 tint{1.0F};
+        EnemyTier tier = EnemyTier::Normal;
     };
+    struct DeathGhost {
+        bool active = false;
+        td::EntityId enemyId = td::kInvalidEntity;
+        const SkinnedMesh* mesh = nullptr;
+        glm::mat4 baseModel{1.0F};
+        glm::mat4 model{1.0F};
+        glm::mat4 previousModel{1.0F};
+        std::array<glm::mat4, SkinnedModel::kMaxBones> joints{};
+        int jointCount = 0;
+        float lift = 0.0F;
+        glm::vec4 tint{1.0F};
+        glm::vec3 hitDirection{0.0F, 0.0F, 1.0F};
+        float spawnTime = 0.0F;
+        float duration = 0.0F;
+        std::uint32_t seed = 0;
+        std::uint8_t style = 0;
+    };
+    static constexpr std::size_t kDeathGhostCapacity = 64;
     struct EnemyFeedbackEntry {
         std::uint32_t enemyId = 0;
         int lastHealth = 0;
@@ -209,6 +234,10 @@ private:
                        const glm::vec4& color) const;
     void SetEnemyPose(const EnemyPose& pose, const Shader& shader, const EnemyHistory* prev = nullptr) const;
     void UpdateMotionHistory(const Game& game, const BeatFrame& beat);
+    void UpdateDeathGhosts(const Game& game, float simDt);
+    void DrawDeathGhosts(const Game& game, const Camera& camera, const glm::mat4& viewProjection,
+                         const glm::mat4& unjitteredViewProj, const glm::mat4& prevViewProj,
+                         const RenderSettings& settings) const;
     void PrepareTowerPoses(const Game& game, float deltaSeconds);
     void PrepareSocketEffects(const Game& game, const Camera& camera, const BeatFrame& beat, float simDt);
     void DrawSocketRings(const Game& game, const BeatFrame& beat) const;
@@ -235,6 +264,8 @@ private:
     Shader m_shader;
     Shader m_terrainShader;
     Shader m_skinnedShader;
+    Shader m_deathGhostShader;
+    Shader m_deathGhostSkinnedShader;
     Shader m_waterShader;
     Shader m_waterTessShader;
     Shader m_decalShader;
@@ -274,6 +305,7 @@ private:
     std::unique_ptr<SkinnedMesh> m_sheepMesh;
     std::vector<EnemyPose> m_enemyPoses;
     std::unordered_map<int, EnemyHistory> m_enemyHistory;
+    std::array<DeathGhost, kDeathGhostCapacity> m_deathGhosts{};
     std::vector<EnemyFeedbackEntry> m_enemyFeedback;
     std::vector<ObstacleFeedbackEntry> m_obstacleFeedback;
     std::uint64_t m_feedbackFrame = 0;

@@ -61,6 +61,7 @@ add_executable(tower_defense
     src/GpuDrivenRenderer.cpp
     src/GpuTimer.cpp
     src/RenderingBenchmark.cpp
+    src/DeathGhostVisual.cpp
     src/HiZPyramid.cpp
     src/Vxgi.cpp
     src/VolumetricClouds.cpp
