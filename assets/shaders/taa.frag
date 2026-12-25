@@ -156,14 +156,19 @@ void main() {
         return;
     }
 
-    vec3 currCenter = max(texelFetch(uCurrentColor, pixel, 0).rgb, vec3(0.0));
+    // Keep reset frames and off-screen reprojections on the same output grid.
+    vec3 currCenter = max(textureLod(uCurrentColor, uv - 0.5 * uCurrJitter, 0.0).rgb, vec3(0.0));
     if (uHistoryValid == 0) {
         FragColor = vec4(currCenter, currentReactive);
         return;
     }
 
-    vec2 prevUv = uv - velocity + (uTemporalRejection != 0 ? uHistoryUvOffset : vec2(0.0));
-    if (prevUv.x < 0.0 || prevUv.x > 1.0 || prevUv.y < 0.0 || prevUv.y > 1.0) {
+    // RGB accumulates on the stable output grid. Depth and reactive alpha are
+    // single-frame raster samples, so only those follow the Halton phase.
+    vec2 historyUv = uv - velocity;
+    vec2 validationUv = historyUv + (uTemporalRejection != 0 ? uHistoryUvOffset : vec2(0.0));
+    if (any(lessThan(min(historyUv, validationUv), vec2(0.0))) ||
+        any(greaterThan(max(historyUv, validationUv), vec2(1.0)))) {
         RejectionDebug.g = 1.0;
         FragColor = vec4(currCenter, currentReactive);
         return;
@@ -172,7 +177,7 @@ void main() {
     float disoccluded = 0.0;
     float reactive = currentReactive;
     if (uTemporalRejection != 0) {
-        float previousDepth = texture(uHistoryDepth, prevUv).r;
+        float previousDepth = texture(uHistoryDepth, validationUv).r;
         if (sky) {
             disoccluded = previousDepth > 0.0 ? 1.0 : 0.0;
         } else if (previousDepth <= 0.0 || expectedDepth <= 0.0) {
@@ -182,18 +187,21 @@ void main() {
             disoccluded = smoothstep(tolerance, tolerance * 2.5, abs(expectedDepth - previousDepth));
         }
         // Also reject the history at a pixel a ribbon occupied one frame ago.
-        reactive = max(reactive, texture(uHistoryColor, prevUv).a);
+        reactive = max(reactive, texture(uHistoryColor, validationUv).a);
         RejectionDebug.rg = vec2(currentReactive, disoccluded);
     }
     float reactiveWeight = clamp(reactive * uReactiveScale, 0.0, 1.0);
     float depthWeight = clamp(disoccluded * uDisocclusionScale, 0.0, 1.0);
 
-    // 2. Gather 3x3 neighborhood in compressed YCoCg space for Variance Clipping + CAS sharpening.
+    // 2. Gather the 3x3 neighborhood for variance clipping and sharpening.
     vec3 m1 = vec3(0.0);
     vec3 m2 = vec3(0.0);
     vec3 minNb = vec3(1e9);
     vec3 maxNb = vec3(-1e9);
-    vec3 crossSum = vec3(0.0);
+    // Reconstruct the pixel center from the existing taps. Projection[2].xy
+    // shifts the raster by -jitter/2 in UV, while the output stays fixed.
+    vec2 offset = uCurrJitter * (0.5 * uExtent);
+    vec3 currComp = vec3(0.0);
     for (int dy = -1; dy <= 1; ++dy) {
         for (int dx = -1; dx <= 1; ++dx) {
             ivec2 p = clamp(pixel + ivec2(dx, dy), ivec2(0), extentI - 1);
@@ -201,9 +209,8 @@ void main() {
             vec3 comp = CompressHdr(raw);
             minNb = min(minNb, comp);
             maxNb = max(maxNb, comp);
-            if ((abs(dx) + abs(dy)) == 1) {
-                crossSum += comp;
-            }
+            vec2 weight = max(vec2(0.0), 1.0 - abs(vec2(dx, dy) + offset));
+            currComp += comp * (weight.x * weight.y);
             vec3 ycc = RgbToYCoCg(comp);
             m1 += ycc;
             m2 += ycc * ycc;
@@ -217,26 +224,23 @@ void main() {
     vec3 boxMax = meanYcc + gamma * sigmaYcc;
 
     // 3. Catmull-Rom 5-tap history sample + YCoCg Variance Clipping (anti-ghosting).
-    vec3 histRaw = SampleHistoryCatmullRom(prevUv);
+    vec3 histRaw = SampleHistoryCatmullRom(historyUv);
     vec3 histComp = CompressHdr(histRaw);
     vec3 histYcc = clamp(RgbToYCoCg(histComp), boxMin, boxMax);
     vec3 clippedHistComp = max(YCoCgToRgb(histYcc), vec3(0.0));
 
     // 4. Karis/Reinhard luma-weighted blend (adaptively lower feedback on fast motion & active water).
-    vec3 currComp = CompressHdr(currCenter);
     float velPixels = length(velocity * uExtent);
     float motionAtten = clamp(velPixels * 0.035, 0.0, 0.25);
     float waterAtten = (uWaterActive != 0 && uTemporalRejection == 0) ? 0.08 : 0.0;
     float feedback = clamp(uFeedback - motionAtten - waterAtten, 0.55, 0.96);
     feedback *= (1.0 - reactiveWeight) * (1.0 - depthWeight);
-    vec3 resolvedComp = mix(currComp, clippedHistComp, feedback);
-
-    // 5. Optional lightweight CAS / Unsharp sharpening clamped to 3x3 neighborhood (zero ringing).
+    // Sharpen only the new contribution so detail isn't amplified every frame.
     if (uSharpness > 0.001) {
-        vec3 neighborsAvg = crossSum * 0.25;
-        vec3 sharpened = resolvedComp + (resolvedComp - neighborsAvg) * clamp(uSharpness, 0.0, 0.5);
-        resolvedComp = clamp(sharpened, minNb, maxNb);
+        vec3 detail = currComp - YCoCgToRgb(meanYcc);
+        currComp = clamp(currComp + detail * clamp(uSharpness, 0.0, 0.5), minNb, maxNb);
     }
+    vec3 resolvedComp = mix(currComp, clippedHistComp, feedback);
 
     vec3 resolvedHdr = DecompressHdr(resolvedComp);
     if (any(isnan(resolvedHdr)) || any(isinf(resolvedHdr))) {
