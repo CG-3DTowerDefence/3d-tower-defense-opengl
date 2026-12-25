@@ -69,6 +69,7 @@ add_executable(tower_defense
     src/CombatVfxSystem.cpp
     src/CinematicCamera.cpp
     src/BattleHud.cpp
+    src/CampaignMenu.cpp
     src/HudRenderer.cpp
     src/IblEnvironment.cpp
     src/ImageDecode.cpp

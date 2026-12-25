@@ -1789,6 +1789,10 @@ void RenderDebugPanel::Draw(RenderSettings& settings, const RenderPipeline& pipe
         overlay->AddRectFilled(p, {p.x + textSize.x + 16.0F, p.y + textSize.y + 12.0F}, tint(.62F, .10F, .14F), 6.0F);
         overlay->AddText({p.x + 8.0F, p.y + 6.0F}, tint(1.0F, .93F, .93F), reloadError);
     }
+    EndFrame();
+}
+
+void RenderDebugPanel::EndFrame() {
     ImGui::Render();
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 }

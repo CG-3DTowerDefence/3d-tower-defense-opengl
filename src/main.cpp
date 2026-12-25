@@ -10,6 +10,7 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 #endif
 
 #include "BattleHud.h"
+#include "CampaignMenu.h"
 #include "Camera.h"
 #include "Deployment.h"
 #include "DeathGhostVisual.h"
@@ -402,10 +403,14 @@ void Run(GLFWwindow* window) {
     InputCallbacks inputCallbacks(window, input);
     // Install the ImGui callbacks after the game callbacks so its GLFW backend can chain them.
     RenderDebugPanel renderDebug(window);
+    CampaignMenu menu;
+    using Page = CampaignMenu::Page;
+    using Action = CampaignMenu::Action;
+    bool resumeOnClose = false;
     BattleHud battleHud;
     bool deployHasAimed = false;
     std::cout << "WASD move | Q/E or wheel zoom | RMB/MMB drag rotate | F overview\n"
-                 "LMB card, tile, then direction | RMB click backs up | Esc cancels or exits\n"
+                 "LMB card, tile, then direction | RMB click backs up | Esc cancels or opens menu\n"
                  "Space start/pause/resume | Enter start | T speed | R restart | L lighten weight 2 | F8 party mode\n"
                  "Click a placed tower or box to inspect it | X/Delete retreat | F1 rendering debug | F2 switch level | F3 level editor | F5 reload shaders/level | H photo mode | F9 cinematic\n"
                  "V routes/wind\n";
@@ -573,6 +578,32 @@ void Run(GLFWwindow* window) {
     }
     switchLevel(levels.front());
 
+    const auto restart = [&] {
+        game.Reset();
+        renderer.ResetHistory();
+        cinematic.Stop(camera);
+        party.Reset();
+        showFields = false;
+        deployment.Cancel();
+        cameraSelection.reset();
+        deployHasAimed = false;
+        input.ClearMouse();
+        camera.ReturnToOverview();
+        noticeTime = 0.0F;
+    };
+    const auto closeMenu = [&] {
+        if (resumeOnClose && game.IsPaused()) game.TogglePause();
+        resumeOnClose = false;
+        if (menu.Previewing()) renderer.ResetHistory();
+        menu.Open(Page::Battle);
+        input.ClearMouse();
+        // A held confirmation key must not start a wave or pause on the next frame.
+        input.startDown = KeyDown(window, GLFW_KEY_ENTER) || KeyDown(window, GLFW_KEY_KP_ENTER);
+        input.pauseDown = KeyDown(window, GLFW_KEY_SPACE);
+        input.escapeDown = KeyDown(window, GLFW_KEY_ESCAPE);
+        input.resetDown = KeyDown(window, GLFW_KEY_R);
+    };
+
     while (glfwWindowShouldClose(window) == GLFW_FALSE) {
         glfwPollEvents();
         const double now = glfwGetTime();
@@ -594,6 +625,7 @@ void Run(GLFWwindow* window) {
         }
         const bool toggleEditor = JustPressed(KeyDown(window, GLFW_KEY_F3), editorKey);
         if (toggleEditor) {
+            if (menu.Visible()) closeMenu();
             if (renderer.Gallery().Active()) {
                 renderer.Gallery().SetActive(false);
                 if (!galleryWasPaused) game.TogglePause();
@@ -609,6 +641,7 @@ void Run(GLFWwindow* window) {
         }
         if (JustPressed(KeyDown(window, GLFW_KEY_F10), galleryKey) && !renderDebug.WantsTextInput() &&
             !editor.Active()) {
+            if (menu.Visible()) closeMenu();
             const bool activate = !renderer.Gallery().Active();
             renderer.Gallery().SetActive(activate);
             if (activate) {
@@ -627,6 +660,7 @@ void Run(GLFWwindow* window) {
             renderer.Gallery().Update(static_cast<float>(realDeltaSeconds));
         }
         if (JustPressed(KeyDown(window, GLFW_KEY_H), photoKey) && !editor.Active()) {
+            if (menu.Visible()) closeMenu();
             photoMode = !photoMode;
             renderDebug.SetSuppressed(photoMode);
             input.ClearMouse();
@@ -635,7 +669,75 @@ void Run(GLFWwindow* window) {
         reloadErrorTime -= deltaSeconds;
         const bool debugToggled = JustPressed(KeyDown(window, GLFW_KEY_F1), input.debugDown) && !photoMode;
         if (debugToggled) {
+            if (menu.Visible()) closeMenu();
             renderDebug.Toggle();
+        }
+        if (menu.Visible()) {
+            input.ClearMouse();
+            renderDebug.BeginFrame();
+            camera.SetViewport(framebufferWidth, framebufferHeight);
+            Camera view = camera;
+            if (menu.Previewing()) {
+                game.Update(deltaSeconds);
+                menu.FramePreview(view, game, float(framebufferWidth) / float(framebufferHeight));
+            }
+            party.Update(realDeltaSeconds, true);
+            const std::string menuTitle = std::string{"3D Tower Defense | "} +
+                (menu.Current() == Page::Home ? "主菜单" : menu.Current() == Page::Stages ? "选择关卡" :
+                 menu.Current() == Page::Pause ? "战斗暂停" : "战斗结算");
+            if (title != menuTitle) {
+                title = menuTitle;
+                glfwSetWindowTitle(window, title.c_str());
+            }
+            gpuTimer.Poll();
+            renderer.Draw(game, view, deployment, std::nullopt, MakeHudLayout(windowWidth, windowHeight, true),
+                          {-1.0F,-1.0F}, windowWidth, windowHeight, {framebufferWidth,framebufferHeight},
+                          false, party.Frame(), renderSettings, false, deltaSeconds, gpuTimer, true);
+            auto request = menu.Draw(game, levels, activeFile ? &*activeFile : nullptr,
+                                     editor.HasPlaytestStash(), reloadErrorTime > 0.f ? reloadError : nullptr);
+            renderDebug.EndFrame();
+            gpuTimer.End();
+            glfwSwapBuffers(window);
+            if (JustPressed(KeyDown(window, GLFW_KEY_F2), input.levelDown) && !editor.HasPlaytestStash())
+                request = {Action::Next};
+            try {
+                switch (request.action) {
+                case Action::Home:
+                case Action::Stages:
+                    if (!menu.Previewing()) restart();
+                    resumeOnClose = false;
+                    menu.Open(request.action == Action::Home ? Page::Home : Page::Stages);
+                    break;
+                case Action::Preview:
+                    switchLevel(levels.at(request.index));
+                    break;
+                case Action::Next:
+                    if (const auto index = NextBuiltinLevel(levels, activeFile ? activeFile->key : "")) {
+                        switchLevel(levels.at(*index));
+                        closeMenu();
+                    }
+                    break;
+                case Action::Start:
+                case Action::Retry:
+                    restart();
+                    closeMenu();
+                    break;
+                case Action::Resume:
+                    closeMenu();
+                    break;
+                case Action::Editor:
+                    closeMenu();
+                    enterEditor();
+                    break;
+                case Action::Quit:
+                    glfwSetWindowShouldClose(window, GLFW_TRUE);
+                    break;
+                case Action::None: break;
+                }
+            } catch (const std::exception& error) {
+                reportReloadError("关卡加载失败，详情见控制台", error.what());
+            }
+            continue;
         }
         // Discard accumulated GLFW events if either ImGui frame owned the gesture.
         const bool classes8Ruleset = game.GetTowerRuleset() == Game::TowerRuleset::Classes8;
@@ -899,8 +1001,15 @@ void Run(GLFWwindow* window) {
         const bool toggleCinematic = GamePressed(input, KeyDown(window, GLFW_KEY_F9), input.cinematicDown);
         if (std::exchange(cinematicControls.toggleRequested, false) || toggleCinematic) cinematic.Toggle(camera);
         if (GamePressed(input, KeyDown(window, GLFW_KEY_ESCAPE), input.escapeDown)) {
-            if (!cinematic.Stop(camera) && deployment.Stage() == DeploymentStage::Idle) {
-                glfwSetWindowShouldClose(window, GLFW_TRUE);
+            if (!cinematic.Stop(camera) && deployment.Stage() == DeploymentStage::Idle &&
+                !renderer.Gallery().Active()) {
+                photoMode = false;
+                renderDebug.SetSuppressed(false);
+                resumeOnClose = game.IsPlaying() && !game.IsPaused();
+                if (resumeOnClose) game.TogglePause();
+                menu.Open(game.IsPlaying() ? Page::Pause : Page::Results);
+                input.keyboardCaptured = true;
+                input.ClearMouse();
             }
             deployment.Cancel();
             deployHasAimed = false;
@@ -931,15 +1040,7 @@ void Run(GLFWwindow* window) {
 
         noticeTime -= deltaSeconds;
         if (GamePressed(input, KeyDown(window, GLFW_KEY_R), input.resetDown)) {
-            game.Reset();
-            renderer.ResetHistory();
-            cinematic.Stop(camera);
-            party.Reset();
-            showFields = false;
-            deployment.Cancel();
-            input.leftClick.reset();
-            camera.ReturnToOverview();
-            noticeTime = 0.0F;
+            restart();
         }
         const bool enterPressed = GamePressed(input, KeyDown(window, GLFW_KEY_ENTER) ||
                                                KeyDown(window, GLFW_KEY_KP_ENTER), input.startDown);
@@ -1243,6 +1344,12 @@ void Run(GLFWwindow* window) {
             }
         }
         if (editorButton || returnToEditorButton) enterEditor();
+        if (MatchEnded(game) && !editor.Active() && !renderer.Gallery().Active() && !photoMode) {
+            cinematic.Stop(camera);
+            deployment.Cancel();
+            party.Reset();
+            menu.Open(Page::Results);
+        }
         gpuTimer.End();
         glfwSwapBuffers(window);
     }
