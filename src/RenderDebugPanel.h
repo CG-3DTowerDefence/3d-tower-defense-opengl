@@ -24,6 +24,7 @@ public:
     void SetPlaytestActive(bool active) { m_playtestActive = active; }
     void Toggle() { m_visible = !m_visible; }
     void BeginFrame();
+    void EndFrame();
     bool CapturesMouse() const;
     bool CapturesKeyboard() const;
     bool WantsTextInput() const;
