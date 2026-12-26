@@ -806,6 +806,7 @@ void Game::Advance(float deltaSeconds) {
     SpawnDeathBursts();
     // M3: the 8-class layer advances strictly after positioning/blocking settles.
     UpdateTowersM1(deltaSeconds);
+    if (m_bossTemplate >= 0) UpdateBoss(deltaSeconds);
     // M3 凛冬视觉权重：渲染层只读，绝不改环境状态
     {
         const float target = HasActiveWinterSource() ? 1.0F : 0.0F;
@@ -1059,6 +1060,7 @@ void Game::SpawnScheduledEnemy(const ScheduledSpawn& item, int waveIndex) {
         ApplyEnemyTemplate(enemy, tpl);
         enemy.pitImmune = enemy.pitImmune || flying;
         enemy.templateIndex = static_cast<int>(tplIdx);
+        if (IsBoss(enemy)) enemy.isBossOrUnstoppable = true;
         enemy.isFlying = flying;
         enemy.pathMode = item.pathMode;
         enemy.targetGoalIndex = item.targetGoalIndex;
@@ -2392,6 +2394,11 @@ td::TowerInstanceId Game::NewTowerId(TileCoord cell) {
 }
 
 void Game::Reset() {
+    m_bossTemplate = -1;
+    if (m_levelConfig.id == LevelId::Builtin && m_levelConfig.customId == kBossChallengeId &&
+        !Templates().empty() && Templates().back().tier == EnemyTier::Boss)
+        m_bossTemplate = static_cast<int>(Templates().size() - 1);
+    m_boss = {};
     m_levelGeneration = NextGeneration();
     m_deaths.clear();
     m_towers.clear();

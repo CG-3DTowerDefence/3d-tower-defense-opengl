@@ -179,9 +179,11 @@ CampaignMenu::Request CampaignMenu::Draw(const Game& game, const std::vector<Lev
         if (step && count) request = {Action::Preview,static_cast<std::size_t>((current+step+count)%count)};
         if (current >= 0) {
             c.Text(522,502,18,cyan,location,true);
+            if (game.Level().id == LevelId::Builtin && game.Level().customId == kBossChallengeId)
+                c.Text(685,502,18,amber,"终局首领   /   塔露拉",true);
             c.Text(520,529,38,white,name.c_str(),true,675);
             c.Line(522,589,1212,589,rule);
-            c.Stat(522,606,"敌人",active->enemyCount);
+            c.Stat(522,606,"敌人",game.Level().TotalEnemyCount());
             c.Stat(628,606,"波次",game.TotalWaves());
             c.Stat(734,606,"初始费用",game.Cost());
             c.Stat(854,606,"基地生命",game.MaxBaseHealth());
@@ -195,15 +197,17 @@ CampaignMenu::Request CampaignMenu::Draw(const Game& game, const std::vector<Lev
 
 
     struct Item { const char* label; Action action; };
-    Item items[4]{};
+    Item items[5]{};
     int n = 0;
     float y = 345.f;
     if (m_page == Page::Home) {
-        c.Rect(70,171,47,4,cyan);
-        c.Text(65,188,86,white,"立体塔防",true);
-        c.Text(72,295,17,cyan,"T O W E R    D E F E N S E",true);
-        y = 374.f;
+        c.Rect(70,123,47,4,cyan);
+        c.Text(65,135,86,white,"立体塔防",true);
+        c.Text(72,241,17,cyan,"T O W E R    D E F E N S E",true);
+        y = 291.f;
         items[n++] = {"开始游戏",Action::Stages};
+        items[n++] = {"作战图鉴",Action::Guide};
+        items[n++] = {"游戏设置",Action::Settings};
         items[n++] = {"关卡编辑器",Action::Editor};
         items[n++] = {"退出游戏",Action::Quit};
         c.Rect(947,627,3,41,cyan);
@@ -237,7 +241,10 @@ CampaignMenu::Request CampaignMenu::Draw(const Game& game, const std::vector<Lev
         c.Text(402,289,16,muted,"战斗用时");
         c.Text(402,311,32,white,clock,true);
         y = 371.f;
-        if (pause) items[n++] = {"继续游戏",Action::Resume};
+        if (pause) {
+            items[n++] = {"继续游戏",Action::Resume};
+            items[n++] = {"游戏设置",Action::Settings};
+        }
         if (playtest) items[n++] = {"返回编辑器",Action::Editor};
         else if (win && active && active->readOnly) {
             const auto next = NextBuiltinLevel(levels,active->key);

@@ -10,7 +10,7 @@ struct ImFont;
 class CampaignMenu {
 public:
     enum class Page { Home, Stages, Battle, Pause, Results };
-    enum class Action { None, Home, Stages, Preview, Start, Resume, Retry, Next, Editor, Quit, Music, Effects };
+    enum class Action { None, Home, Stages, Preview, Start, Resume, Retry, Next, Editor, Quit, Music, Effects, Settings, Guide };
     struct Request {
         Action action = Action::None;
         std::size_t index = 0;
