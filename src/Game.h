@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Environment.h"
+#include "BossChallenge.h"
 #include "LevelMap.h"
 #include "CombatCapacity.h"
 #include <string_view>
@@ -432,6 +433,8 @@ public:
     const char* TerrainNotice() const { return m_terrainNoticeTime > 0.0F ? m_terrainNotice : nullptr; }
     const RouteField& Routes() const { return m_routes; }
     Phase GetPhase() const { return m_phase; }
+    const BossState& Boss() const { return m_boss; }
+    bool IsBoss(const Enemy& enemy) const { return m_bossTemplate >= 0 && enemy.templateIndex == m_bossTemplate; }
     int BaseHealth() const { return m_baseHealth; }
     int MaxBaseHealth() const { return m_maxBaseHealth; }
     int Kills() const { return m_kills; }
@@ -584,6 +587,7 @@ private:
     void SpawnDeathBursts();
     // M1 8-class combat layer (single source of truth: td::StepTower).
     void UpdateTowersM1(float deltaSeconds);
+    void UpdateBoss(float deltaSeconds);
     const Pillar* PrecisionPillar(const Tower& tower) const;
     bool HasValidTargetM1(const Tower& tower) const;
     void ResolveTowerAttackM1(Tower& tower, bool specialistSkill = false);
@@ -754,6 +758,8 @@ private:
     std::uint32_t m_levelGeneration = 0;
     std::uint64_t m_nextArrowVisualId = 0;
     Phase m_phase = Phase::Build;
+    int m_bossTemplate = -1;
+    BossState m_boss{};
     bool m_usesLegacyWavePlan = true;
     WaveManager m_wave;
     std::vector<WaveRuntime> m_waveRuntimes;

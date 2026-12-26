@@ -92,6 +92,8 @@ struct BattleAudio::Mixer {
     bool paused = false;
     bool music = true;
     int musicPercent = 60;
+    int effectsPercent = 100;
+    int masterPercent = 100;
     bool effects = true;
     bool ended = false;
     float volume = 0;
@@ -104,7 +106,8 @@ struct BattleAudio::Mixer {
     }
 
     void Cue(Sound sound, float gain, float pitch = 1.0F) {
-        if (effects) clips[sound].Play(gain, pitch);
+        if (effects && effectsPercent > 0)
+            clips[sound].Play(gain * static_cast<float>(effectsPercent) / 100.0F, pitch);
     }
 
     void Observe(const Game& game) {
@@ -221,6 +224,17 @@ void BattleAudio::Update(const Game& game, float delta, bool partyPlaying, bool 
 
 bool BattleAudio::MusicEnabled() const { return mixer->music; }
 int BattleAudio::MusicVolume() const { return mixer->musicPercent; }
+int BattleAudio::EffectsVolume() const { return mixer->effectsPercent; }
+int BattleAudio::MasterVolume() const { return mixer->masterPercent; }
+void BattleAudio::SetMasterVolume(int percent) {
+    mixer->masterPercent = std::clamp(percent, 0, 100);
+    if (mixer->master) mixer->master->SetVolume(static_cast<float>(mixer->masterPercent) / 100.0F);
+}
+void BattleAudio::SetEffectsVolume(int percent) {
+    mixer->effectsPercent = std::clamp(percent, 0, 100);
+    if (!mixer->effectsPercent)
+        for (size_t i = 0; i < Stage1; ++i) mixer->clips[i].Clear();
+}
 void BattleAudio::SetMusicVolume(int percent) {
     mixer->musicPercent = std::clamp(percent, 0, 100);
 }

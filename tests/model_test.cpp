@@ -138,7 +138,7 @@ int main() {
     std::size_t extraBones = 0;
     std::size_t extraClips = 0;
     std::size_t extraVertices = 0;
-    for (const char* filename : {"pink_sheep.glb", "sheep.glb"}) {
+    for (const char* filename : {"pink_sheep.glb", "sheep.glb", "talulah.glb"}) {
         SkinnedModel extra;
         std::string extraError;
         const std::string extraPath = std::string(TD_ASSET_DIR) + "/models/" + filename;

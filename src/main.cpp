@@ -10,6 +10,9 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 #endif
 
 #include "BattleAudio.h"
+#include "GameSettings.h"
+#include "FieldGuide.h"
+#include "GuidePreview.h"
 #include "BattleHud.h"
 #include "CampaignMenu.h"
 #include "Camera.h"
@@ -207,17 +210,17 @@ private:
     GLFWwindow* m_window;
 };
 
-void UpdateCamera(GLFWwindow* window, Input& input, Camera& camera, float deltaSeconds) {
-    camera.Orbit(input.orbitDelta.x, input.orbitDelta.y);
+void UpdateCamera(GLFWwindow* window, Input& input, Camera& camera, float deltaSeconds, const GameSettings& preferences) {
+    camera.Orbit(input.orbitDelta.x * preferences.OrbitSpeed(), input.orbitDelta.y * preferences.OrbitSpeed());
     input.orbitDelta = glm::vec2{0.0F};
 
     const auto key = [&](int code) { return static_cast<float>(!input.keyboardCaptured && KeyDown(window, code)); };
     const float right = key(GLFW_KEY_D) - key(GLFW_KEY_A);
     const float forward = key(GLFW_KEY_W) - key(GLFW_KEY_S);
-    camera.Pan(right, forward, deltaSeconds);
+    camera.Pan(right, forward, deltaSeconds * preferences.PanSpeed());
 
     const float zoomKeys = key(GLFW_KEY_E) - key(GLFW_KEY_Q);
-    camera.Zoom(zoomKeys * deltaSeconds + static_cast<float>(input.scroll) * 0.15F);
+    camera.Zoom((zoomKeys * deltaSeconds + static_cast<float>(input.scroll) * 0.15F) * preferences.ZoomSpeed());
     input.scroll = 0.0;
 
     camera.Update(deltaSeconds);
@@ -408,6 +411,10 @@ void Run(GLFWwindow* window) {
     // Install the ImGui callbacks after the game callbacks so its GLFW backend can chain them.
     RenderDebugPanel renderDebug(window);
     CampaignMenu menu;
+    GameSettings preferences(window, renderSettings, audio);
+    FieldGuide guide;
+    GuidePreview preview(shaderDir);
+    bool guideOpen = false;
     using Page = CampaignMenu::Page;
     using Action = CampaignMenu::Action;
     bool resumeOnClose = false;
@@ -470,6 +477,7 @@ void Run(GLFWwindow* window) {
     };
     const auto applyLevel = [&](LevelData level, std::optional<std::string> source) {
         std::string loadError;
+        AddBossToFinalStage(level);
         if (!game.TrySetLevel(level, &loadError)) throw std::runtime_error(loadError);
         finishLevelChange(std::move(source));
     };
@@ -498,6 +506,15 @@ void Run(GLFWwindow* window) {
         activeFile = file;
         applyAtmosphere(renderSettings, game.Level().defaultAtmosphere);
     };
+    const auto openEditorDraft = [&] {
+        // F3 should see the authored timeline, without runtime-only boss encounters.
+        if (activeFile && activeFile->readOnly && currentLevelSource && game.Level().customId == kBossChallengeId) {
+            editor.Load(ParseLevelJson(*currentLevelSource, activeFile->id), activeFile->key, true, false);
+        } else {
+            editor.Open(game, activeFile ? std::string_view{activeFile->key} : std::string_view{},
+                        !activeFile || activeFile->readOnly);
+        }
+    };
     const auto enterEditor = [&] {
         levels = DiscoverLevelFiles(levelDir);
         hasAutosave = HasAutosaveDraft(levelDir);
@@ -509,8 +526,7 @@ void Run(GLFWwindow* window) {
             editMin.y = MapGrid::kBaseHeight;
             camera.SetBounds(editMin, editor.Preview().Grid().Max() + glm::vec3{0.0F, 0.8F, 0.0F});
         } else {
-            const bool isReadOnly = !activeFile || activeFile->readOnly;
-            editor.Open(game, activeFile ? std::string_view{activeFile->key} : std::string_view{}, isReadOnly);
+            openEditorDraft();
         }
         lastEditorGridSize = {editor.Preview().Grid().CellsX(), editor.Preview().Grid().CellsZ()};
         renderDebug.SetEditorActive(true);
@@ -612,6 +628,7 @@ void Run(GLFWwindow* window) {
 
     while (glfwWindowShouldClose(window) == GLFW_FALSE) {
         glfwPollEvents();
+        preferences.Tick();
         const double now = glfwGetTime();
         const double realDeltaSeconds = now - previousTime;
         constexpr double kMaxFrameSeconds = 0.05;
@@ -630,13 +647,14 @@ void Run(GLFWwindow* window) {
             glfwWaitEventsTimeout(0.1);
             continue;
         }
-        if (JustPressed(KeyDown(window, GLFW_KEY_F6), musicDown)) audio.ToggleMusic();
-        if (JustPressed(KeyDown(window, GLFW_KEY_F7), effectsDown)) audio.ToggleEffects();
+        const bool modal = preferences.Active() || guideOpen;
+        if (JustPressed(KeyDown(window, GLFW_KEY_F6), musicDown) && !modal) audio.ToggleMusic();
+        if (JustPressed(KeyDown(window, GLFW_KEY_F7), effectsDown) && !modal) audio.ToggleEffects();
         const bool quieter = JustPressed(KeyDown(window, GLFW_KEY_MINUS) || KeyDown(window, GLFW_KEY_KP_SUBTRACT), quieterDown);
         const bool louder = JustPressed(KeyDown(window, GLFW_KEY_EQUAL) || KeyDown(window, GLFW_KEY_KP_ADD), louderDown);
-        if ((quieter || louder) && !editor.Active() && !renderDebug.WantsTextInput())
+        if (!modal && (quieter || louder) && !editor.Active() && !renderDebug.WantsTextInput())
             audio.SetMusicVolume(audio.MusicVolume() + (louder ? 5 : -5));
-        const bool toggleEditor = JustPressed(KeyDown(window, GLFW_KEY_F3), editorKey);
+        const bool toggleEditor = JustPressed(KeyDown(window, GLFW_KEY_F3), editorKey) && !modal;
         if (toggleEditor) {
             if (menu.Visible()) closeMenu();
             if (renderer.Gallery().Active()) {
@@ -652,7 +670,7 @@ void Run(GLFWwindow* window) {
                 enterEditor();
             }
         }
-        if (JustPressed(KeyDown(window, GLFW_KEY_F10), galleryKey) && !renderDebug.WantsTextInput() &&
+        if (JustPressed(KeyDown(window, GLFW_KEY_F10), galleryKey) && !modal && !renderDebug.WantsTextInput() &&
             !editor.Active()) {
             if (menu.Visible()) closeMenu();
             const bool activate = !renderer.Gallery().Active();
@@ -672,15 +690,15 @@ void Run(GLFWwindow* window) {
         if (renderer.Gallery().Active()) {
             renderer.Gallery().Update(static_cast<float>(realDeltaSeconds));
         }
-        if (JustPressed(KeyDown(window, GLFW_KEY_H), photoKey) && !editor.Active()) {
+        if (JustPressed(KeyDown(window, GLFW_KEY_H), photoKey) && !modal && !editor.Active()) {
             if (menu.Visible()) closeMenu();
             photoMode = !photoMode;
             renderDebug.SetSuppressed(photoMode);
             input.ClearMouse();
         }
-        if (JustPressed(KeyDown(window, GLFW_KEY_F5), reloadKey) && !editor.Active()) reload();
+        if (JustPressed(KeyDown(window, GLFW_KEY_F5), reloadKey) && !modal && !editor.Active()) reload();
         reloadErrorTime -= deltaSeconds;
-        const bool debugToggled = JustPressed(KeyDown(window, GLFW_KEY_F1), input.debugDown) && !photoMode;
+        const bool debugToggled = JustPressed(KeyDown(window, GLFW_KEY_F1), input.debugDown) && !modal && !photoMode;
         if (debugToggled) {
             if (menu.Visible()) closeMenu();
             renderDebug.Toggle();
@@ -698,7 +716,8 @@ void Run(GLFWwindow* window) {
             }
             party.Update(realDeltaSeconds, true);
             const std::string menuTitle = std::string{"3D Tower Defense | "} +
-                (menu.Current() == Page::Home ? "主菜单" : menu.Current() == Page::Stages ? "选择关卡" :
+                (preferences.Active() ? "游戏设置" : guideOpen ? "作战图鉴" :
+                 menu.Current() == Page::Home ? "主菜单" : menu.Current() == Page::Stages ? "选择关卡" :
                  menu.Current() == Page::Pause ? "战斗暂停" : "战斗结算");
             if (title != menuTitle) {
                 title = menuTitle;
@@ -708,17 +727,26 @@ void Run(GLFWwindow* window) {
             renderer.Draw(game, view, deployment, std::nullopt, MakeHudLayout(windowWidth, windowHeight, true),
                           {-1.0F,-1.0F}, windowWidth, windowHeight, {framebufferWidth,framebufferHeight},
                           false, party.Frame(), renderSettings, false, deltaSeconds, gpuTimer, true);
-            auto request = menu.Draw(game, levels, activeFile ? &*activeFile : nullptr,
-                                     editor.HasPlaytestStash(), reloadErrorTime > 0.f ? reloadError : nullptr,
-                                     audio.MusicEnabled(), audio.EffectsEnabled(), audio.MusicVolume());
+            CampaignMenu::Request request;
+            if (preferences.Active()) {
+                if (preferences.Draw()) renderer.ResetHistory();
+            } else if (guideOpen) {
+                if (guide.Draw(preview, renderer, game.SimTime())) guideOpen = false;
+            } else {
+                request = menu.Draw(game, levels, activeFile ? &*activeFile : nullptr,
+                                    editor.HasPlaytestStash(), reloadErrorTime > 0.f ? reloadError : nullptr,
+                                    audio.MusicEnabled(), audio.EffectsEnabled(), audio.MusicVolume());
+            }
             if (request.musicPercent >= 0) audio.SetMusicVolume(request.musicPercent);
             renderDebug.EndFrame();
             gpuTimer.End();
             glfwSwapBuffers(window);
-            if (JustPressed(KeyDown(window, GLFW_KEY_F2), input.levelDown) && !editor.HasPlaytestStash())
+            if (JustPressed(KeyDown(window, GLFW_KEY_F2), input.levelDown) && !modal && !editor.HasPlaytestStash())
                 request = {Action::Next};
             try {
                 switch (request.action) {
+                case Action::Settings: preferences.Open(); break;
+                case Action::Guide: guideOpen = true; break;
                 case Action::Music: audio.ToggleMusic(); break;
                 case Action::Effects: audio.ToggleEffects(); break;
                 case Action::Home:
@@ -805,7 +833,7 @@ void Run(GLFWwindow* window) {
             }
             input.keyboardCaptured = mouseCaptured || renderDebug.WantsTextInput();
             camera.SetViewport(framebufferWidth, framebufferHeight);
-            UpdateCamera(window, input, camera, deltaSeconds);
+            UpdateCamera(window, input, camera, deltaSeconds, preferences);
             party.Update(realDeltaSeconds, true);
             audio.Pause(true);
             const bool control = KeyDown(window, GLFW_KEY_LEFT_CONTROL) || KeyDown(window, GLFW_KEY_RIGHT_CONTROL);
@@ -893,8 +921,7 @@ void Run(GLFWwindow* window) {
                 editor.ShowToast("已清理旧自动草稿", false, 2.0F);
             }
             if (actions.copyActive) {
-                editor.Open(game, activeFile ? std::string_view{activeFile->key} : std::string_view{},
-                            !activeFile || activeFile->readOnly);
+                openEditorDraft();
             }
             const auto loadEditorIndex = [&](std::size_t idx) {
                 if (idx >= levels.size()) return;
@@ -1049,7 +1076,7 @@ void Run(GLFWwindow* window) {
                                          KeyDown(window, GLFW_KEY_S) || KeyDown(window, GLFW_KEY_D) ||
                                          KeyDown(window, GLFW_KEY_Q) || KeyDown(window, GLFW_KEY_E)));
         if (manualCamera) cinematic.Stop(camera);
-        UpdateCamera(window, input, camera, deltaSeconds);
+        UpdateCamera(window, input, camera, deltaSeconds, preferences);
         if (GamePressed(input, KeyDown(window, GLFW_KEY_F), input.overviewDown)) {
             cinematic.Stop(camera);
             if (deployment.InspectedCell() || deployment.InspectedEnemy()) {
@@ -1338,6 +1365,8 @@ void Run(GLFWwindow* window) {
         if (renderer.Gallery().Active()) {
             renderer.Gallery().DrawUI();
         }
+        if (!photoMode && !renderer.Gallery().Active() && game.Boss().phase > 0)
+            DrawBossHud(game, camera, windowWidth, windowHeight);
         bool returnToEditorButton = false;
         const glm::mat4 camView = camera.View();
         renderDebug.Draw(renderSettings, renderer.Pipeline(), gpuTimer, renderer.Shadows(),

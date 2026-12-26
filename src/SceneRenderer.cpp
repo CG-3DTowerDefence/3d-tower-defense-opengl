@@ -475,6 +475,8 @@ SceneRenderer::SceneRenderer(const std::filesystem::path& shaderDir, const std::
                      m_pinkSheepIdleClip, m_pinkSheepWalkClip, m_pinkSheepAttackClip);
     loadExtraSkinned("sheep.glb", "Lamb", m_sheepModel, m_sheepMesh,
                      m_sheepIdleClip, m_sheepWalkClip, m_sheepAttackClip);
+    loadExtraSkinned("talulah.glb", "Talulah", m_bossModel, m_bossMesh,
+                     m_bossIdle, m_bossWalk, m_bossAttack);
 
     const auto loadStatic = [&](StaticAssetId assetId, const char* filename) -> std::unique_ptr<StaticMesh> {
         StaticModel asset;
@@ -935,6 +937,17 @@ glm::mat4 SceneRenderer::BreachableRockTransform(const Game& game, const Game::B
     return glm::scale(model, {1.36F, 1.78F, 1.36F});
 }
 
+SceneRenderer::GuideEnemy SceneRenderer::GuideModel(int selection) const {
+    switch (selection) {
+        case -2: return {m_bossModel.get(), m_bossMesh.get(), m_bossIdle};
+        case -3: return {m_monsterModel.get(), m_monsterMesh.get(), m_idleClip};
+        case -4: return {m_furModel.get(), m_furMesh.get(), m_furIdleClip};
+        case -5: return {m_pinkSheepModel.get(), m_pinkSheepMesh.get(), m_pinkSheepIdleClip};
+        case -6: return {m_sheepModel.get(), m_sheepMesh.get(), m_sheepIdleClip};
+        default: return {};
+    }
+}
+
 void SceneRenderer::PrepareEnemyPose(EnemyPose& pose, const Game& game, const Game::Enemy& enemy,
                                      const BeatFrame& beat) const {
     const Environment& environment = game.GetEnvironment();
@@ -952,14 +965,17 @@ void SceneRenderer::PrepareEnemyPose(EnemyPose& pose, const Game& game, const Ga
     const glm::mat4 hitJitter = glm::translate(glm::mat4{1.0F}, visualShake);
     const glm::mat4 hitSquash = glm::scale(glm::mat4{1.0F}, {recoilXZ, recoilY, recoilXZ});
 
+    const bool boss = game.IsBoss(enemy) && m_bossMesh && m_bossModel;
     const bool pinkSheep = UsesPinkSheepModel(enemy);
     const bool lamb = UsesLambModel(enemy);
     const bool fur = !pinkSheep && !lamb && UsesFurModel(enemy);
-    const auto* skinnedModel = pinkSheep ? m_pinkSheepModel.get()
+    const auto* skinnedModel = boss ? m_bossModel.get()
+                              : pinkSheep ? m_pinkSheepModel.get()
                               : lamb ? m_sheepModel.get()
                               : fur ? m_furModel.get()
                               : m_monsterModel.get();
-    pose.mesh = pinkSheep ? m_pinkSheepMesh.get()
+    pose.mesh = boss ? m_bossMesh.get()
+              : pinkSheep ? m_pinkSheepMesh.get()
               : lamb ? m_sheepMesh.get()
               : fur ? m_furMesh.get()
               : m_monsterMesh.get();
@@ -970,19 +986,19 @@ void SceneRenderer::PrepareEnemyPose(EnemyPose& pose, const Game& game, const Ga
                                 kEnemySize * enemy.visualScale);
         return;
     }
-    const int idleClip = pinkSheep ? m_pinkSheepIdleClip
+    const int idleClip = boss ? m_bossIdle : pinkSheep ? m_pinkSheepIdleClip
                         : lamb ? m_sheepIdleClip
                         : fur ? m_furIdleClip
                         : m_idleClip;
-    const int walkClip = pinkSheep ? m_pinkSheepWalkClip
+    const int walkClip = boss ? m_bossWalk : pinkSheep ? m_pinkSheepWalkClip
                         : lamb ? m_sheepWalkClip
                         : fur ? m_furWalkClip
                         : m_walkClip;
-    const int attackClip = pinkSheep ? m_pinkSheepAttackClip
+    const int attackClip = boss ? m_bossAttack : pinkSheep ? m_pinkSheepAttackClip
                           : lamb ? m_sheepAttackClip
                           : fur ? m_furAttackClip
                           : m_attackClip;
-    const float baseScale = pinkSheep ? kPinkSheepScale
+    const float baseScale = boss ? 1.0F : pinkSheep ? kPinkSheepScale
                           : lamb ? kLambScale
                           : fur ? kFurMonsterScale
                           : kMonsterScale;
@@ -1015,6 +1031,10 @@ void SceneRenderer::PrepareEnemyPose(EnemyPose& pose, const Game& game, const Ga
         if (duration > 0.0F) {
             time = blocked ? std::min(time, duration) : std::fmod(time, duration);
         }
+    }
+    if (boss && game.Boss().warning > 0.0F && attackClip >= 0) {
+        clip = attackClip;
+        time = 0.55F * (1.0F - game.Boss().warning / BossState::kCastSeconds);
     }
     skinnedModel->ComputeJointMatrices(clip, time, pose.joints);
     pose.model = hitJitter * glm::scale(EnemyFrame(game, enemy, beat, true) * hitSquash, glm::vec3{scale});
@@ -4109,6 +4129,11 @@ void SceneRenderer::DrawOpaque(const Game& game, const Camera& camera, const glm
                                          histIt->second.teleportGeneration == enemy.teleportGeneration)
             ? &histIt->second : nullptr;
         glm::vec4 customTint{enemy.colorTint, 1.0F};
+        if (game.IsBoss(enemy)) {
+            const float heat = static_cast<float>(game.Boss().phase - 1) * 0.13F;
+            customTint = {1.0F + heat, 1.0F - heat, 1.0F - heat, 1.0F};
+            shader.SetFloat("uEmission", heat + (game.Boss().warning > 0.0F ? 0.25F : 0.0F));
+        }
         if (stealthed) {
             // Spectral shadowy blue-violet cloak so stealthed enemies stand out clearly in both day & night.
             customTint = glm::mix(customTint, glm::vec4{0.34F, 0.36F, 0.72F, 1.0F}, 0.68F);

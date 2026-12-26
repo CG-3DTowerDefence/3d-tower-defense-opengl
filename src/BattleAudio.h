@@ -16,6 +16,10 @@ public:
     bool MusicEnabled() const;
     int MusicVolume() const;
     void SetMusicVolume(int percent);
+    int EffectsVolume() const;
+    void SetEffectsVolume(int percent);
+    int MasterVolume() const;
+    void SetMasterVolume(int percent);
     bool EffectsEnabled() const;
 
 private:

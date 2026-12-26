@@ -28,6 +28,7 @@ endfunction()
 
 # 与 OpenGL 无关的纯数学/数据模块，测试目标也复用它们。
 set(TD_CORE_SOURCES
+    src/BossChallenge.cpp
     src/Blocking.cpp
     src/Camera.cpp
     src/Deployment.cpp
@@ -70,6 +71,9 @@ add_executable(tower_defense
     src/CinematicCamera.cpp
     src/BattleHud.cpp
     src/CampaignMenu.cpp
+    src/GameSettings.cpp
+    src/FieldGuide.cpp
+    src/GuidePreview.cpp
     src/HudRenderer.cpp
     src/IblEnvironment.cpp
     src/ImageDecode.cpp
@@ -129,6 +133,7 @@ td_set_warnings(tower_defense)
 set(TD_ASSETS "${CMAKE_CURRENT_SOURCE_DIR}/assets")
 set(TD_RUNTIME_ASSETS "$<TARGET_FILE_DIR:tower_defense>/assets")
 set(TD_RUNTIME_SHADER_FILES
+    guide.vert guide.frag
     mesh.vert mesh.frag skinned.vert hud.vert hud.frag selection.vert selection.frag
     water.vert water.frag weather.vert weather.frag
     fullscreen.vert present.frag depth_preview.frag display_encode.frag shadow_depth.frag
@@ -386,6 +391,11 @@ add_library(editor_test_core STATIC src/LevelEditorData.cpp ${TD_CORE_SOURCES})
 target_include_directories(editor_test_core PUBLIC src)
 target_link_libraries(editor_test_core PUBLIC glm::glm)
 td_set_warnings(editor_test_core)
+add_executable(boss_challenge_test tests/boss_challenge_test.cpp)
+target_link_libraries(boss_challenge_test PRIVATE editor_test_core)
+target_compile_definitions(boss_challenge_test PRIVATE TD_BUILTIN_LEVEL_DIR="${TD_ASSETS}/levels")
+td_set_warnings(boss_challenge_test)
+add_test(NAME boss_challenge_test COMMAND boss_challenge_test)
 foreach(test IN ITEMS editor_template_test editor_wave_test editor_obstacle_test)
     add_executable(${test} tests/${test}.cpp)
     target_link_libraries(${test} PRIVATE editor_test_core)

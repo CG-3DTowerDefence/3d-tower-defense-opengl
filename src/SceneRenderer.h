@@ -68,6 +68,12 @@ public:
     GpuDrivenStats GpuDrivenStatsNow(const RenderSettings& settings) const;
     TowerGallery& Gallery() { return m_gallery; }
     const TowerGallery& Gallery() const { return m_gallery; }
+    struct GuideEnemy {
+        const SkinnedModel* model = nullptr;
+        const SkinnedMesh* mesh = nullptr;
+        int idle = -1;
+    };
+    GuideEnemy GuideModel(int selection) const;
     const SceneBackdrop& Backdrop() const { return m_backdrop; }
 
 private:
@@ -250,7 +256,7 @@ private:
                               const RenderSettings& settings, const glm::mat4& view, bool oit) const;
     bool HasSkinnedEnemy() const {
         return m_monsterMesh != nullptr || m_furMesh != nullptr ||
-               m_pinkSheepMesh != nullptr || m_sheepMesh != nullptr;
+               m_pinkSheepMesh != nullptr || m_sheepMesh != nullptr || m_bossMesh != nullptr;
     }
     bool UsesFurModel(const Game::Enemy& enemy) const;
     bool UsesPinkSheepModel(const Game::Enemy& enemy) const;
@@ -303,6 +309,9 @@ private:
     std::unique_ptr<SkinnedMesh> m_pinkSheepMesh;
     std::unique_ptr<SkinnedModel> m_sheepModel;
     std::unique_ptr<SkinnedMesh> m_sheepMesh;
+    std::unique_ptr<SkinnedModel> m_bossModel;
+    std::unique_ptr<SkinnedMesh> m_bossMesh;
+    int m_bossIdle = -1, m_bossWalk = -1, m_bossAttack = -1;
     std::vector<EnemyPose> m_enemyPoses;
     std::unordered_map<int, EnemyHistory> m_enemyHistory;
     std::array<DeathGhost, kDeathGhostCapacity> m_deathGhosts{};
