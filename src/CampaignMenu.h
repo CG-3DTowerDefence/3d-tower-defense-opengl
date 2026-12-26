@@ -10,10 +10,11 @@ struct ImFont;
 class CampaignMenu {
 public:
     enum class Page { Home, Stages, Battle, Pause, Results };
-    enum class Action { None, Home, Stages, Preview, Start, Resume, Retry, Next, Editor, Quit };
+    enum class Action { None, Home, Stages, Preview, Start, Resume, Retry, Next, Editor, Quit, Music, Effects };
     struct Request {
         Action action = Action::None;
         std::size_t index = 0;
+        int musicPercent = -1;
     };
 
     CampaignMenu();
@@ -23,10 +24,12 @@ public:
     void Open(Page page);
     void FramePreview(Camera& camera, const Game& game, float aspect) const;
     Request Draw(const Game& game, const std::vector<LevelFile>& levels,
-                 const LevelFile* active, bool playtest, const char* error);
+                 const LevelFile* active, bool playtest, const char* error, bool music, bool effects,
+                 int musicPercent);
 
 private:
     ImFont* m_bold = nullptr;
     Page m_page = Page::Home;
     int m_focus = 0;
+    bool m_draggingVolume = false;
 };

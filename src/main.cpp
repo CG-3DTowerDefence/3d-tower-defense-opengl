@@ -9,6 +9,7 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 }
 #endif
 
+#include "BattleAudio.h"
 #include "BattleHud.h"
 #include "CampaignMenu.h"
 #include "Camera.h"
@@ -395,6 +396,9 @@ void Run(GLFWwindow* window) {
         return;
     }
     PartyMode party(shaderDir.parent_path() / "audio");
+    BattleAudio audio(shaderDir.parent_path() / "audio" / "battle");
+    bool musicDown = false, effectsDown = false;
+    bool quieterDown = false, louderDown = false;
     SceneRenderer renderer(shaderDir, hdr, grid);
     GpuTimer gpuTimer;
     RenderSettings renderSettings;
@@ -411,7 +415,7 @@ void Run(GLFWwindow* window) {
     bool deployHasAimed = false;
     std::cout << "WASD move | Q/E or wheel zoom | RMB/MMB drag rotate | F overview\n"
                  "LMB card, tile, then direction | RMB click backs up | Esc cancels or opens menu\n"
-                 "Space start/pause/resume | Enter start | T speed | R restart | L lighten weight 2 | F8 party mode\n"
+                 "Space start/pause/resume | Enter start | T speed | R restart | L lighten weight 2 | F6 music | F7 effects | F8 party mode\n"
                  "Click a placed tower or box to inspect it | X/Delete retreat | F1 rendering debug | F2 switch level | F3 level editor | F5 reload shaders/level | H photo mode | F9 cinematic\n"
                  "V routes/wind\n";
     std::string title;
@@ -448,6 +452,7 @@ void Run(GLFWwindow* window) {
     };
     const auto finishLevelChange = [&](std::optional<std::string> source) {
         currentLevelSource = std::move(source);
+        audio.Reset(game);
         deployment.Cancel();
         cameraSelection.reset();
         cinematic.Stop(camera);
@@ -580,6 +585,7 @@ void Run(GLFWwindow* window) {
 
     const auto restart = [&] {
         game.Reset();
+        audio.Reset(game);
         renderer.ResetHistory();
         cinematic.Stop(camera);
         party.Reset();
@@ -618,11 +624,18 @@ void Run(GLFWwindow* window) {
         glfwGetWindowSize(window, &windowWidth, &windowHeight);
         if (framebufferWidth <= 0 || framebufferHeight <= 0 || windowWidth <= 0 || windowHeight <= 0 ||
             glfwGetWindowAttrib(window, GLFW_ICONIFIED)) {
-            party.Update(realDeltaSeconds, editor.Active() || game.IsPaused());
+            party.Update(realDeltaSeconds, true);
+            audio.Pause(true);
             input.ClearMouse();
             glfwWaitEventsTimeout(0.1);
             continue;
         }
+        if (JustPressed(KeyDown(window, GLFW_KEY_F6), musicDown)) audio.ToggleMusic();
+        if (JustPressed(KeyDown(window, GLFW_KEY_F7), effectsDown)) audio.ToggleEffects();
+        const bool quieter = JustPressed(KeyDown(window, GLFW_KEY_MINUS) || KeyDown(window, GLFW_KEY_KP_SUBTRACT), quieterDown);
+        const bool louder = JustPressed(KeyDown(window, GLFW_KEY_EQUAL) || KeyDown(window, GLFW_KEY_KP_ADD), louderDown);
+        if ((quieter || louder) && !editor.Active() && !renderDebug.WantsTextInput())
+            audio.SetMusicVolume(audio.MusicVolume() + (louder ? 5 : -5));
         const bool toggleEditor = JustPressed(KeyDown(window, GLFW_KEY_F3), editorKey);
         if (toggleEditor) {
             if (menu.Visible()) closeMenu();
@@ -673,6 +686,8 @@ void Run(GLFWwindow* window) {
             renderDebug.Toggle();
         }
         if (menu.Visible()) {
+            audio.Pause(menu.Current() == Page::Pause);
+            audio.Update(game, deltaSeconds, false, false);
             input.ClearMouse();
             renderDebug.BeginFrame();
             camera.SetViewport(framebufferWidth, framebufferHeight);
@@ -694,7 +709,9 @@ void Run(GLFWwindow* window) {
                           {-1.0F,-1.0F}, windowWidth, windowHeight, {framebufferWidth,framebufferHeight},
                           false, party.Frame(), renderSettings, false, deltaSeconds, gpuTimer, true);
             auto request = menu.Draw(game, levels, activeFile ? &*activeFile : nullptr,
-                                     editor.HasPlaytestStash(), reloadErrorTime > 0.f ? reloadError : nullptr);
+                                     editor.HasPlaytestStash(), reloadErrorTime > 0.f ? reloadError : nullptr,
+                                     audio.MusicEnabled(), audio.EffectsEnabled(), audio.MusicVolume());
+            if (request.musicPercent >= 0) audio.SetMusicVolume(request.musicPercent);
             renderDebug.EndFrame();
             gpuTimer.End();
             glfwSwapBuffers(window);
@@ -702,6 +719,8 @@ void Run(GLFWwindow* window) {
                 request = {Action::Next};
             try {
                 switch (request.action) {
+                case Action::Music: audio.ToggleMusic(); break;
+                case Action::Effects: audio.ToggleEffects(); break;
                 case Action::Home:
                 case Action::Stages:
                     if (!menu.Previewing()) restart();
@@ -788,6 +807,7 @@ void Run(GLFWwindow* window) {
             camera.SetViewport(framebufferWidth, framebufferHeight);
             UpdateCamera(window, input, camera, deltaSeconds);
             party.Update(realDeltaSeconds, true);
+            audio.Pause(true);
             const bool control = KeyDown(window, GLFW_KEY_LEFT_CONTROL) || KeyDown(window, GLFW_KEY_RIGHT_CONTROL);
             const bool shift = KeyDown(window, GLFW_KEY_LEFT_SHIFT) || KeyDown(window, GLFW_KEY_RIGHT_SHIFT);
             const bool alt = KeyDown(window, GLFW_KEY_LEFT_ALT) || KeyDown(window, GLFW_KEY_RIGHT_ALT);
@@ -1066,6 +1086,8 @@ void Run(GLFWwindow* window) {
             game.ToggleDemoLightening();
         }
         game.Update(deltaSeconds);
+        audio.Pause(game.IsPaused());
+        audio.Update(game, deltaSeconds, party.Frame().hasAudio, true);
         cinematic.Update(camera, deltaSeconds, game.IsPaused(), cinematicControls,
                          game.CurrentLevel());
         deployment.ValidateInspection(game);

@@ -74,6 +74,7 @@ add_executable(tower_defense
     src/IblEnvironment.cpp
     src/ImageDecode.cpp
     src/PartyMode.cpp
+    src/BattleAudio.cpp
     src/PbrMaterial.cpp
     src/PbrRenderer.cpp
     src/PortalRenderer.cpp
@@ -121,7 +122,7 @@ target_link_libraries(tower_defense PRIVATE
     glm::glm
     OpenGL::GL
     gdi32
-    winmm
+    winmm xaudio2 ole32
 )
 td_set_warnings(tower_defense)
 
@@ -177,6 +178,7 @@ add_custom_target(tower_defense_assets
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${TD_ASSETS}/LTC-LICENSE.txt" "${TD_RUNTIME_ASSETS}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${TD_RUNTIME_MODEL_FILES} "${TD_RUNTIME_ASSETS}/models"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${TD_ASSETS}/audio/battle" "${TD_RUNTIME_ASSETS}/audio/battle"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${TD_ASSETS}/backdrops" "${TD_RUNTIME_ASSETS}/backdrops"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${TD_ASSETS}/models/backdrops" "${TD_RUNTIME_ASSETS}/models/backdrops"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
