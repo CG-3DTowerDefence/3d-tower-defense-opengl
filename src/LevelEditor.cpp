@@ -217,36 +217,7 @@ void LevelEditor::MetadataControls() {
     ImGui::InputText("JSON 标识", m_filename.data(), m_filename.size(), ImGuiInputTextFlags_CharsNoBlank);
     ImGui::EndDisabled();
 
-    int initCost = cfg.initialCost;
-    int initHp = cfg.initialBaseHp;
-    const float metaAvail = ImGui::GetContentRegionAvail().x;
-    if (metaAvail >= 340.0F) {
-        const float fieldW = std::max(76.0F, (metaAvail - 180.0F) * 0.5F);
-        ImGui::SetNextItemWidth(fieldW);
-        if (ImGui::SliderInt("开局费用", &initCost, 0, 99)) {
-            cfg.initialCost = initCost;
-            MarkDirty();
-            Mark(Refresh::Preview);
-        }
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(fieldW);
-        if (ImGui::SliderInt("基地生命", &initHp, 1, 100)) {
-            cfg.initialBaseHp = initHp;
-            MarkDirty();
-            Mark(Refresh::Preview);
-        }
-    } else {
-        if (ImGui::SliderInt("开局费用", &initCost, 0, 99)) {
-            cfg.initialCost = initCost;
-            MarkDirty();
-            Mark(Refresh::Preview);
-        }
-        if (ImGui::SliderInt("基地生命", &initHp, 1, 100)) {
-            cfg.initialBaseHp = initHp;
-            MarkDirty();
-            Mark(Refresh::Preview);
-        }
-    }
+    ImGui::Text("开局费用 %d    基地生命 %d", cfg.initialCost, cfg.initialBaseHp);
 }
 
 void LevelEditor::ModelControls() {
@@ -2793,20 +2764,7 @@ void LevelEditor::DrawSettingsSubPanel() {
         ImGui::InputTextWithHint("##metaKey", "JSON 标识（只读）", m_filename.data(), m_filename.size(),
                                  ImGuiInputTextFlags_CharsNoBlank);
         ImGui::EndDisabled();
-        int initCost = cfg.initialCost;
-        ImGui::SetNextItemWidth(-1.0F);
-        if (ImGui::SliderInt("##metaCost", &initCost, 0, 99, "开局费用 %d")) {
-            cfg.initialCost = initCost;
-            MarkDirty();
-            Mark(Refresh::Preview);
-        }
-        int initHp = cfg.initialBaseHp;
-        ImGui::SetNextItemWidth(-1.0F);
-        if (ImGui::SliderInt("##metaHp", &initHp, 1, 100, "基地生命 %d")) {
-            cfg.initialBaseHp = initHp;
-            MarkDirty();
-            Mark(Refresh::Preview);
-        }
+        ImGui::Text("开局费用 %d    基地生命 %d", cfg.initialCost, cfg.initialBaseHp);
         ImGui::Checkbox("显示敌人流向", &m_view.showRoutes);
 
         // ---- Middle column: map size -------------------------------------

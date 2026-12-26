@@ -1,9 +1,10 @@
-﻿#include "FieldGuide.h"
+#include "FieldGuide.h"
 #include "BattleHud.h"
 #include "GuidePreview.h"
 #include "BossChallenge.h"
 #include "Camera.h"
 #include "TowerRange.h"
+#include "OperatorBalance.h"
 
 #include <imgui.h>
 
@@ -11,6 +12,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -21,7 +23,6 @@ constexpr ImU32 amber = IM_COL32(255,170,87,255);
 constexpr ImU32 panel = IM_COL32(15,32,47,233);
 constexpr ImU32 line = IM_COL32(158,198,218,60);
 constexpr ImU32 ink = IM_COL32(5,18,30,255);
-constexpr int pageSize = 8;
 
 struct OperatorEntry {
     const char* name;
@@ -30,58 +31,60 @@ struct OperatorEntry {
     const char* description;
 };
 constexpr std::array<OperatorEntry,static_cast<std::size_t>(td::TowerClass::Count)> operators{{
-    {"狙击","高台  /  物理对空","超载强袭","切换精准、扇射或贯穿。\n开技能前先选定射击模式。"},
+    {"狙击","高台  /  物理对空","超载强袭","精准优先对空，扇射最多 3 个目标。\n贯穿沿直线攻击，伤害提高 1。"},
     {"术士","高台  /  法术对空","双束协鸣","浮游猫协同施法。分散清杂，\n集火对付高防御目标。"},
     {"近卫","地面与围栏  /  爆发","拔刀解放","剑意达 40% 后可拔刀。\n蓄势时不攻击，解放后横扫前方。"},
     {"重装","地面与围栏  /  防护","禾田护盾","禾田向周围扩散。开启护盾，\n同时治疗周围九格内的友方。"},
     {"先锋","地面与围栏  /  费用","铁骑冲锋","沿道路召来四骑。击杀返费，\n加快全队再部署。"},
     {"医疗","高台  /  治疗","翠幕庇护","治疗前后区域内的友方。\n在敌方爆发前展开翠幕。"},
-    {"辅助","高台  /  控制","凛冬脉冲","禁律与浮律分别干扰能力和重量。\n全图释放两次冰冻脉冲。"},
+    {"辅助","高台  /  控制","凛冬脉冲","禁律减速，浮律标记敌人。\n全图释放两次冰冻脉冲。"},
     {"特种","地面、围栏与高台  /  位移","强力推拉","切换推离与牵引，将轻敌送入坑洞。\n技能影响周围九格。"}
 }};
 
-struct Intel { const char* ability; const char* counter; };
-// Keep catalog order identical to EnemyTemplateId. Stats are always read from
-// the actual templates, including all three independent totem variants.
-constexpr Intel intel[] = {
-    {"基础近战","在道路交汇处阻挡，给后排留出射击时间。"},
-    {"轻装疾行","短距离冲刺快。用先锋截住，或从侧面推入坑洞。"},
-    {"重甲推进","物理防御高。让术士覆盖它被阻挡的位置。"},
-    {"远程点射","靠近前就能射击。让能承伤的干员最后落地。"},
-    {"空中穿越","无视地面阻挡。把狙击和术士朝向飞行路线。"},
-    {"空降突袭","注意落点，在后排附近预留阻挡位置。"},
-    {"阵亡分裂","阵亡时出现多个子体。用禁律压制或准备扇射。"},
-    {"自爆与灼烧","远距离击杀，避免爆炸同时命中多名干员。"},
-    {"持续失血","每秒损失生命。用控制拖延它的推进。"},
-    {"重矛投掷","远程单次伤害高。利用攻击间隔治疗或撤退。"},
-    {"隐匿伏击","阻挡后现身。用重装承受第一次强化攻击。"},
-    {"蓄力处刑","蓄力时施加沉默打断，或撤离被锁定的目标。"},
-    {"折射护盾","护盾提供额外法抗。先用物理攻击或沉默破盾。"},
-    {"破障横扫","会击碎障碍并波及相邻十字格。分散地面干员。"},
-    {"过载加速","受击后预热，随后移速和攻速提高。集中火力。"},
-    {"按次数承伤","生命按受击次数扣减，优先采用高频攻击。"},
-    {"搭载运输","无法阻挡。卸载前提前布置好拦截线。"},
-    {"疾行光环","同伴移速提高。提早阻挡并优先击破图腾。"},
-    {"隐匿光环","附近同伴隐身。安排地面阻挡使它们显形。"},
-    {"偏折光环","远距离攻击受削弱。靠近目标后再集火。"}
-};
-static_assert(std::size(intel) == static_cast<std::size_t>(EnemyTemplateId::Count));
-constexpr Intel campaignIntel[] = {
-    {"烬印  /  十字焚线  /  余火","锁定最后部署的格子。二阶段焚烧整行整列，三阶段波及四角并附加灼烧。"},
-    {"正面接敌","生命较低。安排先锋拦截，尽早积累部署费用。"},
-    {"重型单位","难以位移，抵达终点会扣除两点基地生命。"},
-    {"快速穿线","移速快。用地面干员拦截或沿直线提前射击。"},
-    {"低空突进","无法用地面阻挡，使用能够对空的远程干员。"}
+// Alternate forms share one preview. Editor templates remain available in F3.
+struct EnemyGuide {
+    std::vector<EnemyTemplate> cards;
+    EnemyTemplate flying;
+
+    EnemyGuide() {
+        for (auto& enemy : DefaultEnemyTemplates()) {
+            if (enemy.isFlying) flying = std::move(enemy);
+            else cards.push_back(std::move(enemy));
+        }
+        cards.push_back(MakeChallengeBoss());
+    }
 };
 
-const std::vector<EnemyTemplate>& Enemies() {
-    static const auto roster = [] {
-        auto entries = DefaultEnemyTemplates();
-        entries.insert(entries.begin(),MakeChallengeBoss());
-        for (const auto& spec : EnemyTemplateCatalog()) entries.push_back(MakeEnemyTemplate(spec.id));
-        return entries;
+const EnemyGuide& Enemies() {
+    static const EnemyGuide guide;
+    return guide;
+}
+
+// Measure the normal hit-to-hit interval with the actual 60 Hz combat state
+// machine. The cooldown alone excludes the animation. Guard attacks while drawn.
+float AttackPeriod(td::TowerClass cls) {
+    static const auto periods = [] {
+        std::array<float, operators.size()> values{};
+        for (std::size_t i = 0; i < values.size(); ++i) {
+            td::TowerCombatState state{};
+            state.cls = static_cast<td::TowerClass>(i);
+            if (state.cls == td::TowerClass::Guard) {
+                state.skillActive = true;
+                state.stateTimerSec = td::kTowerSpecs[i].skillDurationSec;
+            }
+            int firstHit = -1;
+            for (int tick = 0; tick < 600; ++tick) {
+                if (!td::StepTower(state, 1.f/60.f, true, false).attackTriggered) continue;
+                if (firstHit >= 0) {
+                    values[i] = static_cast<float>(tick-firstHit)/60.f;
+                    break;
+                }
+                firstHit = tick;
+            }
+        }
+        return values;
     }();
-    return roster;
+    return periods[static_cast<std::size_t>(cls)];
 }
 
 struct Canvas {
@@ -136,13 +139,13 @@ void DrawRange(const Canvas& c,td::TowerClass cls) {
 
 int FieldGuide::SelectedClass() const {
     if (!m_enemies) return static_cast<int>(kHudClassOrder[static_cast<std::size_t>(m_operator)]);
-    if (!m_enemy) return -2;
-    return -3-static_cast<int>(Enemies()[static_cast<std::size_t>(m_enemy)].visualVariant);
+    const auto& card = Enemies().cards[static_cast<std::size_t>(m_enemy)];
+    return card.tier == EnemyTier::Boss ? -2 : -3-static_cast<int>(card.visualVariant);
 }
 
 bool FieldGuide::Draw(GuidePreview& preview, const SceneRenderer& scene, float time) {
     const Canvas c;
-    const auto& roster = Enemies();
+    const auto& roster = Enemies().cards;
     const int previous = m_enemies ? -m_enemy-1 : m_operator;
     c.draw->AddRectFilled({0,0},c.size,IM_COL32(4,14,24,238));
     c.Text(56,43,36,white,"作战图鉴");
@@ -161,24 +164,13 @@ bool FieldGuide::Draw(GuidePreview& preview, const SceneRenderer& scene, float t
         index = (index+1)%count;
     if (wheel > 0 || ImGui::IsKeyPressed(ImGuiKey_UpArrow) || ImGui::IsKeyPressed(ImGuiKey_W))
         index = (index+count-1)%count;
-    const int pages = (count+pageSize-1)/pageSize;
-    if (pages > 1) {
-        if (c.Button(56,590,112,42,"上一页",false,accent) || ImGui::IsKeyPressed(ImGuiKey_LeftArrow))
-            index = ((index/pageSize+pages-1)%pages)*pageSize;
-        if (c.Button(277,590,112,42,"下一页",false,accent) || ImGui::IsKeyPressed(ImGuiKey_RightArrow))
-            index = ((index/pageSize+1)%pages)*pageSize;
-        char page[24];
-        std::snprintf(page,sizeof(page),"%d / %d",index/pageSize+1,pages);
-        c.Text(196,600,19,muted,page);
-    }
-    const int first = index/pageSize*pageSize;
-    for (int i=first;i<std::min(count,first+pageSize);++i) {
+    for (int i=0;i<count;++i) {
         const auto n = static_cast<std::size_t>(i);
         const auto* label = m_enemies ? roster[n].name.c_str() :
             operators[static_cast<std::size_t>(kHudClassOrder[n])].name;
         char item[96];
         std::snprintf(item,sizeof(item),"%02d      %s",i+1,label);
-        if (c.Button(56,146.f+static_cast<float>(i-first)*54.f,333,48,item,i==index,accent))
+        if (c.Button(56,146.f+static_cast<float>(i)*54.f,333,48,item,i==index,accent))
             index = i;
     }
 
@@ -213,37 +205,68 @@ bool FieldGuide::Draw(GuidePreview& preview, const SceneRenderer& scene, float t
         const auto& spec = td::kTowerSpecs[n];
         c.Text(450,536,31,white,entry.name);
         c.Text(450,583,18,accent,entry.role);
+        const auto stats = td::StatsFor(cls, td::OperatorProfile::Battle);
         c.Text(866,148,18,accent,"干员档案");
-        c.Stat(866,198,"部署费用",spec.deployCost);
-        c.Stat(995,198,"常态阻挡",spec.groundBlock);
-        c.Stat(1124,198,"技能阻挡",spec.skillGroundBlock);
-        std::snprintf(info,sizeof(info),"基础间隔  %.2f 秒",static_cast<double>(spec.attackIntervalSec));
-        c.Text(866,271,18,muted,info);
-        c.Rect(866,309,358,1,line);
-        c.Text(866,329,25,white,entry.skill);
-        c.Text(866,375,19,muted,entry.description,358);
+        c.Stat(866,190,"部署费用",stats.deployCost);
+        c.Stat(995,190,"生命",stats.maxHealth);
+        if (cls == td::TowerClass::Medic) c.Stat(1124,190,"治疗",stats.heal);
+        else if (cls == td::TowerClass::Specialist) c.Stat(1124,190,"撞墙伤害",1);
+        else c.Stat(1124,190,cls == td::TowerClass::Guard ? "拔刀攻击" : "攻击",stats.attack);
+        std::snprintf(info,sizeof(info),"地面阻挡  %d / %d（常态 / 技能）",spec.groundBlock,spec.skillGroundBlock);
+        c.Text(866,260,17,muted,info);
+        std::snprintf(info,sizeof(info),"出手周期  %.2f 秒     首次技能  %d 秒",
+                      static_cast<double>(AttackPeriod(cls)),cls == td::TowerClass::Guard ? 8 : 20);
+        c.Text(866,288,17,muted,info);
+        c.Rect(866,324,358,1,line);
+        c.Text(866,344,25,white,entry.skill);
+        c.Text(866,385,18,muted,entry.description,358);
         DrawRange(c,cls);
     } else {
-        const auto n = static_cast<std::size_t>(index);
-        const auto& e = roster[n];
-        const auto& note = e.baseTemplateId ? intel[static_cast<std::size_t>(*e.baseTemplateId)] : campaignIntel[n];
+        const auto& card = roster[static_cast<std::size_t>(index)];
+        const bool boss = card.tier == EnemyTier::Boss;
+        const bool forms = !boss && card.visualVariant == Enemies().flying.visualVariant;
+        if (forms) {
+            if (c.Button(866,144,120,38,"地面",!m_flying,amber)) m_flying = false;
+            if (c.Button(994,144,120,38,"飞行",m_flying,amber)) m_flying = true;
+        } else if (boss) {
+            constexpr const char* names[] = {"烬印","十字焚线","余火"};
+            for (int i=0;i<3;++i)
+                if (c.Button(866.f+static_cast<float>(i)*121.f,144,115,38,names[i],m_bossStage==i,amber))
+                    m_bossStage = i;
+        } else {
+            c.Text(866,151,18,accent,"敌人档案");
+        }
+        const auto& e = forms && m_flying ? Enemies().flying : card;
+        const auto& stage = BossState::stages[m_bossStage];
         c.Text(450,536,31,white,e.name.c_str());
-        c.Text(450,583,18,accent,index == 0 ? "首领  /  第五关  JT8-3" :
-            e.tier == EnemyTier::Elite ? "精英  /  敌人模板" : e.baseTemplateId ? "常规  /  敌人模板" : "常规  /  战役");
-        c.Text(866,148,18,accent,"基础档案");
-        c.Stat(866,198,"生命",e.maxHp);
-        c.Stat(995,198,"攻击",e.attackDamage);
-        c.Stat(1124,198,"防御",e.defense);
-        c.Stat(866,275,"法抗 (%)",e.artsResist);
-        c.Stat(995,275,"重量",e.baseWeight);
-        c.Stat(1124,275,"入侵损失",e.goalDamage);
-        std::snprintf(info,sizeof(info),"%s   /   基础移速  %.2f",e.isFlying ? "空中" : "地面",static_cast<double>(e.moveSpeed));
-        c.Text(866,350,18,muted,info);
-        c.Rect(866,391,358,1,line);
-        c.Text(866,411,20,white,note.ability);
-        c.Text(866,449,19,muted,note.counter,350);
-        if (index == 0) {
-            c.Text(866,547,17,amber,"生命降至 2/3、1/3 或经过 12、24 秒\n时转阶段。部署诱饵后撤出预警格。");
+        c.Text(450,583,18,accent,boss ? "首领  /  第五关  JT8-3" :
+            e.isFlying ? "飞行  /  无法阻挡" : "地面  /  可阻挡");
+        c.Stat(866,202,"生命",e.maxHp);
+        c.Stat(995,202,"攻击",boss ? stage.attack : e.attackDamage);
+        c.Stat(1124,202,"防御",e.defense);
+        c.Stat(866,279,"法抗 (%)",e.artsResist);
+        c.Stat(995,279,"重量",e.baseWeight);
+        c.Text(1124,279,16,muted,"移速 (格/秒)");
+        std::snprintf(info,sizeof(info),"%.2f",static_cast<double>(boss ? stage.speed : e.moveSpeed));
+        c.Text(1124,304,26,white,info);
+        c.Text(866,358,18,amber,"蓝门共用 1 点生命，漏怪即败");
+        c.Rect(866,396,358,1,line);
+        if (boss) {
+            constexpr const char* thresholds[] = {"出场时","生命降至 56 或出场 12 秒","生命降至 28 或出场 24 秒"};
+            constexpr const char* effects[] = {
+                "锁定最后部署的格子，造成 2 点伤害。",
+                "对锁定格整行、整列造成 3 点伤害。",
+                "十字与四角受到 3 点伤害，附加灼烧。"};
+            c.Text(866,418,20,white,thresholds[m_bossStage]);
+            c.Text(866,454,18,muted,effects[m_bossStage],354);
+            c.Text(866,517,17,amber,"从左上红门出场，进传送门前停留 3 秒。\n留意 2.5 秒预警，及时撤出被锁定的格子。",356);
+        } else {
+            const char* hint = e.isFlying ? "第三关首波就会出现。让狙击面向空路，切到扇射可同时处理多个目标。" :
+                e.visualVariant == EnemyVisualVariant::FurMonster ? "生命高，免疫坑洞。用重装拦住，让后排持续攻击。" :
+                e.visualVariant == EnemyVisualVariant::Lamb ? "移速快，进入射程后很快就会穿过。提前部署先锋或沿道路方向射击。" :
+                "普通红怪可以被先锋一击消灭。空降时留意落点，落地后再拦截。";
+            c.Text(866,418,20,white,"应对方式");
+            c.Text(866,454,19,muted,hint,350);
         }
     }
     c.Rect(56,654,1168,1,line);

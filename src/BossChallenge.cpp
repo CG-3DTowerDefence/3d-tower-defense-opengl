@@ -2,6 +2,7 @@
 #include "Game.h"
 
 #include <algorithm>
+#include <utility>
 
 EnemyTemplate MakeChallengeBoss() {
     EnemyTemplate boss;
@@ -10,8 +11,8 @@ EnemyTemplate MakeChallengeBoss() {
     boss.iconKind = EnemyIconKind::Elite;
     boss.scale = 1.60F;
     boss.maxHp = 84;
-    boss.moveSpeed = 0.46F;
-    boss.attackDamage = 2;
+    boss.moveSpeed = BossState::stages[0].speed;
+    boss.attackDamage = BossState::stages[0].attack;
     boss.baseWeight = 5;
     boss.pitImmune = true;
     boss.goalDamage = 30;
@@ -30,8 +31,15 @@ void AddBossToFinalStage(LevelData& level) {
     group.offsetSeconds = 0.5F;
     group.enemyTemplateId = static_cast<int>(cfg.enemyTemplates.size());
     group.isKeyTarget = true;
+    // JT8-3 lists its portals in traversal order. Ground waypoints wait at
+    // the entrance before teleporting, without stopping combat or phase changes.
+    constexpr float portalWaitSeconds = 3.0F;
+    group.pathMode = SpawnPathMode::Waypoints;
+    group.waypoints.reserve(cfg.portals.size());
+    for (const auto& portal : cfg.portals)
+        group.waypoints.push_back({portal.entryCell, portalWaitSeconds});
     cfg.enemyTemplates.push_back(MakeChallengeBoss());
-    cfg.waves.back().groups.push_back(group);
+    cfg.waves.back().groups.push_back(std::move(group));
 }
 
 void Game::UpdateBoss(float deltaSeconds) {
@@ -52,8 +60,8 @@ void Game::UpdateBoss(float deltaSeconds) {
         cast.phase = next;
         if (next > 1) {
             cast.cooldown = 0.6F;
-            boss.customSpeed = next == 2 ? 0.56F : 0.70F;
-            boss.customAttack = next == 2 ? 2 : 3;
+            boss.customSpeed = BossState::stages[next - 1].speed;
+            boss.customAttack = BossState::stages[next - 1].attack;
             PushCombatVisualEvent({td::CombatVfxKind::EnemyOverloadBurst, boss.id,
                 td::kInvalidEntity, boss.position, boss.position, {0,1,0}, 0.0F, 0.8F});
         }

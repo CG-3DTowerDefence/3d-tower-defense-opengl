@@ -199,7 +199,7 @@
       "name": "前哨突破",
       "trigger": {"type": "after_time", "delaySeconds": 0},
       "groups": [
-        {"offsetSeconds": 0, "count": 4, "intervalSeconds": 1.4, "enemyTemplateId": 0, "spawnType": "ground", "spawnIndex": 0},
+        {"offsetSeconds": 0, "count": 4, "intervalSeconds": 1.4, "enemyTemplateId": 0, "spawnType": "ground", "spawnIndex": 1},
         {"offsetSeconds": 2.5, "count": 3, "intervalSeconds": 1.25, "enemyTemplateId": 2, "spawnType": "ground", "spawnIndex": 1}
       ]
     },
@@ -208,7 +208,7 @@
       "trigger": {"type": "remaining_at_most", "delaySeconds": 3.5, "maxWaitSeconds": 18, "remainingThreshold": 2},
       "groups": [
         {"offsetSeconds": 0, "count": 1, "intervalSeconds": 1, "enemyTemplateId": 1, "spawnType": "ground", "spawnIndex": 2, "isKeyTarget": true},
-        {"offsetSeconds": 1.5, "count": 4, "intervalSeconds": 1.0, "enemyTemplateId": 2, "spawnType": "ground", "spawnIndex": 0},
+        {"offsetSeconds": 1.5, "count": 4, "intervalSeconds": 1.0, "enemyTemplateId": 2, "spawnType": "ground", "spawnIndex": 1},
         {"offsetSeconds": 3, "count": 4, "intervalSeconds": 1.35, "enemyTemplateId": 0, "spawnType": "ground", "spawnIndex": 1}
       ]
     },

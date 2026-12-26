@@ -219,7 +219,7 @@ void Game::CollectGoldenTileSnapshots(std::vector<td::GoldenTileSnapshot>& out) 
 td::ClassRedeploySnapshot Game::GetRedeploySnapshotM1(td::TowerClass cls) const {
     td::ClassRedeploySnapshot snap;
     snap.cls = cls;
-    snap.deployCost = td::kTowerSpecs[ClassIndex(cls)].deployCost;
+    snap.deployCost = OperatorStatsFor(cls).deployCost;
     snap.remainingSec = m_redeployM1[ClassIndex(cls)];
     snap.reducedSec = m_redeployReducedM1[ClassIndex(cls)];
     return snap;
