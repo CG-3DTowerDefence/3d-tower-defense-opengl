@@ -2,6 +2,7 @@
 #include "Game.h"
 
 #include <algorithm>
+#include <utility>
 
 EnemyTemplate MakeChallengeBoss() {
     EnemyTemplate boss;
@@ -30,8 +31,15 @@ void AddBossToFinalStage(LevelData& level) {
     group.offsetSeconds = 0.5F;
     group.enemyTemplateId = static_cast<int>(cfg.enemyTemplates.size());
     group.isKeyTarget = true;
+    // JT8-3 lists its portals in traversal order. Ground waypoints wait at
+    // the entrance before teleporting, without stopping combat or phase changes.
+    constexpr float portalWaitSeconds = 3.0F;
+    group.pathMode = SpawnPathMode::Waypoints;
+    group.waypoints.reserve(cfg.portals.size());
+    for (const auto& portal : cfg.portals)
+        group.waypoints.push_back({portal.entryCell, portalWaitSeconds});
     cfg.enemyTemplates.push_back(MakeChallengeBoss());
-    cfg.waves.back().groups.push_back(group);
+    cfg.waves.back().groups.push_back(std::move(group));
 }
 
 void Game::UpdateBoss(float deltaSeconds) {

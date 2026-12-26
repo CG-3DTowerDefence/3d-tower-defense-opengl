@@ -28,6 +28,7 @@ std::uint32_t Start(Game& game) {
             if (!game.IsBoss(e)) continue;
             CHECK(game.Boss().phase == 1 && e.isBossOrUnstoppable && e.isKeyTarget);
             CHECK(game.WaveNumber() == 3);
+            CHECK(game.Grid().WorldToCell(e.position) == TileCoord{0,1});
             return e.id;
         }
     }
@@ -45,6 +46,14 @@ int main() {
     AddBossToFinalStage(level);
     AddBossToFinalStage(level);
     CHECK(level.config.TotalEnemyCount() == original + 1);
+    for (const auto& wave : level.config.waves) {
+        for (const auto& group : wave.groups) {
+            if (group.spawnType != SpawnSourceType::Ground) continue;
+            const auto spawn = level.config.groundSpawns.at(group.spawnIndex);
+            const auto tier = level.config.enemyTemplates.at(group.enemyTemplateId).tier;
+            CHECK((spawn == TileCoord{0,1}) == (tier == EnemyTier::Boss));
+        }
+    }
     Game game;
     game.SetTowerRuleset(Game::TowerRuleset::Classes8);
     game.SetLevel(level);
@@ -62,9 +71,11 @@ int main() {
     game.TogglePause();
     for (int i = 0; i < 150; ++i) AdvanceWithoutEscorts(game);
     CHECK(game.FindTower(bait) && game.FindTower(bait)->health == Game::kTowerHealth - 2);
+    CHECK(game.FindEnemy(id) && game.FindEnemy(id)->waypointWaitRemaining > 0.0F);
     CHECK(game.ApplyDamage(id,28));
     for (int i = 0; i < 60; ++i) AdvanceWithoutEscorts(game);
     CHECK(game.Boss().phase == 2 && game.Boss().Threatens({11,4}) && !game.Boss().Threatens({11,3}));
+    CHECK(game.FindEnemy(id) && game.FindEnemy(id)->waypointWaitRemaining > 0.0F);
     CHECK(game.ApplyDamage(id,28));
     for (int i = 0; i < 60; ++i) AdvanceWithoutEscorts(game);
     CHECK(game.Boss().phase == 3 && game.Boss().Threatens({11,3}));
@@ -82,6 +93,7 @@ int main() {
     bool second = false, third = false;
     constexpr std::array<int,5> order{4,0,2,3,1};
     std::size_t crossed = 0;
+    int waitingTicks = 0;
     TileCoord last = kInvalidCell;
     for (int i = 0; i < 7200 && game.IsPlaying(); ++i) {
         AdvanceWithoutEscorts(game);
@@ -91,7 +103,22 @@ int main() {
             if (!game.IsBoss(e)) continue;
             const auto cell = game.Grid().WorldToCell(e.position);
             CHECK(cell);
+            if (e.waypointWaitRemaining > 0.0F) {
+                CHECK(crossed < order.size());
+                const auto* door = game.FindPortalEntry(*cell);
+                CHECK(door && door->id == order[crossed]);
+                CHECK(e.position == game.Grid().CellCenter(*cell));
+                if (++waitingTicks == 60) {
+                    const float remaining = e.waypointWaitRemaining;
+                    game.TogglePause();
+                    game.Update(5.0F);
+                    CHECK(e.waypointWaitRemaining == remaining);
+                    game.TogglePause();
+                }
+            }
             if (e.teleportGeneration > crossed) {
+                CHECK(waitingTicks == 180);
+                waitingTicks = 0;
                 CHECK(crossed < order.size() && e.teleportGeneration == crossed+1);
                 bool matched = false;
                 for (const auto& door : level.config.portals)

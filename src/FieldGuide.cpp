@@ -243,7 +243,7 @@ bool FieldGuide::Draw(GuidePreview& preview, const SceneRenderer& scene, float t
         c.Text(866,411,20,white,note.ability);
         c.Text(866,449,19,muted,note.counter,350);
         if (index == 0) {
-            c.Text(866,547,17,amber,"生命降至 2/3、1/3 或经过 12、24 秒\n时转阶段。部署诱饵后撤出预警格。");
+            c.Text(866,547,17,amber,"生命降至 2/3、1/3 或经过 12、24 秒\n时转阶段。部署诱饵后撤出预警格。\n每次进传送门前停留 3 秒，趁机集火。");
         }
     }
     c.Rect(56,654,1168,1,line);
