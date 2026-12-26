@@ -79,7 +79,9 @@ struct Action {
 }
 
 struct BattleAudio::Mixer {
-    HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    // PartyMode opens MP3s on this same thread. MCI's MPEGVideo driver fails
+    // to load in a multithreaded apartment (MCIERR_CANNOT_LOAD_DRIVER).
+    HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     IXAudio2* engine = nullptr;
     IXAudio2MasteringVoice* master = nullptr;
     std::array<Clip, names.size()> clips{};
