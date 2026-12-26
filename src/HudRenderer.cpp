@@ -436,11 +436,11 @@ void HudRenderer::DrawDetails(const Game& game, const Deployment& deployment, co
         Text({panel.x + panel.width - 14.0F * s - TextWidth(skill, 14.0F * s), panel.y + 141.0F * s},
              skill, 14.0F * s, accent);
     }
-    line(162, "HP  " + std::to_string(tower->health) + " / " + std::to_string(Game::kTowerHealth),
+    line(162, "HP  " + std::to_string(tower->health) + " / " + std::to_string(tower->maxHealth),
          16, kText);
     const HudRect health{left, panel.y + 187.0F * s, panel.width - 28.0F * s, 5.0F * s};
     Quad(health, kTrack);
-    Quad({health.x, health.y, health.width * tower->health / Game::kTowerHealth, health.height},
+    Quad({health.x, health.y, health.width * tower->health / tower->maxHealth, health.height},
          tower->health <= 3 ? kDanger : glm::vec4{0.42F, 0.86F, 0.66F, 1.0F});
     std::string status;
     if (tower->IsFrozen()) {
@@ -725,7 +725,7 @@ void HudRenderer::DrawClassDetails(const Game& game, const Game::Tower& tower, c
         line(58, ModeDisplayName(mode), 15, kGold);
     }
     Quad({left, panel.y + 82.0F * s, panel.width - 28.0F * s, s}, kTrack);
-    line(90, "HP  " + std::to_string(tower.health) + " / " + std::to_string(Game::kTowerHealth), 16, kText);
+    line(90, "HP  " + std::to_string(tower.health) + " / " + std::to_string(tower.maxHealth), 16, kText);
     line(114, "Block  " + std::to_string(game.BlockedCount(tower.placement.cell)) + " / " +
               std::to_string(game.TowerBlockCapacity(tower)), 15, kText);
     if (tower.combat.emeraldVeilSec > 0.0F) {

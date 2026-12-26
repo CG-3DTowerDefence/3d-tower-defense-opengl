@@ -46,6 +46,10 @@ struct LevelEditorView {
 
 class LevelEditor {
 public:
+    explicit LevelEditor(Game::TowerRuleset ruleset = Game::TowerRuleset::Legacy5) {
+        m_preview.SetTowerRuleset(ruleset);
+    }
+
     enum class Refresh { None, Preview, Geometry, Full };
     enum class SaveAction { None, Save, SaveAndPlay };
     enum class Category { Select = 0, Terrain = 1, Marker = 2, Portal = 3, Prop = 4, Wave = 5, Settings = 6 };

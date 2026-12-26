@@ -437,7 +437,7 @@ void Run(GLFWwindow* window) {
     auto levels = DiscoverLevelFiles(levelDir);
     std::optional<LevelFile> activeFile;
     std::optional<std::string> currentLevelSource;
-    LevelEditor editor;
+    LevelEditor editor(game.GetTowerRuleset());
     glm::ivec2 lastEditorGridSize{0};
     bool hasAutosave = HasAutosaveDraft(levelDir);
     bool editorKey = false, undoKey = false, redoKey = false, rotateKey = false;
@@ -477,9 +477,8 @@ void Run(GLFWwindow* window) {
         renderer.RebuildForLevel(game);
     };
     const auto applyLevel = [&](LevelData level, std::optional<std::string> source) {
-        std::string loadError;
         AddBossToFinalStage(level);
-        if (!game.TrySetLevel(level, &loadError)) throw std::runtime_error(loadError);
+        game.SetPlayableLevel(std::move(level));
         finishLevelChange(std::move(source));
     };
     const auto applyAtmosphere = [](RenderSettings& settings, const LevelAtmosphere& atmosphere) {

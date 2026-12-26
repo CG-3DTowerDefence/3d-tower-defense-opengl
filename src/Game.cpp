@@ -496,10 +496,17 @@ void Game::SetLevel(LevelData level) {
     LoadLevel(std::move(level), false);
 }
 
-void Game::LoadLevel(LevelData level, bool useLegacyWavePlan) {
+void Game::SetPlayableLevel(LevelData level) {
+    ApplyBattleSettings(level.config);
+    LoadLevel(std::move(level), false, m_ruleset == TowerRuleset::Classes8
+        ? td::OperatorProfile::Battle : td::OperatorProfile::Original);
+}
+
+void Game::LoadLevel(LevelData level, bool useLegacyWavePlan, td::OperatorProfile profile) {
     const int cost = m_ctorCostOverride ? m_initialCost : level.config.initialCost;
     Game next(std::move(level), useLegacyWavePlan, cost, m_ctorCostOverride);
     next.m_ruleset = m_ruleset;
+    next.m_operatorProfile = profile;
     next.m_generation = m_generation;
     const auto& spawns = next.GroundSpawns();
     TileCoord lightSeed = kInvalidCell;
@@ -2444,7 +2451,7 @@ void Game::Reset() {
     m_nextDeployOrder = 0;
     m_baseHealth = m_maxBaseHealth;
     m_kills = 0;
-    m_cost = m_initialCost;
+    m_cost = m_operatorProfile == td::OperatorProfile::Battle ? kInitialCost : m_initialCost;
     m_costProgress = 0.0;
     m_redeploy.fill(0.0F);
     m_redeployM1.fill(0.0F);

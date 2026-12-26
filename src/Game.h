@@ -8,6 +8,7 @@
 #include "RouteField.h"
 #include "ResonanceField.h"
 #include "TowerCombatTypes.h"
+#include "OperatorBalance.h"
 #include "TowerRenderSnapshot.h"
 #include "WaveManager.h"
 
@@ -82,6 +83,7 @@ public:
         TowerPlacement placement;
         float cooldown = 0.0F;
         int health = kTowerHealth;
+        int maxHealth = kTowerHealth;
         EnvironmentEffects effects{};
         bool onPad = false;
         bool landedFromPad = false;
@@ -410,6 +412,17 @@ public:
     const PortalPair* FindPortalEntry(TileCoord cell) const;
     void SetLevel(LevelId id);
     void SetLevel(LevelData level);
+    // Shared by built-in battles, custom maps and F3 playtests. SetLevel keeps
+    // authored parameters for raw data loading and simulations.
+    void ApplyBattleSettings(LevelConfig& config) const {
+        if (m_ruleset != TowerRuleset::Classes8) return;
+        config.initialCost = kInitialCost;
+        config.initialBaseHp = 1;
+    }
+    void SetPlayableLevel(LevelData level);
+    td::OperatorStats OperatorStatsFor(td::TowerClass cls) const {
+        return td::StatsFor(cls, m_operatorProfile);
+    }
     bool TrySetLevel(const LevelData& level, std::string* errorOut = nullptr);
     const CombatCapacityPlan& CombatCapacity() const { return m_capacity; }
     // Borrowed until the next successful level change.
@@ -682,7 +695,8 @@ private:
         double conditionAt = -1.0;  // First frame where the next-wave trigger condition held.
     };
     Game(LevelData level, bool legacy, int cost, bool overrideCost);
-    void LoadLevel(LevelData level, bool useLegacyWavePlan);
+    void LoadLevel(LevelData level, bool useLegacyWavePlan,
+                   td::OperatorProfile profile = td::OperatorProfile::Original);
     void PrepareCombatStorage();
     const std::vector<EnemyTemplate>& Templates() const {
         return m_levelConfig.enemyTemplates.empty() ? m_defaults : m_levelConfig.enemyTemplates;
@@ -811,6 +825,7 @@ private:
     std::uint32_t m_nextStampedeId = 1;
     float m_snowSkillWeight = 0.0F;
     TowerRuleset m_ruleset = TowerRuleset::Legacy5;
+    td::OperatorProfile m_operatorProfile = td::OperatorProfile::Original;
     int m_baseHealth = kInitialBaseHealth;
     int m_maxBaseHealth = kInitialBaseHealth;
     int m_kills = 0;

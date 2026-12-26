@@ -366,8 +366,8 @@ void DrawInspectedTowerCard(const Game& game, const Game::Tower& tower, float s,
 
         // 生命与阻挡
         const float hpRatio = std::clamp(
-            static_cast<float>(tower.health) / static_cast<float>(Game::kTowerHealth), 0.0F, 1.0F);
-        ImGui::Text("生命 %d / %d", tower.health, Game::kTowerHealth);
+            static_cast<float>(tower.health) / static_cast<float>(tower.maxHealth), 0.0F, 1.0F);
+        ImGui::Text("生命 %d / %d", tower.health, tower.maxHealth);
         ImGui::SameLine();
         ImGui::TextColored(UiTheme::kAccentCyan, "  阻挡 %d / %d",
                            game.BlockedCount(tower.placement.cell), game.TowerBlockCapacity(tower));
@@ -375,7 +375,7 @@ void DrawInspectedTowerCard(const Game& game, const Game::Tower& tower, float s,
             ImGui::SameLine();
             ImGui::TextColored(UiTheme::kSuccessGreen, "  翠幕");
         }
-        const ImVec4 hpColor = tower.health <= 3 ? UiTheme::kDangerRed : UiTheme::kSuccessGreen;
+        const ImVec4 hpColor = hpRatio <= 0.3F ? UiTheme::kDangerRed : UiTheme::kSuccessGreen;
         ImGui::PushStyleColor(ImGuiCol_PlotHistogram, hpColor);
         ImGui::ProgressBar(hpRatio, {-1.0F, 6.0F * s}, "");
         ImGui::PopStyleColor();

@@ -14,11 +14,8 @@
 
 namespace {
 
-constexpr std::array<int, static_cast<std::size_t>(td::TowerClass::Count)> kM1Damage{
-    {2, 2, 3, 2, 2, 0, 1, 2}};
 constexpr int kBountyReward = 2;
 constexpr float kBountySeconds = 8.0F;
-constexpr int kMedicHeal = 3;
 
 std::size_t ClassIndex(td::TowerClass cls) {
     return static_cast<std::size_t>(cls);
@@ -77,7 +74,7 @@ Game::Placement Game::CheckPlacementM1(TileCoord cell, td::TowerClass cls) const
     if (m_redeployM1[ClassIndex(cls)] > 0.0F) {
         return Placement::Redeploying;
     }
-    if (m_cost < td::kTowerSpecs[ClassIndex(cls)].deployCost) {
+    if (m_cost < OperatorStatsFor(cls).deployCost) {
         return Placement::InsufficientCost;
     }
     if (!structures.pad && m_environment.IsDark(cell)) {
@@ -91,7 +88,8 @@ Game::Placement Game::PlaceTowerM1(TileCoord cell, td::TowerClass cls, Facing fa
     if (check != Placement::Allowed) {
         return check;
     }
-    const int cost = td::kTowerSpecs[ClassIndex(cls)].deployCost;
+    const auto stats = OperatorStatsFor(cls);
+    const int cost = stats.deployCost;
     const bool onPad = HasPad(cell);
     const td::TileKind tdTile = onPad ? td::TileKind::HighGround : ToTdTile(m_grid.At(cell));
     const TowerPlacement placement{cell, TowerPreset::Line, facing};
@@ -103,6 +101,7 @@ Game::Placement Game::PlaceTowerM1(TileCoord cell, td::TowerClass cls, Facing fa
     tower.m1Combat = true;
     tower.cls = cls;
     tower.paidCost = cost;
+    tower.health = tower.maxHealth = stats.maxHealth;
     tower.combat.id = instance;
     tower.combat.cls = cls;
     tower.combat.deployedTile = tdTile;
@@ -155,7 +154,7 @@ bool Game::SetTowerHealth(TileCoord cell, int health) {
     if (tower == m_towers.end()) {
         return false;
     }
-    tower->health = std::clamp(health, 0, kTowerHealth);
+    tower->health = std::clamp(health, 0, tower->maxHealth);
     return true;
 }
 
@@ -248,7 +247,7 @@ bool Game::HasValidTargetM1(const Tower& tower) const {
                                               TowerBase(other.placement.cell), 0.0F, false)) {
                     continue;
                 }
-                if (other.health < kTowerHealth) return true;
+                if (other.health < other.maxHealth) return true;
                 // M3：满血但带可驱散负面 -> 纯净化也算合法目标
                 if (other.effects.frozenRemaining > 0.0F || other.burnRemaining > 0.0F) return true;
             }
@@ -349,7 +348,7 @@ void Game::UpdateTowersM1(float deltaSeconds) {
 }
 
 void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
-    const int damage = kM1Damage[ClassIndex(tower.cls)];
+    const int damage = OperatorStatsFor(tower.cls).attack;
     const TileCoord origin = tower.placement.cell;
     const Facing facing = tower.placement.facing;
     const glm::vec3 base = TowerBase(origin);
@@ -520,20 +519,20 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
         }
     };
     const auto healTower = [&](Tower& target, int amount) {
-        target.health = std::min(kTowerHealth, target.health + amount);
+        target.health = std::min(target.maxHealth, target.health + amount);
     };
     // 医疗白名单：只认友方防御塔（阻路箱/浮板没有 HP，敌人永不入选）。
     const auto lowestHpFriendly = [&]() -> Tower* {
         Tower* best = nullptr;
         float bestFraction = 2.0F;
         for (Tower& other : m_towers) {
-            if (other.health >= kTowerHealth) continue;
+            if (other.health >= other.maxHealth) continue;
             if (!td::IsTargetInTowerRange(td::TowerClass::Medic, td::TowerMode::Default,
                                           origin, facing, false, m_grid, base,
                                           TowerBase(other.placement.cell), 0.0F, false)) {
                 continue;
             }
-            const float fraction = static_cast<float>(other.health) / static_cast<float>(kTowerHealth);
+            const float fraction = static_cast<float>(other.health) / static_cast<float>(other.maxHealth);
             if (fraction < bestFraction) {
                 bestFraction = fraction;
                 best = &other;
@@ -691,7 +690,7 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
             // 17f 触发帧处重新复核最低 HP% 友塔，期间被奶满会自动转向下一个。
             if (Tower* patient = lowestHpFriendly()) {
                 std::uint8_t flags = tower.combat.skillActive ? td::CombatVisualEvent::kSkill : 0;
-                if (patient->health * 5 < kTowerHealth * 2) flags |= td::CombatVisualEvent::kCritical;
+                if (patient->health * 5 < patient->maxHealth * 2) flags |= td::CombatVisualEvent::kCritical;
                 RecordMedicBeam(tower, *patient, 0, flags);
                 // M2 净化：每次有效治疗清 1 项可驱散状态（控制 -> DoT）
                 bool cleansed = false;
@@ -707,7 +706,7 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
                         base, TowerBase(patient->placement.cell), {0, 1, 0}, 0.0F, 0.46F, 0,
                         static_cast<std::uint8_t>(tower.combat.skillActive ? td::CombatVisualEvent::kSkill : 0)});
                 }
-                healTower(*patient, kMedicHeal);
+                healTower(*patient, OperatorStatsFor(tower.cls).heal);
                 // M3：强化期同时刷新翡翠晶幕
                 if (tower.combat.skillActive) {
                     patient->combat.emeraldVeilSec = 2.0F;
@@ -715,7 +714,7 @@ void Game::ResolveTowerAttackM1(Tower& tower, bool specialistSkill) {
             } else if (tower.combat.skillActive == false) {
                 // M3 常态满血纯净化：只清 1 项，不治疗、不产 SP
                 for (Tower& other : m_towers) {
-                    if (other.health < kTowerHealth) continue;
+                    if (other.health < other.maxHealth) continue;
                     if (!td::IsTargetInTowerRange(td::TowerClass::Medic, td::TowerMode::Default,
                                                   origin, facing, false, m_grid, base,
                                                   TowerBase(other.placement.cell), 0.0F, false)) {
@@ -821,7 +820,7 @@ void Game::ResolveTowerSkillM1(Tower& tower) {
             PushCombatVisualEvent({td::CombatVfxKind::MedicSkillBurst, owner, td::kInvalidEntity,
                 base, base, {static_cast<float>(step.x), 0.0F, static_cast<float>(step.z)},
                 0.0F, 0.58F, 0, td::CombatVisualEvent::kSkill});
-            struct Recipient { const Tower* tower = nullptr; int priorHealth = kTowerHealth + 1; };
+            struct Recipient { const Tower* tower = nullptr; int priorHealth = 0; };
             std::array<Recipient, 3> recipients{};
             for (Tower& other : m_towers) {
                 if (!td::IsTargetInTowerRange(td::TowerClass::Medic, td::TowerMode::Default,
@@ -831,11 +830,15 @@ void Game::ResolveTowerSkillM1(Tower& tower) {
                 }
                 Recipient candidate{&other, other.health};
                 for (auto& recipient : recipients) {
-                    if (candidate.priorHealth < recipient.priorHealth) std::swap(candidate, recipient);
+                    if (candidate.tower && (!recipient.tower ||
+                        candidate.priorHealth * recipient.tower->maxHealth <
+                        recipient.priorHealth * candidate.tower->maxHealth)) {
+                        std::swap(candidate, recipient);
+                    }
                 }
                 const bool hadDebuff = other.effects.frozenRemaining > 0.0F || other.burnRemaining > 0.0F;
-                if (other.health < kTowerHealth) {
-                    other.health = std::min(kTowerHealth, other.health + 2);
+                if (other.health < other.maxHealth) {
+                    other.health = std::min(other.maxHealth, other.health + OperatorStatsFor(tower.cls).skillHeal);
                 }
                 other.effects.frozenRemaining = 0.0F;
                 other.CleanseBurn();
@@ -850,7 +853,7 @@ void Game::ResolveTowerSkillM1(Tower& tower) {
                 const auto& recipient = recipients[i];
                 if (!recipient.tower) break;
                 const auto flags = static_cast<std::uint8_t>(td::CombatVisualEvent::kSkill |
-                    (recipient.priorHealth * 5 < kTowerHealth * 2 ? td::CombatVisualEvent::kCritical : 0));
+                    (recipient.priorHealth * 5 < recipient.tower->maxHealth * 2 ? td::CombatVisualEvent::kCritical : 0));
                 RecordMedicBeam(tower, *recipient.tower, static_cast<std::uint8_t>(i), flags);
             }
             break;
@@ -915,7 +918,7 @@ void Game::ResolveTowerSkillM1(Tower& tower) {
                                               TowerBase(other.placement.cell), 0.0F, false)) {
                     continue;
                 }
-                other.health = std::min(kTowerHealth, other.health + 3);
+                other.health = std::min(other.maxHealth, other.health + 3);
                 PushCombatVisualEvent({td::CombatVfxKind::DefenderHealPulse, owner, other.combat.id,
                     base, TowerBase(other.placement.cell), {0, 1, 0}, 0.0F, 0.56F, 0,
                     td::CombatVisualEvent::kSkill});

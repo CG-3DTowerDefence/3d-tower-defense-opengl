@@ -7100,8 +7100,8 @@ void SceneRenderer::DrawHealthBars(const Game& game, const glm::mat4& view, cons
                           {0.45F, 0.85F, 1.0F, 1.0F});
             anchor += cameraAxes[1] * 0.13F;
         }
-        if (storm || tower.health < Game::kTowerHealth) {
-            DrawStatusBar(cameraAxes, anchor, static_cast<float>(tower.health) / Game::kTowerHealth,
+        if (storm || tower.health < tower.maxHealth) {
+            DrawStatusBar(cameraAxes, anchor, static_cast<float>(tower.health) / tower.maxHealth,
                           {1.0F, 0.54F, 0.26F, 1.0F});
         }
     }

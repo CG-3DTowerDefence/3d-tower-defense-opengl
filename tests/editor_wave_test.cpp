@@ -84,5 +84,21 @@ int main() {
     CHECK(game.WaveStarted(1));
     cfg.waves.erase(cfg.waves.begin());
     CHECK(Rejected([&] { cfg.ValidateObstacles(level.grid); }));
+    // The game uses eight classes for both F3 playtests and custom map reloads.
+    LevelEditor battleEditor(Game::TowerRuleset::Classes8);
+    auto custom = Fixture();
+    custom.config.initialCost = 24;
+    custom.config.initialBaseHp = 18;
+    CHECK(battleEditor.Load(custom, "editor", false));
+    CHECK(battleEditor.Draft().config.initialCost == 10 && battleEditor.Draft().config.initialBaseHp == 1);
+    game.SetTowerRuleset(Game::TowerRuleset::Classes8);
+    CHECK(battleEditor.StashForPlaytest(game));
+    CHECK(game.Cost() == 10 && game.BaseHealth() == 1);
+    CHECK(game.GetRedeploySnapshotM1(td::TowerClass::Vanguard).deployCost == 8);
+    CHECK(game.OperatorStatsFor(td::TowerClass::Sniper).attack == 5);
+    CHECK(battleEditor.RestoreFromPlaytest());
+    game.SetPlayableLevel(RoundTrip(custom));
+    CHECK(game.BaseHealth() == 1 && game.Cost() == 10);
+    CHECK(game.OperatorStatsFor(td::TowerClass::Defender).maxHealth == 16);
     return Finish();
 }

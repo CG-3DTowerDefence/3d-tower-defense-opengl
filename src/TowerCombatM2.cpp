@@ -130,7 +130,7 @@ void Game::HealTowerFromGoldenTiles(float deltaSeconds) {
         tower.goldenHealProgress += deltaSeconds;
         while (tower.goldenHealProgress >= kGoldenHealSeconds) {
             tower.goldenHealProgress -= kGoldenHealSeconds;
-            if (tower.health < kTowerHealth) {
+            if (tower.health < tower.maxHealth) {
                 tower.health += 1;
             }
         }

@@ -77,7 +77,7 @@ void Game::AdvanceTowerFloor(Tower& tower, float seconds) {
             tower.health -= PeriodicTicks(tower.tileTick, seconds, kOriginiumTickSeconds, tower.health - 1);
             break;
         case TileEffect::Heal:
-            tower.health += PeriodicTicks(tower.tileTick, seconds, 1.0F, kTowerHealth - tower.health);
+            tower.health += PeriodicTicks(tower.tileTick, seconds, 1.0F, tower.maxHealth - tower.health);
             break;
         default:
             tower.tileTick = 0.0F;
@@ -93,7 +93,7 @@ void Game::AdvanceHealingInStorm(Tower& tower, float seconds) {
     const double hits = std::floor(stormTime);
     tower.tileTick = healTime - heals;
     tower.effects.stormTickProgress = stormTime - hits;
-    const auto heal = [&] { tower.health = std::min(kTowerHealth, tower.health + 1); };
+    const auto heal = [&] { tower.health = std::min(tower.maxHealth, tower.health + 1); };
     const auto hit = [&] { tower.health = std::max(1, tower.health - 1); };
     // Both effects tick once a second. Repeating a pair has the same result after its first clamp.
     if (heals > 0.0 && hits > 0.0) {

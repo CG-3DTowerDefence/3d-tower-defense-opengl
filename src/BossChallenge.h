@@ -6,6 +6,11 @@
 inline constexpr char kBossChallengeId[] = "custom_stage_5";
 
 struct BossState {
+    struct Stage {
+        float speed;
+        int attack;
+    };
+    inline static constexpr Stage stages[] = {{0.46F, 2}, {0.56F, 2}, {0.70F, 3}};
     int phase = 0;
     TileCoord target = kInvalidCell;
     float warning = 0.0F;

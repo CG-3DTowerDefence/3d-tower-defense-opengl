@@ -5,6 +5,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <initializer_list>
 #include <new>
 #ifdef _MSC_VER
 #include <malloc.h>
@@ -102,6 +103,54 @@ void TestBuiltins() {
         for (int i = 0; i < 120; ++i) g.Update(1.0F / 60);
         End("builtin");
     }
+}
+
+void TestCampaign() {
+    using C = td::TowerClass;
+    using F = Facing;
+    struct Drop { int second; C cls; TileCoord cell; F facing; bool fan = false; };
+    const auto play = [](const char* file, std::initializer_list<Drop> drops, int expectedKills) {
+        const auto json = ReadLevelJson(std::filesystem::path(TD_BUILTIN_LEVEL_DIR) / file);
+        CHECK(json.has_value());
+        auto level = ParseLevelJson(*json, LevelId::Builtin);
+        AddBossToFinalStage(level);
+        Game game;
+        game.SetTowerRuleset(Game::TowerRuleset::Classes8);
+        game.SetPlayableLevel(std::move(level));
+        Begin();
+        game.Reset();
+        CHECK(game.Cost() == 10 && game.BaseHealth() == 1);
+        CHECK(game.GetRedeploySnapshotM1(C::Vanguard).deployCost == 8);
+        int tick = 0;
+        for (; tick < 120 * 60 && game.IsPlaying(); ++tick) {
+            for (const auto& drop : drops) {
+                if (tick == drop.second * 60) {
+                    CHECK(game.PlaceTowerM1(drop.cell, drop.cls, drop.facing) == Game::Placement::Allowed);
+                    const auto* tower = game.FindTower(drop.cell);
+                    CHECK(tower && tower->health == tower->maxHealth);
+                }
+                if (drop.fan && tick == drop.second * 60 + 30)
+                    CHECK(game.TrySwitchTowerModeM1(drop.cell, td::TowerMode::Sniper_Fan));
+            }
+            if (!tick) game.StartWave();
+            game.Update(1.0F / 60);
+        }
+        CHECK(game.GetPhase() == Game::Phase::Victory && game.BaseHealth() == 1);
+        CHECK(game.WaveNumber() == 3 && game.Kills() == expectedKills && game.Enemies().empty());
+        game.Reset();
+        CHECK(game.BaseHealth() == 1 && game.Cost() == 10 && game.Towers().empty());
+        End(file);
+        std::printf("victory %.2fs, %d kills\n", tick / 60.0, expectedKills);
+    };
+    play("custom_stage.json", {{2,C::Sniper,{8,2},F::South,true}, {14,C::Defender,{9,3},F::East}}, 24);
+    play("custom_stage_2.json", {{2,C::Sniper,{6,5},F::South,true}}, 28);
+    play("custom_stage_3.json", {{2,C::Sniper,{2,2},F::East,true}, {10,C::Vanguard,{5,3},F::East},
+                                 {16,C::Vanguard,{4,3},F::East}}, 24);
+    play("custom_stage_4.json", {{0,C::Vanguard,{2,2},F::North}, {4,C::Vanguard,{7,4},F::South},
+                                 {10,C::Sniper,{7,3},F::West,true}, {18,C::Sniper,{4,2},F::West}}, 26);
+    play("custom_stage_5.json", {{2,C::Defender,{8,1},F::North}, {14,C::Defender,{7,3},F::North},
+                                 {26,C::Sniper,{9,1},F::South}, {38,C::Defender,{10,3},F::East},
+                                 {50,C::Sniper,{7,2},F::East}}, 28);
 }
 
 LevelData MixedLevel() {
@@ -393,6 +442,7 @@ int main() {
     CombatStorageTest::Edges();
     TestCapacity();
     TestBuiltins();
+    TestCampaign();
     CombatStorageTest::Mixed();
     CombatStorageTest::SplitCarriers();
     CombatStorageTest::Volley();

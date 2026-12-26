@@ -107,6 +107,7 @@ bool LevelEditor::Load(LevelData level, std::string_view key, bool readOnly, boo
             level.config.customId = "custom_level";
         }
     }
+    m_preview.ApplyBattleSettings(level.config);
     level.config.SyncPillarYaws();
     SyncLevelSpawnsAndGoals(level);
     std::string error;
@@ -183,8 +184,6 @@ bool LevelEditor::NewBlank(int cols, int rows, std::string_view displayName, std
     flat.config.customId = std::string(key);
     flat.config.name = displayName.empty() ? std::string(key) : std::string(displayName);
     flat.config.displayName = flat.config.name;
-    flat.config.initialCost = 10;
-    flat.config.initialBaseHp = 30;
     for (int z = 0; z < rows; ++z) {
         for (int x = 0; x < cols; ++x) {
             flat.grid.SetTile({x, z}, {TileKind::Build, 0.0F});
@@ -424,9 +423,10 @@ bool LevelEditor::StashForPlaytest(Game& game) {
         m_isReadOnly,
         m_editCols,
         m_editRows};
-    std::string error;
-    if (!game.TrySetLevel(snap.draft, &error)) {
-        SetMessage("试玩失败：" + error, true);
+    try {
+        game.SetPlayableLevel(snap.draft);
+    } catch (const std::exception& error) {
+        SetMessage(std::string("试玩失败：") + error.what(), true);
         return false;
     }
     m_playtestStash = std::move(snap);
