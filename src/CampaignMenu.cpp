@@ -108,6 +108,7 @@ CampaignMenu::CampaignMenu() {
 
 void CampaignMenu::Open(Page page) {
     m_page = page;
+    m_draggingVolume = false;
     m_focus = 0;
 }
 
@@ -128,7 +129,8 @@ void CampaignMenu::FramePreview(Camera& camera, const Game& game, float aspect) 
 }
 
 CampaignMenu::Request CampaignMenu::Draw(const Game& game, const std::vector<LevelFile>& levels,
-                                         const LevelFile* active, bool playtest, const char* error) {
+                                         const LevelFile* active, bool playtest, const char* error,
+                                         bool music, bool effects, int musicPercent) {
     const Canvas c(m_bold);
     c.Shade(m_page == Page::Stages);
     c.Brand();
@@ -256,5 +258,32 @@ CampaignMenu::Request CampaignMenu::Draw(const Game& game, const std::vector<Lev
             request = {items[i].action};
     }
     c.Text(70,658,16,muted,"W / S   选择       Enter   确认");
+    const auto audioSwitch = [&](float x, const char* label, bool on, Action action) {
+        const bool hover = c.Hover(x,648,146,36);
+        c.Rect(x,648,146,36,hover ? IM_COL32(37,82,103,242) : IM_COL32(22,39,54,225));
+        c.Text(x+12,657,16,white,label);
+        c.Text(x+110,657,16,on ? cyan : muted,on ? "开" : "关",true);
+        if (hover && ImGui::IsMouseClicked(0)) request = {action};
+    };
+    audioSwitch(355,"F6   配乐",music,Action::Music);
+    audioSwitch(774,"F7   音效",effects,Action::Effects);
+
+    constexpr float left = 521.f, width = 170.f;
+    const bool hoverVolume = c.Hover(left-10,648,width+20,36);
+    if (ImGui::IsMouseClicked(0)) m_draggingVolume = hoverVolume;
+    if (!ImGui::IsMouseDown(0)) m_draggingVolume = false;
+    if (m_draggingVolume && c.scale > 0.f) {
+        const float ratio = (ImGui::GetMousePos().x - c.P(left,666).x) / (width*c.scale);
+        musicPercent = static_cast<int>(std::round(std::clamp(ratio,0.f,1.f)*100.f));
+        request.musicPercent = musicPercent;
+    }
+    c.Rect(501,648,261,36,IM_COL32(22,39,54,225));
+    const float knob = left + width * static_cast<float>(musicPercent) / 100.f;
+    c.Line(left,666,left+width,666,rule,4);
+    c.Line(left,666,knob,666,music ? cyan : muted,4);
+    c.draw->AddCircleFilled(c.P(knob,666),(hoverVolume || m_draggingVolume ? 8.f : 6.f)*c.scale,white);
+    char percent[8];
+    std::snprintf(percent,sizeof(percent),"%d%%",musicPercent);
+    c.Text(706,657,16,music ? white : muted,percent,true);
     return request;
 }
