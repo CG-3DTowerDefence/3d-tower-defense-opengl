@@ -398,8 +398,9 @@ void Run(GLFWwindow* window) {
         RunRenderingBenchmark(window, shaderDir, hdr, replayScenario, replayVariant, replayOutput, histogram);
         return;
     }
-    PartyMode party(shaderDir.parent_path() / "audio");
     BattleAudio audio(shaderDir.parent_path() / "audio" / "battle");
+    // Close MCI before BattleAudio releases the thread's COM apartment.
+    PartyMode party(shaderDir.parent_path() / "audio");
     bool musicDown = false, effectsDown = false;
     bool quieterDown = false, louderDown = false;
     SceneRenderer renderer(shaderDir, hdr, grid);
