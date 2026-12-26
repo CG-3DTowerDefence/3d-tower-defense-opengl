@@ -26,8 +26,13 @@ function(td_set_warnings target)
     endif()
 endfunction()
 
-# 与 OpenGL 无关的纯数学/数据模块，测试目标也复用它们。
-set(TD_CORE_SOURCES
+# 无窗口模块只依赖数据和数学库。地图网格也供背景清单使用，无需引入战斗逻辑。
+add_library(td_grid STATIC src/MapGrid.cpp)
+target_include_directories(td_grid PUBLIC src)
+target_link_libraries(td_grid PUBLIC glm::glm)
+td_set_warnings(td_grid)
+
+add_library(td_core STATIC
     src/BossChallenge.cpp
     src/Blocking.cpp
     src/Camera.cpp
@@ -40,7 +45,6 @@ set(TD_CORE_SOURCES
     src/LevelMap.cpp
     src/EnemyRegistry.cpp
     src/LevelJson.cpp
-    src/MapGrid.cpp
     src/Picking.cpp
     src/Resonance.cpp
     src/ResonanceField.cpp
@@ -53,10 +57,32 @@ set(TD_CORE_SOURCES
     src/TowerRange.cpp
     src/TowerRangePreview.cpp
 )
+target_link_libraries(td_core PUBLIC td_grid)
+td_set_warnings(td_core)
+
+# F3 和编辑器测试共用数据层，窗口和绘制代码保留在 tower_defense。
+add_library(editor_test_core STATIC src/LevelEditorData.cpp)
+target_link_libraries(editor_test_core PUBLIC td_core)
+td_set_warnings(editor_test_core)
+
+add_library(td_backdrop STATIC src/BackdropManifest.cpp)
+target_link_libraries(td_backdrop PUBLIC td_grid)
+td_set_warnings(td_backdrop)
+
+# cgltf 和 stb 的实现各编译一次，静态链接时按需提取模型和骨骼代码。
+add_library(td_model_data STATIC
+    src/ImageDecode.cpp
+    src/SkinnedModel.cpp
+    src/StaticModel.cpp
+    src/StaticRig.cpp
+)
+target_include_directories(td_model_data PUBLIC src PRIVATE ${CGLTF_INCLUDE_DIR})
+target_include_directories(td_model_data SYSTEM PRIVATE ${STB_INCLUDE_DIR})
+target_link_libraries(td_model_data PUBLIC glm::glm)
+td_set_warnings(td_model_data)
 
 add_executable(tower_defense
     src/main.cpp
-    ${TD_CORE_SOURCES}
     src/Mesh.cpp
     src/DynamicLights.cpp
     src/GpuDrivenRenderer.cpp
@@ -76,7 +102,6 @@ add_executable(tower_defense
     src/GuidePreview.cpp
     src/HudRenderer.cpp
     src/IblEnvironment.cpp
-    src/ImageDecode.cpp
     src/PartyMode.cpp
     src/BattleAudio.cpp
     src/PbrMaterial.cpp
@@ -85,10 +110,8 @@ add_executable(tower_defense
     src/Primitives.cpp
     src/RenderDebugPanel.cpp
     src/LevelEditor.cpp
-    src/LevelEditorData.cpp
     src/RenderPipeline.cpp
     src/RenderTargets.cpp
-    src/BackdropManifest.cpp
     src/SceneBackdrop.cpp
     src/SceneRenderer.cpp
     src/SceneEnvironment.cpp
@@ -99,12 +122,9 @@ add_executable(tower_defense
     src/ShadowMap.cpp
     src/ShadowProjection.cpp
     src/SkinnedMesh.cpp
-    src/SkinnedModel.cpp
     src/SkyAtmosphere.cpp
     src/SpotShadowAtlas.cpp
     src/StaticMesh.cpp
-    src/StaticModel.cpp
-    src/StaticRig.cpp
     src/TowerRigPose.cpp
     src/TowerGallery.cpp
     src/TerrainMaterials.cpp
@@ -120,10 +140,12 @@ target_compile_definitions(tower_defense PRIVATE
     TD_SHADER_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders"
 )
 target_link_libraries(tower_defense PRIVATE
+    editor_test_core
+    td_backdrop
+    td_model_data
     glfw
     glad::glad
     imgui::imgui
-    glm::glm
     OpenGL::GL
     gdi32
     winmm xaudio2 ole32
@@ -195,210 +217,62 @@ add_dependencies(tower_defense tower_defense_assets)
 
 enable_testing()
 
-add_executable(camera_picking_test
-    tests/camera_picking_test.cpp
-    ${TD_CORE_SOURCES}
-)
-target_include_directories(camera_picking_test PRIVATE src)
-target_link_libraries(camera_picking_test PRIVATE glm::glm)
-td_set_warnings(camera_picking_test)
-add_test(NAME camera_picking_test COMMAND camera_picking_test)
+# 每个测试保留独立的入口和进程。路径宏只作用于读取它们的测试源码。
+function(td_add_test name)
+    add_executable(${name} tests/${name}.cpp)
+    target_include_directories(${name} PRIVATE src)
+    if(ARGN)
+        target_link_libraries(${name} PRIVATE ${ARGN})
+    endif()
+    td_set_warnings(${name})
+    add_test(NAME ${name} COMMAND ${name})
+endfunction()
 
-add_executable(game_test tests/game_test.cpp ${TD_CORE_SOURCES})
-target_include_directories(game_test PRIVATE src)
-target_link_libraries(game_test PRIVATE glm::glm)
-td_set_warnings(game_test)
-add_test(NAME game_test COMMAND game_test)
+td_add_test(camera_picking_test td_core)
+td_add_test(game_test td_core)
+td_add_test(fixed_timestep_test td_core)
+td_add_test(damage_ownership_test td_core)
+td_add_test(level_persistence_safety_test td_core)
+td_add_test(dynamic_topology_test td_core)
+td_add_test(combat_lifecycle_test td_core)
+td_add_test(enemy_registry_test td_core)
+td_add_test(enemy_json_roundtrip_test td_core)
+td_add_test(enemy_mechanics_test td_core)
+td_add_test(freeze_control_test td_core)
+td_add_test(combat_no_alloc_test td_core)
+td_add_test(deployment_test td_core)
+td_add_test(environment_test td_core)
+td_add_test(economy_test td_core)
+td_add_test(route_test td_core)
+td_add_test(terrain_test td_core)
+td_add_test(displacement_test td_core)
+td_add_test(blocking_test td_core)
+td_add_test(enemy_combat_test td_core)
 
-add_executable(fixed_timestep_test tests/fixed_timestep_test.cpp ${TD_CORE_SOURCES})
-target_include_directories(fixed_timestep_test PRIVATE src)
-target_link_libraries(fixed_timestep_test PRIVATE glm::glm)
-td_set_warnings(fixed_timestep_test)
-add_test(NAME fixed_timestep_test COMMAND fixed_timestep_test)
+# 纯头文件契约测试，不链接核心库或 GLM。
+td_add_test(tower_combat_m1_test)
+td_add_test(tower_m1_loop_test td_core)
+td_add_test(tower_m2_mechanics_test td_core)
+td_add_test(tower_m3_skills_test td_core)
+td_add_test(tower_directional_range_test td_core)
 
-add_executable(damage_ownership_test tests/damage_ownership_test.cpp ${TD_CORE_SOURCES})
-target_include_directories(damage_ownership_test PRIVATE src)
-target_link_libraries(damage_ownership_test PRIVATE glm::glm)
-td_set_warnings(damage_ownership_test)
-add_test(NAME damage_ownership_test COMMAND damage_ownership_test)
+# 动画桥测试自带 CGLTF_IMPLEMENTATION，保持与模型库隔离。
+td_add_test(tower_anim_bridge_test glm::glm)
+target_include_directories(tower_anim_bridge_test PRIVATE ${CGLTF_INCLUDE_DIR})
+td_add_test(model_test td_model_data)
+td_add_test(backdrop_test td_backdrop td_model_data)
 
-add_executable(level_persistence_safety_test tests/level_persistence_safety_test.cpp ${TD_CORE_SOURCES})
-target_include_directories(level_persistence_safety_test PRIVATE src)
-target_link_libraries(level_persistence_safety_test PRIVATE glm::glm)
-td_set_warnings(level_persistence_safety_test)
-add_test(NAME level_persistence_safety_test COMMAND level_persistence_safety_test)
+td_add_test(boss_challenge_test td_core)
+td_add_test(editor_template_test editor_test_core)
+td_add_test(editor_wave_test editor_test_core)
+td_add_test(editor_obstacle_test editor_test_core)
 
-add_executable(dynamic_topology_test tests/dynamic_topology_test.cpp ${TD_CORE_SOURCES})
-target_include_directories(dynamic_topology_test PRIVATE src)
-target_link_libraries(dynamic_topology_test PRIVATE glm::glm)
-td_set_warnings(dynamic_topology_test)
-add_test(NAME dynamic_topology_test COMMAND dynamic_topology_test)
-
-add_executable(combat_lifecycle_test tests/combat_lifecycle_test.cpp ${TD_CORE_SOURCES})
-target_include_directories(combat_lifecycle_test PRIVATE src)
-target_link_libraries(combat_lifecycle_test PRIVATE glm::glm)
-td_set_warnings(combat_lifecycle_test)
-add_test(NAME combat_lifecycle_test COMMAND combat_lifecycle_test)
-
-add_executable(enemy_registry_test tests/enemy_registry_test.cpp ${TD_CORE_SOURCES})
-target_include_directories(enemy_registry_test PRIVATE src)
-target_link_libraries(enemy_registry_test PRIVATE glm::glm)
-td_set_warnings(enemy_registry_test)
-add_test(NAME enemy_registry_test COMMAND enemy_registry_test)
-
-add_executable(enemy_json_roundtrip_test tests/enemy_json_roundtrip_test.cpp ${TD_CORE_SOURCES})
-target_include_directories(enemy_json_roundtrip_test PRIVATE src)
-target_link_libraries(enemy_json_roundtrip_test PRIVATE glm::glm)
-target_compile_definitions(enemy_json_roundtrip_test PRIVATE
-    TD_TEST_LEVEL_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
-    TD_BUILTIN_LEVEL_DIR="${TD_ASSETS}/levels"
-)
-td_set_warnings(enemy_json_roundtrip_test)
-add_test(NAME enemy_json_roundtrip_test COMMAND enemy_json_roundtrip_test)
-
-add_executable(enemy_mechanics_test tests/enemy_mechanics_test.cpp ${TD_CORE_SOURCES})
-target_include_directories(enemy_mechanics_test PRIVATE src)
-target_link_libraries(enemy_mechanics_test PRIVATE glm::glm)
-td_set_warnings(enemy_mechanics_test)
-add_test(NAME enemy_mechanics_test COMMAND enemy_mechanics_test)
-
-add_executable(freeze_control_test tests/freeze_control_test.cpp ${TD_CORE_SOURCES})
-target_include_directories(freeze_control_test PRIVATE src)
-target_link_libraries(freeze_control_test PRIVATE glm::glm)
-td_set_warnings(freeze_control_test)
-add_test(NAME freeze_control_test COMMAND freeze_control_test)
-
-add_executable(combat_no_alloc_test tests/combat_no_alloc_test.cpp ${TD_CORE_SOURCES})
-target_include_directories(combat_no_alloc_test PRIVATE src)
-target_link_libraries(combat_no_alloc_test PRIVATE glm::glm)
-target_compile_definitions(combat_no_alloc_test PRIVATE TD_BUILTIN_LEVEL_DIR="${TD_ASSETS}/levels")
-td_set_warnings(combat_no_alloc_test)
-add_test(NAME combat_no_alloc_test COMMAND combat_no_alloc_test)
-
-add_executable(deployment_test tests/deployment_test.cpp ${TD_CORE_SOURCES})
-target_include_directories(deployment_test PRIVATE src)
-target_link_libraries(deployment_test PRIVATE glm::glm)
-td_set_warnings(deployment_test)
-add_test(NAME deployment_test COMMAND deployment_test)
-
-add_executable(environment_test tests/environment_test.cpp ${TD_CORE_SOURCES})
-target_include_directories(environment_test PRIVATE src)
-target_link_libraries(environment_test PRIVATE glm::glm)
-td_set_warnings(environment_test)
-add_test(NAME environment_test COMMAND environment_test)
-
-add_executable(economy_test tests/economy_test.cpp ${TD_CORE_SOURCES})
-target_include_directories(economy_test PRIVATE src)
-target_link_libraries(economy_test PRIVATE glm::glm)
-td_set_warnings(economy_test)
-add_test(NAME economy_test COMMAND economy_test)
-
-add_executable(route_test tests/route_test.cpp ${TD_CORE_SOURCES})
-target_include_directories(route_test PRIVATE src)
-target_link_libraries(route_test PRIVATE glm::glm)
-target_compile_definitions(route_test PRIVATE
-    TD_TEST_LEVEL_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
-    TD_BUILTIN_LEVEL_DIR="${TD_ASSETS}/levels"
-)
-td_set_warnings(route_test)
-add_test(NAME route_test COMMAND route_test)
-
-add_executable(terrain_test tests/terrain_test.cpp ${TD_CORE_SOURCES})
-target_include_directories(terrain_test PRIVATE src)
-target_link_libraries(terrain_test PRIVATE glm::glm)
-td_set_warnings(terrain_test)
-add_test(NAME terrain_test COMMAND terrain_test)
-
-add_executable(displacement_test tests/displacement_test.cpp ${TD_CORE_SOURCES})
-target_include_directories(displacement_test PRIVATE src)
-target_link_libraries(displacement_test PRIVATE glm::glm)
-td_set_warnings(displacement_test)
-add_test(NAME displacement_test COMMAND displacement_test)
-
-add_executable(blocking_test tests/blocking_test.cpp ${TD_CORE_SOURCES})
-target_include_directories(blocking_test PRIVATE src)
-target_link_libraries(blocking_test PRIVATE glm::glm)
-td_set_warnings(blocking_test)
-add_test(NAME blocking_test COMMAND blocking_test)
-
-add_executable(enemy_combat_test tests/enemy_combat_test.cpp ${TD_CORE_SOURCES})
-target_include_directories(enemy_combat_test PRIVATE src)
-target_link_libraries(enemy_combat_test PRIVATE glm::glm)
-td_set_warnings(enemy_combat_test)
-add_test(NAME enemy_combat_test COMMAND enemy_combat_test)
-
-# 纯头文件的无依赖塔防战斗骨架测试（8 职业契约 / 限制器 / 状态机）。
-add_executable(tower_combat_m1_test tests/tower_combat_m1_test.cpp)
-target_include_directories(tower_combat_m1_test PRIVATE src)
-td_set_warnings(tower_combat_m1_test)
-add_test(NAME tower_combat_m1_test COMMAND tower_combat_m1_test)
-
-add_executable(tower_m1_loop_test tests/tower_m1_loop_test.cpp ${TD_CORE_SOURCES})
-target_include_directories(tower_m1_loop_test PRIVATE src)
-target_link_libraries(tower_m1_loop_test PRIVATE glm::glm)
-td_set_warnings(tower_m1_loop_test)
-add_test(NAME tower_m1_loop_test COMMAND tower_m1_loop_test)
-
-add_executable(tower_m2_mechanics_test tests/tower_m2_mechanics_test.cpp ${TD_CORE_SOURCES})
-target_include_directories(tower_m2_mechanics_test PRIVATE src)
-target_link_libraries(tower_m2_mechanics_test PRIVATE glm::glm)
-td_set_warnings(tower_m2_mechanics_test)
-add_test(NAME tower_m2_mechanics_test COMMAND tower_m2_mechanics_test)
-
-add_executable(tower_m3_skills_test tests/tower_m3_skills_test.cpp ${TD_CORE_SOURCES})
-target_include_directories(tower_m3_skills_test PRIVATE src)
-target_link_libraries(tower_m3_skills_test PRIVATE glm::glm)
-td_set_warnings(tower_m3_skills_test)
-add_test(NAME tower_m3_skills_test COMMAND tower_m3_skills_test)
-
-add_executable(tower_directional_range_test tests/tower_directional_range_test.cpp ${TD_CORE_SOURCES})
-target_include_directories(tower_directional_range_test PRIVATE src)
-target_link_libraries(tower_directional_range_test PRIVATE glm::glm)
-td_set_warnings(tower_directional_range_test)
-add_test(NAME tower_directional_range_test COMMAND tower_directional_range_test)
-
-add_executable(tower_anim_bridge_test tests/tower_anim_bridge_test.cpp)
-target_include_directories(tower_anim_bridge_test PRIVATE src ${CGLTF_INCLUDE_DIR})
-target_compile_definitions(tower_anim_bridge_test PRIVATE
-    TD_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
-)
-target_link_libraries(tower_anim_bridge_test PRIVATE glm::glm)
-td_set_warnings(tower_anim_bridge_test)
-add_test(NAME tower_anim_bridge_test COMMAND tower_anim_bridge_test)
-
-add_executable(model_test tests/model_test.cpp src/SkinnedModel.cpp src/StaticModel.cpp src/StaticRig.cpp src/ImageDecode.cpp)
-target_include_directories(model_test PRIVATE src ${CGLTF_INCLUDE_DIR})
-target_include_directories(model_test SYSTEM PRIVATE ${STB_INCLUDE_DIR})
-target_compile_definitions(model_test PRIVATE
-    TD_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
-)
-target_link_libraries(model_test PRIVATE glm::glm)
-td_set_warnings(model_test)
-add_test(NAME model_test COMMAND model_test)
-
-add_executable(backdrop_test tests/backdrop_test.cpp src/BackdropManifest.cpp src/MapGrid.cpp src/SkinnedModel.cpp src/StaticModel.cpp src/ImageDecode.cpp)
-target_include_directories(backdrop_test PRIVATE src ${CGLTF_INCLUDE_DIR})
-target_include_directories(backdrop_test SYSTEM PRIVATE ${STB_INCLUDE_DIR})
-target_compile_definitions(backdrop_test PRIVATE
-    TD_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
-)
-target_link_libraries(backdrop_test PRIVATE glm::glm)
-td_set_warnings(backdrop_test)
-add_test(NAME backdrop_test COMMAND backdrop_test)
-
-# The same editor commands used by F3, without the window or drawing translation units.
-add_library(editor_test_core STATIC src/LevelEditorData.cpp ${TD_CORE_SOURCES})
-target_include_directories(editor_test_core PUBLIC src)
-target_link_libraries(editor_test_core PUBLIC glm::glm)
-td_set_warnings(editor_test_core)
-add_executable(boss_challenge_test tests/boss_challenge_test.cpp)
-target_link_libraries(boss_challenge_test PRIVATE editor_test_core)
-target_compile_definitions(boss_challenge_test PRIVATE TD_BUILTIN_LEVEL_DIR="${TD_ASSETS}/levels")
-td_set_warnings(boss_challenge_test)
-add_test(NAME boss_challenge_test COMMAND boss_challenge_test)
-foreach(test IN ITEMS editor_template_test editor_wave_test editor_obstacle_test)
-    add_executable(${test} tests/${test}.cpp)
-    target_link_libraries(${test} PRIVATE editor_test_core)
-    td_set_warnings(${test})
-    add_test(NAME ${test} COMMAND ${test})
+foreach(test IN ITEMS enemy_json_roundtrip_test route_test)
+    target_compile_definitions(${test} PRIVATE TD_TEST_LEVEL_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+endforeach()
+foreach(test IN ITEMS enemy_json_roundtrip_test route_test combat_no_alloc_test boss_challenge_test)
+    target_compile_definitions(${test} PRIVATE TD_BUILTIN_LEVEL_DIR="${TD_ASSETS}/levels")
+endforeach()
+foreach(test IN ITEMS tower_anim_bridge_test model_test backdrop_test)
+    target_compile_definitions(${test} PRIVATE TD_ASSET_DIR="${TD_ASSETS}")
 endforeach()
