@@ -39,8 +39,6 @@ Game::Game(LevelData level, bool legacy, int cost, bool overrideCost)
       m_routes(m_grid, Goals(), m_boxes, std::nullopt, m_levelConfig.portals),
       m_breachRoutes(m_grid, Goals(), m_boxes, std::nullopt, m_levelConfig.portals),
       m_usesLegacyWavePlan(legacy),
-      m_baseHealth(std::clamp(m_levelConfig.initialBaseHp, 1, 999)),
-      m_maxBaseHealth(std::clamp(m_levelConfig.initialBaseHp, 1, 999)),
       m_initialCost(std::clamp(cost, 0, kMaxCost)),
       m_ctorCostOverride(overrideCost),
       m_cost(m_initialCost) {
@@ -851,6 +849,12 @@ void Game::CheatFillSp() {
     for (auto& tower : m_towers) {
         if (tower.m1Combat) tower.combat.sp = tower.combat.maxSp;
     }
+}
+
+void Game::CheatRestoreBaseHealth() {
+    if (!IsPlaying() || m_baseHealth >= kCheatBaseHealth) return;
+    m_maxBaseHealth = std::max(m_maxBaseHealth, kCheatBaseHealth);
+    m_baseHealth = kCheatBaseHealth;
 }
 
 void Game::UpdateEconomy(float deltaSeconds) {
@@ -2462,6 +2466,8 @@ void Game::Reset() {
     }
     m_nextEnemyId = 1;
     m_nextDeployOrder = 0;
+    // The F2 health boost only lasts for the current battle.
+    m_maxBaseHealth = std::clamp(m_levelConfig.initialBaseHp, 1, 999);
     m_baseHealth = m_maxBaseHealth;
     m_kills = 0;
     m_cost = m_operatorProfile == td::OperatorProfile::Battle ? kInitialCost : m_initialCost;

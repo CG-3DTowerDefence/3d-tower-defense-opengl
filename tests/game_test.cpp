@@ -27,6 +27,23 @@ void RunWave(Game& game) {
     }
 }
 
+void TestBaseHealthCheat() {
+    Game game;
+    game.CheatRestoreBaseHealth();
+    game.StartWave();
+    for (int frame = 0; frame < 1500 && game.BaseHealth() == 99; ++frame) {
+        game.Update(1.0F / 60.0F);
+    }
+    Expect(game.BaseHealth() < 99 && game.MaxBaseHealth() == 99,
+           "breaches still damage the boosted base");
+    game.CheatRestoreBaseHealth();
+    Expect(game.BaseHealth() == 99 && game.MaxBaseHealth() == 99,
+           "boosting again refills health without stacking");
+    game.Reset();
+    Expect(game.BaseHealth() == Game::kInitialBaseHealth && game.MaxBaseHealth() == Game::kInitialBaseHealth,
+           "reset restores the level's original health and cap");
+}
+
 void TestIntermissionAndSpawns() {
     Game game(Game::kMaxCost);
     game.ForceEnvironment(EnvironmentState::Normal);
@@ -184,6 +201,7 @@ void TestPinkSheepBurst() {
 } // namespace
 
 int main() {
+    TestBaseHealthCheat();
     Expect(std::abs(td::DeathGhostDuration(0.55F, td::DeathGhostTier::Normal) - 0.55F) < 1.0e-5F &&
            std::abs(td::DeathGhostDuration(0.55F, td::DeathGhostTier::Elite) - 0.85F) < 1.0e-5F &&
            std::abs(td::DeathGhostDuration(0.55F, td::DeathGhostTier::Boss) - 1.45F) < 1.0e-5F,

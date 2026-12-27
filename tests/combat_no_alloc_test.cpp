@@ -137,8 +137,14 @@ void TestCampaign() {
         }
         CHECK(game.GetPhase() == Game::Phase::Victory && game.BaseHealth() == 1);
         CHECK(game.WaveNumber() == 3 && game.Kills() == expectedKills && game.Enemies().empty());
+        game.CheatRestoreBaseHealth();
+        CHECK(game.BaseHealth() == 1 && game.MaxBaseHealth() == 1);
         game.Reset();
         CHECK(game.BaseHealth() == 1 && game.Cost() == 10 && game.Towers().empty());
+        game.CheatRestoreBaseHealth();
+        CHECK(game.BaseHealth() == 99 && game.MaxBaseHealth() == 99 && game.Level().initialBaseHp == 1);
+        game.Reset();
+        CHECK(game.BaseHealth() == 1 && game.MaxBaseHealth() == 1);
         End(file);
         std::printf("victory %.2fs, %d kills\n", tick / 60.0, expectedKills);
     };
@@ -336,6 +342,8 @@ struct CombatStorageTest {
         CHECK(g.Cost() == Game::kMaxCost && g.m_costProgress == 0.0 && g.VanguardCostPulseSeq() == pulse);
         g.CheatFillSp();
         CHECK(g.IsPaused() && g.Towers().size() == 8);
+        g.CheatRestoreBaseHealth();
+        CHECK(g.IsPaused() && g.BaseHealth() == 99 && g.MaxBaseHealth() == 99);
         for (const auto& tower : g.Towers()) {
             CHECK(tower.combat.sp == tower.combat.maxSp && !tower.combat.skillActive);
         }

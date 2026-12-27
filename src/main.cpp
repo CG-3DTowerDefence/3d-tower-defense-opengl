@@ -1328,6 +1328,7 @@ void Run(GLFWwindow* window) {
                 switch (battleHud.DrawCheatConsole(game, cheatOpen)) {
                 case BattleHud::CheatAction::AddCost: game.CheatAddCost(); break;
                 case BattleHud::CheatAction::FillSp: game.CheatFillSp(); break;
+                case BattleHud::CheatAction::RestoreBaseHealth: game.CheatRestoreBaseHealth(); break;
                 case BattleHud::CheatAction::None: break;
                 }
             }

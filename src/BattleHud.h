@@ -32,7 +32,7 @@ struct BattleHudActions {
 
 class BattleHud {
 public:
-    enum class CheatAction { None, AddCost, FillSp };
+    enum class CheatAction { None, AddCost, FillSp, RestoreBaseHealth };
     CheatAction DrawCheatConsole(const Game& game, bool& open) const;
 
     // 只读读取 Game 与 Deployment，通过 ImGui 绘制 8 职业风格 A 中文底栏与点选详情卡。
