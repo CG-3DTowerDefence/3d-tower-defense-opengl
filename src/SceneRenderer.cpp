@@ -236,6 +236,18 @@ glm::vec3 TowerEmissionColor(TowerPreset preset) {
     return {0.08F, 0.52F, 1.0F};
 }
 
+glm::vec4 EnemyModelTint(const Game& game, const Game::Enemy& enemy) {
+    glm::vec4 tint{enemy.colorTint, 1.0F};
+    if (game.IsBoss(enemy)) {
+        // Modulate the albedo. Flat emission washes out the dark parts of the outfit.
+        const auto& boss = game.Boss();
+        const float heat = static_cast<float>(std::max(0, boss.phase - 1)) * 0.13F +
+                           (boss.warning > 0.0F ? 0.15F : 0.0F);
+        tint *= glm::vec4{1.0F + heat, 1.0F - heat, 1.0F - heat, 1.0F};
+    }
+    return tint;
+}
+
 float SkinnedEnemyYaw(const Game& game, const Game::Enemy& enemy, glm::vec3 base) {
     glm::vec3 direction{0.0F, 0.0F, 1.0F};
     if (enemy.blockedBy) {
@@ -243,6 +255,11 @@ float SkinnedEnemyYaw(const Game& game, const Game::Enemy& enemy, glm::vec3 base
     } else if (enemy.forced) {
         direction = enemy.forced->end - enemy.forced->start;
     } else if (enemy.movementTarget) {
+        // The target is the entrance itself during the stop, so the direction is zero.
+        if (enemy.waypointWaitRemaining > 0.0F && game.IsBoss(enemy)) {
+            if (const auto* portal = game.FindPortalEntry(*enemy.movementTarget))
+                return FacingToYaw(portal->entryFacing) + kPi;
+        }
         direction = game.Grid().CellCenter(*enemy.movementTarget) - base;
     }
     const glm::vec2 flat{direction.x, direction.z};
@@ -1005,7 +1022,8 @@ void SceneRenderer::PrepareEnemyPose(EnemyPose& pose, const Game& game, const Ga
     const float scale = baseScale * enemy.visualScale;
 
     const bool blocked = enemy.blockedBy.has_value();
-    const bool moving = enemy.forced.has_value() || enemy.movementTarget.has_value();
+    const bool waiting = enemy.waypointWaitRemaining > 0.0F && !enemy.forced;
+    const bool moving = !waiting && (enemy.forced.has_value() || enemy.movementTarget.has_value());
     const bool spawning = enemy.spawnBurstElapsed < Game::kEnemySpawnBurstSeconds;
 
     int clip = idleClip;
@@ -1032,7 +1050,11 @@ void SceneRenderer::PrepareEnemyPose(EnemyPose& pose, const Game& game, const Ga
             time = blocked ? std::min(time, duration) : std::fmod(time, duration);
         }
     }
-    if (boss && game.Boss().warning > 0.0F && attackClip >= 0) {
+    if (boss && waiting) {
+        // Hold a planted pose throughout the portal countdown, including cast telegraphs.
+        clip = idleClip >= 0 ? idleClip : 0;
+        time = 0.0F;
+    } else if (boss && game.Boss().warning > 0.0F && attackClip >= 0) {
         clip = attackClip;
         time = 0.55F * (1.0F - game.Boss().warning / BossState::kCastSeconds);
     }
@@ -3855,7 +3877,7 @@ void SceneRenderer::DrawDeathGhosts(const Game& game, const Camera& camera, cons
         if (ghost.mesh) {
             shader.SetMat4Array("uJoints", ghost.joints.data(), ghost.jointCount);
             shader.SetMat4Array("uPrevJoints", ghost.joints.data(), ghost.jointCount);
-            ghost.mesh->DrawMaterials(shader, m_pbr.Materials(), settings.pbr.enabled);
+            ghost.mesh->DrawMaterials(shader, m_pbr.Materials(), settings.pbr.enabled, ghost.mesh == m_bossMesh.get());
         } else {
             if (settings.pbr.enabled) m_pbr.Materials().Bind(shader, Surface::Stone);
             m_cube.Draw();
@@ -4128,12 +4150,7 @@ void SceneRenderer::DrawOpaque(const Game& game, const Camera& camera, const glm
         const EnemyHistory* prevEnemy = (histIt != m_enemyHistory.end() &&
                                          histIt->second.teleportGeneration == enemy.teleportGeneration)
             ? &histIt->second : nullptr;
-        glm::vec4 customTint{enemy.colorTint, 1.0F};
-        if (game.IsBoss(enemy)) {
-            const float heat = static_cast<float>(game.Boss().phase - 1) * 0.13F;
-            customTint = {1.0F + heat, 1.0F - heat, 1.0F - heat, 1.0F};
-            shader.SetFloat("uEmission", heat + (game.Boss().warning > 0.0F ? 0.25F : 0.0F));
-        }
+        glm::vec4 customTint = EnemyModelTint(game, enemy);
         if (stealthed) {
             // Spectral shadowy blue-violet cloak so stealthed enemies stand out clearly in both day & night.
             customTint = glm::mix(customTint, glm::vec4{0.34F, 0.36F, 0.72F, 1.0F}, 0.68F);
@@ -4149,7 +4166,7 @@ void SceneRenderer::DrawOpaque(const Game& game, const Camera& camera, const glm
             shader.SetVec4("uTint", baseTint * customTint);
             shader.SetMat3("uNormalMatrix", glm::inverseTranspose(glm::mat3(pose.model)));
             SetEnemyPose(pose, shader, prevEnemy);
-            pose.mesh->DrawMaterials(shader, m_pbr.Materials(), settings.pbr.enabled);
+            pose.mesh->DrawMaterials(shader, m_pbr.Materials(), settings.pbr.enabled, pose.mesh == m_bossMesh.get());
         } else {
             if (settings.pbr.enabled) {
                 m_pbr.Materials().Bind(shader, Surface::Stone);
@@ -6612,10 +6629,11 @@ void SceneRenderer::RenderPortals(const Game& game, const glm::mat4& mainView,
                     m_skinnedShader.SetFloat("uEmission", 0.0F);
                     m_skinnedShader.SetFloat("uHitFlash", HitFlash(game.Enemies()[i].hitFlashRemaining));
                     m_skinnedShader.SetFloat("uLighten", pose.lift > 0.0F ? 1.0F : 0.0F);
-                    m_skinnedShader.SetVec4("uTint", glm::vec4{game.Enemies()[i].colorTint, 1.0F});
+                    m_skinnedShader.SetVec4("uTint", EnemyModelTint(game, game.Enemies()[i]));
                     m_skinnedShader.SetMat3("uNormalMatrix", glm::inverseTranspose(glm::mat3(pose.model)));
                     SetEnemyPose(pose, m_skinnedShader, nullptr);
-                    pose.mesh->DrawMaterials(m_skinnedShader, m_pbr.Materials(), settings.pbr.enabled);
+                    pose.mesh->DrawMaterials(m_skinnedShader, m_pbr.Materials(), settings.pbr.enabled,
+                                             pose.mesh == m_bossMesh.get());
                 }
             }
 

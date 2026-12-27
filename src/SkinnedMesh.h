@@ -16,7 +16,8 @@ public:
     SkinnedMesh& operator=(SkinnedMesh&& other) noexcept;
 
     void Draw() const;
-    void DrawMaterials(const Shader& shader, const MaterialLibrary& library, bool pbr) const;
+    void DrawMaterials(const Shader& shader, const MaterialLibrary& library, bool pbr,
+                       bool legacyBaseColor = false) const;
     glm::vec3 BoundsMin() const { return m_boundsMin; }
     glm::vec3 BoundsMax() const { return m_boundsMax; }
 

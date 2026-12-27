@@ -114,16 +114,31 @@ void SkinnedMesh::Draw() const {
     glBindVertexArray(0);
 }
 
-void SkinnedMesh::DrawMaterials(const Shader& shader, const MaterialLibrary& library, bool pbr) const {
+void SkinnedMesh::DrawMaterials(const Shader& shader, const MaterialLibrary& library, bool pbr,
+                                bool legacyBaseColor) const {
+    // Some models supply all of their colour through the base map, without vertex colours.
+    constexpr GLuint baseUnit = 7; // uBaseColor in mesh.frag
+    const bool textured = !pbr && legacyBaseColor;
+    GLint previousBase = 0;
+    if (textured) glGetIntegeri_v(GL_TEXTURE_BINDING_2D, baseUnit, &previousBase);
     glBindVertexArray(m_vertexArray);
     for (const auto& part : m_parts) {
         if (pbr) {
             library.Bind(shader, part.material);
         } else {
             shader.SetVec4("uBaseColorFactor", part.material.factors.baseColor);
+            if (textured) {
+                const GLuint base = part.material.maps[BaseColor];
+                shader.SetInt("uLegacyBaseColor", base != 0);
+                if (base) glBindTextureUnit(baseUnit, base);
+            }
         }
         glDrawElements(GL_TRIANGLES, part.indexCount, GL_UNSIGNED_INT,
                        reinterpret_cast<const void*>(part.firstIndex * sizeof(std::uint32_t)));
     }
     glBindVertexArray(0);
+    if (textured) {
+        shader.SetInt("uLegacyBaseColor", 0);
+        glBindTextureUnit(baseUnit, static_cast<GLuint>(previousBase));
+    }
 }
