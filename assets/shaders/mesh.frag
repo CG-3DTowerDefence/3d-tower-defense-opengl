@@ -34,6 +34,7 @@ layout(binding = 10) uniform sampler2D uOcclusion;
 layout(binding = 11) uniform sampler2D uEmissive;
 
 uniform bool uPbr;
+uniform bool uLegacyBaseColor;
 uniform vec4 uBaseColorFactor = vec4(1.0);
 uniform vec4 uMaterialFactors; // Metallic, roughness, normal scale, AO strength.
 uniform vec3 uEmissiveFactor;
@@ -253,6 +254,7 @@ void main() {
     float visibility = uLit != 0 ? DirectVisibility(vWorldPosition, dxWorld, dyWorld, diffuse, layer, viewDepth) : 1.0;
     float light = uLit != 0 ? 0.48 + 0.52 * diffuse * visibility : 1.0;
     vec3 color = vColor * uBaseColorFactor.rgb * uTint.rgb * light;
+    if (uLegacyBaseColor) color *= texture(uBaseColor, vBaseMrUv.xy).rgb;
     float alpha = uTint.a;
     if (uFrostSurface != 0) {
         float veins = sin(dot(vWorldPosition.xz, vec2(11.0, 23.0))) *

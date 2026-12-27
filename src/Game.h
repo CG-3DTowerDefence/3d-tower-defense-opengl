@@ -28,6 +28,7 @@ public:
     static constexpr int kTowerHealth = 10;
     static constexpr float kDeploymentFreezeSeconds = 10.0F;
     static constexpr int kInitialBaseHealth = 50;
+    static constexpr int kCheatBaseHealth = 99;
     static constexpr int kInitialCost = 10;
     static constexpr int kMaxCost = 99;
     static constexpr double kLogicStepSeconds = 1.0 / 60.0;
@@ -454,6 +455,7 @@ public:
     int Cost() const { return m_cost; }
     void CheatAddCost();
     void CheatFillSp();
+    void CheatRestoreBaseHealth();
     int AvailableBoxes() const { return kMaxBoxes - static_cast<int>(m_boxes.size()); }
     float RedeployRemaining(TowerPreset preset) const { return m_redeploy[PresetIndex(preset)]; }
     bool IsPaused() const { return m_paused; }

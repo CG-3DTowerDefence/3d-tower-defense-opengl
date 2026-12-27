@@ -515,6 +515,15 @@ BattleHud::CheatAction BattleHud::DrawCheatConsole(const Game& game, bool& open)
         if (ImGui::Button("全体干员满技力", button)) action = CheatAction::FillSp;
         UiTheme::PopAccentButton();
         ImGui::EndDisabled();
+        ImGui::Separator();
+        if (display.y >= 500.0F) {
+            ImGui::TextColored(UiTheme::kAccentCyan, "蓝门生命  %d / %d", game.BaseHealth(), game.MaxBaseHealth());
+        }
+        ImGui::BeginDisabled(game.BaseHealth() >= Game::kCheatBaseHealth);
+        UiTheme::PushCyanActiveButton();
+        if (ImGui::Button("蓝门 99 血", button)) action = CheatAction::RestoreBaseHealth;
+        UiTheme::PopAccentButton();
+        ImGui::EndDisabled();
     }
     ImGui::End();
     return action;
