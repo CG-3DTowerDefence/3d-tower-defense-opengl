@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <initializer_list>
+#include <iterator>
 #include <string>
 #include <string_view>
 
@@ -346,6 +347,101 @@ void ControlsPage(const Panel& c, Preferences& p) {
     c.Text(418,418,18,"W A S D    平移                       鼠标右键或中键拖动    旋转",dim);
     c.Text(418,456,18,"Q / E  或滚轮    缩放              F    返回全景",dim);
 }
+
+struct ShortcutGroup {
+    const char* title;
+    struct Row { const char* keys; const char* action; };
+    Row rows[10];
+};
+
+constexpr ShortcutGroup shortcuts[] = {
+    {"战斗", {
+        {"空格", "准备时开战，战斗中暂停或继续"},
+        {"Enter", "开始第一波，或在波次间提前开波"},
+        {"T", "切换 1 倍和 2 倍战斗速度"},
+        {"R", "立即重新挑战当前关卡"},
+        {"V / Tab", "显示或隐藏敌人路线和风暴风向"},
+        {"左键单击", "点选干员、敌人或地块查看详情"},
+        {"右键单击", "返回上一步或关闭详情"},
+        {"Esc", "关闭作弊台或取消当前操作，空闲时打开暂停菜单"},
+        {"L", "切换减重演示，让重量为 2 的敌人减重 1 级"},
+    }},
+    {"部署", {
+        {"1 / 2 / 3 / 4", "依次选择先锋、近卫、重装、狙击"},
+        {"5 / 6 / 7 / 8", "依次选择术士、医疗、辅助、特种"},
+        {"左键点卡牌", "选择干员、阻路箱或浮板"},
+        {"左键点高亮格", "选定部署位置，阻路箱和浮板直接放置"},
+        {"移动鼠标再左键", "选择干员朝向并确认部署"},
+        {"右键 / Esc", "右键退回上一步，Esc 取消部署"},
+        {"Z", "释放所选干员已就绪的技能"},
+        {"C", "切换所选干员的作战形态"},
+        {"X / Delete", "撤退所选干员、收回阻路箱或清除落石"},
+    }},
+    {"镜头与声音", {
+        {"W A S D", "平移镜头"},
+        {"Q / E", "拉远或拉近镜头"},
+        {"滚轮", "向上拉近，向下拉远"},
+        {"右键或中键拖动", "旋转镜头并调整俯仰角"},
+        {"F", "返回战场全景"},
+        {"H", "进入或退出摄影模式，隐藏或恢复界面"},
+        {"F6 / F7", "分别开关关卡配乐和战斗音效"},
+        {"- / =", "降低或提高配乐音量，也可用小键盘 - / +"},
+    }},
+    {"菜单与图鉴", {
+        {"W / S 或上下键", "菜单选择项目，设置切换分类，图鉴切换条目"},
+        {"Enter / 空格", "菜单确认，选关时进入战场"},
+        {"Esc / 右键", "返回上一级，暂停菜单中继续游戏，设置中取消更改"},
+        {"方向键 / 滚轮", "选关时切换关卡，双击关卡进入战场"},
+        {"R", "暂停或结算时重新挑战"},
+        {"Tab", "图鉴切换干员与敌人，设置切到下一分类"},
+        {"左键拖动 / 双击", "在图鉴中旋转模型或重置视角"},
+        {"滚轮", "图鉴模型上缩放，模型外切换条目"},
+        {"Enter", "在设置中保存并返回"},
+    }},
+    {"功能键", {
+        {"F1", "开关渲染调试台"},
+        {"F2", "战斗中开关作弊台，可增加 99 费用或补满全员技力"},
+        {"F3", "打开关卡编辑器，在编辑与试玩之间切换"},
+        {"F4", "切换到下一张内置地图，战斗中使用会结束当前对局"},
+        {"F5", "重载着色器和关卡文件，关卡有改动时重开"},
+        {"F6 / F7", "分别开关关卡配乐和战斗音效"},
+        {"F8", "开关派对模式，让角色跟随音乐节拍律动"},
+        {"F9", "开始或停止电影镜头巡游"},
+        {"F10", "打开或关闭干员模型展示台"},
+    }},
+    {"编辑器", {
+        {"1 至 7", "切换底部工具分类，从选择到关卡设置"},
+        {"左键单击或拖动", "按当前工具选择、框选或绘制地块"},
+        {"Alt + 左键", "吸取地形类型和高度"},
+        {"[ / ]", "调整笔刷或选区高度，每次 0.25，也可用 PgDn / PgUp"},
+        {"R / G", "旋转物件、传送门或待粘贴选区"},
+        {"X", "清除选区物件和标记，无物件时删除地形"},
+        {"Ctrl+C / Ctrl+V", "复制选区，移到目标格后按 Ctrl+V 粘贴"},
+        {"Ctrl+Z / Ctrl+Y", "撤销或重做"},
+        {"Ctrl+S", "保存当前关卡"},
+        {"右键 / Esc", "取消工具或清空选区，空闲时按 Esc 退出编辑器"},
+    }},
+};
+
+void ShortcutsPage(const Panel& c, int& group) {
+    constexpr int count = static_cast<int>(std::size(shortcuts));
+    const float wheel = ImGui::GetIO().MouseWheel;
+    if (Press(ImGuiKey_LeftArrow) || wheel > 0.f) group = (group + count - 1) % count;
+    else if (Press(ImGuiKey_RightArrow) || wheel < 0.f) group = (group + 1) % count;
+    c.Text(908,94,17,"左右方向键或滚轮切换分组",dim);
+    constexpr float step = 742.f / count;
+    for (int i = 0; i < count; ++i) {
+        if (c.Button(418.f+step*static_cast<float>(i),148,step-6,36,shortcuts[i].title,i == group)) group = i;
+    }
+    float y = 198.f;
+    for (const auto& row : shortcuts[group].rows) {
+        if (!row.keys) break;
+        c.Rect(418,y,184,31,tile);
+        c.Text(430,y+4,18,row.keys,cyan,true);
+        c.Text(620,y+4,18,row.action);
+        y += 37.f;
+    }
+}
 } // namespace
 
 struct GameSettings::State {
@@ -355,7 +451,7 @@ struct GameSettings::State {
     fs::path file = ConfigPath();
     Preferences current = Defaults(), draft{};
     ImFont* bold;
-    int tab = 0, drag = 0;
+    int tab = 0, drag = 0, shortcutGroup = 0;
     bool active = false, applyDisplay = false;
     bool invalid = false, saveFailed = false;
     double saveAfter = -1;
@@ -411,6 +507,7 @@ void GameSettings::Open() {
     if (s.saveAfter >= 0) s.Store();
     s.draft = s.current;
     s.tab = 0;
+    s.shortcutGroup = 0;
     s.drag = 0;
     s.active = true;
 }
@@ -433,16 +530,18 @@ bool GameSettings::Draw() {
     c.Rect(96,85,36,4,cyan);
     c.Text(96,105,39,"游戏设置",ink,true);
 
-    constexpr const char* titles[] = {"屏幕显示","画面质量","声音设置","镜头控制"};
-    constexpr const char* labels[] = {"01     显示","02     画质","03     声音","04     操作"};
+    constexpr const char* titles[] = {"屏幕显示","画面质量","声音设置","镜头控制","按键说明"};
+    constexpr const char* labels[] = {"01     显示","02     画质","03     声音","04     操作","05     按键说明"};
+    constexpr int tabCount = static_cast<int>(std::size(titles));
+    static_assert(std::size(titles) == std::size(labels));
     const bool prev = Press(ImGuiKey_UpArrow) || Press(ImGuiKey_W);
     const bool next = Press(ImGuiKey_DownArrow) || Press(ImGuiKey_S) || Press(ImGuiKey_Tab);
-    if (prev || next) s.tab = (s.tab + (prev ? 3 : 1)) % 4;
-    for (int i = 0; i < 4; ++i) {
+    if (prev || next) s.tab = (s.tab + (prev ? tabCount-1 : 1)) % tabCount;
+    for (int i = 0; i < tabCount; ++i) {
         if (c.Button(96,198.f+static_cast<float>(i)*65.f,238,56,labels[i],i == s.tab)) s.tab = i;
     }
-    c.Text(96,501,16,"W / S     切换分类",dim);
-    c.Text(96,534,16,"Esc        取消并返回",dim);
+    c.Text(96,530,16,"W / S     切换分类",dim);
+    c.Text(96,557,16,"Esc        取消并返回",dim);
     c.Text(418,82,30,titles[s.tab],ink,true);
     c.Rect(418,132,736,1,line);
     c.Rect(418,130,42,3,cyan);
@@ -456,6 +555,7 @@ bool GameSettings::Draw() {
     case 1: GraphicsPage(c,p); break;
     case 2: SoundPage(c,p); break;
     case 3: ControlsPage(c,p); break;
+    case 4: ShortcutsPage(c,s.shortcutGroup); break;
     }
     c.Rect(418,572,736,1,line);
     if (s.saveFailed) c.Text(418,612,16,"无法保存，设置仅在本次运行有效。",amber);

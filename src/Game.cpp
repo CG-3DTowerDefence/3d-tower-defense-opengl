@@ -840,6 +840,19 @@ void Game::Advance(float deltaSeconds) {
     }
 }
 
+void Game::CheatAddCost() {
+    if (!IsPlaying()) return;
+    m_cost = std::min(kMaxCost, m_cost + 99);
+    if (m_cost == kMaxCost) m_costProgress = 0.0;
+}
+
+void Game::CheatFillSp() {
+    if (!IsPlaying()) return;
+    for (auto& tower : m_towers) {
+        if (tower.m1Combat) tower.combat.sp = tower.combat.maxSp;
+    }
+}
+
 void Game::UpdateEconomy(float deltaSeconds) {
     if (m_phase == Phase::Victory || m_phase == Phase::Defeat) {
         return;

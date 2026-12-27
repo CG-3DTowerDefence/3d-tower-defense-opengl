@@ -32,6 +32,9 @@ struct BattleHudActions {
 
 class BattleHud {
 public:
+    enum class CheatAction { None, AddCost, FillSp };
+    CheatAction DrawCheatConsole(const Game& game, bool& open) const;
+
     // 只读读取 Game 与 Deployment，通过 ImGui 绘制 8 职业风格 A 中文底栏与点选详情卡。
     // dragAimLocked 为 true 时（按住拖拽选向过程中）抑制底栏输入捕获，防止拖过底栏边缘时卡死或误触选卡。
     BattleHudActions Draw(const Game& game, const Deployment& deployment,
