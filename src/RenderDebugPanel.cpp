@@ -31,6 +31,7 @@ void LoadDebugFont(ImGuiIO& io) {
     glyphRanges.clear();
     ImFontGlyphRangesBuilder builder;
     builder.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
+    builder.AddText("作弊台");
     builder.AddText("√×★—·…“”‘’【】（）《》");
     // F3 template controls and registry names include less common CJK glyphs.
     builder.AddText("·不与个为义亡人从份伤位体例修倍偏允先光免入关兵兽写决冷减击分刑删制刺副力加动匿十半单卡卫却原只可名命四围图地坑型基增士处复外多大套子字定客害容射小巡差度建引径御徽怪成战手扣抗折护指挡损掷搭改攻放效数斗新无时普晶最未本术机板果染标框模次步死殊母每比毛法波深溅炸点烧热燃爆特狂狙率环生用由甲界疫疾白盾矛破础离秒称移程空突章签类粉精索红级组缩羊群者能腾自至航色节英范蓄血行被袭裂装观角认许请读越距踪身车载边过运近进远通速重量锤长间防阻降限除隐隔障集预飞首高黄默（），");
@@ -405,7 +406,7 @@ bool DrawTopHeader(RenderSettings& settings, const GpuTimer& timer, const Cinema
         return level.key == activeKey;
     });
     const char* label = current == levels.end() ? activeName : current->label.c_str();
-    if (ImGui::BeginCombo("关卡 (F2)", label)) {
+    if (ImGui::BeginCombo("关卡 (F4)", label)) {
         for (std::size_t i = 0; i < levels.size(); ++i) {
             ImGui::PushID(levels[i].key.c_str());
             if (ImGui::Selectable(levels[i].label.c_str(), levels[i].key == activeKey)) requestedLevel = i;

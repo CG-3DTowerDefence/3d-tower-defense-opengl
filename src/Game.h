@@ -452,6 +452,8 @@ public:
     int MaxBaseHealth() const { return m_maxBaseHealth; }
     int Kills() const { return m_kills; }
     int Cost() const { return m_cost; }
+    void CheatAddCost();
+    void CheatFillSp();
     int AvailableBoxes() const { return kMaxBoxes - static_cast<int>(m_boxes.size()); }
     float RedeployRemaining(TowerPreset preset) const { return m_redeploy[PresetIndex(preset)]; }
     bool IsPaused() const { return m_paused; }

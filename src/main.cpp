@@ -106,6 +106,7 @@ struct Input {
     bool partyDown = false;
     bool cinematicDown = false;
     bool debugDown = false;
+    bool cheatDown = false;
     bool levelDown = false;
     bool keyboardCaptured = false;
 
@@ -420,11 +421,12 @@ void Run(GLFWwindow* window) {
     using Action = CampaignMenu::Action;
     bool resumeOnClose = false;
     BattleHud battleHud;
+    bool cheatOpen = false;
     bool deployHasAimed = false;
     std::cout << "WASD move | Q/E or wheel zoom | RMB/MMB drag rotate | F overview\n"
                  "LMB card, tile, then direction | RMB click backs up | Esc cancels or opens menu\n"
                  "Space start/pause/resume | Enter start | T speed | R restart | L lighten weight 2 | F6 music | F7 effects | F8 party mode\n"
-                 "Click a placed tower or box to inspect it | X/Delete retreat | F1 rendering debug | F2 switch level | F3 level editor | F5 reload shaders/level | H photo mode | F9 cinematic\n"
+                 "Click a placed tower or box to inspect it | X/Delete retreat | F1 rendering debug | F2 cheats | F3 level editor | F4 switch level | F5 reload shaders/level | H photo mode | F9 cinematic\n"
                  "V routes/wind\n";
     std::string title;
     const char* notice = nullptr;
@@ -459,6 +461,7 @@ void Run(GLFWwindow* window) {
         std::cerr << "Reload error: " << details << '\n';
     };
     const auto finishLevelChange = [&](std::optional<std::string> source) {
+        cheatOpen = false;
         currentLevelSource = std::move(source);
         audio.Reset(game);
         deployment.Cancel();
@@ -600,6 +603,7 @@ void Run(GLFWwindow* window) {
     switchLevel(levels.front());
 
     const auto restart = [&] {
+        cheatOpen = false;
         game.Reset();
         audio.Reset(game);
         renderer.ResetHistory();
@@ -703,7 +707,9 @@ void Run(GLFWwindow* window) {
             if (menu.Visible()) closeMenu();
             renderDebug.Toggle();
         }
+        const bool cheatPressed = JustPressed(KeyDown(window, GLFW_KEY_F2), input.cheatDown);
         if (menu.Visible()) {
+            cheatOpen = false;
             audio.Pause(menu.Current() == Page::Pause);
             audio.Update(game, deltaSeconds, false, false);
             input.ClearMouse();
@@ -741,7 +747,7 @@ void Run(GLFWwindow* window) {
             renderDebug.EndFrame();
             gpuTimer.End();
             glfwSwapBuffers(window);
-            if (JustPressed(KeyDown(window, GLFW_KEY_F2), input.levelDown) && !modal && !editor.HasPlaytestStash())
+            if (JustPressed(KeyDown(window, GLFW_KEY_F4), input.levelDown) && !modal && !editor.HasPlaytestStash())
                 request = {Action::Next};
             try {
                 switch (request.action) {
@@ -790,13 +796,16 @@ void Run(GLFWwindow* window) {
         const bool classes8Ruleset = game.GetTowerRuleset() == Game::TowerRuleset::Classes8;
         const bool showBattleHud = classes8Ruleset && !editor.Active() && !photoMode &&
                                    !renderer.Gallery().Active();
+        const bool cheatToggled = cheatPressed && showBattleHud && game.IsPlaying() && !renderDebug.WantsTextInput();
+        if (!showBattleHud) cheatOpen = false;
+        if (cheatToggled) cheatOpen = !cheatOpen;
         const bool previousMouseCapture = renderDebug.CapturesMouse() ||
                                           (showBattleHud && ImGui::GetIO().WantCaptureMouse);
         const bool previousKeyboardCapture = renderDebug.CapturesKeyboard();
         renderDebug.BeginFrame();
         const bool imguiMouseCapture = renderDebug.CapturesMouse() ||
                                        (showBattleHud && ImGui::GetIO().WantCaptureMouse);
-        const bool mouseCaptured = debugToggled || toggleEditor || previousMouseCapture || imguiMouseCapture;
+        const bool mouseCaptured = debugToggled || cheatToggled || toggleEditor || previousMouseCapture || imguiMouseCapture;
         input.keyboardCaptured = debugToggled || toggleEditor || renderDebug.CapturesMouse() ||
                                  previousKeyboardCapture || renderDebug.CapturesKeyboard();
         if (renderer.Gallery().Active()) input.keyboardCaptured = true;
@@ -814,7 +823,7 @@ void Run(GLFWwindow* window) {
         const bool wasInspecting = deployment.InspectedCell() || deployment.InspectedEnemy();
         std::optional<std::size_t> requestedLevel;
         bool editorButton = false;
-        if (!editor.Active() && GamePressed(input, KeyDown(window, GLFW_KEY_F2), input.levelDown)) {
+        if (!editor.Active() && GamePressed(input, KeyDown(window, GLFW_KEY_F4), input.levelDown)) {
             requestedLevel = NextBuiltinLevel(levels, activeFile ? std::string_view{activeFile->key} : std::string_view{});
         }
 
@@ -863,7 +872,7 @@ void Run(GLFWwindow* window) {
             if (JustPressed(KeyDown(window, GLFW_KEY_R) || KeyDown(window, GLFW_KEY_G), rotateKey) && !typing) {
                 editor.HandleRotateKey();
             }
-            if (JustPressed(KeyDown(window, GLFW_KEY_F2), input.levelDown) && !typing) {
+            if (JustPressed(KeyDown(window, GLFW_KEY_F4), input.levelDown) && !typing) {
                 if (const auto next = NextBuiltinLevel(levels, editor.SelectedKey())) {
                     editor.RequestSwitchLevel(*next);
                 }
@@ -1047,7 +1056,11 @@ void Run(GLFWwindow* window) {
         }
         const bool toggleCinematic = GamePressed(input, KeyDown(window, GLFW_KEY_F9), input.cinematicDown);
         if (std::exchange(cinematicControls.toggleRequested, false) || toggleCinematic) cinematic.Toggle(camera);
-        if (GamePressed(input, KeyDown(window, GLFW_KEY_ESCAPE), input.escapeDown)) {
+        const bool escapePressed = GamePressed(input, KeyDown(window, GLFW_KEY_ESCAPE), input.escapeDown);
+        if (escapePressed && cheatOpen) {
+            cheatOpen = false;
+            input.ClearMouse();
+        } else if (escapePressed) {
             if (!cinematic.Stop(camera) && deployment.Stage() == DeploymentStage::Idle &&
                 !renderer.Gallery().Active()) {
                 photoMode = false;
@@ -1214,7 +1227,7 @@ void Run(GLFWwindow* window) {
         // 纯两段点击部署：选向期间移动鼠标仅实时旋转虚影与朝向格阵，绝不因松开左键或移动而自动落塔。
         if (!photoMode && !renderer.Gallery().Active() && !cameraDrag && inside(input.cursor)) {
             if (const auto locked = deployment.Locked()) {
-                if (!renderDebug.CapturesMouse()) {
+                if (!renderDebug.CapturesMouse() && !(cheatOpen && mouseCaptured)) {
                     bool inDeadZone = false;
                     if (const auto facing = facingAt(*locked, input.cursor, &inDeadZone); facing && !inDeadZone) {
                         deployment.Aim(*facing);
@@ -1311,6 +1324,13 @@ void Run(GLFWwindow* window) {
         }
 
         if (showBattleHud) {
+            if (cheatOpen && game.IsPlaying()) {
+                switch (battleHud.DrawCheatConsole(game, cheatOpen)) {
+                case BattleHud::CheatAction::AddCost: game.CheatAddCost(); break;
+                case BattleHud::CheatAction::FillSp: game.CheatFillSp(); break;
+                case BattleHud::CheatAction::None: break;
+                }
+            }
             const auto hudActions = battleHud.Draw(game, deployment, windowWidth, windowHeight, false);
             if (hudActions.hoveredAny) {
                 hovered.reset();

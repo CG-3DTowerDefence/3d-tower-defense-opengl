@@ -317,6 +317,29 @@ struct CombatStorageTest {
         CHECK(g.Enemies().size() == 93);
         End("mixed");
         std::printf("mixed peak=%zu bytes=%zu\n", peak, p.budgetBytes);
+
+        Begin();
+        g.Reset();
+        g.CheatFillSp();
+        for (unsigned i = 0; i < 8; ++i) {
+            CHECK(g.PlaceTowerM1(cells[i], static_cast<td::TowerClass>(i), Facing::East)
+                  == Game::Placement::Allowed);
+            CHECK(g.Towers().back().combat.sp == 0.0F);
+        }
+        g.StartWave();
+        g.Update(1.0F / 60);
+        g.TogglePause();
+        const auto pulse = g.VanguardCostPulseSeq();
+        CHECK(g.Cost() < Game::kMaxCost && g.m_costProgress > 0.0);
+        g.CheatAddCost();
+        g.CheatAddCost();
+        CHECK(g.Cost() == Game::kMaxCost && g.m_costProgress == 0.0 && g.VanguardCostPulseSeq() == pulse);
+        g.CheatFillSp();
+        CHECK(g.IsPaused() && g.Towers().size() == 8);
+        for (const auto& tower : g.Towers()) {
+            CHECK(tower.combat.sp == tower.combat.maxSp && !tower.combat.skillActive);
+        }
+        End("battle cheats");
     }
 
     static void SplitCarriers() {

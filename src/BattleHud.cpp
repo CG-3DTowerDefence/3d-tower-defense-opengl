@@ -486,6 +486,40 @@ void DrawInspectedTowerCard(const Game& game, const Game::Tower& tower, float s,
 
 } // namespace
 
+BattleHud::CheatAction BattleHud::DrawCheatConsole(const Game& game, bool& open) const {
+    CheatAction action = CheatAction::None;
+    const float em = ImGui::GetFontSize();
+    const ImVec2 display = ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowPos({display.x - em, 3.5F * em}, ImGuiCond_Appearing, {1.0F, 0.0F});
+    ImGui::SetNextWindowSize({14.0F * em, 0.0F});
+    constexpr auto flags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize |
+                           ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav;
+    if (ImGui::Begin("作弊台  [F2]", &open, flags)) {
+        int deployed = 0, full = 0;
+        for (const auto& tower : game.Towers()) {
+            if (!tower.m1Combat) continue;
+            ++deployed;
+            if (tower.combat.sp >= tower.combat.maxSp) ++full;
+        }
+        const ImVec2 button{-1.0F, 2.1F * em};
+        ImGui::TextColored(UiTheme::kAccentAmber, "费用  %d / %d", game.Cost(), Game::kMaxCost);
+        ImGui::BeginDisabled(game.Cost() >= Game::kMaxCost);
+        UiTheme::PushAmberButton();
+        if (ImGui::Button("费用 +99", button)) action = CheatAction::AddCost;
+        UiTheme::PopAccentButton();
+        ImGui::EndDisabled();
+        ImGui::Separator();
+        ImGui::TextColored(UiTheme::kAccentCyan, "满技力干员  %d / %d", full, deployed);
+        ImGui::BeginDisabled(full == deployed);
+        UiTheme::PushCyanActiveButton();
+        if (ImGui::Button("全体干员满技力", button)) action = CheatAction::FillSp;
+        UiTheme::PopAccentButton();
+        ImGui::EndDisabled();
+    }
+    ImGui::End();
+    return action;
+}
+
 BattleHudActions BattleHud::Draw(const Game& game, const Deployment& deployment,
                                  int windowWidth, int windowHeight, bool dragAimLocked) const {
     BattleHudActions actions{};
