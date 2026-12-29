@@ -50,6 +50,7 @@ public:
     const SpotShadowAtlas& SpotShadows() const { return m_spotShadows; }
     const PbrRenderer& Pbr() const { return m_pbr; }
     const HiZPyramid& HiZ() const { return m_hizPyramid; }
+    bool HasShallowWater() const { return m_fluidSim.ShouldRender(); }
     const Vxgi& Voxels() const { return m_vxgi; }
     PortalRenderer& Portals() { return m_portals; }
     GLuint CloudShadowPreview() const { return m_clouds.ShadowPreview(); }

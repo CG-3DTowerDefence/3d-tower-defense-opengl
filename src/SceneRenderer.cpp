@@ -2906,7 +2906,8 @@ void SceneRenderer::Draw(const Game& game, const Camera& camera, const Deploymen
         m_pipeline.DrawFxaa(settings.fxaa);
     }
     timer.Mark(GpuTimer::FxaaEnd);
-    if (!editor && !photoMode && heatmap && settings.heatmapOpacity > 0.0F && !inspectPostEffect && !inspectReactive) {
+    // The light heatmap is a diagnostic image, independent of the battle HUD.
+    if (!editor && heatmap && settings.heatmapOpacity > 0.0F && !inspectPostEffect && !inspectReactive) {
         m_pipeline.DrawTileHeatmap(settings.heatmapOpacity);
     }
     if (!editor && !photoMode) m_hud.Draw(game, deployment, hud, cursor, windowWidth, windowHeight, beat.Status());
