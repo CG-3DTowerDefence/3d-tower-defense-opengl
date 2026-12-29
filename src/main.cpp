@@ -306,9 +306,13 @@ const char* EnvironmentMessage(const Environment& environment) {
 
 void UpdateTitle(GLFWwindow* window, const Game& game, const Deployment& deployment,
                  std::string_view levelLabel, const char* notice,
-                 bool showFields, const char* partyStatus, std::string& previous) {
+                 bool showFields, const char* partyStatus, const char* photoLabel, std::string& previous) {
     std::string title = "3D Tower Defense | ";
     title += levelLabel;
+    if (photoLabel) {
+        title += " | 摄影 · ";
+        title += photoLabel;
+    }
     title += " | ";
     title += PhaseMessage(game.GetPhase());
     title += " | ";
@@ -462,6 +466,7 @@ void Run(GLFWwindow* window) {
     };
     const auto finishLevelChange = [&](std::optional<std::string> source) {
         cheatOpen = false;
+        renderDebug.ResetPhotoControls();
         currentLevelSource = std::move(source);
         audio.Reset(game);
         deployment.Cancel();
@@ -694,7 +699,8 @@ void Run(GLFWwindow* window) {
         if (renderer.Gallery().Active()) {
             renderer.Gallery().Update(static_cast<float>(realDeltaSeconds));
         }
-        if (JustPressed(KeyDown(window, GLFW_KEY_H), photoKey) && !modal && !editor.Active()) {
+        if (JustPressed(KeyDown(window, GLFW_KEY_H), photoKey) && !modal && !editor.Active() &&
+            !renderer.Gallery().Active() && !renderDebug.WantsTextInput()) {
             if (menu.Visible()) closeMenu();
             photoMode = !photoMode;
             renderDebug.SetSuppressed(photoMode);
@@ -730,9 +736,11 @@ void Run(GLFWwindow* window) {
                 glfwSetWindowTitle(window, title.c_str());
             }
             gpuTimer.Poll();
+            auto menuSettings = renderSettings;
+            menuSettings.tileHeatmap = false;
             renderer.Draw(game, view, deployment, std::nullopt, MakeHudLayout(windowWidth, windowHeight, true),
                           {-1.0F,-1.0F}, windowWidth, windowHeight, {framebufferWidth,framebufferHeight},
-                          false, party.Frame(), renderSettings, false, deltaSeconds, gpuTimer, true);
+                          false, party.Frame(), menuSettings, false, deltaSeconds, gpuTimer, true);
             CampaignMenu::Request request;
             if (preferences.Active()) {
                 if (preferences.Draw()) renderer.ResetHistory();
@@ -1376,12 +1384,16 @@ void Run(GLFWwindow* window) {
         const std::string levelLabel = (activeFile && activeFile->readOnly
             ? "第 " + std::to_string(activeFile->builtinNumber) + " 关  "
             : std::string{}) + game.Level().EffectiveDisplayName();
+        auto frameSettings = renderSettings;
+        const char* photoLabel = nullptr;
+        if (renderer.Gallery().Active()) frameSettings.tileHeatmap = false;
+        else if (photoMode) photoLabel = renderDebug.ApplyPhotoControls(frameSettings, renderer.HasShallowWater());
         UpdateTitle(window, game, deployment, levelLabel, noticeTime > 0.0F ? notice : nullptr, showFields,
-                    party.Frame().Status(), title);
+                    party.Frame().Status(), photoLabel, title);
         gpuTimer.Poll();
         renderer.Draw(game, camera, deployment, hovered, hud, mouseCaptured ? glm::vec2{-1.0F} : input.cursor,
                       windowWidth, windowHeight, {framebufferWidth, framebufferHeight}, showFields,
-                      party.Frame(), renderSettings, renderDebug.ShowsPreviews(),
+                      party.Frame(), frameSettings, renderDebug.ShowsPreviews(),
                       deltaSeconds, gpuTimer, photoMode || renderer.Gallery().Active());
         if (renderer.Gallery().Active()) {
             renderer.Gallery().DrawUI();

@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 
@@ -32,6 +33,7 @@ void LoadDebugFont(ImGuiIO& io) {
     ImFontGlyphRangesBuilder builder;
     builder.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
     builder.AddText("作弊台");
+    builder.AddText("摄影对比切换视图还原硬阴影软全局光照浅水模拟体积雾传送门旋涡透视屏幕空间反射抗锯齿景深几何提交逐物间接绘制瓦片热力流速湿润");
     builder.AddText("√×★—·…“”‘’【】（）《》");
     // F3 template controls and registry names include less common CJK glyphs.
     builder.AddText("·不与个为义亡人从份伤位体例修倍偏允先光免入关兵兽写决冷减击分刑删制刺副力加动匿十半单卡卫却原只可名命四围图地坑型基增士处复外多大套子字定客害容射小巡差度建引径御徽怪成战手扣抗折护指挡损掷搭改攻放效数斗新无时普晶最未本术机板果染标框模次步死殊母每比毛法波深溅炸点烧热燃爆特狂狙率环生用由甲界疫疾白盾矛破础离秒称移程空突章签类粉精索红级组缩羊群者能腾自至航色节英范蓄血行被袭裂装观角认许请读越距踪身车载边过运近进远通速重量锤长间防阻降限除隐隔障集预飞首高黄默（），");
@@ -339,13 +341,127 @@ void ApplyDebugView(RenderSettings& s, DebugViewId id, std::optional<AaMode>& sa
     }
 }
 
+// Both sides use the same frame settings, apart from the selected effect.
+struct PhotoEffect {
+    const char* label;
+    const char* baseline;
+    const char* enhanced;
+    bool (*active)(const RenderSettings&);
+    void (*apply)(RenderSettings&, bool);
+    bool needsDeferred = true;
+    bool needsStaticModels = false;
+
+    bool Available(const RenderSettings& s) const {
+        return (!needsDeferred || s.path == RenderPath::DeferredPbr) &&
+               (!needsStaticModels || s.useStaticModels);
+    }
+};
+
+constexpr PhotoEffect kPhotoEffects[]{
+    {"方向光阴影", "硬阴影", "PCSS 软阴影",
+     [](const RenderSettings& s) { return s.shadows.enabled && s.shadows.pcfMode == 3; },
+     [](RenderSettings& s, bool on) {
+         s.shadows.enabled = true;
+         s.shadows.pcfMode = on ? 3 : 0;
+     }, false},
+    {"全局光照", "关闭全局光", "VXGI",
+     [](const RenderSettings& s) { return s.giMode == GiMode::Vxgi; },
+     [](RenderSettings& s, bool on) { s.giMode = on ? GiMode::Vxgi : GiMode::Off; }},
+    {"水面（推荐第 2 关）", "传统水面", "SWE 浅水模拟",
+     [](const RenderSettings& s) { return s.water.mode == WaterMode::ShallowWaterTess; },
+     [](RenderSettings& s, bool on) { s.water.mode = on ? WaterMode::ShallowWaterTess : WaterMode::Legacy; }, false},
+    {"体积雾", "关闭体积雾", "Froxel 3D",
+     [](const RenderSettings& s) { return s.volumetric.mode == VolumetricMode::Froxel3D; },
+     [](RenderSettings& s, bool on) { s.volumetric.mode = on ? VolumetricMode::Froxel3D : VolumetricMode::Off; }},
+    {"传送门（推荐第 1、3、5 关）", "能量旋涡", "实时透视",
+     [](const RenderSettings& s) { return s.portal.mode == PortalRenderMode::TruePerspective; },
+     [](RenderSettings& s, bool on) {
+         s.portal.mode = on ? PortalRenderMode::TruePerspective : PortalRenderMode::EnergyVortex;
+         s.portal.obliqueClip = on;
+     }, false},
+    {"屏幕空间反射", "关闭 SSR", "开启 SSR",
+     [](const RenderSettings& s) { return s.ssr.opaqueEnabled || s.ssr.waterEnabled; },
+     [](RenderSettings& s, bool on) { s.ssr.opaqueEnabled = s.ssr.waterEnabled = on; }},
+    {"抗锯齿", "关闭抗锯齿", "TAA",
+     [](const RenderSettings& s) { return s.aaMode == AaMode::Taa; },
+     [](RenderSettings& s, bool on) {
+         s.aaMode = on ? AaMode::Taa : AaMode::Off;
+         s.fxaa.enabled = false;
+     }},
+    {"景深", "关闭景深", "全景移轴",
+     [](const RenderSettings& s) { return s.dof.enabled && s.dof.mode == DofMode::TiltShiftOverview; },
+     [](RenderSettings& s, bool on) {
+         // Tower autofocus has zero weight in the overview.
+         s.dof.enabled = on;
+         if (on) s.dof.mode = DofMode::TiltShiftOverview;
+     }},
+    {"几何提交", "CPU 逐物体", "GPU MDI",
+     [](const RenderSettings& s) { return s.gpuDriven.enabled; },
+     [](RenderSettings& s, bool on) { s.gpuDriven.enabled = on; }, true, true},
+};
+
+void PhotoFieldLabel(const char* label) {
+    const float width = ImGui::GetContentRegionAvail().x;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(UiTheme::kAccentCyan, "%s", label);
+    if (width > 29.0F * ImGui::GetFontSize()) {
+        const float labelWidth = ImGui::CalcTextSize("摄影对比 (H)").x;
+        ImGui::SameLine(0.0F, ImGui::GetStyle().ItemSpacing.x + labelWidth - ImGui::GetItemRectSize().x);
+    }
+}
+
+void DrawPhotoControls(const RenderSettings& settings, std::size_t& effect) {
+    if (!kPhotoEffects[effect].Available(settings)) effect = 0;
+    PhotoFieldLabel("摄影对比 (H)");
+    ImGui::SetNextItemWidth(-1.0F);
+    char preview[128];
+    const auto& current = kPhotoEffects[effect];
+    std::snprintf(preview, sizeof(preview), "%s    %s / %s",
+                  current.label, current.baseline, current.enhanced);
+    if (ImGui::BeginCombo("##PhotoEffect", preview, ImGuiComboFlags_HeightLarge)) {
+        for (std::size_t i = 0; i < std::size(kPhotoEffects); ++i) {
+            const auto& item = kPhotoEffects[i];
+            ImGui::BeginDisabled(!item.Available(settings));
+            if (ImGui::Selectable(item.label, i == effect)) effect = i;
+            if (i == effect) ImGui::SetItemDefaultFocus();
+            ImGui::EndDisabled();
+        }
+        ImGui::EndCombo();
+    }
+}
+
+// Keep a short recording sequence. The full registry remains available in F1.
+constexpr DebugViewId kPhotoViews[]{
+    DebugViewId::FinalLit, DebugViewId::Albedo, DebugViewId::WorldNormal, DebugViewId::GBufferDepth,
+    DebugViewId::CsmCascades, DebugViewId::GiOnly, DebugViewId::TileHeatmap, DebugViewId::WaterDepth,
+    DebugViewId::FluidVelocity, DebugViewId::TerrainWetness, DebugViewId::VolumetricFog,
+    DebugViewId::SsrOnly, DebugViewId::Velocity,
+};
+
+int StepPhotoView(DebugViewId current, int direction, const RenderSettings& s, bool hasWater) {
+    constexpr int count = static_cast<int>(std::size(kPhotoViews));
+    const auto found = std::find(std::begin(kPhotoViews), std::end(kPhotoViews), current);
+    int index = found == std::end(kPhotoViews) ? 0 : static_cast<int>(found - std::begin(kPhotoViews));
+    do {
+        index = (index + direction + count) % count;
+        const auto view = kPhotoViews[index];
+        if (view == DebugViewId::FinalLit || view == DebugViewId::CsmCascades) return index;
+        if (view == DebugViewId::WaterDepth || view == DebugViewId::FluidVelocity) {
+            if (hasWater && s.water.mode == WaterMode::ShallowWaterTess) return index;
+            continue;
+        }
+        if (view == DebugViewId::TerrainWetness && !s.terrain.dynamicWetness) continue;
+        if (s.path == RenderPath::DeferredPbr) return index;
+    } while (true);
+}
+
 void DrawUnifiedDebugViewCombo(RenderSettings& settings, std::optional<AaMode>& savedAaMode) {
     const DebugViewId current = DetectDebugView(settings);
-    const float avail = ImGui::GetContentRegionAvail().x;
-    const float resetBtnW = current != DebugViewId::FinalLit ? 64.0F : 0.0F;
-    const float labelReserve = std::min(110.0F, avail * 0.30F);
-    ImGui::PushItemWidth(std::max(120.0F, avail - labelReserve - resetBtnW - (resetBtnW > 0.0F ? 8.0F : 0.0F)));
-    if (ImGui::BeginCombo("调试透视视图", DebugViewLabel(current), ImGuiComboFlags_HeightLarge)) {
+    PhotoFieldLabel("调试视图 [ ]");
+    const float resetBtnW = current == DebugViewId::FinalLit ? 0.0F :
+        ImGui::CalcTextSize("恢复正常").x + ImGui::GetStyle().FramePadding.x * 2 + ImGui::GetStyle().ItemSpacing.x;
+    ImGui::SetNextItemWidth(-1.0F - resetBtnW);
+    if (ImGui::BeginCombo("##DebugView", DebugViewLabel(current), ImGuiComboFlags_HeightLarge)) {
         const char* lastGroup = nullptr;
         for (const auto& opt : kDebugViews) {
             if (opt.group != lastGroup) {
@@ -364,7 +480,6 @@ void DrawUnifiedDebugViewCombo(RenderSettings& settings, std::optional<AaMode>& 
         }
         ImGui::EndCombo();
     }
-    ImGui::PopItemWidth();
     if (current != DebugViewId::FinalLit) {
         ImGui::SameLine();
         if (ImGui::SmallButton("恢复正常")) {
@@ -425,11 +540,17 @@ bool DrawTopHeader(RenderSettings& settings, const GpuTimer& timer, const Cinema
     UiTheme::PushAmberButton();
     if (ImGui::Button("自制关卡工作台 (F3)")) editorToggle = true;
     UiTheme::PopAccentButton();
+    const auto& style = ImGui::GetStyle();
+    const float checksWidth = ImGui::CalcTextSize("展开专家参数").x + ImGui::CalcTextSize("常显 3D 方位罗盘").x +
+                              2.0F * (ImGui::GetFrameHeight() + style.ItemInnerSpacing.x) + style.ItemSpacing.x;
+    if (avail >= ImGui::GetItemRectSize().x + style.ItemSpacing.x + checksWidth) ImGui::SameLine();
+    bool layoutChanged = ImGui::Checkbox("展开专家参数", &expertMode);
+    if (avail >= checksWidth) ImGui::SameLine();
+    ImGui::Checkbox("常显 3D 方位罗盘", &showOrientationGizmo);
 
     // Quality Preset buttons (auto-wrapping on narrow windows)
     const QualityPreset activePreset = DetectQualityPreset(settings);
     constexpr const char* kPresetLabels[]{"传统基线", "高画质", "极致", "自定义"};
-    const auto& style = ImGui::GetStyle();
     const float rowAvail = ImGui::GetContentRegionAvail().x;
     float rowWidth = 0.0F;
     ImGui::AlignTextToFramePadding();
@@ -461,7 +582,6 @@ bool DrawTopHeader(RenderSettings& settings, const GpuTimer& timer, const Cinema
     }
 
     // UI Scale preset row (90% / 100% / 115% / 130%)
-    bool layoutChanged = false;
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("界面缩放");
     float scaleRowW = ImGui::CalcTextSize("界面缩放").x;
@@ -482,13 +602,6 @@ bool DrawTopHeader(RenderSettings& settings, const GpuTimer& timer, const Cinema
         if (isActive) UiTheme::PopAccentButton();
     }
 
-    const bool prevExpert = expertMode;
-    ImGui::Checkbox("展开专家参数", &expertMode);
-    ImGui::SameLine();
-    ImGui::Checkbox("常显 3D 方位罗盘", &showOrientationGizmo);
-    if (expertMode != prevExpert) {
-        layoutChanged = true;
-    }
     return layoutChanged;
 }
 
@@ -586,9 +699,6 @@ void DrawShowcaseMode(RenderSettings& settings, const GpuTimer& timer,
         CopyGpuCsvToClipboard(timer);
     }
     ImGui::EndDisabled();
-
-    ImGui::SeparatorText("统一互斥调试透视");
-    DrawUnifiedDebugViewCombo(settings, savedAaMode);
 }
 
 // ============================================================================
@@ -1635,6 +1745,41 @@ bool RenderDebugPanel::CapturesKeyboard() const {
            ImGui::GetIO().WantCaptureKeyboard;
 }
 
+const char* RenderDebugPanel::ApplyPhotoControls(RenderSettings& frame, bool hasWater) {
+    if (!kPhotoEffects[m_photoEffect].Available(frame)) m_photoEffect = 0;
+    const auto& effect = kPhotoEffects[m_photoEffect];
+    const auto current = m_photoView < 0 ? DetectDebugView(frame) : kPhotoViews[m_photoView];
+    auto savedAaMode = m_savedAaMode;
+    const auto& io = ImGui::GetIO();
+    if (!io.WantTextInput && !io.KeyCtrl && !io.KeyAlt && !io.KeySuper) {
+        const int step = static_cast<int>(ImGui::IsKeyPressed(ImGuiKey_RightBracket, false)) -
+                         static_cast<int>(ImGui::IsKeyPressed(ImGuiKey_LeftBracket, false));
+        if (ImGui::IsKeyPressed(ImGuiKey_B, false)) {
+            if (current == DebugViewId::FinalLit) {
+                m_photoEnhanced = !m_photoEnhanced.value_or(effect.active(frame));
+            }
+            m_photoView = 0;
+        } else if (step != 0) {
+            m_photoView = StepPhotoView(current, step, frame, hasWater);
+        }
+    }
+    if (m_photoView < 0) return DebugViewLabel(current);
+
+    // Start each diagnostic from the original controls. For example, a velocity
+    // view must not inherit AA or GI changes from a previous diagnostic.
+    const auto view = kPhotoViews[m_photoView];
+    ApplyDebugView(frame, view, savedAaMode);
+    if (view == DebugViewId::CsmCascades) {
+        frame.shadows.enabled = true;
+        frame.shadows.cascaded = true;
+    }
+    if (view == DebugViewId::FinalLit && m_photoEnhanced.has_value()) {
+        effect.apply(frame, *m_photoEnhanced);
+        return *m_photoEnhanced ? effect.enhanced : effect.baseline;
+    }
+    return DebugViewLabel(view);
+}
+
 void RenderDebugPanel::Draw(RenderSettings& settings, const RenderPipeline& pipeline, const GpuTimer& timer,
                             const ShadowMap& shadowMap, const SpotShadowAtlas& spotShadows,
                             const PbrRenderer& pbr, int activeLights, int activeParticles, int activeDecals,
@@ -1693,7 +1838,7 @@ void RenderDebugPanel::Draw(RenderSettings& settings, const RenderPipeline& pipe
         ImGui::SetNextWindowPos({12, 64}, ImGuiCond_FirstUseEver);
         if (m_layoutModeChanged) {
             const float targetW = (m_expertMode ? 550.0F : 530.0F) * scaleFactor;
-            const float targetH = (m_expertMode ? 710.0F : 500.0F) * scaleFactor;
+            const float targetH = (m_expertMode ? 790.0F : 590.0F) * scaleFactor;
             ImGui::SetNextWindowSize({std::min(targetW, maxWidth), std::min(targetH, maxHeight)}, ImGuiCond_Always);
             m_layoutModeChanged = false;
         }
@@ -1705,11 +1850,12 @@ void RenderDebugPanel::Draw(RenderSettings& settings, const RenderPipeline& pipe
                               m_uiScaleIndex, m_showOrientationGizmo)) {
                 m_layoutModeChanged = true;
             }
+            DrawPhotoControls(settings, m_photoEffect);
+            DrawUnifiedDebugViewCombo(settings, m_savedAaMode);
+            ImGui::TextWrapped("B 切换效果或返回正常画面    [ ] 切换视图    H 退出并还原");
             if (!m_expertMode) {
                 DrawShowcaseMode(settings, timer, cinematicControls, m_savedAaMode);
             } else {
-                ImGui::Separator();
-                DrawUnifiedDebugViewCombo(settings, m_savedAaMode);
                 ImGui::Separator();
                 if (ImGui::BeginTabBar("ExpertSubsystemTabs")) {
                     if (ImGui::BeginTabItem("几何与裁剪")) {
